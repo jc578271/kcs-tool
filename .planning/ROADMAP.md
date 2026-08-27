@@ -31,7 +31,11 @@ Decimal phases appear between their surrounding integers in numeric order.
   1. User can start a job whose source DWG, XLSM, PDF, XLSX, and CSV stay byte-identical; all writes land in a new run output folder with source hashes recorded
   2. User can enter mixed station strings (`Km30+087`, `Km30087`, `30763.93`, comma or dot decimals) and see the original display string preserved in outputs
   3. User can keep Vietnamese labels and diacritics through ingest so later dossier export still shows the original hạng mục names
-**Plans**: TBD
+**Plans:** 2 plans
+
+Plans:
+- [ ] 01-01-PLAN.md — Walking skeleton: kcs start writes run.json without mutating sources
+- [ ] 01-02-PLAN.md — Station resolve, hash-guard lock, source-list validation, Vietnamese identity
 
 ### Phase 2: Golden AEA Quantities
 **Goal**: User can obtain AEA volumes for an arbitrary chainage range from tabulated areas that match golden cells after documented rounding
@@ -110,7 +114,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Immutable KCS Run | 0/? | Not started | - |
+| 1. Immutable KCS Run | 0/2 | Not started | - |
 | 2. Golden AEA Quantities | 0/? | Not started | - |
 | 3. Confirmed DWG Geometry | 0/? | Not started | - |
 | 4. Remaining Quantities and Lift Cut | 0/? | Not started | - |
