@@ -1,0 +1,59 @@
+{
+  "ecosystem": "pypi",
+  "config": {
+    "exa_search": false,
+    "brave_search": false,
+    "firecrawl": false,
+    "tavily_search": false
+  },
+  "questions": [
+    {
+      "text": "How does ezdxf read and write DXF/DWG geometry without AutoCAD, and what is the recommended layout for a thin CAD adapter over a domain model?",
+      "kind": "docs",
+      "library": "ezdxf",
+      "version": "1.4"
+    },
+    {
+      "text": "How should Shapely polygons, LineStrings, and boolean operations be used for closed cross-section areas so geometry tests run without CAD?",
+      "kind": "docs",
+      "library": "shapely",
+      "version": "2.1"
+    },
+    {
+      "text": "How does FastMCP expose tools that call a shared Python function so CLI and MCP stay one domain core?",
+      "kind": "docs",
+      "library": "fastmcp",
+      "version": "2.0"
+    },
+    {
+      "text": "How does openpyxl copy .xlsm workbooks while keeping VBA, formulas, and print areas when filling designated cells only?",
+      "kind": "docs",
+      "library": "openpyxl",
+      "version": "3.1"
+    },
+    {
+      "text": "Hexagonal architecture ports and adapters for a local CLI plus MCP desktop tool with immutable source files",
+      "kind": "web"
+    },
+    {
+      "text": "W3C PROV provenance model for derived engineering quantities formulas rounding interpolation",
+      "kind": "web"
+    },
+    {
+      "text": "Average end area method V=(A1+A2)*L/2 station interpolation extra sections at discontinuities",
+      "kind": "web"
+    },
+    {
+      "text": "Atomic write directory then rename Windows dossier output no partial files overwrite source",
+      "kind": "web"
+    },
+    {
+      "text": "Golden master tests for engineering calculation reproducibility approved Excel quantities",
+      "kind": "web"
+    },
+    {
+      "text": "AutoCAD MCP thin adapter vs in-process COM plugin architecture for geometry extraction",
+      "kind": "web"
+    }
+  ]
+}

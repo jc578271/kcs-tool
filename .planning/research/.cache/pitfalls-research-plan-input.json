@@ -1,0 +1,49 @@
+{
+  "ecosystem": "pypi",
+  "config": {
+    "exa_search": false,
+    "brave_search": false,
+    "firecrawl": false,
+    "tavily_search": false
+  },
+  "questions": [
+    {
+      "text": "openpyxl keep_vba defined names print area images WMF dropped when saving xlsm workbooks",
+      "kind": "docs",
+      "library": "openpyxl",
+      "version": "3.1"
+    },
+    {
+      "text": "shapely Polygon is_valid is_simple make_valid self-intersecting area signed area buffer(0) pitfalls",
+      "kind": "docs",
+      "library": "shapely",
+      "version": "2.1"
+    },
+    {
+      "text": "ezdxf DWG vs DXF units INSUNITS paperspace modelspace block insert explode lwpolyline bulge",
+      "kind": "docs",
+      "library": "ezdxf",
+      "version": "1.4"
+    },
+    {
+      "text": "Average end area method pitfalls missing sections at slope breaks interpolation at partial chainage range",
+      "kind": "web"
+    },
+    {
+      "text": "CAD drawing INSUNITS scale mismatch millimeters meters cross section area error",
+      "kind": "web"
+    },
+    {
+      "text": "PDF vector vs raster scale OCR engineering drawing quantity takeoff errors",
+      "kind": "web"
+    },
+    {
+      "text": "Excel VBA macros lost when Python openpyxl writes xlsm print area images",
+      "kind": "web"
+    },
+    {
+      "text": "Windows MAX_PATH Unicode path long Vietnamese folder names Python open file",
+      "kind": "web"
+    }
+  ]
+}
