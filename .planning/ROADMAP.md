@@ -7,6 +7,7 @@ v1 takes a KCS engineer from an immutable local run to verifiable K95/K98 quanti
 ## Phases
 
 **Phase Numbering:**
+
 - Integer phases (1, 2, 3): Planned milestone work
 - Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
 
@@ -23,88 +24,114 @@ Decimal phases appear between their surrounding integers in numeric order.
 ## Phase Details
 
 ### Phase 1: Immutable KCS Run
+
 **Goal**: User can start a KCS run that never writes sources and preserves station strings plus Vietnamese labels
 **Mode:** mvp
 **Depends on**: Nothing (first phase)
 **Requirements**: ING-01, ING-02, ING-06
 **Success Criteria** (what must be TRUE):
+
   1. User can start a job whose source DWG, XLSM, PDF, XLSX, and CSV stay byte-identical; all writes land in a new run output folder with source hashes recorded
   2. User can enter mixed station strings (`Km30+087`, `Km30087`, `30763.93`, comma or dot decimals) and see the original display string preserved in outputs
   3. User can keep Vietnamese labels and diacritics through ingest so later dossier export still shows the original hạng mục names
+
 **Plans:** 2 plans
 
 Plans:
+**Wave 1**
+
 - [ ] 01-01-PLAN.md — Walking skeleton: kcs start writes run.json without mutating sources
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
 - [ ] 01-02-PLAN.md — Station resolve, hash-guard lock, source-list validation, Vietnamese identity
 
 ### Phase 2: Golden AEA Quantities
+
 **Goal**: User can obtain AEA volumes for an arbitrary chainage range from tabulated areas that match golden cells after documented rounding
 **Mode:** mvp
 **Depends on**: Phase 1
 **Requirements**: ING-04, QTY-01, QTY-02, QTY-03
 **Success Criteria** (what must be TRUE):
+
   1. User can ingest tabulated stations and areas from Excel/CSV as corroborating quantity data without modifying those files
   2. User can request an arbitrary chainage range, including unequal station spacing and extra cọc, and receive interval lengths from actual station differences
   3. User can obtain volumes using average-end-area `V = L × (A₁ + A₂) / 2` matching the approved sample method
   4. User can obtain printed totals that match golden workbook cells after the documented rounding policy; intermediate values keep full precision
+
 **Plans**: TBD
 
 ### Phase 3: Confirmed DWG Geometry
+
 **Goal**: User can ingest a DWG copy, confirm line roles and topology, and obtain per-station K95/K98 areas with invalid geometry excluded
 **Mode:** mvp
 **Depends on**: Phase 2
 **Requirements**: ING-03, MAP-01, MAP-02, MAP-03, MAP-04, GEO-01, GEO-02
 **Success Criteria** (what must be TRUE):
+
   1. User can ingest 2D cross-sections from a DWG via AutoCAD MCP into a working DXF copy without QSAVE of the source drawing
   2. User can store a per-project mapping profile and must confirm existing, design, as-built, and K-boundary lines on every cross-section before that section is computed
   3. User can review proposed CAD gap/topology repairs and apply them only after per-location approval
   4. User can obtain per-station areas for existing–design, existing–as-built, design–as-built, and each K layer; unclosed or self-intersecting polygons stay on a named exception list and are not included in approved totals
   5. User sees the run pause, not complete, when a required checkpoint is unanswered; CLI refuses CAD/Excel writes without the same approval tokens
+
 **Plans**: TBD
 
 ### Phase 4: Remaining Quantities and Lift Cut
+
 **Goal**: User can obtain this-period remaining nền quantities and write an approved K95/K98 lift-cut DWG copy without changing the source drawing
 **Mode:** mvp
 **Depends on**: Phase 3
 **Requirements**: QTY-04, LAY-01, LAY-02
 **Success Criteria** (what must be TRUE):
+
   1. User can obtain this-period remaining quantities versus BVTC and prior lots for nền only, without mixing shoulder (lề) into nền K95
   2. User can generate K95/K98 lift boundaries from sample-derived, configurable thickness and lateral extent — not from the K-label string
   3. User can preview hatch and labels, then write a new annotated DWG copy only after approval; the source DWG stays unchanged
+
 **Plans**: TBD
 
 ### Phase 5: KCS Dossier Export
+
 **Goal**: User can receive a cloned K95/K98 XLSM, print-set PDF, and per-station quantity workbook for a chainage range
 **Mode:** mvp
 **Depends on**: Phase 4
 **Requirements**: DOC-01, DOC-02, DOC-03
 **Success Criteria** (what must be TRUE):
+
   1. User can clone the matching K95 or K98 `.xlsm` template for a chainage range, fill mapped cells, and keep VBA, formulas, named ranges, and print areas
   2. User can export a PDF of the KCS print set with print areas honored
   3. User can export a working quantity workbook (xlsx) at per-station grain for checking before opening the XLSM
+
 **Plans**: TBD
 
 ### Phase 6: Audit Pack and One Core
+
 **Goal**: User can reconstruct every m³ from audit JSON, fail closed on golden mismatch, and get the same numbers from Antigravity, CLI, and MCP
 **Mode:** mvp
 **Depends on**: Phase 5
 **Requirements**: AUD-01, AUD-02, RUN-01
 **Success Criteria** (what must be TRUE):
+
   1. User can inspect an audit JSON that records source hashes, mapping version, chosen entity ids, polygons, areas, lengths, AEA formula, rounding stage, and approval decisions
   2. User can fail a run when golden K95 `Km30+620–Km30+800` or K98 `Km30+087–Km30+220` differs after documented rounding, with station/lift/cell coordinates
   3. User can drive the same calculation core from Antigravity, CLI, and MCP so chat, tests, and CAD produce the same numbers
   4. User sees CLI and MCP refuse commit without the same checkpoint approval tokens
+
 **Plans**: TBD
 
 ### Phase 7: Confirmed PDF/Image Ingest
+
 **Goal**: User can ingest PDF or image cross-sections only after confirming scale, tim, elevation, and picked lines
 **Mode:** mvp
 **Depends on**: Phase 6
 **Requirements**: ING-05
 **Success Criteria** (what must be TRUE):
+
   1. User can ingest vector PDF or image cross-sections only after confirming scale, alignment (tim), elevation datum, and picked lines
   2. User sees a PDF/image section stay uncomputed when scale, tim, elevation, or line picks are unconfirmed or low-confidence
   3. User can obtain the same area and volume kinds from a confirmed PDF/image section as from the DWG path; this path is not required for the first DWG golden match
+
 **Plans**: TBD
 
 ## Progress
