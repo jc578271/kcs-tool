@@ -92,36 +92,36 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| ING-01 | | Pending |
-| ING-02 | | Pending |
-| ING-03 | | Pending |
-| ING-04 | | Pending |
-| ING-05 | | Pending |
-| ING-06 | | Pending |
-| MAP-01 | | Pending |
-| MAP-02 | | Pending |
-| MAP-03 | | Pending |
-| MAP-04 | | Pending |
-| GEO-01 | | Pending |
-| GEO-02 | | Pending |
-| QTY-01 | | Pending |
-| QTY-02 | | Pending |
-| QTY-03 | | Pending |
-| QTY-04 | | Pending |
-| LAY-01 | | Pending |
-| LAY-02 | | Pending |
-| DOC-01 | | Pending |
-| DOC-02 | | Pending |
-| DOC-03 | | Pending |
-| AUD-01 | | Pending |
-| AUD-02 | | Pending |
-| RUN-01 | | Pending |
+| ING-01 | Phase 1 | Pending |
+| ING-02 | Phase 1 | Pending |
+| ING-03 | Phase 3 | Pending |
+| ING-04 | Phase 2 | Pending |
+| ING-05 | Phase 7 | Pending |
+| ING-06 | Phase 1 | Pending |
+| MAP-01 | Phase 3 | Pending |
+| MAP-02 | Phase 3 | Pending |
+| MAP-03 | Phase 3 | Pending |
+| MAP-04 | Phase 3 | Pending |
+| GEO-01 | Phase 3 | Pending |
+| GEO-02 | Phase 3 | Pending |
+| QTY-01 | Phase 2 | Pending |
+| QTY-02 | Phase 2 | Pending |
+| QTY-03 | Phase 2 | Pending |
+| QTY-04 | Phase 4 | Pending |
+| LAY-01 | Phase 4 | Pending |
+| LAY-02 | Phase 4 | Pending |
+| DOC-01 | Phase 5 | Pending |
+| DOC-02 | Phase 5 | Pending |
+| DOC-03 | Phase 5 | Pending |
+| AUD-01 | Phase 6 | Pending |
+| AUD-02 | Phase 6 | Pending |
+| RUN-01 | Phase 6 | Pending |
 
 **Coverage:**
 - v1 requirements: 24 total
-- Mapped to phases: 0
-- Unmapped: 24 ⚠️ (filled by roadmap)
+- Mapped to phases: 24
+- Unmapped: 0
 
 ---
 *Requirements defined: 2026-08-27*
-*Last updated: 2026-08-27 after initial definition*
+*Last updated: 2026-08-27 after roadmap mapping*
