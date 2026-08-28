@@ -35,12 +35,12 @@ Decimal phases appear between their surrounding integers in numeric order.
   2. User can enter mixed station strings (`Km30+087`, `Km30087`, `30763.93`, comma or dot decimals) and see the original display string preserved in outputs
   3. User can keep Vietnamese labels and diacritics through ingest so later dossier export still shows the original hạng mục names
 
-**Plans:** 2 plans
+**Plans:** 1/2 plans executed
 
 Plans:
 **Wave 1**
 
-- [ ] 01-01-PLAN.md — Walking skeleton: kcs start writes run.json without mutating sources
+- [x] 01-01-PLAN.md — Walking skeleton: kcs start writes run.json without mutating sources
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -141,7 +141,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Immutable KCS Run | 0/2 | Not started | - |
+| 1. Immutable KCS Run | 1/2 | In Progress|  |
 | 2. Golden AEA Quantities | 0/? | Not started | - |
 | 3. Confirmed DWG Geometry | 0/? | Not started | - |
 | 4. Remaining Quantities and Lift Cut | 0/? | Not started | - |

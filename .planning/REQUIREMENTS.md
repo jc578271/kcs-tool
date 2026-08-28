@@ -9,12 +9,12 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Ingest
 
-- [ ] **ING-01**: User can run a job without modifying source DWG, XLSM, PDF, XLSX, or CSV; all writes go to a new run output folder and source hashes are recorded
-- [ ] **ING-02**: User can enter mixed station strings (`Km30+087`, `Km30087`, `30763.93`, comma or dot decimals) and see the original display string preserved in outputs
+- [x] **ING-01**: User can run a job without modifying source DWG, XLSM, PDF, XLSX, or CSV; all writes go to a new run output folder and source hashes are recorded
+- [x] **ING-02**: User can enter mixed station strings (`Km30+087`, `Km30087`, `30763.93`, comma or dot decimals) and see the original display string preserved in outputs
 - [ ] **ING-03**: User can ingest 2D cross-sections from a DWG via AutoCAD MCP into a working DXF copy without QSAVE of the source drawing
 - [ ] **ING-04**: User can ingest tabulated stations and areas from Excel/CSV as corroborating quantity data
 - [ ] **ING-05**: User can ingest vector PDF or image cross-sections only after confirming scale, alignment (tim), elevation datum, and picked lines; this path may trail the first DWG golden match
-- [ ] **ING-06**: User can keep Vietnamese labels and diacritics through ingest and dossier export
+- [x] **ING-06**: User can keep Vietnamese labels and diacritics through ingest and dossier export
 
 ### Mapping and review
 
@@ -92,12 +92,12 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| ING-01 | Phase 1 | Pending |
-| ING-02 | Phase 1 | Pending |
+| ING-01 | Phase 1 | Complete |
+| ING-02 | Phase 1 | Complete |
 | ING-03 | Phase 3 | Pending |
 | ING-04 | Phase 2 | Pending |
 | ING-05 | Phase 7 | Pending |
-| ING-06 | Phase 1 | Pending |
+| ING-06 | Phase 1 | Complete |
 | MAP-01 | Phase 3 | Pending |
 | MAP-02 | Phase 3 | Pending |
 | MAP-03 | Phase 3 | Pending |
@@ -118,6 +118,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | RUN-01 | Phase 6 | Pending |
 
 **Coverage:**
+
 - v1 requirements: 24 total
 - Mapped to phases: 24
 - Unmapped: 0

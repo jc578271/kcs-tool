@@ -3,16 +3,16 @@ gsd_state_version: 1.0
 current_phase: 1
 current_phase_name: Immutable KCS Run
 status: executing
-stopped_at: Phase 1 context gathered
-last_updated: "2026-08-27T17:08:40.355Z"
-last_activity: 2026-08-27
-last_activity_desc: Roadmap created from v1 requirements
-state_head: 2f7ab177064287010e013bc22cc1325d13c20ca1
+stopped_at: Completed 01-01-PLAN.md
+last_updated: "2026-08-28T09:14:04.447Z"
+last_activity: 2026-08-28
+last_activity_desc: Phase 1 execution started
+state_head: 224ddb476214b8afb6918362af5a7762a2c295a1
 progress:
   total_phases: 7
   completed_phases: 0
   total_plans: 2
-  completed_plans: 0
+  completed_plans: 1
   percent: 0
 ---
 
@@ -27,10 +27,10 @@ See: .planning/PROJECT.md (updated 2026-08-27)
 
 ## Current Position
 
-Phase: 1 (Immutable KCS Run) — READY TO EXECUTE
-Plan: — of TBD in current phase
+Phase: 1 (Immutable KCS Run) — EXECUTING
+Plan: 2 of 2
 Status: Ready to execute
-Last activity: 2026-08-27 — Roadmap created from v1 requirements
+Last activity: 2026-08-28 — Phase 1 execution started
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -54,6 +54,11 @@ Progress: [░░░░░░░░░░] 0%
 - Trend: —
 
 *Updated after each plan completion*
+**Per-Plan Metrics:**
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 01-immutable-kcs-run P01 | 15 | 2 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -67,6 +72,9 @@ Recent decisions affecting current work:
 - Excel COM clone-fill for `.xlsm`; never openpyxl `save()` on KCS templates
 - ING-05 (PDF/image) is v1 but sequenced last so it cannot block the first DWG golden match
 - Human checkpoints are product behavior; writes require the same approval tokens on every driver
+- [Phase 1]: Locked run.json schema_version 1: one manifest per run dir (option-a); sources path/size/sha256/file_type/role; stations original/metres-string/canonical_id/provenance
+- [Phase 1]: start_run validates all sources+stations first; StartRunError on any problem and no run dir created (D-07, D-10)
+- [Phase 1]: Station canonical_id = str(metres) so Km30+087 and Km30087 share identity 30087 (D-12)
 
 ### Pending Todos
 
@@ -89,6 +97,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-08-27T16:34:21.193Z
-Stopped at: Phase 1 context gathered
-Resume file: .planning/phases/01-immutable-kcs-run/01-CONTEXT.md
+Last session: 2026-08-28T09:14:04.435Z
+Stopped at: Completed 01-01-PLAN.md
+Resume file: None
