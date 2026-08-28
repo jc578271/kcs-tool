@@ -14,12 +14,11 @@ Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm c
 
 ### Validated
 
-(None yet — ship to validate)
+- ✓ Công cụ có thể nhập mặt cắt từ DWG, PDF/ảnh và Excel/CSV mà không sửa file nguồn — Phase 1 (source immutability + CSV start-run slice: byte-identity, sha256, run.json manifest)
 
 ### Active
 
 - [ ] Người dùng có thể yêu cầu và duyệt từng bước xử lý từ Antigravity; Antigravity gọi cùng một lõi nghiệp vụ qua CLI và MCP.
-- [ ] Công cụ có thể nhập mặt cắt từ DWG, PDF/ảnh và Excel/CSV mà không sửa file nguồn.
 - [ ] Với PDF/ảnh, công cụ nhận dạng vector/OCR khi có thể và bắt buộc người dùng xác nhận tỷ lệ, tim, cao độ và các đường hình học trước khi tính.
 - [ ] Công cụ nhận diện hoặc cho phép xác nhận đường đen/hiện trạng, đường thiết kế, đường hoàn công và ranh giới từng lớp K trên mỗi mặt cắt.
 - [ ] Người dùng có thể chọn một khoảng lý trình bất kỳ và nhận diện tích, khối lượng giữa đen–thiết kế, đen–hoàn công, thiết kế–hoàn công và riêng từng lớp K.
@@ -74,6 +73,9 @@ Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm c
 | PDF/ảnh nhận dạng có duyệt | Tận dụng tự động hóa nhưng không để sai tỷ lệ hoặc đường nhận dạng sai đi thẳng vào khối lượng | — Pending |
 | Kết quả phải khớp mẫu sau làm tròn | Mục tiêu v1 là độ tin cậy và khả năng kiểm chứng, không chỉ tạo ra một con số gần đúng | — Pending |
 | Mọi file nguồn là bất biến | Hồ sơ mẫu và bản vẽ gốc là tài liệu quan trọng; đầu ra phải tách biệt và có thể tái tạo | — Pending |
+| run.json schema_version 1: một manifest mỗi run dir (option-a) | Một file mà các phase sau mở; UTF-8 JSON là định dạng golden; khớp D-16 (path/size/sha256) và D-09 (original + metres) | — Phase 1 (locked) |
+| Station canonical_id = str(metres) | Km30+087 và Km30087 chia sẻ identity 30087 (D-12); hai cách viết cùng metres giữ nguyên original + provenance | — Phase 1 (locked) |
+| verify_sources khóa run khi nguồn đổi/mất, không re-baseline sha256 | Hash-guard bảo toàn dấu vết đầu tiên; kcs check --run báo active/locked (D-13, D-14, D-15) | — Phase 1 (locked) |
 
 ## Evolution
 
@@ -93,4 +95,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-08-27 after initialization*
+*Last updated: 2026-08-28 after Phase 1*
