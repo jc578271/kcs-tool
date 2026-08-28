@@ -122,15 +122,16 @@ coverage_id: ING06-encoding
 
 ### 19. CLI `kcs start` prints run dir path without crashing (WR-07)
 expected: kcs start prints the created run directory path and exits 0 even when the run dir slug contains Vietnamese diacritics
-result: issue
-reported: "kcs start with --label 'Dự án Km30+087' creates run.json correctly but then crashes: UnicodeEncodeError: 'charmap' codec can't encode character '\\u1ef1' in position 71 (cp1252 stdout). Works only with PYTHONUTF8=1."
-severity: major
+result: pass
+source: automated
+coverage_id: WR-07
+note: "Fixed by reconfiguring stdout/stderr to UTF-8 once in main() (_reconfigure_utf8); verified by regression test tests/test_cli.py + end-to-end repro without PYTHONUTF8 (exit 0, run.json intact)"
 
 ## Summary
 
 total: 19
-passed: 18
-issues: 1
+passed: 19
+issues: 0
 pending: 0
 skipped: 0
 blocked: 0
@@ -139,12 +140,17 @@ blocked: 0
 
 - gap_id: G-01-19
   truth: "kcs start prints the run directory path and exits 0 even when the slug contains Vietnamese diacritics"
-  status: failed
+  status: resolved
   reason: "User reported (auto-test): CLI crashes on print(str(run_dir)) with UnicodeEncodeError on cp1252 stdout when the run dir name contains Vietnamese characters (e.g. --label 'Dự án Km30+087'); run.json is written correctly but the command exits 1. Requires PYTHONUTF8=1 to avoid."
   severity: major
   test: 19
-  artifacts: []
-  missing: []
+  artifacts:
+    - path: "src/kcs_cli/main.py"
+      issue: "print(str(run_dir)) to cp1252 stdout raised UnicodeEncodeError on Vietnamese chars"
+  missing:
+    - "Reconfigure stdout/stderr to UTF-8 once in main() so every subcommand prints Vietnamese safely"
   root_cause: "src/kcs_cli/main.py _cmd_start prints str(run_dir) to sys.stdout whose encoding is the console codepage (cp1252 on this Windows box); run_dir slug preserves the Vietnamese label (ING-06 ensure_ascii False) so the char 'ự' cannot be encoded."
   debug_session: ""
+  resolved_by: "gap fix in src/kcs_cli/main.py (_reconfigure_utf8 in main())"
+  resolved_at: 2026-08-28
 

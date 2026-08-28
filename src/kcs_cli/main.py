@@ -92,7 +92,24 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _reconfigure_utf8() -> None:
+    """Make console prints safe for Vietnamese paths (WR-07).
+
+    Run dir slugs and labels keep original Unicode (ING-06 ensure_ascii False), so
+    printing them to a cp1252 console (the Windows default) raises
+    UnicodeEncodeError. Reconfiguring stdout/stderr to UTF-8 once in the driver
+    fixes every subcommand without the user needing PYTHONUTF8=1.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError, OSError):
+            # not a TextIOWrapper (e.g. redirected/captured), or encoding rejected
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _reconfigure_utf8()
     parser = build_parser()
     args = parser.parse_args(argv)
     return args.func(args)
