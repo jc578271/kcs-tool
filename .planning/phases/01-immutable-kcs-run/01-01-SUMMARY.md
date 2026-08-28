@@ -151,7 +151,7 @@ status: complete
 1. **Task 1: Lock run.json schema_version 1** - resolved by user to option-a (no commit; decision recorded in run.py)
 2. **Task 2: End-to-end kcs start writes run.json** - `15fbc3a` (test, RED) + `224ddb4` (feat, GREEN)
 
-**Plan metadata:** `pending` (docs: complete plan — recorded after final commit)
+**Plan metadata:** `223f656` (docs: complete plan)
 
 _Note: Task 2 followed TDD (test → feat)._
 
@@ -212,3 +212,10 @@ None - no external service configuration required. Local command: `uv run kcs st
 ---
 *Phase: 01-immutable-kcs-run*
 *Completed: 2026-08-28*
+
+## Self-Check: PASSED
+
+All plan files exist and all commits are present in git history.
+
+**Files found:** pyproject.toml, src/kcs_core/station.py, src/kcs_core/run.py, src/kcs_cli/main.py, tests/test_station.py, tests/test_run.py, tests/fixtures/tiny.csv, 01-01-SUMMARY.md
+**Commits found:** `15fbc3a` (RED test), `224ddb4` (GREEN feat), `223f656` (docs plan complete)
