@@ -200,6 +200,6 @@ def test_check_cli_active_then_locked(tmp_path, capsys, monkeypatch):
     assert "active" in capsys.readouterr().out
 
     src.write_bytes(b"changed\n")
-    rc_locked = main(["check", "--run", run_dir])
+    rc_locked = main(["check", "--run", str(run_dir)])
     assert rc_locked != 0
     assert "locked" in capsys.readouterr().out

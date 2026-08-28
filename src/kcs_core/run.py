@@ -171,3 +171,39 @@ def start_run(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     return run_dir
+
+
+def verify_sources(run_dir: Path) -> str:
+    """Recompute the SHA-256 of every recorded source. On any missing path or
+    digest mismatch, set status locked (writing the only allowed mutation of an
+    existing run) and return 'locked'; otherwise return 'active'. Never
+    re-baseline sources[].sha256 onto a changed file (D-13, D-14, D-15)."""
+    manifest_path = run_dir / "run.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest["status"] == "locked":
+        return "locked"
+
+    lock = None
+    for rec in manifest["sources"]:
+        path = Path(rec["path"])
+        if not path.is_file():
+            lock = {"reason": "source_missing", "path": rec["path"]}
+            break
+        actual = sha256_file(path)
+        if actual != rec["sha256"]:
+            lock = {
+                "reason": "source_hash_mismatch",
+                "path": rec["path"],
+                "expected": rec["sha256"],
+                "actual": actual,
+            }
+            break
+
+    if lock is not None:
+        manifest["status"] = "locked"
+        manifest["lock"] = lock
+        manifest_path.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        return "locked"
+    return "active"
