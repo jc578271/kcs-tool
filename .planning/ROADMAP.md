@@ -13,7 +13,7 @@ v1 takes a KCS engineer from an immutable local run to verifiable K95/K98 quanti
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: Immutable KCS Run** - Start a job that never mutates sources and preserves station and Vietnamese identity
+- [x] **Phase 1: Immutable KCS Run** - Start a job that never mutates sources and preserves station and Vietnamese identity (completed 2026-08-28)
 - [ ] **Phase 2: Golden AEA Quantities** - Tabulated areas in, AEA volumes out, matching golden cells after rounding
 - [ ] **Phase 3: Confirmed DWG Geometry** - DWG copy ingest, mapping, line/topology confirmation, honest per-station areas
 - [ ] **Phase 4: Remaining Quantities and Lift Cut** - This-period nền remaining plus approved K95/K98 lift-cut DWG copy
@@ -35,7 +35,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   2. User can enter mixed station strings (`Km30+087`, `Km30087`, `30763.93`, comma or dot decimals) and see the original display string preserved in outputs
   3. User can keep Vietnamese labels and diacritics through ingest so later dossier export still shows the original hạng mục names
 
-**Plans:** 2/2 plans executed
+**Plans:** 2/2 plans complete
 
 Plans:
 **Wave 1**
@@ -141,7 +141,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Immutable KCS Run | 2/2 | In Progress|  |
+| 1. Immutable KCS Run | 2/2 | Complete    | 2026-08-28 |
 | 2. Golden AEA Quantities | 0/? | Not started | - |
 | 3. Confirmed DWG Geometry | 0/? | Not started | - |
 | 4. Remaining Quantities and Lift Cut | 0/? | Not started | - |
