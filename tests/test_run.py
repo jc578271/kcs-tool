@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from kcs_cli.main import main
-from kcs_core.run import StartRunError, start_run
+from kcs_core.run import StartRunError, start_run, verify_sources
 
 
 def _write_tiny(tmp_path, data: bytes = b"station,offset,elev\nKm30+087,0,311.58\n") -> Path:
@@ -157,3 +157,49 @@ def test_parse_station_cli_ambiguous_prints_metres(capsys):
     assert "AMBIGUOUS" in captured.err.upper()
     assert "30.087" in captured.err
     assert "30087" in captured.err
+
+
+def test_hash_guard_locks_run_on_change(tmp_path):
+    data = b"station,offset,elev\nKm30+087,0,311.58\n"
+    src = _write_tiny(tmp_path, data)
+    original_hash = _sha256(data)
+    run_dir = start_run(tmp_path, [src])
+    assert verify_sources(run_dir) == "active"
+
+    src.write_bytes(data + b"extra,row\n")
+    assert verify_sources(run_dir) == "locked"
+
+    manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "locked"
+    assert manifest["lock"]["reason"] == "source_hash_mismatch"
+    # the recorded digest is never re-baselined onto the changed file (D-14)
+    assert manifest["sources"][0]["sha256"] == original_hash
+
+
+def test_renamed_source_requires_new_run(tmp_path):
+    src = _write_tiny(tmp_path)
+    run_dir = start_run(tmp_path, [src])
+    moved = tmp_path / "tiny-moved.csv"
+    src.rename(moved)
+
+    assert verify_sources(run_dir) == "locked"
+    manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "locked"
+    assert manifest["lock"]["reason"] == "source_missing"
+    assert manifest["lock"]["path"] == str(src.resolve())
+
+
+def test_check_cli_active_then_locked(tmp_path, capsys, monkeypatch):
+    src = _write_tiny(tmp_path)
+    run_dir = start_run(tmp_path, [src])
+    monkeypatch.chdir(tmp_path)
+    run_id = run_dir.name
+
+    rc_active = main(["check", "--run", run_id])
+    assert rc_active == 0
+    assert "active" in capsys.readouterr().out
+
+    src.write_bytes(b"changed\n")
+    rc_locked = main(["check", "--run", run_dir])
+    assert rc_locked != 0
+    assert "locked" in capsys.readouterr().out
