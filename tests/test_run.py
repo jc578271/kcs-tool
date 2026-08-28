@@ -94,9 +94,7 @@ def test_start_rejects_ambiguous_station(tmp_path):
 
 def test_resolve_ambiguous_30_087(tmp_path):
     src = _write_tiny(tmp_path)
-    run_dir = start_run(
-        tmp_path, [src], stations=["30.087"], resolve_station={"30.087": "30087"}
-    )
+    run_dir = start_run(tmp_path, [src], stations=["30.087"], resolve_station={"30.087": "30087"})
     manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     st = manifest["stations"][0]
     assert st["original"] == "30.087"
@@ -115,9 +113,7 @@ def test_ambiguous_without_resolve_still_fails(tmp_path):
 def test_resolve_must_match_an_interpretation(tmp_path):
     src = _write_tiny(tmp_path)
     with pytest.raises(StartRunError):
-        start_run(
-            tmp_path, [src], stations=["30.087"], resolve_station={"30.087": "999"}
-        )
+        start_run(tmp_path, [src], stations=["30.087"], resolve_station={"30.087": "999"})
     assert _run_dirs(tmp_path) == []
 
 

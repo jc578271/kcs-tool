@@ -11,13 +11,7 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
-from kcs_core.station import (
-    Ambiguous,
-    NamedPeg,
-    Station,
-    Unparseable,
-    parse_station,
-)
+from kcs_core.station import Ambiguous, NamedPeg, Station, parse_station
 
 _SUPPORTED_SUFFIXES = {"dwg", "xlsm", "pdf", "xlsx", "csv"}
 _CHUNK = 1 << 20  # 1 MiB hashing chunk (A6)
@@ -53,6 +47,9 @@ def unique_run_dir(root: Path, label: str, now: datetime | None = None) -> Path:
 
 def _collect_sources(sources: list[Path], errors: list[str]) -> list[tuple[Path, str]]:
     """Validate and dedup the explicit source list (D-05, D-07, D-08)."""
+    if not sources:
+        errors.append("no sources given")
+        return []
     records: list[tuple[Path, str]] = []
     seen: set[str] = set()
     for p in sources:
