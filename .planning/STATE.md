@@ -2,17 +2,17 @@
 gsd_state_version: 1.0
 current_phase: 1
 current_phase_name: Immutable KCS Run
-status: executing
-stopped_at: Completed 01-01-PLAN.md
-last_updated: "2026-08-28T09:14:04.447Z"
+status: verifying
+stopped_at: Completed 01-02-PLAN.md
+last_updated: "2026-08-28T09:20:23.191Z"
 last_activity: 2026-08-28
 last_activity_desc: Phase 1 execution started
-state_head: 224ddb476214b8afb6918362af5a7762a2c295a1
+state_head: c85b00bafde102b22a98848740d8c294bfa6e524
 progress:
   total_phases: 7
   completed_phases: 0
   total_plans: 2
-  completed_plans: 1
+  completed_plans: 2
   percent: 0
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-08-27)
 
 Phase: 1 (Immutable KCS Run) — EXECUTING
 Plan: 2 of 2
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-08-28 — Phase 1 execution started
 
 Progress: [░░░░░░░░░░] 0%
@@ -59,6 +59,7 @@ Progress: [░░░░░░░░░░] 0%
 | Plan | Duration | Tasks | Files |
 |------|----------|-------|-------|
 | Phase 01-immutable-kcs-run P01 | 15 | 2 tasks | 11 files |
+| Phase 01 P02 | 25min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -75,6 +76,8 @@ Recent decisions affecting current work:
 - [Phase 1]: Locked run.json schema_version 1: one manifest per run dir (option-a); sources path/size/sha256/file_type/role; stations original/metres-string/canonical_id/provenance
 - [Phase 1]: start_run validates all sources+stations first; StartRunError on any problem and no run dir created (D-07, D-10)
 - [Phase 1]: Station canonical_id = str(metres) so Km30+087 and Km30087 share identity 30087 (D-12)
+- [Phase 1]: resolve_station dict maps exact stripped original to metres string; Ambiguous accepts only an interpretation-matching value, NamedPeg accepts explicit Decimal (never label/neighbours)
+- [Phase 1]: verify_sources locks with lock{reason,path[,expected,actual]}; sha256 never re-baselined; kcs check --run exits 0 active / 2 locked
 
 ### Pending Todos
 
@@ -97,6 +100,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-08-28T09:14:04.435Z
-Stopped at: Completed 01-01-PLAN.md
+Last session: 2026-08-28T09:20:23.178Z
+Stopped at: Completed 01-02-PLAN.md
 Resume file: None
