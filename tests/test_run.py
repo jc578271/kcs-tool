@@ -203,3 +203,69 @@ def test_check_cli_active_then_locked(tmp_path, capsys, monkeypatch):
     rc_locked = main(["check", "--run", str(run_dir)])
     assert rc_locked != 0
     assert "locked" in capsys.readouterr().out
+
+
+def test_validation_reports_all_and_no_run(tmp_path):
+    missing = tmp_path / "gone.csv"
+    exe = tmp_path / "tool.exe"
+    exe.write_bytes(b"MZ\x90\x00")
+    with pytest.raises(StartRunError) as ei:
+        start_run(tmp_path, [missing, exe])
+    assert len(ei.value.errors) >= 2
+    assert "gone.csv" in str(ei.value)
+    assert "tool.exe" in str(ei.value)
+    assert _run_dirs(tmp_path) == []
+
+
+def test_empty_sources_no_run(tmp_path):
+    with pytest.raises(StartRunError):
+        start_run(tmp_path, [])
+    assert _run_dirs(tmp_path) == []
+
+
+def test_dedup_by_resolved_path(tmp_path):
+    src = _write_tiny(tmp_path)
+    other = tmp_path / "other.csv"
+    other.write_bytes(b"station,offset\nKm30087,1\n")
+    run_dir = start_run(tmp_path, [src, src, other])
+    manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    names = [Path(s["path"]).name for s in manifest["sources"]]
+    assert names == ["tiny.csv", "other.csv"]
+
+
+def test_distinct_paths_same_hash_kept(tmp_path):
+    data = b"station,offset,elev\nKm30+087,0,311.58\n"
+    a = _write_tiny(tmp_path, data)
+    b = tmp_path / "copy.csv"
+    b.write_bytes(data)
+    run_dir = start_run(tmp_path, [a, b])
+    manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert len(manifest["sources"]) == 2
+
+
+def test_vietnamese_preserved(tmp_path):
+    src = tmp_path / "mặt cắt ngang.csv"
+    src.write_bytes(b"station,offset,elev\nKm30+087,0,311.58\n")
+    label = "ca đắp K95 đợt 13"
+    run_dir = start_run(tmp_path, [src], label=label)
+    manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert manifest["label"] == label
+    assert Path(manifest["sources"][0]["path"]).name == "mặt cắt ngang.csv"
+    raw = (run_dir / "run.json").read_text(encoding="utf-8")
+    assert "mặt cắt ngang" in raw
+    assert "\\u0111" not in raw
+
+
+def test_empty_label_stays_empty(tmp_path):
+    src = _write_tiny(tmp_path)
+    run_dir = start_run(tmp_path, [src], label="")
+    manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert manifest["label"] == ""
+    assert manifest["sources"][0]["role"] is None
+
+
+def test_role_applies_to_every_source(tmp_path):
+    src = _write_tiny(tmp_path)
+    run_dir = start_run(tmp_path, [src], role="k98")
+    manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert manifest["sources"][0]["role"] == "k98"
