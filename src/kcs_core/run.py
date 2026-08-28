@@ -8,9 +8,16 @@ import json
 import os
 import re
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 
-from kcs_core.station import Station, parse_station
+from kcs_core.station import (
+    Ambiguous,
+    NamedPeg,
+    Station,
+    Unparseable,
+    parse_station,
+)
 
 _SUPPORTED_SUFFIXES = {"dwg", "xlsm", "pdf", "xlsx", "csv"}
 _CHUNK = 1 << 20  # 1 MiB hashing chunk (A6)
@@ -65,15 +72,48 @@ def _collect_sources(sources: list[Path], errors: list[str]) -> list[tuple[Path,
     return records
 
 
-def _collect_stations(stations: list[str] | None, errors: list[str]) -> list[Station]:
+def _metres(value: str) -> Decimal:
+    """Comma-to-dot then Decimal; never builtin float()."""
+    return Decimal(value.replace(",", "."))
+
+
+def _collect_stations(
+    stations: list[str] | None,
+    resolve_station: dict[str, str] | None,
+    errors: list[str],
+) -> list[Station]:
     if not stations:
         return []
+    resolve = resolve_station or {}
     parsed: list[Station] = []
     for text in stations:
         res = parse_station(text)
         if isinstance(res, Station):
             parsed.append(res)
-        else:
+        elif isinstance(res, Ambiguous):
+            # D-10: only accept a resolve whose metres string matches one
+            # interpretation exactly; never pick a default.
+            chosen = None
+            metres_str = resolve.get(res.original)
+            if metres_str is not None:
+                for interp in res.interpretations:
+                    if str(interp.metres) == metres_str:
+                        chosen = interp.metres
+                        break
+            if chosen is None:
+                errors.append(f"unresolved station: {text}")
+            else:
+                parsed.append(Station(res.original, chosen, str(chosen)))
+        elif isinstance(res, NamedPeg):
+            # D-11: metres must come from --resolve-station, never from the peg
+            # label or a neighbouring station.
+            metres_str = resolve.get(res.original)
+            if metres_str is None:
+                errors.append(f"unresolved station: {text}")
+            else:
+                metres = _metres(metres_str)
+                parsed.append(Station(res.original, metres, str(metres)))
+        else:  # Unparseable
             errors.append(f"unresolved station: {text}")
     return parsed
 
@@ -83,18 +123,21 @@ def start_run(
     sources: list[Path],
     label: str | None = None,
     stations: list[str] | None = None,
+    resolve_station: dict[str, str] | None = None,
+    role: str | None = None,
 ) -> Path:
     """Validate everything first; only on zero errors create the run directory
     and write run.json. Never mkdir the run dir when validation fails (D-10)."""
     errors: list[str] = []
     source_records = _collect_sources(sources, errors)
-    station_records = _collect_stations(stations, errors)
+    station_records = _collect_stations(stations, resolve_station, errors)
     if errors:
         raise StartRunError(errors)
 
+    effective_label = label if label is not None else cwd.name
     run_root = cwd / "runs"
     run_root.mkdir(parents=True, exist_ok=True)
-    run_dir = unique_run_dir(run_root, label or cwd.name)
+    run_dir = unique_run_dir(run_root, effective_label)
     run_dir.mkdir(parents=True)
 
     manifest = {
@@ -102,13 +145,13 @@ def start_run(
         "run_id": run_dir.name,
         "created_at": datetime.now().astimezone().isoformat(),
         "cwd": str(cwd),
-        "label": label or cwd.name,
+        "label": effective_label,
         "status": "active",
         "sources": [
             {
                 "path": str(path.resolve()),
                 "file_type": file_type,
-                "role": None,
+                "role": role,
                 "size": path.stat().st_size,
                 "sha256": sha256_file(path),
             }

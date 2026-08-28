@@ -10,8 +10,22 @@ from kcs_core.station import Ambiguous, NamedPeg, Station, parse_station
 
 
 def _cmd_start(args: argparse.Namespace) -> int:
+    resolve = {}
+    for item in args.resolve_station or []:
+        orig, eq, metres = item.partition("=")
+        if not eq:
+            print(f"invalid --resolve-station (expected ORIG=METRES): {item}", file=sys.stderr)
+            return 1
+        resolve[orig.strip()] = metres.strip()
     try:
-        run_dir = start_run(Path.cwd(), args.source, label=args.label, stations=args.station)
+        run_dir = start_run(
+            Path.cwd(),
+            args.source,
+            label=args.label,
+            stations=args.station,
+            resolve_station=resolve,
+            role=args.role,
+        )
     except StartRunError as e:
         for err in e.errors:
             print(err, file=sys.stderr)
@@ -27,7 +41,7 @@ def _cmd_parse_station(args: argparse.Namespace) -> int:
         return 0
     if isinstance(res, Ambiguous):
         opts = ", ".join(f"{s.metres} m" for s in res.interpretations)
-        print(f"{res.original}: ambiguous -> {opts}", file=sys.stderr)
+        print(f"{res.original}: AMBIGUOUS -> {opts}", file=sys.stderr)
         return 2
     if isinstance(res, NamedPeg):
         print(f"{res.original}: named peg requires an explicit value", file=sys.stderr)
@@ -43,7 +57,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_start = sub.add_parser("start", help="start a new immutable run")
     p_start.add_argument("--source", action="append", required=True, type=Path)
     p_start.add_argument("--label")
+    p_start.add_argument("--role")
     p_start.add_argument("--station", action="append")
+    p_start.add_argument(
+        "--resolve-station",
+        action="append",
+        metavar="ORIG=METRES",
+        help="explicit metre value for an Ambiguous or NamedPeg station; repeatable",
+    )
     p_start.set_defaults(func=_cmd_start)
 
     p_ps = sub.add_parser("parse-station", help="parse a station string")
