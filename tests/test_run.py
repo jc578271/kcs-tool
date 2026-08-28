@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from kcs_cli.main import main
 from kcs_core.run import StartRunError, start_run
 
 
@@ -89,3 +90,70 @@ def test_start_rejects_ambiguous_station(tmp_path):
     assert "30.087" in str(ei.value)
     # no child directory created under runs/
     assert _run_dirs(tmp_path) == []
+
+
+def test_resolve_ambiguous_30_087(tmp_path):
+    src = _write_tiny(tmp_path)
+    run_dir = start_run(
+        tmp_path, [src], stations=["30.087"], resolve_station={"30.087": "30087"}
+    )
+    manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    st = manifest["stations"][0]
+    assert st["original"] == "30.087"
+    assert st["metres"] == "30087"
+    assert st["canonical_id"] == "30087"
+
+
+def test_ambiguous_without_resolve_still_fails(tmp_path):
+    src = _write_tiny(tmp_path)
+    with pytest.raises(StartRunError) as ei:
+        start_run(tmp_path, [src], stations=["30.087"])
+    assert "30.087" in str(ei.value)
+    assert _run_dirs(tmp_path) == []
+
+
+def test_resolve_must_match_an_interpretation(tmp_path):
+    src = _write_tiny(tmp_path)
+    with pytest.raises(StartRunError):
+        start_run(
+            tmp_path, [src], stations=["30.087"], resolve_station={"30.087": "999"}
+        )
+    assert _run_dirs(tmp_path) == []
+
+
+def test_named_peg_with_explicit_metres(tmp_path):
+    src = _write_tiny(tmp_path)
+    run_dir = start_run(
+        tmp_path, [src], stations=["30-NC27"], resolve_station={"30-NC27": "30763.93"}
+    )
+    manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    st = manifest["stations"][0]
+    assert st["original"] == "30-NC27"
+    assert st["metres"] == "30763.93"
+
+
+def test_named_peg_without_resolve_fails(tmp_path):
+    src = _write_tiny(tmp_path)
+    with pytest.raises(StartRunError):
+        start_run(tmp_path, [src], stations=["30-NC27"])
+    assert _run_dirs(tmp_path) == []
+
+
+def test_shared_canonical_two_spellings(tmp_path):
+    src = _write_tiny(tmp_path)
+    run_dir = start_run(tmp_path, [src], stations=["Km30+087", "Km30087"])
+    manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    sts = manifest["stations"]
+    assert len(sts) == 2
+    assert sts[0]["original"] == "Km30+087"
+    assert sts[1]["original"] == "Km30087"
+    assert sts[0]["canonical_id"] == sts[1]["canonical_id"] == "30087"
+
+
+def test_parse_station_cli_ambiguous_prints_metres(capsys):
+    rc = main(["parse-station", "30.087"])
+    captured = capsys.readouterr()
+    assert rc != 0
+    assert "AMBIGUOUS" in captured.err.upper()
+    assert "30.087" in captured.err
+    assert "30087" in captured.err
