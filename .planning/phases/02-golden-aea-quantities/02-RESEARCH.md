@@ -314,19 +314,22 @@ displayed_total = profile.round_report(total)    # e.g. Decimal("73484.24")
 
 **If this table is empty:** not applicable — three assumptions (A1–A3) need user confirmation before they become locked decisions; A4 is informational.
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Which golden series is the authoritative Phase 2 target — design area (dtich D/G) or a corroborating BVTC series?**
+   - RESOLVED (D-13, A3): Phase 2 golden authority is the displayed design AEA series (Lýtrinh O / dtich D/G). Assert both per-interval displayed volumes (2 dp) and the displayed total `73484.24` against committed fixtures. Muc luc per-lift totals are out of this phase. User-mapped BVTC is corroborating ingest, not a second golden target.
    - What we know: dtich D (design area) equals Chi tiet BVTC exactly; the golden design AEA total is `73484.24` displayed. The tabular ingest maps a user-selected area column (D-09), so `design=BVTC` is the natural corroboration.
    - What's unclear: whether the planner should treat the *displayed* dtich G total as the single golden assertion, or also assert per-interval displayed volumes.
    - Recommendation: assert both per-interval displayed volumes (2 dp) and the total (`73484.24`) against committed fixtures derived from dtich; keep full-precision Decimals in the result shape.
 
 2. **Should off-cọc interpolation be verified by a golden value?**
+   - RESOLVED (A1, D-05, D-07): no golden cell demonstrates off-coc bounds. Interpolation uses full-precision Decimal `t = (bound - left) / (right - left)` and full-precision derived areas; verified by unit tests (e.g. `Km30+635` → `695.5125`), not a workbook cell.
    - What we know: no golden cell demonstrates it; it is Phase 2's defined behavior (D-05..D-08).
    - What's unclear: the exact interpolation ratio rounding (e.g. `t` precision) that later dossier phases must reproduce.
    - Recommendation: define interpolation with full-precision Decimal `t = (bound - left) / (right - left)` and full-precision interpolated area; verify by unit tests with hand-computed expected values (e.g. `Km30+635` between `30620→30640`). No golden dependency.
 
 3. **Exact tie behavior confirmation.**
+   - RESOLVED (D-15, A2): profile identifier v1 locks 2 decimal places and `ROUND_HALF_UP` (Excel ROUND half-away-from-zero). No golden `.xx5` cell exists; a synthetic unit test locks the tie. A normal run cannot choose an alternate precision.
    - What we know: Excel ROUND is half-away-from-zero; no `.xx5` tie exists in the inspected K95 data.
    - What's unclear: a golden `.xx5` value to lock the tie empirically.
    - Recommendation: keep `ROUND_HALF_UP` in profile v1; add a unit test with a synthetic `.xx5` that rounds up (documented as matching Excel ROUND). Flag for user confirm at discuss-phase.
