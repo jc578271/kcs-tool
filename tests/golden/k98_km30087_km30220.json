@@ -1,0 +1,20 @@
+{
+  "profile_version": "v1",
+  "range_start": "Km30+087",
+  "range_end": "Km30+220",
+  "series": "design",
+  "stations": [
+    {"metres": "30087", "area": "0"},
+    {"metres": "30100", "area": "0"},
+    {"metres": "30103.11", "area": "0"},
+    {"metres": "30120", "area": "0"},
+    {"metres": "30140", "area": "0"},
+    {"metres": "30160", "area": "0"},
+    {"metres": "30180", "area": "0"},
+    {"metres": "30200", "area": "0"},
+    {"metres": "30220", "area": "0"}
+  ],
+  "lengths": ["13", "3.11", "16.89", "20", "20", "20", "20", "20"],
+  "displayed_total": "0.00",
+  "excluded_pegs": ["30278.11", "30346.21", "30433.52"]
+}
