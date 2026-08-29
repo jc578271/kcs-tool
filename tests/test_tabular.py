@@ -243,3 +243,51 @@ def test_cli_sheet_flag(tmp_path, monkeypatch):
         ]
     )
     assert rc == 0
+
+
+# --- blank rows, sort, duplicate coalesce, conflicts (D-04) ---
+
+
+def test_blank_rows_ignored_and_sorted(tmp_path):
+    src = _write_csv(
+        tmp_path, "station,design\nKm30+640,682.5\n\nKm30+620,734.55\n"
+    )
+    run_dir = start_run(tmp_path, [src])
+    table = ingest_tabular(run_dir, src, _mapping())
+    metres = [r.station.metres for r in table.rows]
+    assert metres == [Decimal("30620"), Decimal("30640")]
+    assert metres == sorted(metres)
+
+
+def test_duplicate_agreeing_coalesced(tmp_path):
+    src = _write_csv(tmp_path, "station,design\nKm30+087,12.5\nKm30087,12.5\n")
+    run_dir = start_run(tmp_path, [src])
+    table = ingest_tabular(run_dir, src, _mapping())
+    assert len(table.rows) == 1
+    row = table.rows[0]
+    assert row.station.canonical_id == "30087"
+    assert row.areas["design"] == Decimal("12.5")
+    assert len(row.provenance["design"]) == 2  # both source rows retained (D-04)
+
+
+def test_conflicting_duplicate_fails_whole(tmp_path):
+    src = _write_csv(tmp_path, "station,design\nKm30+087,734.55\nKm30087,700\n")
+    run_dir = start_run(tmp_path, [src])
+    with pytest.raises(IngestError) as ei:
+        ingest_tabular(run_dir, src, _mapping())
+    assert len(ei.value.errors) >= 1
+    assert "30087" in str(ei.value)
+    assert not (run_dir / "tabular.json").exists()
+
+
+def test_unparseable_and_conflict_aggregated(tmp_path):
+    src = _write_csv(
+        tmp_path, "station,design\nBADSTATION,1\nKm30+087,734.55\nKm30087,700\n"
+    )
+    run_dir = start_run(tmp_path, [src])
+    with pytest.raises(IngestError) as ei:
+        ingest_tabular(run_dir, src, _mapping())
+    joined = str(ei.value)
+    assert "BADSTATION" in joined
+    assert "30087" in joined
+    assert not (run_dir / "tabular.json").exists()
