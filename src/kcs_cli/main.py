@@ -5,8 +5,11 @@ import argparse
 import sys
 from pathlib import Path
 
+from kcs_core.calc import VolumeError, compute_aea
+from kcs_core.result import load_tabular, write_volume
 from kcs_core.run import StartRunError, start_run, verify_sources
 from kcs_core.station import Ambiguous, NamedPeg, Station, parse_station
+from kcs_core.tabular import IngestError, SeriesMapping, TabularMapping, ingest_tabular
 
 
 def _cmd_start(args: argparse.Namespace) -> int:
@@ -51,10 +54,7 @@ def _cmd_parse_station(args: argparse.Namespace) -> int:
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
-    target = Path(args.run)
-    if not target.exists():
-        # treat the argument as a run_id under cwd/runs/ (D-13)
-        target = Path.cwd() / "runs" / args.run
+    target = _resolve_run(args.run)
     try:
         status = verify_sources(target)
     except FileNotFoundError:
@@ -62,6 +62,48 @@ def _cmd_check(args: argparse.Namespace) -> int:
         return 1
     print(status)
     return 0 if status == "active" else 2
+
+
+def _resolve_run(run: str) -> Path:
+    target = Path(run)
+    if not target.exists():
+        # treat the argument as a run_id under cwd/runs/ (D-13)
+        target = Path.cwd() / "runs" / run
+    return target
+
+
+def _cmd_ingest(args: argparse.Namespace) -> int:
+    run_dir = _resolve_run(args.run)
+    areas: list[SeriesMapping] = []
+    for item in args.area:
+        alias, eq, col = item.partition("=")
+        if not eq:
+            print(f"invalid --area (expected ALIAS=COL): {item}", file=sys.stderr)
+            return 1
+        areas.append(SeriesMapping(alias.strip(), col.strip()))
+    mapping = TabularMapping(sheet=args.sheet, station_col=args.station_col, areas=areas)
+    try:
+        ingest_tabular(run_dir, args.source, mapping)
+    except IngestError as e:
+        for err in e.errors:
+            print(err, file=sys.stderr)
+        return 1
+    print(str(run_dir / "tabular.json"))
+    return 0
+
+
+def _cmd_volume(args: argparse.Namespace) -> int:
+    run_dir = _resolve_run(args.run)
+    try:
+        table = load_tabular(run_dir)
+        result = compute_aea(table, args.start, args.end, series=args.series)
+        write_volume(run_dir, result)
+    except (IngestError, VolumeError) as e:
+        for err in e.errors:
+            print(err, file=sys.stderr)
+        return 1
+    print(str(run_dir / "volume.json"))
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -88,6 +130,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_check = sub.add_parser("check", help="verify recorded sources are unchanged")
     p_check.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
     p_check.set_defaults(func=_cmd_check)
+
+    p_ingest = sub.add_parser("ingest", help="ingest a tidy tabular source into the run")
+    p_ingest.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_ingest.add_argument("--source", required=True, type=Path)
+    p_ingest.add_argument("--sheet")
+    p_ingest.add_argument("--station-col", required=True)
+    p_ingest.add_argument(
+        "--area",
+        action="append",
+        required=True,
+        metavar="ALIAS=COL",
+        help="area column mapping; repeatable",
+    )
+    p_ingest.set_defaults(func=_cmd_ingest)
+
+    p_volume = sub.add_parser("volume", help="compute AEA volumes for a chainage range")
+    p_volume.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_volume.add_argument("--start", required=True)
+    p_volume.add_argument("--end", required=True)
+    p_volume.add_argument(
+        "--series",
+        action="append",
+        metavar="ALIAS",
+        help="area alias to compute; repeatable, default all ingested aliases",
+    )
+    p_volume.set_defaults(func=_cmd_volume)
 
     return parser
 
