@@ -59,7 +59,7 @@ Plans:
   3. User can obtain volumes using average-end-area `V = L × (A₁ + A₂) / 2` matching the approved sample method
   4. User can obtain printed totals that match golden workbook cells after the documented rounding policy; intermediate values keep full precision
 
-**Plans:** 2/4 plans executed
+**Plans:** 3/4 plans executed
 
 Plans:
 **Wave 1**
@@ -69,7 +69,7 @@ Plans:
 **Wave 2** *(blocked on Wave 1 completion)*
 
 - [x] 02-02-PLAN.md — XLSX cached ingest, mapping, duplicates, hash-guard
-- [ ] 02-03-PLAN.md — Off-coc interpolation and range fail-closed
+- [x] 02-03-PLAN.md — Off-coc interpolation and range fail-closed
 - [ ] 02-04-PLAN.md — Golden K95/K98 fixtures and mismatch report
 
 ### Phase 3: Confirmed DWG Geometry
@@ -153,7 +153,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Immutable KCS Run | 2/2 | Complete    | 2026-08-28 |
-| 2. Golden AEA Quantities | 2/4 | In Progress|  |
+| 2. Golden AEA Quantities | 3/4 | In Progress|  |
 | 3. Confirmed DWG Geometry | 0/? | Not started | - |
 | 4. Remaining Quantities and Lift Cut | 0/? | Not started | - |
 | 5. KCS Dossier Export | 0/? | Not started | - |

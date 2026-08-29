@@ -3,16 +3,16 @@ gsd_state_version: 1.0
 current_phase: 02
 current_phase_name: Golden AEA Quantities
 status: executing
-stopped_at: Completed 02-02-PLAN.md
-last_updated: "2026-08-29T04:49:17.981Z"
+stopped_at: Completed 02-03-PLAN.md
+last_updated: "2026-08-29T04:53:12.370Z"
 last_activity: 2026-08-29
 last_activity_desc: Phase 02 execution started
-state_head: 92a22acfa92fbbf4c5a6fcb3f44623dd2f339131
+state_head: 9474745ac7c8663b356fc827d4f370a4bde2f586
 progress:
   total_phases: 7
   completed_phases: 1
   total_plans: 6
-  completed_plans: 4
+  completed_plans: 5
   percent: 14
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-08-28)
 ## Current Position
 
 Phase: 02 (Golden AEA Quantities) — EXECUTING
-Plan: 3 of 4
+Plan: 4 of 4
 Status: Ready to execute
 Last activity: 2026-08-29 — Phase 02 execution started
 
@@ -62,6 +62,7 @@ Progress: [█░░░░░░░░░] 14%
 | Phase 01 P02 | 25min | 3 tasks | 3 files |
 | Phase 02-golden-aea-quantities P01 | 12 | 2 tasks | 9 files |
 | Phase 02-golden-aea-quantities P02 | 18 | 3 tasks | 5 files |
+| Phase 02-golden-aea-quantities P03 | 12 | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -86,6 +87,7 @@ Recent decisions affecting current work:
 - [Phase 02]: SeriesMapping gains an optional sheet field; a series naming a different sheet than the mapping sheet is rejected (D-12)
 - [Phase 02]: Row provenance is alias -> list of dicts {ref, formula, cached}; coalesced duplicates merge the lists (D-04, D-03)
 - [Phase 02]: Blank/non-numeric area errors name both the station text and the alias so every affected station/series is reported (D-11)
+- [Phase 02]: Off-coc bounds interpolate at full Decimal precision as tagged InterpolatedRow; exact-on-coc stays original; extrapolation and reversed/equal bounds refused (D-05..D-08)
 
 ### Pending Todos
 
@@ -108,6 +110,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-08-29T04:49:17.907Z
-Stopped at: Completed 02-02-PLAN.md
+Last session: 2026-08-29T04:53:12.284Z
+Stopped at: Completed 02-03-PLAN.md
 Resume file: None
