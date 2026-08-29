@@ -197,8 +197,20 @@ def _read_xlsx(source: Path, mapping: TabularMapping, errors: list[str]) -> list
     rows: list[TableRow] = []
     for row in ws_cached.iter_rows(min_row=header_row_num + 1):
         station_cell = row[station_idx - 1]
-        if station_cell.value is None:
-            continue  # blank row (D-04)
+        station_empty = station_cell.value is None or str(station_cell.value).strip() == ""
+        area_cells = {sm.alias: row[area_idx[sm.alias] - 1] for sm in mapping.areas}
+        areas_empty = all(
+            c.value is None or str(c.value).strip() == "" for c in area_cells.values()
+        )
+        if station_empty and areas_empty:
+            continue  # fully empty mapped row (D-04)
+        if station_empty:
+            # a missing station on a row that carries any selected area value is
+            # an ingest error, never a silent drop (D-04, CR-02, T-02-07)
+            errors.append(
+                f"row {station_cell.row}: station is missing but area cells are filled"
+            )
+            continue
         station_text = str(station_cell.value).strip()
         res = parse_station(station_text)
         if not isinstance(res, Station):
