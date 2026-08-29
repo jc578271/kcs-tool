@@ -6,7 +6,7 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
-from kcs_core.calc import IntervalResult, VolumeResult
+from kcs_core.calc import InterpolatedRow, IntervalResult, VolumeResult
 from kcs_core.station import Station
 from kcs_core.tabular import SeriesMapping, TabularMapping, TabularTable, TableRow
 
@@ -51,6 +51,15 @@ def _to_dict(obj):
             "a2": str(obj.a2),
             "volume": str(obj.volume),
         }
+    if isinstance(obj, InterpolatedRow):
+        return {
+            "metres": str(obj.metres),
+            "kind": obj.kind,
+            "left_station": str(obj.left_station),
+            "right_station": str(obj.right_station),
+            "ratio": str(obj.ratio),
+            "areas": {k: str(v) for k, v in obj.areas.items()},
+        }
     if isinstance(obj, VolumeResult):
         return {
             "range_start": obj.range_start,
@@ -59,7 +68,7 @@ def _to_dict(obj):
             "profile_version": obj.profile_version,
             "formula": obj.formula,
             "stations": [_to_dict(s) for s in obj.stations],
-            "interpolated": obj.interpolated,
+            "interpolated": [_to_dict(i) for i in obj.interpolated],
             "intervals": {k: [_to_dict(i) for i in v] for k, v in obj.intervals.items()},
             "totals_full": {k: str(v) for k, v in obj.totals_full.items()},
             "totals_displayed": {k: str(v) for k, v in obj.totals_displayed.items()},
