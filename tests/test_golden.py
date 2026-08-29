@@ -4,8 +4,10 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
+
 from kcs_core.calc import compute_aea
-from kcs_core.golden import GoldenProfile
+from kcs_core.golden import GoldenMismatch, GoldenProfile, compare_to_fixture
 from kcs_core.station import Station
 from kcs_core.tabular import SeriesMapping, TabularMapping, TableRow, TabularTable
 
@@ -46,6 +48,8 @@ def test_round_half_up_tie():
     # synthetic .xx5 tie rounds up, matching Excel ROUND half-away-from-zero (A2)
     assert GoldenProfile().round_report(Decimal("1.005")) == Decimal("1.01")
     assert GoldenProfile().round_report(Decimal("1.015")) == Decimal("1.02")
+    # no golden .xx5 cell exists; ROUND_HALF_UP is inferred from Excel ROUND (A2)
+    assert GoldenProfile().round_report(Decimal("1.225")) == Decimal("1.23")
 
 
 def test_k95_total():
@@ -110,6 +114,39 @@ def test_k98_excludes_later_pegs():
     endpoints = {i.to_m for i in result.intervals["design"]}
     for peg in fixture["excluded_pegs"]:
         assert Decimal(peg) not in endpoints
+
+
+def test_mismatch_names_first_interval():
+    fixture = json.loads(K95_FIXTURE.read_text(encoding="utf-8"))
+    table = _table_from_fixture(fixture)
+    result = compute_aea(table, fixture["range_start"], fixture["range_end"])
+    bad = dict(fixture)
+    bad["displayed_intervals"] = list(fixture["displayed_intervals"])
+    bad["displayed_intervals"][1] = "99999.99"  # second interval wrong
+    with pytest.raises(GoldenMismatch) as ei:
+        compare_to_fixture(result, bad, source="k95_km30620_km30800.json")
+    err = ei.value
+    assert "interval 2" in err.location
+    assert err.expected_display == "99999.99"
+    assert err.actual_display == "12907.60"
+    assert err.operands["L"] == "20"
+    assert err.operands["A1"] == "682.5"
+    assert err.operands["A2"] == "608.26"
+    assert err.operands["V"] == "12907.60"
+    assert err.formula == "V = L * (A1 + A2) / 2"
+    assert err.profile_version == "v1"
+    assert "ROUND_HALF_UP" in err.policy
+
+
+def test_mismatch_total():
+    fixture = json.loads(K95_FIXTURE.read_text(encoding="utf-8"))
+    table = _table_from_fixture(fixture)
+    result = compute_aea(table, fixture["range_start"], fixture["range_end"])
+    bad = dict(fixture)
+    bad["displayed_total"] = "99999.99"
+    with pytest.raises(GoldenMismatch) as ei:
+        compare_to_fixture(result, bad)
+    assert ei.value.location == "report total"
 
 
 def test_cli_ingest_volume(tmp_path, monkeypatch):
