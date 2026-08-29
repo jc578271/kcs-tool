@@ -26,6 +26,7 @@ def _to_dict(obj):
             "column": obj.column,
             "header": obj.header,
             "address": obj.address,
+            "sheet": obj.sheet,
         }
     if isinstance(obj, TabularMapping):
         return {
@@ -93,7 +94,7 @@ def load_tabular(run_dir: Path) -> TabularTable:
         sheet=m["sheet"],
         station_col=m["station_col"],
         areas=[
-            SeriesMapping(a["alias"], a["column"], a["header"], a["address"])
+            SeriesMapping(a["alias"], a["column"], a["header"], a["address"], a.get("sheet"))
             for a in m["areas"]
         ],
     )

@@ -33,6 +33,7 @@ class SeriesMapping:
     column: str
     header: str | None = None  # original header text, resolved after ingest (D-10)
     address: str | None = None  # column cell ref, resolved after ingest (D-02)
+    sheet: str | None = None  # must equal the mapping sheet; cross-sheet rejected (D-12)
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,9 @@ def _read_csv(source: Path, mapping: TabularMapping, errors: list[str]) -> list[
 
         area_idx: dict[str, int] = {}
         for sm in mapping.areas:
+            if sm.sheet is not None and sm.sheet != mapping.sheet:
+                errors.append(f"cross-sheet series not allowed: {sm.alias}")
+                continue
             try:
                 area_idx[sm.alias] = header.index(sm.column)
             except ValueError:
@@ -170,6 +174,9 @@ def _read_xlsx(source: Path, mapping: TabularMapping, errors: list[str]) -> list
     station_idx = _resolve_col(ws_cached, header_row, mapping.station_col, errors, "station")
     area_idx: dict[str, int] = {}
     for sm in mapping.areas:
+        if sm.sheet is not None and sm.sheet != mapping.sheet:
+            errors.append(f"cross-sheet series not allowed: {sm.alias}")
+            continue
         idx = _resolve_col(ws_cached, header_row, sm.column, errors, "area")
         if idx is not None:
             area_idx[sm.alias] = idx
@@ -201,7 +208,9 @@ def _read_xlsx(source: Path, mapping: TabularMapping, errors: list[str]) -> list
             ref = f"{mapping.sheet}!{_cell_ref(idx - 1, cell.row)}"
             value = cell.value
             if value is None or not isinstance(value, (int, float)):
-                errors.append(f"row {cell.row} {sm.alias}: non-numeric area at {ref}")
+                errors.append(
+                    f"row {cell.row} {sm.alias}: non-numeric area at {ref} (station {station_text!r})"
+                )
                 ok = False
                 continue
             areas[sm.alias] = Decimal(str(value))
