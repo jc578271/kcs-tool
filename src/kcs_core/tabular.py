@@ -66,6 +66,12 @@ def _cell_ref(col_idx: int, row_num: int) -> str:
     return f"{letters}{row_num}"
 
 
+def _field(row: list[str], idx: int) -> str:
+    """Return the stripped field at idx, or '' when the row is too short so a
+    ragged CSV row reuses the blank/unparseable IngestError paths (D-04, CR-01)."""
+    return row[idx].strip() if idx < len(row) else ""
+
+
 def _read_csv(source: Path, mapping: TabularMapping, errors: list[str]) -> list[TableRow]:
     rows: list[TableRow] = []
     with open(source, encoding="utf-8", newline="") as f:
@@ -105,7 +111,7 @@ def _read_csv(source: Path, mapping: TabularMapping, errors: list[str]) -> list[
         for row_num, row in enumerate(reader, start=2):
             if not any(cell.strip() for cell in row):
                 continue  # skip fully blank data rows (D-04)
-            station_text = row[station_idx].strip()
+            station_text = _field(row, station_idx)
             res = parse_station(station_text)
             if not isinstance(res, Station):
                 errors.append(f"row {row_num}: unparseable station {station_text!r}")
@@ -115,7 +121,7 @@ def _read_csv(source: Path, mapping: TabularMapping, errors: list[str]) -> list[
             provenance: dict[str, list[dict]] = {}
             ok = True
             for sm in mapping.areas:
-                cell = row[area_idx[sm.alias]].strip()
+                cell = _field(row, area_idx[sm.alias])
                 if cell == "":
                     errors.append(f"row {row_num} {sm.alias}: blank area")
                     ok = False
