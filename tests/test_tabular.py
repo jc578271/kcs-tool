@@ -1,11 +1,15 @@
-"""Tidy CSV ingest tests (ING-04, D-01, D-02, D-04, D-10, D-11)."""
+"""Tidy CSV + XLSX ingest tests (ING-04, D-01..D-04, D-09..D-12)."""
 
 import hashlib
+import re
+import zipfile
 from decimal import Decimal
 from pathlib import Path
 
+import openpyxl
 import pytest
 
+from kcs_cli.main import main
 from kcs_core.run import start_run
 from kcs_core.station import Station
 from kcs_core.tabular import IngestError, SeriesMapping, TabularMapping, ingest_tabular
@@ -122,3 +126,120 @@ def test_aggregated_errors(tmp_path):
         ingest_tabular(run_dir, src, _mapping())
     assert len(ei.value.errors) >= 2
     assert not (run_dir / "tabular.json").exists()
+
+
+# --- XLSX ingest (D-01, D-03) ---
+
+
+def _write_xlsx(tmp_path, rows, sheet="Data") -> Path:
+    """rows = list of lists; first row is the header."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = sheet
+    for r, row in enumerate(rows, start=1):
+        for c, val in enumerate(row, start=1):
+            ws.cell(row=r, column=c, value=val)
+    p = tmp_path / "t.xlsx"
+    wb.save(p)
+    return p
+
+
+def _add_cached_value(path: Path, cell_ref: str, cached: str) -> None:
+    """Fill the empty <v/> of a formula cell so data_only=True returns a number."""
+    with zipfile.ZipFile(path) as zin:
+        items = {i.filename: zin.read(i.filename) for i in zin.infolist()}
+    sheet_name = [n for n in items if n.startswith("xl/worksheets/")][0]
+    xml = items[sheet_name].decode("utf-8")
+    cell_pat = re.compile(r'(<c r="%s"[^>]*>.*?</c>)' % cell_ref, re.S)
+
+    def repl(m):
+        return re.sub(r"<v\s*/>", f"<v>{cached}</v>", m.group(1))
+
+    items[sheet_name] = cell_pat.sub(repl, xml).encode("utf-8")
+    with zipfile.ZipFile(path, "w") as zout:
+        for name, data in items.items():
+            zout.writestr(name, data)
+
+
+def _xlsx_mapping(sheet="Data", station_col="A", area="design=B") -> TabularMapping:
+    alias, _, col = area.partition("=")
+    return TabularMapping(sheet=sheet, station_col=station_col, areas=[SeriesMapping(alias, col)])
+
+
+def test_xlsx_numeric_cells(tmp_path):
+    src = _write_xlsx(tmp_path, [["station", "design"], ["Km30+620", 734.55]])
+    run_dir = start_run(tmp_path, [src])
+    table = ingest_tabular(run_dir, src, _xlsx_mapping())
+    assert len(table.rows) == 1
+    assert table.rows[0].station.metres == Decimal("30620")
+    assert table.rows[0].areas["design"] == Decimal("734.55")
+
+
+def test_xlsx_header_text_mapping(tmp_path):
+    src = _write_xlsx(tmp_path, [["station", "design"], ["Km30+620", 734.55]])
+    run_dir = start_run(tmp_path, [src])
+    table = ingest_tabular(run_dir, src, _xlsx_mapping(station_col="station", area="design=design"))
+    assert table.rows[0].areas["design"] == Decimal("734.55")
+
+
+def test_xlsx_formula_provenance_kept(tmp_path):
+    src = _write_xlsx(tmp_path, [["station", "design"], ["Km30+620", "=ROUND(734.55,2)"]])
+    _add_cached_value(src, "B2", "734.55")
+    run_dir = start_run(tmp_path, [src])
+    table = ingest_tabular(run_dir, src, _xlsx_mapping())
+    row = table.rows[0]
+    assert row.areas["design"] == Decimal("734.55")
+    prov = row.provenance["design"]
+    assert prov["formula"] == "=ROUND(734.55,2)"
+    assert "Data!B2" in prov["ref"]
+    assert prov["cached"] == "734.55"
+
+
+def test_xlsx_missing_cached_formula_is_error(tmp_path):
+    # formula cell with no cached numeric value (empty <v/>)
+    src = _write_xlsx(tmp_path, [["station", "design"], ["Km30+620", "=ROUND(734.55,2)"]])
+    run_dir = start_run(tmp_path, [src])
+    with pytest.raises(IngestError) as ei:
+        ingest_tabular(run_dir, src, _xlsx_mapping())
+    assert "Data!B2" in str(ei.value)
+    assert not (run_dir / "tabular.json").exists()
+
+
+def test_xlsx_non_numeric_cached_is_error(tmp_path):
+    src = _write_xlsx(tmp_path, [["station", "design"], ["Km30+620", "not-a-number"]])
+    run_dir = start_run(tmp_path, [src])
+    with pytest.raises(IngestError) as ei:
+        ingest_tabular(run_dir, src, _xlsx_mapping())
+    assert "Data!B2" in str(ei.value)
+    assert not (run_dir / "tabular.json").exists()
+
+
+def test_missing_sheet_is_error(tmp_path):
+    src = _write_xlsx(tmp_path, [["station", "design"], ["Km30+620", 734.55]])
+    run_dir = start_run(tmp_path, [src])
+    with pytest.raises(IngestError) as ei:
+        ingest_tabular(run_dir, src, _xlsx_mapping(sheet="Nope"))
+    assert "Nope" in str(ei.value)
+    assert not (run_dir / "tabular.json").exists()
+
+
+def test_cli_sheet_flag(tmp_path, monkeypatch):
+    src = _write_xlsx(tmp_path, [["station", "design"], ["Km30+620", 734.55]])
+    run_dir = start_run(tmp_path, [src])
+    monkeypatch.chdir(tmp_path)
+    rc = main(
+        [
+            "ingest",
+            "--run",
+            run_dir.name,
+            "--source",
+            str(src),
+            "--sheet",
+            "Data",
+            "--station-col",
+            "A",
+            "--area",
+            "design=B",
+        ]
+    )
+    assert rc == 0
