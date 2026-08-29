@@ -414,6 +414,39 @@ def test_xlsx_fully_empty_row_still_skipped(tmp_path):
     assert table.rows[0].areas["design"] == Decimal("682.5")
 
 
+# --- CR-03 coalesce by Station.metres (D-04, QTY-01) ---
+
+
+def test_cr03_conflicting_equal_metres_fails(tmp_path):
+    # Km30+087 and Km30+087.00 are Decimal-equal but different canonical_id
+    # spellings; disagreeing areas must fail the whole import
+    src = _write_csv(
+        tmp_path, "station,design\nKm30+087,100\nKm30+087.00,200\nKm30+100,300\n"
+    )
+    run_dir = start_run(tmp_path, [src])
+    with pytest.raises(IngestError) as ei:
+        ingest_tabular(run_dir, src, _mapping())
+    assert "100" in str(ei.value)
+    assert "200" in str(ei.value)
+    assert not (run_dir / "tabular.json").exists()
+
+
+def test_cr03_agreeing_equal_metres_coalesce(tmp_path):
+    # agreeing areas at Decimal-equal metres coalesce into one row with merged
+    # provenance, sorted by metres
+    src = _write_csv(
+        tmp_path, "station,design\nKm30+087,100\nKm30+087.00,100\nKm30+100,300\n"
+    )
+    run_dir = start_run(tmp_path, [src])
+    table = ingest_tabular(run_dir, src, _mapping())
+    assert len(table.rows) == 2
+    metres = [r.station.metres for r in table.rows]
+    assert metres == sorted(metres)
+    group = next(r for r in table.rows if r.station.metres == Decimal("30087"))
+    assert group.areas["design"] == Decimal("100")
+    assert len(group.provenance["design"]) == 2
+
+
 def test_offset_elev_csv_is_not_an_area_table(tmp_path):
     src = _write_csv(tmp_path, "STT,K.cach toi tim,Cao do\n1,0,311.58\n")
     run_dir = start_run(tmp_path, [src])
