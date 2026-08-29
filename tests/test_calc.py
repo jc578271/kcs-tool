@@ -164,3 +164,94 @@ def test_volume_json_interpolated(tmp_path):
     assert entry["right_station"] == "30640"
     assert entry["ratio"] == "0.75"
     assert entry["areas"]["design"] == "695.5125"
+
+
+# --- Task 2: refuse extrapolation/reversed bounds; K98 lengths (D-06, D-08, D-09, D-11) ---
+
+
+def test_no_extrapolation_below_domain(tmp_path):
+    table = _table(tmp_path)
+    with pytest.raises(VolumeError) as ei:
+        compute_aea(table, "Km30+600", "Km30+620")
+    msg = str(ei.value)
+    assert "30620" in msg  # available min
+    assert "30800" in msg  # available max
+
+
+def test_no_extrapolation_above_domain(tmp_path):
+    table = _table(tmp_path)
+    with pytest.raises(VolumeError) as ei:
+        compute_aea(table, "Km30+620", "Km30+900")
+    msg = str(ei.value)
+    assert "30800" in msg  # available max
+
+
+def test_reversed_bounds_rejected(tmp_path):
+    table = _table(tmp_path)
+    with pytest.raises(VolumeError):
+        compute_aea(table, "Km30+800", "Km30+620")
+
+
+def test_start_equals_end_rejected(tmp_path):
+    table = _table(tmp_path)
+    with pytest.raises(VolumeError):
+        compute_aea(table, "Km30+620", "Km30+620")
+
+
+def test_k98_unequal_lengths(tmp_path):
+    table = _table_series(
+        tmp_path,
+        [("30087", (0,)), ("30100", (0,)), ("30103.11", (0,)), ("30120", (0,))],
+        ["design"],
+    )
+    result = compute_aea(table, "30087", "30120")
+    lengths = [i.length for i in result.intervals["design"]]
+    assert lengths == [Decimal("13"), Decimal("3.11"), Decimal("16.89")]
+
+
+def test_multi_series_same_partition(tmp_path):
+    table = _table_series(
+        tmp_path,
+        [("Km30+620", (734.55, 700.0)), ("Km30+640", (682.5, 650.0))],
+        ["design", "asbuilt"],
+    )
+    result = compute_aea(table, "Km30+620", "Km30+640", series=["design", "asbuilt"])
+    d = result.intervals["design"]
+    a = result.intervals["asbuilt"]
+    assert len(d) == len(a) == 1
+    assert d[0].from_m == a[0].from_m
+    assert d[0].to_m == a[0].to_m
+    assert d[0].length == a[0].length
+
+
+def test_missing_series_area_fails_all(tmp_path):
+    from kcs_core.station import Station
+    from kcs_core.tabular import TableRow, TabularTable
+
+    rows = [
+        TableRow(
+            Station("Km30+620", Decimal("30620"), "30620"),
+            {"design": Decimal("734.55")},
+            {},
+        ),
+        TableRow(
+            Station("Km30+640", Decimal("30640"), "30640"),
+            {"design": Decimal("682.5")},
+            {},
+        ),
+    ]
+    mapping = TabularMapping(
+        sheet=None,
+        station_col="station",
+        areas=[
+            SeriesMapping("design", "design"),
+            SeriesMapping("asbuilt", "asbuilt"),
+        ],
+    )
+    table = TabularTable(mapping=mapping, rows=rows)
+    with pytest.raises(VolumeError) as ei:
+        compute_aea(table, "Km30+620", "Km30+640", series=["design", "asbuilt"])
+    msg = str(ei.value)
+    assert "asbuilt" in msg
+    assert "30620" in msg
+    assert "30640" in msg
