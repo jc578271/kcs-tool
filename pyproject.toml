@@ -3,7 +3,9 @@ name = "kcs-tool"
 version = "0.1.0"
 description = "KCS Tool — local road embankment quantity engine"
 requires-python = ">=3.10,<3.14"
-dependencies = []
+dependencies = [
+    "openpyxl>=3.1.5,<4",
+]
 
 [project.scripts]
 kcs = "kcs_cli.main:main"

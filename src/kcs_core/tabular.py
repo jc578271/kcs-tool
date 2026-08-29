@@ -1,9 +1,11 @@
-"""Tidy tabular ingest (CSV this plan) with user-mapped station/area columns,
-normalized onto the Phase 1 canonical station identity (D-01..D-04, D-10, D-11).
+"""Tidy tabular ingest (CSV + XLSX) with user-mapped station/area columns,
+normalized onto the Phase 1 canonical station identity (D-01..D-04, D-09..D-12).
 
 The source is read-only and hash-guarded by verify_sources before any open
 (Phase 1 contract). Every validation problem is aggregated and raised once;
-a partial table is never produced (D-04).
+a partial table is never produced (D-04). XLSX formula cells are read from
+their cached numeric result (data_only=True) with the formula text preserved
+from a second data_only=False open (D-03); the workbook is never saved.
 """
 
 import csv
@@ -11,6 +13,9 @@ import json
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
+
+import openpyxl
+from openpyxl.utils import column_index_from_string
 
 from kcs_core.run import verify_sources
 from kcs_core.station import Station, parse_station
@@ -41,7 +46,7 @@ class TabularMapping:
 class TableRow:
     station: Station
     areas: dict[str, Decimal]  # alias -> area
-    provenance: dict[str, str]  # alias -> cell ref
+    provenance: dict[str, dict]  # alias -> {ref[, formula, cached]} (D-03, D-10)
 
 
 @dataclass
@@ -103,7 +108,7 @@ def _read_csv(source: Path, mapping: TabularMapping, errors: list[str]) -> list[
                 continue
 
             areas: dict[str, Decimal] = {}
-            provenance: dict[str, str] = {}
+            provenance: dict[str, dict] = {}
             ok = True
             for sm in mapping.areas:
                 cell = row[area_idx[sm.alias]].strip()
@@ -117,9 +122,96 @@ def _read_csv(source: Path, mapping: TabularMapping, errors: list[str]) -> list[
                     errors.append(f"row {row_num} {sm.alias}: non-numeric area {cell!r}")
                     ok = False
                     continue
-                provenance[sm.alias] = _cell_ref(area_idx[sm.alias], row_num)
+                provenance[sm.alias] = {"ref": _cell_ref(area_idx[sm.alias], row_num)}
             if ok:
                 rows.append(TableRow(station=res, areas=areas, provenance=provenance))
+    return rows
+
+
+def _resolve_col(ws, header_row, spec: str, errors: list[str], what: str) -> int | None:
+    """Resolve a column spec as an Excel column letter or a header text match."""
+    try:
+        return column_index_from_string(spec)
+    except ValueError:
+        pass
+    for i, cell in enumerate(header_row, start=1):
+        if cell.value is not None and str(cell.value).strip() == spec:
+            return i
+    errors.append(f"missing {what} column: {spec}")
+    return None
+
+
+def _read_xlsx(source: Path, mapping: TabularMapping, errors: list[str]) -> list[TableRow]:
+    """Dual-open the workbook: data_only=True for cached numbers, data_only=False
+    for formula text (D-03). Never save. Formula cells keep formula + address +
+    cached Decimal on provenance; a missing or non-numeric cache is an error."""
+    if mapping.sheet is None:
+        errors.append("workbook source requires mapping.sheet")
+        return []
+    wb_cached = openpyxl.load_workbook(source, data_only=True, keep_vba=True)
+    wb_formula = openpyxl.load_workbook(source, data_only=False, keep_vba=True)
+    if mapping.sheet not in wb_cached.sheetnames:
+        errors.append(f"missing sheet: {mapping.sheet}")
+        return []
+    ws_cached = wb_cached[mapping.sheet]
+    ws_formula = wb_formula[mapping.sheet]
+
+    header_row = None
+    header_row_num = None
+    for row in ws_cached.iter_rows():
+        if any(c.value is not None for c in row):
+            header_row = row
+            header_row_num = row[0].row
+            break
+    if header_row is None:
+        errors.append("empty table: no header row")
+        return []
+
+    station_idx = _resolve_col(ws_cached, header_row, mapping.station_col, errors, "station")
+    area_idx: dict[str, int] = {}
+    for sm in mapping.areas:
+        idx = _resolve_col(ws_cached, header_row, sm.column, errors, "area")
+        if idx is not None:
+            area_idx[sm.alias] = idx
+    if errors:
+        return []
+
+    for sm in mapping.areas:
+        idx = area_idx[sm.alias]
+        sm.header = str(header_row[idx - 1].value).strip()
+        sm.address = _cell_ref(idx - 1, header_row_num)
+
+    rows: list[TableRow] = []
+    for row in ws_cached.iter_rows(min_row=header_row_num + 1):
+        station_cell = row[station_idx - 1]
+        if station_cell.value is None:
+            continue  # blank row (D-04)
+        station_text = str(station_cell.value).strip()
+        res = parse_station(station_text)
+        if not isinstance(res, Station):
+            errors.append(f"row {station_cell.row}: unparseable station {station_text!r}")
+            continue
+
+        areas: dict[str, Decimal] = {}
+        provenance: dict[str, dict] = {}
+        ok = True
+        for sm in mapping.areas:
+            idx = area_idx[sm.alias]
+            cell = row[idx - 1]
+            ref = f"{mapping.sheet}!{_cell_ref(idx - 1, cell.row)}"
+            value = cell.value
+            if value is None or not isinstance(value, (int, float)):
+                errors.append(f"row {cell.row} {sm.alias}: non-numeric area at {ref}")
+                ok = False
+                continue
+            areas[sm.alias] = Decimal(str(value))
+            prov: dict = {"ref": ref, "cached": str(value)}
+            fcell = ws_formula.cell(row=cell.row, column=idx)
+            if fcell.data_type == "f":
+                prov["formula"] = fcell.value
+            provenance[sm.alias] = prov
+        if ok:
+            rows.append(TableRow(station=res, areas=areas, provenance=provenance))
     return rows
 
 
@@ -143,14 +235,13 @@ def ingest_tabular(run_dir: Path, source: Path, mapping: TabularMapping) -> Tabu
 
     suffix = source.suffix.lstrip(".").lower()
     if suffix in ("xlsx", "xlsm"):
-        errors.append(f"XLSX ingest not implemented in this plan: {suffix}")
-    elif suffix != "csv":
+        rows = _read_xlsx(source, mapping, errors)
+    elif suffix == "csv":
+        rows = _read_csv(source, mapping, errors)
+    else:
         errors.append(f"unsupported tabular source: {suffix}")
+        rows = []
 
-    if errors:
-        raise IngestError(errors)
-
-    rows = _read_csv(source, mapping, errors)
     if not rows:
         errors.append("empty table: no data rows")
     if errors:
