@@ -291,3 +291,98 @@ def test_unparseable_and_conflict_aggregated(tmp_path):
     assert "BADSTATION" in joined
     assert "30087" in joined
     assert not (run_dir / "tabular.json").exists()
+
+
+# --- multi-series aliases, zero vs blank, hash-guard (D-09..D-12, ING-04) ---
+
+
+def test_multi_series_aliases(tmp_path):
+    src = _write_xlsx(
+        tmp_path, [["station", "design", "Nghiệm thu"], ["Km30+620", 734.55, 700.0]]
+    )
+    run_dir = start_run(tmp_path, [src])
+    mapping = TabularMapping(
+        sheet="Data",
+        station_col="station",
+        areas=[SeriesMapping("design", "design"), SeriesMapping("accepted", "Nghiệm thu")],
+    )
+    table = ingest_tabular(run_dir, src, mapping)
+    row = table.rows[0]
+    assert set(row.areas) == {"design", "accepted"}
+    assert row.areas["design"] == Decimal("734.55")
+    assert row.areas["accepted"] == Decimal("700")
+    # original header retained on the accepted alias (D-10)
+    accepted = next(sm for sm in table.mapping.areas if sm.alias == "accepted")
+    assert accepted.header == "Nghiệm thu"
+
+
+def test_same_table_station_axis(tmp_path):
+    src = _write_xlsx(
+        tmp_path, [["station", "design", "accepted"], ["Km30+620", 734.55, 700.0]]
+    )
+    run_dir = start_run(tmp_path, [src])
+    mapping = TabularMapping(
+        sheet="Data",
+        station_col="A",
+        areas=[SeriesMapping("design", "B"), SeriesMapping("accepted", "C")],
+    )
+    table = ingest_tabular(run_dir, src, mapping)
+    assert len(table.rows) == 1
+    assert table.rows[0].areas["design"] == Decimal("734.55")
+    assert table.rows[0].areas["accepted"] == Decimal("700")
+    # a series naming a second sheet is rejected (D-12)
+    bad = TabularMapping(
+        sheet="Data",
+        station_col="A",
+        areas=[SeriesMapping("design", "B"), SeriesMapping("accepted", "C", sheet="Other")],
+    )
+    with pytest.raises(IngestError) as ei:
+        ingest_tabular(run_dir, src, bad)
+    assert "accepted" in str(ei.value)
+
+
+def test_numeric_zero_valid(tmp_path):
+    src = _write_xlsx(tmp_path, [["station", "design"], ["Km30+800", 0]])
+    run_dir = start_run(tmp_path, [src])
+    table = ingest_tabular(run_dir, src, _xlsx_mapping())
+    assert table.rows[0].areas["design"] == Decimal("0")
+
+
+def test_blank_area_not_zero(tmp_path):
+    src = _write_xlsx(tmp_path, [["station", "design"], ["Km30+620", None]])
+    run_dir = start_run(tmp_path, [src])
+    with pytest.raises(IngestError) as ei:
+        ingest_tabular(run_dir, src, _xlsx_mapping())
+    assert "Km30+620" in str(ei.value)
+    assert "design" in str(ei.value)
+    assert not (run_dir / "tabular.json").exists()
+
+
+def test_hash_guard_blocks_ingest(tmp_path):
+    src = _write_xlsx(tmp_path, [["station", "design"], ["Km30+620", 734.55]])
+    run_dir = start_run(tmp_path, [src])
+    src.write_bytes(b"changed\n")
+    with pytest.raises(IngestError) as ei:
+        ingest_tabular(run_dir, src, _xlsx_mapping())
+    assert "locked" in str(ei.value)
+    assert not (run_dir / "tabular.json").exists()
+
+
+def test_source_unchanged_after_xlsx_ingest(tmp_path):
+    src = _write_xlsx(tmp_path, [["station", "design"], ["Km30+620", 734.55]])
+    before = hashlib.sha256(src.read_bytes()).hexdigest()
+    run_dir = start_run(tmp_path, [src])
+    ingest_tabular(run_dir, src, _xlsx_mapping())
+    assert hashlib.sha256(src.read_bytes()).hexdigest() == before
+
+
+def test_offset_elev_csv_is_not_an_area_table(tmp_path):
+    src = _write_csv(tmp_path, "STT,K.cach toi tim,Cao do\n1,0,311.58\n")
+    run_dir = start_run(tmp_path, [src])
+    mapping = TabularMapping(
+        sheet=None, station_col="STT", areas=[SeriesMapping("design", "design")]
+    )
+    with pytest.raises(IngestError) as ei:
+        ingest_tabular(run_dir, src, mapping)
+    assert "design" in str(ei.value)
+    assert not (run_dir / "tabular.json").exists()
