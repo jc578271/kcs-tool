@@ -376,6 +376,18 @@ def test_source_unchanged_after_xlsx_ingest(tmp_path):
     assert hashlib.sha256(src.read_bytes()).hexdigest() == before
 
 
+# --- CR-01 ragged CSV missing field (D-04) ---
+
+
+def test_cr01_ragged_csv_missing_field_is_ingest_error(tmp_path):
+    # header station,design but the data line has no delimiter and no area field
+    src = _write_csv(tmp_path, "station,design\nKm30+620\n")
+    run_dir = start_run(tmp_path, [src])
+    with pytest.raises(IngestError):
+        ingest_tabular(run_dir, src, _mapping())
+    assert not (run_dir / "tabular.json").exists()
+
+
 def test_offset_elev_csv_is_not_an_area_table(tmp_path):
     src = _write_csv(tmp_path, "STT,K.cach toi tim,Cao do\n1,0,311.58\n")
     run_dir = start_run(tmp_path, [src])
