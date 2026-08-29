@@ -46,7 +46,7 @@ class TabularMapping:
 class TableRow:
     station: Station
     areas: dict[str, Decimal]  # alias -> area
-    provenance: dict[str, dict]  # alias -> {ref[, formula, cached]} (D-03, D-10)
+    provenance: dict[str, list[dict]]  # alias -> [{ref[, formula, cached]}] (D-03, D-10)
 
 
 @dataclass
@@ -108,7 +108,7 @@ def _read_csv(source: Path, mapping: TabularMapping, errors: list[str]) -> list[
                 continue
 
             areas: dict[str, Decimal] = {}
-            provenance: dict[str, dict] = {}
+            provenance: dict[str, list[dict]] = {}
             ok = True
             for sm in mapping.areas:
                 cell = row[area_idx[sm.alias]].strip()
@@ -122,7 +122,7 @@ def _read_csv(source: Path, mapping: TabularMapping, errors: list[str]) -> list[
                     errors.append(f"row {row_num} {sm.alias}: non-numeric area {cell!r}")
                     ok = False
                     continue
-                provenance[sm.alias] = {"ref": _cell_ref(area_idx[sm.alias], row_num)}
+                provenance[sm.alias] = [{"ref": _cell_ref(area_idx[sm.alias], row_num)}]
             if ok:
                 rows.append(TableRow(station=res, areas=areas, provenance=provenance))
     return rows
@@ -193,7 +193,7 @@ def _read_xlsx(source: Path, mapping: TabularMapping, errors: list[str]) -> list
             continue
 
         areas: dict[str, Decimal] = {}
-        provenance: dict[str, dict] = {}
+        provenance: dict[str, list[dict]] = {}
         ok = True
         for sm in mapping.areas:
             idx = area_idx[sm.alias]
@@ -209,10 +209,46 @@ def _read_xlsx(source: Path, mapping: TabularMapping, errors: list[str]) -> list
             fcell = ws_formula.cell(row=cell.row, column=idx)
             if fcell.data_type == "f":
                 prov["formula"] = fcell.value
-            provenance[sm.alias] = prov
+            provenance[sm.alias] = [prov]
         if ok:
             rows.append(TableRow(station=res, areas=areas, provenance=provenance))
     return rows
+
+
+def _coalesce(rows: list[TableRow], errors: list[str]) -> list[TableRow]:
+    """Group by canonical_id; agreeing duplicates coalesce with merged provenance,
+    conflicts append an error and emit no partial row (D-04)."""
+    groups: dict[str, list[TableRow]] = {}
+    for r in rows:
+        groups.setdefault(r.station.canonical_id, []).append(r)
+    out: list[TableRow] = []
+    for cid, group in groups.items():
+        if len(group) == 1:
+            out.append(group[0])
+            continue
+        first = group[0]
+        conflict = False
+        for alias in first.areas:
+            vals = {r.areas[alias] for r in group}
+            if len(vals) > 1:
+                errors.append(
+                    f"conflicting duplicate station {cid}: {alias} values "
+                    + ", ".join(sorted(str(v) for v in vals))
+                )
+                conflict = True
+        if conflict:
+            continue
+        out.append(
+            TableRow(
+                station=first.station,
+                areas=first.areas,
+                provenance={
+                    alias: [p for r in group for p in r.provenance[alias]]
+                    for alias in first.areas
+                },
+            )
+        )
+    return out
 
 
 def ingest_tabular(run_dir: Path, source: Path, mapping: TabularMapping) -> TabularTable:
@@ -244,10 +280,14 @@ def ingest_tabular(run_dir: Path, source: Path, mapping: TabularMapping) -> Tabu
 
     if not rows:
         errors.append("empty table: no data rows")
+
+    # Coalesce even when read errors exist so conflict errors aggregate with
+    # them (D-04); a partial table is never emitted.
+    rows.sort(key=lambda r: r.station.metres)
+    rows = _coalesce(rows, errors)
     if errors:
         raise IngestError(errors)
 
-    rows.sort(key=lambda r: r.station.metres)
     table = TabularTable(mapping=mapping, rows=rows)
 
     from kcs_core.result import write_tabular

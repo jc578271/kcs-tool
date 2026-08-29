@@ -189,7 +189,7 @@ def test_xlsx_formula_provenance_kept(tmp_path):
     table = ingest_tabular(run_dir, src, _xlsx_mapping())
     row = table.rows[0]
     assert row.areas["design"] == Decimal("734.55")
-    prov = row.provenance["design"]
+    prov = row.provenance["design"][0]
     assert prov["formula"] == "=ROUND(734.55,2)"
     assert "Data!B2" in prov["ref"]
     assert prov["cached"] == "734.55"
