@@ -1,0 +1,45 @@
+{
+  "profile_version": "v1",
+  "range_start": "Km30+620",
+  "range_end": "Km30+800",
+  "series": "design",
+  "stations": [
+    {"metres": "30620", "area": "734.55"},
+    {"metres": "30640", "area": "682.5"},
+    {"metres": "30660", "area": "608.26"},
+    {"metres": "30680", "area": "494.7"},
+    {"metres": "30700", "area": "310.99"},
+    {"metres": "30720", "area": "118.4"},
+    {"metres": "30740", "area": "428.77"},
+    {"metres": "30760", "area": "568.3"},
+    {"metres": "30763.93", "area": "579.23"},
+    {"metres": "30780", "area": "37.39"},
+    {"metres": "30800", "area": "0"}
+  ],
+  "interval_volumes": [
+    "14170.5",
+    "12907.6",
+    "11029.6",
+    "8056.9",
+    "4293.9",
+    "5471.7",
+    "9970.7",
+    "2254.89645",
+    "4954.5417",
+    "373.9"
+  ],
+  "displayed_intervals": [
+    "14170.50",
+    "12907.60",
+    "11029.60",
+    "8056.90",
+    "4293.90",
+    "5471.70",
+    "9970.70",
+    "2254.90",
+    "4954.54",
+    "373.90"
+  ],
+  "displayed_total": "73484.24",
+  "authority": "displayed dtich G77, not the cached IEEE float artifact"
+}
