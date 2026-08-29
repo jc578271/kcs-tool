@@ -15,6 +15,8 @@ Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm c
 ### Validated
 
 - ✓ Công cụ có thể nhập mặt cắt từ DWG, PDF/ảnh và Excel/CSV mà không sửa file nguồn — Phase 1 (source immutability + CSV start-run slice: byte-identity, sha256, run.json manifest)
+- ✓ Phương pháp tính, nội suy tại biên khoảng lý trình và quy tắc làm tròn được suy ra, tài liệu hóa và kiểm thử từ các bảng KCS/khối lượng mẫu — Phase 2 (GoldenProfile v1: 2 dp + ROUND_HALF_UP; AEA over actual station differences; off-cọc interpolation at full precision; extrapolation/reversed/equal bounds refused)
+- ✓ Một ca K95 và một ca K98 đại diện trong `templates/` được dùng làm golden tests; kết quả tự động phải khớp số liệu mẫu sau làm tròn — Phase 2 (committed `tests/golden/k95_km30620_km30800.json` displayed 73484.24 and `k98_km30087_km30220.json` displayed 0.00; `compare_to_fixture` exact string compare)
 
 ### Active
 
@@ -22,10 +24,8 @@ Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm c
 - [ ] Với PDF/ảnh, công cụ nhận dạng vector/OCR khi có thể và bắt buộc người dùng xác nhận tỷ lệ, tim, cao độ và các đường hình học trước khi tính.
 - [ ] Công cụ nhận diện hoặc cho phép xác nhận đường đen/hiện trạng, đường thiết kế, đường hoàn công và ranh giới từng lớp K trên mỗi mặt cắt.
 - [ ] Người dùng có thể chọn một khoảng lý trình bất kỳ và nhận diện tích, khối lượng giữa đen–thiết kế, đen–hoàn công, thiết kế–hoàn công và riêng từng lớp K.
-- [ ] Phương pháp tính, nội suy tại biên khoảng lý trình và quy tắc làm tròn được suy ra, tài liệu hóa và kiểm thử từ các bảng KCS/khối lượng mẫu.
 - [ ] Công cụ sinh ranh giới K95/K98 từ đường chuẩn và quy tắc chiều dày/phạm vi cấu hình được, hiển thị preview và chỉ ghi vào bản sao DWG sau khi người dùng duyệt.
 - [ ] Công cụ xuất bảng Excel khối lượng, DWG đã cắt lớp/gắn nhãn, JSON kiểm toán, và bản sao hồ sơ KCS `.xlsm` giữ nguyên macro/định dạng rồi xuất PDF.
-- [ ] Một ca K95 và một ca K98 đại diện trong `templates/` được dùng làm golden tests; kết quả tự động phải khớp số liệu mẫu sau làm tròn.
 - [ ] Khi dữ liệu thiếu, đường giao nhau không hợp lệ hoặc nhận dạng có độ tin cậy thấp, công cụ dừng tại checkpoint và nêu rõ nội dung cần người dùng xác nhận thay vì tự đoán.
 
 ### Out of Scope
@@ -76,6 +76,11 @@ Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm c
 | run.json schema_version 1: một manifest mỗi run dir (option-a) | Một file mà các phase sau mở; UTF-8 JSON là định dạng golden; khớp D-16 (path/size/sha256) và D-09 (original + metres) | — Phase 1 (locked) |
 | Station canonical_id = str(metres) | Km30+087 và Km30087 chia sẻ identity 30087 (D-12); hai cách viết cùng metres giữ nguyên original + provenance | — Phase 1 (locked) |
 | verify_sources khóa run khi nguồn đổi/mất, không re-baseline sha256 | Hash-guard bảo toàn dấu vết đầu tiên; kcs check --run báo active/locked (D-13, D-14, D-15) | — Phase 1 (locked) |
+| GoldenProfile v1: 2 dp + ROUND_HALF_UP (Excel ROUND) là quantization duy nhất ở ô báo cáo | Khớp Excel ROUND half-away-from-zero; interval và tổng giữ full precision, không dùng builtin round() (D-14, D-15) | — Phase 2 (locked) |
+| AEA trên hiệu số metres thực; cọc phụ 30763.93 là station hạng nhất, không phải lưới 20 m | Độ dài interval luôn là chênh lệch metres canonical; station đầu đóng góp volume 0 (QTY-01, D-08) | — Phase 2 (locked) |
+| Biên ngoài cọc nội suy full precision thành InterpolatedRow; ngoại suy/biên đảo/bằng bị từ chối | Nội suy t = (bound-left)/(right-left) không quantize; exact-on-coc giữ nguyên station (D-05..D-08) | — Phase 2 (locked) |
+| Golden fixtures lưu displayed authority + volume full precision dạng JSON string; compare_to_fixture so khớp chuỗi chính xác | dtich G77 cached IEEE artifact không bao giờ là expected total; GoldenMismatch nêu bước sai đầu tiên (D-13, D-16) | — Phase 2 (locked) |
+| Ingest fail-closed: CSV thiếu field, XLSX station trống trên hàng có area, coalesce theo Station.metres | Ragged CSV/XLSX không bao giờ thành zero hay crash ngoài IngestError; trùng lặp nhóm theo Decimal equality (D-04, CR-01..03) | — Phase 2 (locked) |
 
 ## Evolution
 
@@ -95,4 +100,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-08-28 after Phase 1*
+*Last updated: 2026-08-30 after Phase 2*

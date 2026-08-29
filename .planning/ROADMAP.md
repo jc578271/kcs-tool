@@ -14,7 +14,7 @@ v1 takes a KCS engineer from an immutable local run to verifiable K95/K98 quanti
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Immutable KCS Run** - Start a job that never mutates sources and preserves station and Vietnamese identity (completed 2026-08-28)
-- [ ] **Phase 2: Golden AEA Quantities** - Tabulated areas in, AEA volumes out, matching golden cells after rounding
+- [x] **Phase 2: Golden AEA Quantities** - Tabulated areas in, AEA volumes out, matching golden cells after rounding (completed 2026-08-30)
 - [ ] **Phase 3: Confirmed DWG Geometry** - DWG copy ingest, mapping, line/topology confirmation, honest per-station areas
 - [ ] **Phase 4: Remaining Quantities and Lift Cut** - This-period nền remaining plus approved K95/K98 lift-cut DWG copy
 - [ ] **Phase 5: KCS Dossier Export** - Cloned XLSM, print-set PDF, and per-station quantity workbook
@@ -59,7 +59,7 @@ Plans:
   3. User can obtain volumes using average-end-area `V = L × (A₁ + A₂) / 2` matching the approved sample method
   4. User can obtain printed totals that match golden workbook cells after the documented rounding policy; intermediate values keep full precision
 
-**Plans:** 5/5 plans executed
+**Plans:** 5/5 plans complete
 
 Plans:
 **Wave 1**
@@ -157,7 +157,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Immutable KCS Run | 2/2 | Complete    | 2026-08-28 |
-| 2. Golden AEA Quantities | 5/5 | In Progress|  |
+| 2. Golden AEA Quantities | 5/5 | Complete    | 2026-08-30 |
 | 3. Confirmed DWG Geometry | 0/? | Not started | - |
 | 4. Remaining Quantities and Lift Cut | 0/? | Not started | - |
 | 5. KCS Dossier Export | 0/? | Not started | - |
