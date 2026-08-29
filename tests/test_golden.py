@@ -91,6 +91,27 @@ def test_profile_locked():
     assert "precision" not in sig.parameters
 
 
+def test_k98_lengths_and_zero_design():
+    fixture = json.loads(K98_FIXTURE.read_text(encoding="utf-8"))
+    table = _table_from_fixture(fixture)
+    result = compute_aea(table, fixture["range_start"], fixture["range_end"])
+    lengths = [str(i.length) for i in result.intervals["design"]]
+    assert lengths == fixture["lengths"]
+    # extra peg 30103.11 is a first-class interval endpoint (QTY-01, D-08)
+    assert Decimal("30103.11") in [i.to_m for i in result.intervals["design"]]
+    # design areas are 0, so the displayed total is a valid numeric zero (D-11)
+    assert str(result.totals_displayed["design"]) == fixture["displayed_total"]
+
+
+def test_k98_excludes_later_pegs():
+    fixture = json.loads(K98_FIXTURE.read_text(encoding="utf-8"))
+    table = _table_from_fixture(fixture)
+    result = compute_aea(table, fixture["range_start"], fixture["range_end"])
+    endpoints = {i.to_m for i in result.intervals["design"]}
+    for peg in fixture["excluded_pegs"]:
+        assert Decimal(peg) not in endpoints
+
+
 def test_cli_ingest_volume(tmp_path, monkeypatch):
     from kcs_cli.main import main
 
