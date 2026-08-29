@@ -3,16 +3,16 @@ gsd_state_version: 1.0
 current_phase: 02
 current_phase_name: Golden AEA Quantities
 status: executing
-stopped_at: Completed 02-01-PLAN.md
-last_updated: "2026-08-29T04:42:31.651Z"
+stopped_at: Completed 02-02-PLAN.md
+last_updated: "2026-08-29T04:49:17.981Z"
 last_activity: 2026-08-29
 last_activity_desc: Phase 02 execution started
-state_head: b33ce1243f5dfed4507f69a10804c1157b1d563c
+state_head: 92a22acfa92fbbf4c5a6fcb3f44623dd2f339131
 progress:
   total_phases: 7
   completed_phases: 1
   total_plans: 6
-  completed_plans: 3
+  completed_plans: 4
   percent: 14
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-08-28)
 ## Current Position
 
 Phase: 02 (Golden AEA Quantities) — EXECUTING
-Plan: 2 of 4
+Plan: 3 of 4
 Status: Ready to execute
 Last activity: 2026-08-29 — Phase 02 execution started
 
@@ -61,6 +61,7 @@ Progress: [█░░░░░░░░░] 14%
 | Phase 01-immutable-kcs-run P01 | 15 | 2 tasks | 11 files |
 | Phase 01 P02 | 25min | 3 tasks | 3 files |
 | Phase 02-golden-aea-quantities P01 | 12 | 2 tasks | 9 files |
+| Phase 02-golden-aea-quantities P02 | 18 | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -82,6 +83,9 @@ Recent decisions affecting current work:
 - [Phase 02]: GoldenProfile v1 locks 2 dp + ROUND_HALF_UP (Excel ROUND half-away-from-zero) as the only report-cell quantization; intervals and sums stay full precision (D-14, D-15)
 - [Phase 02]: Interval length is always the canonical-metre difference; extra peg 30763.93 is a first-class station splitting 3.93/16.07, never a 20 m grid (QTY-01, D-08)
 - [Phase 02]: First station in range contributes volume 0 as a station row, not an IntervalResult (QTY-02)
+- [Phase 02]: SeriesMapping gains an optional sheet field; a series naming a different sheet than the mapping sheet is rejected (D-12)
+- [Phase 02]: Row provenance is alias -> list of dicts {ref, formula, cached}; coalesced duplicates merge the lists (D-04, D-03)
+- [Phase 02]: Blank/non-numeric area errors name both the station text and the alias so every affected station/series is reported (D-11)
 
 ### Pending Todos
 
@@ -104,6 +108,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-08-29T04:42:31.575Z
-Stopped at: Completed 02-01-PLAN.md
+Last session: 2026-08-29T04:49:17.907Z
+Stopped at: Completed 02-02-PLAN.md
 Resume file: None
