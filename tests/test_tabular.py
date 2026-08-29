@@ -388,6 +388,32 @@ def test_cr01_ragged_csv_missing_field_is_ingest_error(tmp_path):
     assert not (run_dir / "tabular.json").exists()
 
 
+# --- CR-02 XLSX empty station on a non-empty row (D-04) ---
+
+
+def test_cr02_xlsx_empty_station_nonempty_row_fails(tmp_path):
+    # station cell empty but the mapped area cell holds 734.55 -> must fail closed
+    src = _write_xlsx(
+        tmp_path, [["station", "design"], [None, 734.55], ["Km30+640", 682.5]]
+    )
+    run_dir = start_run(tmp_path, [src])
+    with pytest.raises(IngestError):
+        ingest_tabular(run_dir, src, _xlsx_mapping())
+    assert not (run_dir / "tabular.json").exists()
+
+
+def test_xlsx_fully_empty_row_still_skipped(tmp_path):
+    # a fully empty mapped row drops out; the valid row still ingests
+    src = _write_xlsx(
+        tmp_path, [["station", "design"], [None, None], ["Km30+640", 682.5]]
+    )
+    run_dir = start_run(tmp_path, [src])
+    table = ingest_tabular(run_dir, src, _xlsx_mapping())
+    assert len(table.rows) == 1
+    assert table.rows[0].station.metres == Decimal("30640")
+    assert table.rows[0].areas["design"] == Decimal("682.5")
+
+
 def test_offset_elev_csv_is_not_an_area_table(tmp_path):
     src = _write_csv(tmp_path, "STT,K.cach toi tim,Cao do\n1,0,311.58\n")
     run_dir = start_run(tmp_path, [src])
