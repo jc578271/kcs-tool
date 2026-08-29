@@ -1,5 +1,5 @@
 ---
-status: testing
+status: complete
 phase: 02-golden-aea-quantities
 source: [02-VERIFICATION.md]
 started: 2026-08-29T10:53:31Z
@@ -8,24 +8,20 @@ updated: 2026-08-29T10:53:31Z
 
 ## Current Test
 
-number: 1
-name: Held-out overlapping ingest/volume, or explicit accept that one local sequential operator is the whole contract
-expected: |
-  No silent corruption, or a documented refusal
-awaiting: user response
+[testing complete]
 
 ## Tests
 
 ### 1. Held-out overlapping ingest/volume, or explicit accept that one local sequential operator is the whole contract
 expected: No silent corruption, or a documented refusal
-result: [pending]
+result: pass
 
 ## Summary
 
 total: 1
-passed: 0
+passed: 1
 issues: 0
-pending: 1
+pending: 0
 skipped: 0
 blocked: 0
 
