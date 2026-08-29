@@ -4,9 +4,33 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
+from kcs_core.calc import compute_aea
 from kcs_core.golden import GoldenProfile
+from kcs_core.station import Station
+from kcs_core.tabular import SeriesMapping, TabularMapping, TableRow, TabularTable
 
 FIXTURE = Path(__file__).parent / "fixtures" / "k95_design.csv"
+GOLDEN = Path(__file__).parent / "golden"
+K95_FIXTURE = GOLDEN / "k95_km30620_km30800.json"
+K98_FIXTURE = GOLDEN / "k98_km30087_km30220.json"
+
+
+def _table_from_fixture(fixture):
+    """Build a TabularTable in-memory from a committed golden fixture's station
+    areas so pytest never opens Excel or the binary workbooks (QTY-03)."""
+    series = fixture["series"]
+    rows = [
+        TableRow(
+            Station(entry["metres"], Decimal(entry["metres"]), entry["metres"]),
+            {series: Decimal(entry["area"])},
+            {},
+        )
+        for entry in fixture["stations"]
+    ]
+    mapping = TabularMapping(
+        sheet=None, station_col="station", areas=[SeriesMapping(series, series)]
+    )
+    return TabularTable(mapping=mapping, rows=rows)
 
 
 def test_profile_v1_locked():
@@ -22,6 +46,49 @@ def test_round_half_up_tie():
     # synthetic .xx5 tie rounds up, matching Excel ROUND half-away-from-zero (A2)
     assert GoldenProfile().round_report(Decimal("1.005")) == Decimal("1.01")
     assert GoldenProfile().round_report(Decimal("1.015")) == Decimal("1.02")
+
+
+def test_k95_total():
+    fixture = json.loads(K95_FIXTURE.read_text(encoding="utf-8"))
+    table = _table_from_fixture(fixture)
+    result = compute_aea(table, fixture["range_start"], fixture["range_end"])
+    profile = GoldenProfile()
+    total = sum((i.volume for i in result.intervals["design"]), Decimal(0))
+    assert str(profile.round_report(total)) == fixture["displayed_total"]
+    assert str(result.totals_displayed["design"]) == fixture["displayed_total"]
+
+
+def test_k95_per_interval_displayed():
+    fixture = json.loads(K95_FIXTURE.read_text(encoding="utf-8"))
+    table = _table_from_fixture(fixture)
+    result = compute_aea(table, fixture["range_start"], fixture["range_end"])
+    profile = GoldenProfile()
+    intervals = result.intervals["design"]
+    assert len(intervals) == len(fixture["interval_volumes"]) == 10
+    displayed = [str(profile.round_report(i.volume)) for i in intervals]
+    assert displayed == fixture["displayed_intervals"]
+    # full precision preserved on the interval object (D-14)
+    assert intervals[7].volume == Decimal("2254.89645")
+    # first-station volume 0 is a station row, not an IntervalResult (QTY-02)
+    assert all(i.to_m != Decimal("30620") for i in intervals)
+
+
+def test_k95_not_cached_float():
+    fixture = json.loads(K95_FIXTURE.read_text(encoding="utf-8"))
+    assert fixture["displayed_total"] == "73484.24"
+    # the dtich G77 cached IEEE artifact must not be the expected total (D-13)
+    assert "73484.23815000006" not in json.dumps(fixture)
+    assert "authority" in fixture
+
+
+def test_profile_locked():
+    import inspect
+
+    assert GoldenProfile.version == "v1"
+    # round_report has no caller-selectable precision/places argument (D-15)
+    sig = inspect.signature(GoldenProfile.round_report)
+    assert "places" not in sig.parameters
+    assert "precision" not in sig.parameters
 
 
 def test_cli_ingest_volume(tmp_path, monkeypatch):
