@@ -2,17 +2,17 @@
 gsd_state_version: 1.0
 current_phase: 02
 current_phase_name: Golden AEA Quantities
-status: executing
-stopped_at: Completed 02-03-PLAN.md
-last_updated: "2026-08-29T04:53:12.370Z"
+status: verifying
+stopped_at: Completed 02-04-PLAN.md
+last_updated: "2026-08-29T04:57:53.652Z"
 last_activity: 2026-08-29
 last_activity_desc: Phase 02 execution started
-state_head: 9474745ac7c8663b356fc827d4f370a4bde2f586
+state_head: 06e8480070287841d423e392e17a74568330e124
 progress:
   total_phases: 7
   completed_phases: 1
   total_plans: 6
-  completed_plans: 5
+  completed_plans: 6
   percent: 14
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-08-28)
 
 Phase: 02 (Golden AEA Quantities) — EXECUTING
 Plan: 4 of 4
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-08-29 — Phase 02 execution started
 
 Progress: [█░░░░░░░░░] 14%
@@ -63,6 +63,7 @@ Progress: [█░░░░░░░░░] 14%
 | Phase 02-golden-aea-quantities P01 | 12 | 2 tasks | 9 files |
 | Phase 02-golden-aea-quantities P02 | 18 | 3 tasks | 5 files |
 | Phase 02-golden-aea-quantities P03 | 12 | 2 tasks | 3 files |
+| Phase 02-golden-aea-quantities P04 | 18 | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -88,6 +89,9 @@ Recent decisions affecting current work:
 - [Phase 02]: Row provenance is alias -> list of dicts {ref, formula, cached}; coalesced duplicates merge the lists (D-04, D-03)
 - [Phase 02]: Blank/non-numeric area errors name both the station text and the alias so every affected station/series is reported (D-11)
 - [Phase 02]: Off-coc bounds interpolate at full Decimal precision as tagged InterpolatedRow; exact-on-coc stays original; extrapolation and reversed/equal bounds refused (D-05..D-08)
+- [Phase 02]: Golden fixtures store displayed authority and full-precision volumes as JSON strings; the dtich G77 cached IEEE artifact is never the expected total (D-13)
+- [Phase 02]: compare_to_fixture walks intervals in order then the total, raising GoldenMismatch at the first divergent step with operands/formula/policy (D-16)
+- [Phase 02]: GoldenMismatch policy names 2 dp and ROUND_HALF_UP; synthetic 1.225 -> 1.23 inferred from Excel ROUND, no golden .xx5 cell (A2, D-15)
 
 ### Pending Todos
 
@@ -110,6 +114,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-08-29T04:53:12.284Z
-Stopped at: Completed 02-03-PLAN.md
+Last session: 2026-08-29T04:57:53.576Z
+Stopped at: Completed 02-04-PLAN.md
 Resume file: None
