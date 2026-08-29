@@ -243,13 +243,14 @@ def _read_xlsx(source: Path, mapping: TabularMapping, errors: list[str]) -> list
 
 
 def _coalesce(rows: list[TableRow], errors: list[str]) -> list[TableRow]:
-    """Group by canonical_id; agreeing duplicates coalesce with merged provenance,
-    conflicts append an error and emit no partial row (D-04)."""
-    groups: dict[str, list[TableRow]] = {}
+    """Group by Station.metres (Decimal equality) so trailing-zero spellings of
+    the same chainage collide; agreeing duplicates coalesce with merged
+    provenance, conflicts append an error and emit no partial row (D-04, CR-03)."""
+    groups: dict[Decimal, list[TableRow]] = {}
     for r in rows:
-        groups.setdefault(r.station.canonical_id, []).append(r)
+        groups.setdefault(r.station.metres, []).append(r)
     out: list[TableRow] = []
-    for cid, group in groups.items():
+    for metres, group in groups.items():
         if len(group) == 1:
             out.append(group[0])
             continue
@@ -259,7 +260,7 @@ def _coalesce(rows: list[TableRow], errors: list[str]) -> list[TableRow]:
             vals = {r.areas[alias] for r in group}
             if len(vals) > 1:
                 errors.append(
-                    f"conflicting duplicate station {cid}: {alias} values "
+                    f"conflicting duplicate station {metres}: {alias} values "
                     + ", ".join(sorted(str(v) for v in vals))
                 )
                 conflict = True
