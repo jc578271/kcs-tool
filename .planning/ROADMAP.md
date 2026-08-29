@@ -59,7 +59,7 @@ Plans:
   3. User can obtain volumes using average-end-area `V = L × (A₁ + A₂) / 2` matching the approved sample method
   4. User can obtain printed totals that match golden workbook cells after the documented rounding policy; intermediate values keep full precision
 
-**Plans:** 4/4 plans executed
+**Plans:** 5 plans
 
 Plans:
 **Wave 1**
@@ -71,6 +71,10 @@ Plans:
 - [x] 02-02-PLAN.md — XLSX cached ingest, mapping, duplicates, hash-guard
 - [x] 02-03-PLAN.md — Off-coc interpolation and range fail-closed
 - [x] 02-04-PLAN.md — Golden K95/K98 fixtures and mismatch report
+
+**Wave 3** *(gap closure; blocked on Wave 2)*
+
+- [ ] 02-05-PLAN.md — D-04 ingest fail-closed: ragged CSV, partial XLSX, metres coalesce
 
 ### Phase 3: Confirmed DWG Geometry
 
