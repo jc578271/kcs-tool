@@ -69,3 +69,15 @@ def test_k95_displayed_total(tmp_path):
     profile = GoldenProfile()
     assert profile.round_report(result.totals_full["design"]) == Decimal("73484.24")
     assert str(result.totals_displayed["design"]) == "73484.24"
+
+
+def test_start_equals_end_fails(tmp_path):
+    table = _table(tmp_path)
+    with pytest.raises(VolumeError):
+        compute_aea(table, "Km30+620", "Km30+620")
+
+
+def test_reversed_bounds_not_swapped(tmp_path):
+    table = _table(tmp_path)
+    with pytest.raises(VolumeError):
+        compute_aea(table, "Km30+800", "Km30+620")

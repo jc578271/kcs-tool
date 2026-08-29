@@ -69,3 +69,56 @@ def test_parse_station_reused(tmp_path):
     peg = next(r for r in table.rows if r.station.metres == Decimal("30763.93"))
     assert isinstance(peg.station, Station)
     assert peg.station.metres == Decimal("30763.93")
+
+
+def _write_csv(tmp_path, text: str) -> Path:
+    p = tmp_path / "t.csv"
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def test_empty_table_fails(tmp_path):
+    # header only, no data rows
+    src = _write_csv(tmp_path, "station,design\n")
+    run_dir = start_run(tmp_path, [src])
+    with pytest.raises(IngestError):
+        ingest_tabular(run_dir, src, _mapping())
+    assert not (run_dir / "tabular.json").exists()
+
+
+def test_missing_station_or_area_column_fails(tmp_path):
+    src = _write_csv(tmp_path, "station,design\nKm30+620,734.55\n")
+    run_dir = start_run(tmp_path, [src])
+    # missing station column
+    bad = TabularMapping(sheet=None, station_col="nope", areas=[SeriesMapping("design", "design")])
+    with pytest.raises(IngestError) as ei:
+        ingest_tabular(run_dir, src, bad)
+    assert "nope" in str(ei.value)
+    # missing area column
+    bad2 = TabularMapping(sheet=None, station_col="station", areas=[SeriesMapping("design", "nope")])
+    with pytest.raises(IngestError) as ei2:
+        ingest_tabular(run_dir, src, bad2)
+    assert "nope" in str(ei2.value)
+    assert not (run_dir / "tabular.json").exists()
+
+
+def test_unparseable_station_row_fails_whole(tmp_path):
+    src = _write_csv(
+        tmp_path, "station,design\nKm30+620,734.55\nBADSTATION,1\nKm30+640,682.5\n"
+    )
+    run_dir = start_run(tmp_path, [src])
+    with pytest.raises(IngestError) as ei:
+        ingest_tabular(run_dir, src, _mapping())
+    assert "BADSTATION" in str(ei.value)
+    assert not (run_dir / "tabular.json").exists()
+
+
+def test_aggregated_errors(tmp_path):
+    src = _write_csv(
+        tmp_path, "station,design\nBAD1,1\nKm30+620,734.55\nBAD2,2\n"
+    )
+    run_dir = start_run(tmp_path, [src])
+    with pytest.raises(IngestError) as ei:
+        ingest_tabular(run_dir, src, _mapping())
+    assert len(ei.value.errors) >= 2
+    assert not (run_dir / "tabular.json").exists()

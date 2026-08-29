@@ -151,6 +151,8 @@ def ingest_tabular(run_dir: Path, source: Path, mapping: TabularMapping) -> Tabu
         raise IngestError(errors)
 
     rows = _read_csv(source, mapping, errors)
+    if not rows:
+        errors.append("empty table: no data rows")
     if errors:
         raise IngestError(errors)
 
