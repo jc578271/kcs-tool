@@ -12,7 +12,7 @@ Requirements for initial release. Each maps to roadmap phases.
 - [x] **ING-01**: User can run a job without modifying source DWG, XLSM, PDF, XLSX, or CSV; all writes go to a new run output folder and source hashes are recorded
 - [x] **ING-02**: User can enter mixed station strings (`Km30+087`, `Km30087`, `30763.93`, comma or dot decimals) and see the original display string preserved in outputs
 - [ ] **ING-03**: User can ingest 2D cross-sections from a DWG via AutoCAD MCP into a working DXF copy without QSAVE of the source drawing
-- [ ] **ING-04**: User can ingest tabulated stations and areas from Excel/CSV as corroborating quantity data
+- [x] **ING-04**: User can ingest tabulated stations and areas from Excel/CSV as corroborating quantity data
 - [ ] **ING-05**: User can ingest vector PDF or image cross-sections only after confirming scale, alignment (tim), elevation datum, and picked lines; this path may trail the first DWG golden match
 - [x] **ING-06**: User can keep Vietnamese labels and diacritics through ingest and dossier export
 
@@ -27,9 +27,9 @@ Requirements for initial release. Each maps to roadmap phases.
 
 - [ ] **GEO-01**: User can obtain per-station areas for existing–design, existing–as-built, design–as-built, and each K layer
 - [ ] **GEO-02**: User does not see unclosed or self-intersecting polygons included in approved totals; those stations stay on a named exception list
-- [ ] **QTY-01**: User can request an arbitrary chainage range, including unequal station spacing and extra cọc, and receive interval lengths from actual station differences
-- [ ] **QTY-02**: User can obtain volumes using average-end-area `V = L × (A₁ + A₂) / 2` matching the approved sample method
-- [ ] **QTY-03**: User can obtain printed totals that match golden workbook cells after the documented rounding policy; intermediate values keep full precision
+- [x] **QTY-01**: User can request an arbitrary chainage range, including unequal station spacing and extra cọc, and receive interval lengths from actual station differences
+- [x] **QTY-02**: User can obtain volumes using average-end-area `V = L × (A₁ + A₂) / 2` matching the approved sample method
+- [x] **QTY-03**: User can obtain printed totals that match golden workbook cells after the documented rounding policy; intermediate values keep full precision
 - [ ] **QTY-04**: User can obtain this-period remaining quantities versus BVTC and prior lots for nền only, without mixing shoulder (lề) into nền K95
 
 ### Layer cut
@@ -95,7 +95,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | ING-01 | Phase 1 | Complete |
 | ING-02 | Phase 1 | Complete |
 | ING-03 | Phase 3 | Pending |
-| ING-04 | Phase 2 | Pending |
+| ING-04 | Phase 2 | Complete |
 | ING-05 | Phase 7 | Pending |
 | ING-06 | Phase 1 | Complete |
 | MAP-01 | Phase 3 | Pending |
@@ -104,9 +104,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | MAP-04 | Phase 3 | Pending |
 | GEO-01 | Phase 3 | Pending |
 | GEO-02 | Phase 3 | Pending |
-| QTY-01 | Phase 2 | Pending |
-| QTY-02 | Phase 2 | Pending |
-| QTY-03 | Phase 2 | Pending |
+| QTY-01 | Phase 2 | Complete |
+| QTY-02 | Phase 2 | Complete |
+| QTY-03 | Phase 2 | Complete |
 | QTY-04 | Phase 4 | Pending |
 | LAY-01 | Phase 4 | Pending |
 | LAY-02 | Phase 4 | Pending |
