@@ -1,5 +1,6 @@
 """AEA volume tests over actual station differences (QTY-01, QTY-02, D-08, D-14)."""
 
+import json
 from decimal import Decimal
 from pathlib import Path
 
@@ -19,6 +20,23 @@ def _table(tmp_path):
     run_dir = start_run(tmp_path, [src])
     mapping = TabularMapping(
         sheet=None, station_col="station", areas=[SeriesMapping("design", "design")]
+    )
+    return ingest_tabular(run_dir, src, mapping)
+
+
+def _table_series(tmp_path, rows, aliases):
+    """Build a table from (station_text, area_tuple) rows over the given aliases."""
+    src = tmp_path / "t.csv"
+    header = "station," + ",".join(aliases)
+    lines = [header] + [
+        f"{st},{','.join(str(a) for a in areas)}" for st, areas in rows
+    ]
+    src.write_text("\n".join(lines), encoding="utf-8")
+    run_dir = start_run(tmp_path, [src])
+    mapping = TabularMapping(
+        sheet=None,
+        station_col="station",
+        areas=[SeriesMapping(a, a) for a in aliases],
     )
     return ingest_tabular(run_dir, src, mapping)
 
@@ -81,3 +99,68 @@ def test_reversed_bounds_not_swapped(tmp_path):
     table = _table(tmp_path)
     with pytest.raises(VolumeError):
         compute_aea(table, "Km30+800", "Km30+620")
+
+
+# --- Task 1: off-coc bound interpolation (D-05, D-07, D-08) ---
+
+
+def test_interpolate_km30635(tmp_path):
+    table = _table(tmp_path)
+    result = compute_aea(table, "Km30+635", "Km30+640")
+    assert len(result.interpolated) == 1
+    row = result.interpolated[0]
+    assert row.metres == Decimal("30635")
+    assert row.kind == "interpolated"
+    assert row.left_station == Decimal("30620")
+    assert row.right_station == Decimal("30640")
+    assert row.ratio == Decimal("0.75")
+    assert row.areas["design"] == Decimal("695.5125")
+
+
+def test_interpolate_both_ends_keeps_extra_peg(tmp_path):
+    table = _table(tmp_path)
+    result = compute_aea(table, "Km30+635", "Km30+775")
+    metres = [r.metres for r in result.interpolated]
+    assert Decimal("30635") in metres
+    assert Decimal("30775") in metres
+    # extra peg 30763.93 still splits intervals (D-08)
+    lengths = [i.length for i in result.intervals["design"]]
+    assert Decimal("3.93") in lengths
+
+
+def test_exact_on_coc_not_interpolated(tmp_path):
+    table = _table(tmp_path)
+    result = compute_aea(table, "Km30+620", "Km30+800")
+    assert result.interpolated == []
+    first = result.intervals["design"][0]
+    assert first.a1 == Decimal("734.55")
+
+
+def test_interpolate_all_selected_series(tmp_path):
+    table = _table_series(
+        tmp_path,
+        [("Km30+620", (734.55, 700.0)), ("Km30+640", (682.5, 650.0))],
+        ["design", "asbuilt"],
+    )
+    result = compute_aea(table, "Km30+635", "Km30+640", series=["design", "asbuilt"])
+    assert len(result.interpolated) == 1
+    row = result.interpolated[0]
+    assert row.areas["design"] == Decimal("695.5125")
+    assert row.areas["asbuilt"] == Decimal("662.5")
+
+
+def test_volume_json_interpolated(tmp_path):
+    from kcs_core.result import write_volume
+
+    table = _table(tmp_path)
+    result = compute_aea(table, "Km30+635", "Km30+640")
+    path = write_volume(tmp_path, result)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    interp = data["interpolated"]
+    assert isinstance(interp, list) and len(interp) == 1
+    entry = interp[0]
+    assert entry["kind"] == "interpolated"
+    assert entry["left_station"] == "30620"
+    assert entry["right_station"] == "30640"
+    assert entry["ratio"] == "0.75"
+    assert entry["areas"]["design"] == "695.5125"
