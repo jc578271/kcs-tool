@@ -9,7 +9,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from shapely import is_valid, is_valid_reason
-from shapely.geometry import LineString
+from shapely.geometry import LineString, Polygon
 from shapely.ops import polygonize, unary_union
 
 from kcs_core.profile import token_valid
@@ -80,60 +80,95 @@ def _station_dict(station: Station) -> dict:
     }
 
 
-def _polygonize_kind(summary, kind: str, handles) -> tuple[list, list, Decimal]:
-    """Node + polygonize the confirmed lines for a kind. Returns
-    (components, exceptions, total). A single polygon is a plain component
+def _build_kind_geometry(summary, kind: str, handles) -> tuple[list, list, Decimal]:
+    """Build the components, exceptions, and total for one area kind from its
+    confirmed handles. Closed rings become Polygons gated on is_valid (D-16);
+    open lines are noded + polygonized. A single polygon is a plain component
     (D-12); multiple polygons are lobes that must each be confirmed via the
     summary's lobes list (D-13). Invalid or unconfirmed polygons stay named
     exceptions, never in totals (D-16)."""
     station = _station(summary)
     canonical = station.canonical_id
-    lines = _lines_from_handles(summary, handles)
-    if not lines:
-        return [], [], Decimal(0)
-    noded = unary_union(lines)
-    segments = list(noded.geoms) if noded.geom_type == "MultiLineString" else [noded]
-    polys = list(polygonize(segments))
+    sid = summary["section_id"]
+    assignment = summary.get("assignment", {})
+    entities = summary.get("entities", {})
     confirmed_lobes = set(summary.get("lobes", []))
     components: list[dict] = []
     exceptions: list[dict] = []
     total = Decimal(0)
-    if not polys:
-        # Open pair: confirmed lines do not close into any region (D-14, D-16).
-        exceptions.append(
-            {
-                "id": f"{kind}-{canonical}-open",
-                "station": _station_dict(station),
-                "kind": kind,
-                "reason": "unclosed pair: no closed region from confirmed lines",
-            }
-        )
-        return components, exceptions, total
-    for idx, poly in enumerate(polys):
-        cid = f"lob-{canonical}-{idx}" if len(polys) > 1 else f"{kind}-{canonical}-{idx}"
-        if not is_valid(poly):
+    open_lines: list[LineString] = []
+    comp_idx = 0
+
+    for h in handles:
+        if assignment.get(h, sid) != sid or h not in entities:
+            continue
+        ent = entities[h]
+        if ent.get("closed"):
+            pts = [(float(p["x"]), float(p["y"])) for p in ent["points"]]
+            poly = Polygon(pts)
+            cid = f"{kind}-{canonical}-{comp_idx}"
+            comp_idx += 1
+            if not is_valid(poly):
+                exceptions.append(
+                    {
+                        "id": cid,
+                        "station": _station_dict(station),
+                        "kind": kind,
+                        "reason": is_valid_reason(poly),
+                    }
+                )
+                continue
+            a = Decimal(str(poly.area))
+            components.append({"component_id": cid, "area": a})
+            total += a
+        else:
+            open_lines.append(_line_from_entity(ent))
+
+    if open_lines:
+        noded = unary_union(open_lines)
+        segments = list(noded.geoms) if noded.geom_type == "MultiLineString" else [noded]
+        polys = list(polygonize(segments))
+        if not polys:
+            # Open pair: confirmed lines do not close into any region (D-14, D-16).
             exceptions.append(
                 {
-                    "id": cid,
+                    "id": f"{kind}-{canonical}-open",
                     "station": _station_dict(station),
                     "kind": kind,
-                    "reason": is_valid_reason(poly),
+                    "reason": "unclosed pair: no closed region from confirmed lines",
                 }
             )
-            continue
-        if len(polys) > 1 and cid not in confirmed_lobes:
-            exceptions.append(
-                {
-                    "id": cid,
-                    "station": _station_dict(station),
-                    "kind": kind,
-                    "reason": "unconfirmed lobe",
-                }
+        for idx, poly in enumerate(polys):
+            cid = (
+                f"lob-{canonical}-{idx}"
+                if len(polys) > 1
+                else f"{kind}-{canonical}-{comp_idx}"
             )
-            continue
-        a = Decimal(str(poly.area))
-        components.append({"component_id": cid, "area": a})
-        total += a
+            comp_idx += 1
+            if not is_valid(poly):
+                exceptions.append(
+                    {
+                        "id": cid,
+                        "station": _station_dict(station),
+                        "kind": kind,
+                        "reason": is_valid_reason(poly),
+                    }
+                )
+                continue
+            if len(polys) > 1 and cid not in confirmed_lobes:
+                exceptions.append(
+                    {
+                        "id": cid,
+                        "station": _station_dict(station),
+                        "kind": kind,
+                        "reason": "unconfirmed lobe",
+                    }
+                )
+                continue
+            a = Decimal(str(poly.area))
+            components.append({"component_id": cid, "area": a})
+            total += a
+
     exceptions.sort(key=lambda e: (Decimal(e["station"]["metres"]), e["id"]))
     return components, exceptions, total
 
@@ -143,7 +178,7 @@ def _compute_pair(summary, kind: str, roles: tuple) -> StationArea:
     for role in roles:
         handles.extend(summary.get("roles", {}).get(role, []))
     handles.extend(summary.get("closures", []))
-    components, exceptions, total = _polygonize_kind(summary, kind, handles)
+    components, exceptions, total = _build_kind_geometry(summary, kind, handles)
     return StationArea(_station(summary), kind, "approved", components, total, exceptions)
 
 
@@ -151,9 +186,11 @@ def _compute_k_region(summary, region: dict) -> StationArea:
     station = _station(summary)
     kind = region["class"]
     region_id = region["region_id"]
-    components, exceptions, total = _polygonize_kind(summary, kind, region.get("handles", []))
-    for c in components:
-        c["component_id"] = region_id
+    components, exceptions, total = _build_kind_geometry(
+        summary, kind, region.get("handles", [])
+    )
+    for i, c in enumerate(components):
+        c["component_id"] = region_id if i == 0 else f"{region_id}-{i}"
         c["provenance_text"] = region.get("provenance_text")
         c["suggested_order"] = region.get("suggested_order")
     return StationArea(station, kind, "approved", components, total, exceptions)
