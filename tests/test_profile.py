@@ -20,8 +20,8 @@ from kcs_core.profile import (
     propose_candidates,
     set_run_gap_tolerance,
     token_valid,
-    write_profile,
 )
+from kcs_core.result import write_profile
 from kcs_core.run import start_run
 
 FIXTURE = Path(__file__).parent / "fixtures"
@@ -95,3 +95,83 @@ def test_asbuilt_and_k_rules(tracer_model):
     for ents in candidates.values():
         for e in ents:
             assert not getattr(e, "approved", False)
+
+
+def test_run_local_override_does_not_bump_version(tmp_path):
+    run_dir = _setup_run(tmp_path)
+    write_profile(run_dir, _profile())
+    apply_run_override(run_dir, "existing", ["H1", "H2"])
+    assert load_profile(run_dir).version == "1"
+    data = json.loads((run_dir / "profile.json").read_text(encoding="utf-8"))
+    assert data["version"] == "1"
+    assert data["rules"][0]["role"] == "existing"
+    assert data["rules"][0]["layers"] == ["HT"]
+
+
+def test_promote_creates_new_version(tmp_path):
+    run_dir = _setup_run(tmp_path)
+    write_profile(run_dir, _profile())
+    apply_run_override(run_dir, "existing", ["H1"])
+    new_profile = promote_profile(run_dir)
+    assert new_profile.version == "2"
+    data = json.loads((run_dir / "profile.json").read_text(encoding="utf-8"))
+    assert data["version"] == "2"
+
+
+def test_run_records_snapshot(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    write_profile(run_dir, _profile())
+    confirm_section(run_dir, tracer_summary)
+    snapshot_path = run_dir / "profile_snapshot.json"
+    assert snapshot_path.exists()
+    before = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    assert before["profile_version"] == "1"
+    apply_run_override(run_dir, "existing", ["H1"])
+    promote_profile(run_dir)
+    after = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    assert after == before  # snapshot unchanged by promote (D-06)
+
+
+def test_change_invalidates_token(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    confirm_section(run_dir, tracer_summary)
+    summary_path = run_dir / "summaries" / "sec-30620.json"
+    data = json.loads(summary_path.read_text(encoding="utf-8"))
+    data["roles"]["existing"] = ["CHANGED_HANDLE"]
+    summary_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    token = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))[0]
+    assert token_valid(token, data) is False
+    with pytest.raises(AreaError):
+        compute_section_areas(run_dir, "sec-30620")
+
+
+def test_gap_tolerance_default():
+    profile = _profile()
+    assert profile.gap_tolerance == Decimal("0.010")
+    assert profile.units == "metres"
+
+
+def test_run_override_tolerance(tmp_path):
+    run_dir = _setup_run(tmp_path)
+    write_profile(run_dir, _profile())
+    set_run_gap_tolerance(run_dir, Decimal("0.005"))
+    overrides = json.loads((run_dir / "overrides.json").read_text(encoding="utf-8"))
+    assert overrides["gap_tolerance"] == "0.005"
+    assert overrides["units"] == "metres"
+    profile_data = json.loads((run_dir / "profile.json").read_text(encoding="utf-8"))
+    assert profile_data["gap_tolerance"] == "0.010"
+
+
+def test_effective_value_persisted(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    write_profile(run_dir, _profile())
+    set_run_gap_tolerance(run_dir, Decimal("0.005"))
+    confirm_section(run_dir, tracer_summary)
+    snapshot = json.loads(
+        (run_dir / "profile_snapshot.json").read_text(encoding="utf-8")
+    )
+    assert snapshot["gap_tolerance"] == "0.005"
+    assert snapshot["units"] == "metres"
+    eff, units = effective_gap_tolerance(run_dir)
+    assert eff == Decimal("0.005")
+    assert units == "metres"

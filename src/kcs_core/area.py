@@ -12,7 +12,7 @@ from shapely import is_valid, is_valid_reason
 from shapely.geometry import LineString
 from shapely.ops import polygonize, unary_union
 
-from kcs_core.profile import summary_hash
+from kcs_core.profile import token_valid
 from kcs_core.station import Station
 
 
@@ -100,14 +100,14 @@ def _compute_existing_design(summary) -> StationArea:
     return StationArea(station, "existing-design", "approved", components, total, exceptions)
 
 
-def _token_hash(run_dir: Path, section_id: str) -> str | None:
+def _token(run_dir: Path, section_id: str) -> dict | None:
     approvals_path = run_dir / "approvals.json"
     if not approvals_path.exists():
         return None
     approvals = json.loads(approvals_path.read_text(encoding="utf-8"))
     for token in approvals:
         if token.get("section") == section_id:
-            return token.get("summary_hash")
+            return token
     return None
 
 
@@ -134,7 +134,8 @@ def compute_section_areas(run_dir: Path, section_id: str) -> list[StationArea]:
     target = summaries[section_id]
 
     # D-05: the token must match the persisted summary's content hash.
-    if summary_hash(target) != _token_hash(run_dir, section_id):
+    token = _token(run_dir, section_id)
+    if token is None or not token_valid(token, target):
         raise AreaError([f"summary hash mismatch for section {section_id}"])
 
     ed = _compute_existing_design(target)
@@ -176,7 +177,8 @@ def assert_writable(run_dir: Path) -> None:
                 errors.append(f"section {sid} has no confirmed summary")
                 continue
             data = json.loads(summary_path.read_text(encoding="utf-8"))
-            if summary_hash(data) != _token_hash(run_dir, sid):
+            token = _token(run_dir, sid)
+            if token is None or not token_valid(token, data):
                 errors.append(f"section {sid} summary hash mismatch")
     # duplicate handle check across confirmed summaries
     summaries_dir = run_dir / "summaries"
