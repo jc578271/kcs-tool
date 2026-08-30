@@ -95,12 +95,12 @@ Plans:
 Plans:
 **Wave 1**
 
-- [ ] 03-01-PLAN.md — Tracer: working DXF ingest, one-summary confirm, existing-design area 20
+- [ ] 03-01-PLAN.md — Tracer: working DXF ingest, one-summary confirm, existing-design area 20; sample census excerpt
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
 - [ ] 03-02-PLAN.md — Mapping profile persist, propose-not-approve, override vs promote, gap_tolerance
-- [ ] 03-03-PLAN.md — Region-bounded discovery, low-confidence labels, entity-in-two-regions block
+- [ ] 03-03-PLAN.md — Region-bounded discovery, low-confidence labels, entity-in-two-regions confirm/compute gate
 
 **Wave 3** *(blocked on Wave 2)*
 

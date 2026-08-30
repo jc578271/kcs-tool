@@ -399,27 +399,27 @@ token = {"section": canonical_id,
 | A4 | `shapely.is_valid_reason` (functional API) and legacy `shapely.validation.explain_validity` both exist in 2.1.2. Only `is_valid`/`is_valid_reason` are directly cited this session. | Code Examples / Pitfall 3 | The exception reason string is cosmetic on the named exception list; if `is_valid_reason` were absent, `explain_validity` is the documented fallback. Low risk. |
 | A5 | Stable ID syntax and section-proposal scoring are discretion items. Proposal: `sec-<canonical_id>` sections, components `k95-<canonical_id>-<n>` / lobes `lob-<canonical_id>-<n>`, entities by `#<handle>`. | Architectural Map / Discretion | These are advisory; the planner/executor may pick a different syntax as long as it is stable, replayable, and recorded. Medium — Phase 4/6 consumers depend on stable region IDs (D-15). |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **What does the sample DWG census actually yield ($INSUNITS, layers/colors/linetypes, roles)?**
+1. **RESOLVED: 03-01** (AutoCAD checkpoint + post-checkpoint census fixture task). **What does the sample DWG census actually yield ($INSUNITS, layers/colors/linetypes, roles)?**
    - What we know: the sample is `BVHC dao dap dot 13.dwg`, AC1021; `plot.log` shows paperspace scale `1:0.213993` (not geometry); the CSV is a 3-point stub, not a role legend (PITFALLS). ezdxf reads `$INSUNITS` and `dxf.layer`/`dxf.color` (`[CITED: ezdxf docs]`).
    - What's unclear: the concrete roles-per-layer mapping and the metre-unit confirmation — not verifiable headless.
-   - Recommendation: Wave 0 runs the AutoCAD MCP sequence once (open → get_variables → save_as_dxf) and commits one fixture DXF/geometry JSON. The profile census entry is derived from that, never guessed. Planner must make this a Wave-0 task (it gates A1).
+   - Recommendation: Wave 0 runs the AutoCAD MCP sequence once (open → get_variables → save_as_dxf) and commits one fixture DXF/geometry JSON. The profile census entry is derived from that, never guessed. Planner must make this a Wave-0 task (it gates A1). Locked in 03-01 checkpoint plus the census excerpt/`census.json` task.
 
-2. **Which exact area kinds are mandatory for GEO-01 per section, and what does each role pair yield when a role is `not applicable` (D-07)?**
+2. **RESOLVED: 03-01 + 03-05**. **Which exact area kinds are mandatory for GEO-01 per section, and what does each role pair yield when a role is `not applicable` (D-07)?**
    - What we know: D-07 — absent roles confirmed `not applicable` with a reason; area kinds that depend on that role stay unavailable, but independently complete pairs still compute. GEO-01 lists existing–design, existing–as-built, design–as-built, and each K layer; MAP-02 requires confirming existing/design/as-built/K-boundary on every section.
    - What's unclear: whether as-built (hoàn công) is present on every section or often missing (driving many `not applicable`).
-   - Recommendation: implement all four kinds plus per-K-layer, keyed by confirmed role pairs; `not applicable` emits a labelled gap, not a zero, and never invents as-built.
+   - Recommendation: implement all four kinds plus per-K-layer, keyed by confirmed role pairs; `not applicable` emits a labelled gap, not a zero, and never invents as-built. Locked: 03-01 tracer writes NA kinds unavailable (not Decimal 0); 03-05 builds remaining kinds.
 
-3. **What is the initial small-gap tolerance value (D-09)?**
+3. **RESOLVED: 03-02 + 03-04**. **What is the initial small-gap tolerance value (D-09)?**
    - What we know: it is a project-profile value with explicit drawing units, run-overridable, persisted with the result. The discretion says "after the sample DWG census."
    - What's unclear: the actual metre/unit value on the sample (unit errors dominate).
-   - Recommendation: derive from the census + known-dimension check; a reasonable engineering default is 0.010 m (10 mm) in metres, but lock it only after confirming units. Planner: parameterise, do not hard-code, and record the effective value in `areas.json`.
+   - Recommendation: derive from the census + known-dimension check; a reasonable engineering default is 0.010 m (10 mm) in metres, but lock it only after confirming units. Planner: parameterise, do not hard-code, and record the effective value in `areas.json`. Locked: 03-02 default Decimal 0.010 metres with run override in `overrides.json` only; 03-04 `propose_repairs` reads `effective_tolerance`.
 
-4. **How does Phase 3 emit provisional areas while other sections are unresolved (D-11)?**
+4. **RESOLVED: 03-05**. **How does Phase 3 emit provisional areas while other sections are unresolved (D-11)?**
    - What we know: provisional per-section areas may be clearly labeled; the run stays paused; no final aggregate or CAD/Excel write until required checkpoints resolve (MAP-04).
    - What's unclear: whether the CLI should expose a separate `--provisional` result writer vs. a `status: provisional|approved` on `areas.json`.
-   - Recommendation: a single `areas.json` where each section row carries `status` (`provisional`/`approved`) and the totals section is absent or labeled until every station in scope is approved. Write-refusal is a guard on the promotion step, not a separate artifact.
+   - Recommendation: a single `areas.json` where each section row carries `status` (`provisional`/`approved`) and the totals section is absent or labeled until every station in scope is approved. Write-refusal is a guard on the promotion step, not a separate artifact. Locked: 03-05 `run_status` paused, missing `totals` key, `assert_writable` raises, `kcs areas` exits 2.
 
 ## Environment Availability
 
