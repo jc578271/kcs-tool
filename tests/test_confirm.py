@@ -120,7 +120,7 @@ def test_cli_discover_confirm_areas(tmp_path, monkeypatch, tracer_summary):
     monkeypatch.chdir(tmp_path)
     run_id = run_dir.name
 
-    rc = main(["discover", "--run", run_id, "--dxf", str(dxf), "--region", "-1,-1,11,4"])
+    rc = main(["discover", "--run", run_id, "--dxf", str(dxf), "--region=-1,-1,11,4"])
     assert rc == 0
 
     summary_path = tmp_path / "tracer_summary.json"

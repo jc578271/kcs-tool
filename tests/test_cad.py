@@ -42,8 +42,7 @@ def test_parse_dxf_insunits():
 def test_lwpolyline_keeps_bulge(tmp_path):
     doc = ezdxf.new("R2013")
     msp = doc.modelspace()
-    lw = msp.add_lwpolyline([(0, 0), (10, 0)])
-    lw[0].dxf.bulge = 1
+    lw = msp.add_lwpolyline([(0, 0, 1), (10, 0, 0)], format="xyb")
     p = tmp_path / "bulge.dxf"
     doc.saveas(p)
     model = parse_dxf(p)

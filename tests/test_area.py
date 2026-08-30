@@ -59,13 +59,14 @@ def test_compute_refuses_duplicate_handle(tmp_path, tracer_summary):
     assert "handle" in str(ei.value)
 
 
-def test_compute_unique_handle_after_assignment(tmp_path, tracer_model):
+def test_compute_unique_handle_after_assignment(tmp_path, tracer_summary, tracer_model):
     run_dir = _setup_run(tmp_path)
     h = [e for e in tracer_model.entities if e.layer == "HT"][0].handle
     # s1 owns the full tracer section; s2 shares handle H but assignment gives
     # H to s1, so s2 owns no geometry.
-    s1 = {
-        "section_id": "sec-30620",
+    s1 = dict(tracer_summary, assignment={h: "sec-30620"})
+    s2 = {
+        "section_id": "sec-30621",
         "station": {"original": "Km30+620", "metres": "30620", "canonical_id": "30620"},
         "roles": {"existing": [h], "design": [], "as-built": [], "k-boundary": []},
         "closures": [],
@@ -79,24 +80,8 @@ def test_compute_unique_handle_after_assignment(tmp_path, tracer_model):
         "repairs": [],
         "assignment": {h: "sec-30620"},
         "blocked": False,
-        "entities": {
-            e.handle: {
-                "dxftype": e.dxftype,
-                "layer": e.layer,
-                "aci": e.aci,
-                "linetype": e.linetype,
-                "closed": e.closed,
-                "points": [
-                    {"x": str(p.x), "y": str(p.y), "bulge": str(p.bulge)}
-                    for p in e.points
-                ],
-                "text": e.text,
-                "insert": [str(e.insert[0]), str(e.insert[1])] if e.insert else None,
-            }
-            for e in tracer_model.entities
-        },
+        "entities": tracer_summary["entities"],
     }
-    s2 = dict(s1, section_id="sec-30621", assignment={h: "sec-30620"})
     _confirm(run_dir, s1)
     _confirm(run_dir, s2)
     ed1 = [a for a in compute_section_areas(run_dir, "sec-30620") if a.kind == "existing-design"][0]
