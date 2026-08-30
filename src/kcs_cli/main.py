@@ -11,7 +11,13 @@ from pathlib import Path
 from kcs_core.area import AreaError, assert_writable, compute_section_areas
 from kcs_core.cad import CadError, parse_dxf, require_working_dxf
 from kcs_core.calc import VolumeError, compute_aea
-from kcs_core.geometry import GeometryError, Region, discover
+from kcs_core.geometry import (
+    GeometryError,
+    Region,
+    apply_repair,
+    discover,
+    reject_repair,
+)
 from kcs_core.profile import (
     MappingProfile,
     ProfileError,
@@ -208,6 +214,24 @@ def _cmd_areas(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_repair(args: argparse.Namespace) -> int:
+    run_dir = _resolve_run(args.run)
+    if args.reject and not args.reason:
+        print("--reason is required with --reject", file=sys.stderr)
+        return 1
+    try:
+        if args.accept:
+            apply_repair(run_dir, args.proposal_id)
+        else:
+            reject_repair(run_dir, args.proposal_id, path=args.path, reason=args.reason)
+    except GeometryError as e:
+        for err in e.errors:
+            print(err, file=sys.stderr)
+        return 1
+    print(str(run_dir))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="kcs")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -280,6 +304,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_areas.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
     p_areas.add_argument("--section", help="section id; default all confirmed sections")
     p_areas.set_defaults(func=_cmd_areas)
+
+    p_repair = sub.add_parser("repair", help="accept or reject a repair proposal")
+    p_repair.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_repair.add_argument("--proposal-id", required=True)
+    accept_reject = p_repair.add_mutually_exclusive_group(required=True)
+    accept_reject.add_argument("--accept", action="store_true", help="apply the proposal")
+    accept_reject.add_argument("--reject", action="store_true", help="reject the proposal")
+    p_repair.add_argument("--reason", help="required with --reject")
+    p_repair.add_argument(
+        "--path",
+        choices=["exclude", "repick"],
+        default="exclude",
+        help="reject path; default exclude",
+    )
+    p_repair.set_defaults(func=_cmd_repair)
 
     return parser
 

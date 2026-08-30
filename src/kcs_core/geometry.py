@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 
+from kcs_core.result import write_summary
 from kcs_core.station import Station, parse_station
 
 
@@ -221,6 +222,7 @@ class RepairProposal:
     after: list
     tolerance: Decimal
     units: str
+    role: str = "design"  # affected role for a repick rejection (D-10)
 
 
 def _fmt(d: Decimal) -> str:
@@ -283,6 +285,7 @@ def _repair_to_dict(p: RepairProposal) -> dict:
         "after": p.after,
         "tolerance": str(p.tolerance),
         "units": p.units,
+        "role": p.role,
     }
 
 
@@ -299,6 +302,11 @@ def propose_repairs(run_dir: Path, model, section, profile, effective_tolerance:
     all_lines = [
         e for role in ("existing", "design", "closure") for e in candidates.get(role, [])
     ]
+    handle_role = {
+        e.handle: role
+        for role in ("existing", "design", "closure")
+        for e in candidates.get(role, [])
+    }
 
     proposals: list[RepairProposal] = []
 
@@ -367,6 +375,7 @@ def propose_repairs(run_dir: Path, model, section, profile, effective_tolerance:
                         after=after,
                         tolerance=effective_tolerance,
                         units=profile.units,
+                        role=handle_role.get(line.handle, "design"),
                     )
                 )
                 break
@@ -376,3 +385,85 @@ def propose_repairs(run_dir: Path, model, section, profile, effective_tolerance:
         encoding="utf-8",
     )
     return proposals
+
+
+def _load_repairs(run_dir: Path) -> list[dict]:
+    path = run_dir / "repairs.json"
+    if not path.exists():
+        return []
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def apply_repair(run_dir: Path, proposal_id: str) -> dict:
+    """Apply one proposal's after coordinates to the section summary and record
+    it. Does not call confirm_section (D-05): the user must confirm the new
+    complete summary, and the changed content invalidates any prior token."""
+    proposals = _load_repairs(run_dir)
+    proposal = next((p for p in proposals if p["proposal_id"] == proposal_id), None)
+    if proposal is None:
+        raise GeometryError([f"no repair proposal {proposal_id}"])
+    summaries_dir = run_dir / "summaries"
+    target = None
+    for f in summaries_dir.glob("*.json"):
+        s = json.loads(f.read_text(encoding="utf-8"))
+        if any(h in s.get("entities", {}) for h in proposal["handles"]):
+            target = s
+            break
+    if target is None:
+        raise GeometryError([f"no confirmed summary owns repair {proposal_id}"])
+    target.setdefault("repairs", []).append(
+        {
+            "proposal_id": proposal["proposal_id"],
+            "kind": proposal["kind"],
+            "after": proposal["after"],
+        }
+    )
+    write_summary(run_dir, target["section_id"], target)
+    return target
+
+
+def reject_repair(run_dir: Path, proposal_id: str, path: str, reason: str) -> dict:
+    """Reject a repair. path is exclude or repick. Never invents fallback
+    geometry (D-10). exclude appends a named exception; repick drops the
+    affected role's candidate handles so the next confirm must re-pick."""
+    if not reason:
+        raise GeometryError(["reject_repair requires a reason"])
+    proposals = _load_repairs(run_dir)
+    proposal = next((p for p in proposals if p["proposal_id"] == proposal_id), None)
+    if proposal is None:
+        raise GeometryError([f"no repair proposal {proposal_id}"])
+    if path == "exclude":
+        exceptions_path = run_dir / "exceptions.json"
+        exceptions = (
+            json.loads(exceptions_path.read_text(encoding="utf-8"))
+            if exceptions_path.exists()
+            else []
+        )
+        exceptions.append(
+            {
+                "id": f"ex-{proposal_id[:8]}",
+                "reason": reason,
+                "proposal_id": proposal_id,
+            }
+        )
+        exceptions_path.write_text(
+            json.dumps(exceptions, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    elif path == "repick":
+        repick_path = run_dir / "repick.json"
+        repick = (
+            json.loads(repick_path.read_text(encoding="utf-8"))
+            if repick_path.exists()
+            else {}
+        )
+        role = proposal.get("role", "design")
+        dropped = repick.setdefault(role, [])
+        for h in proposal["handles"]:
+            if h not in dropped:
+                dropped.append(h)
+        repick_path.write_text(
+            json.dumps(repick, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    else:
+        raise GeometryError([f"unknown reject path: {path}"])
+    return proposal
