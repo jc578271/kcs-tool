@@ -1,0 +1,370 @@
+"""geometry.py tests: region-bounded discovery (D-01), ordered proposals and
+low-confidence nearest labels (D-02), and the D-03 dual-region block at
+discover, confirm, and compute."""
+
+import json
+from decimal import Decimal
+from pathlib import Path
+
+import ezdxf
+import pytest
+
+from kcs_core.area import AreaError, compute_section_areas
+from kcs_core.cad import parse_dxf
+from kcs_core.geometry import Region, discover
+from kcs_core.profile import (
+    MappingProfile,
+    ProfileError,
+    RoleRule,
+    confirm_section,
+)
+from kcs_core.run import start_run
+
+FIXTURE = Path(__file__).parent / "fixtures"
+DUMMY = FIXTURE / "dummy_source.dwg"
+
+
+def _tracer_summary(model, section_id="sec-30620"):
+    """Mirror conftest.build_tracer_summary (importlib mode cannot import it)."""
+    by_layer = {}
+    for e in model.entities:
+        by_layer.setdefault(e.layer, []).append(e)
+    existing = by_layer["HT"][0]
+    design = by_layer["TK"][0]
+    closures = by_layer["CLOSE"]
+    return {
+        "section_id": section_id,
+        "station": {
+            "original": "Km30+620",
+            "metres": "30620",
+            "canonical_id": "30620",
+        },
+        "roles": {
+            "existing": [existing.handle],
+            "design": [design.handle],
+            "as-built": [],
+            "k-boundary": [],
+        },
+        "closures": [c.handle for c in closures],
+        "not_applicable": {
+            "as-built": "no as-built line in section",
+            "k-boundary": "no K boundary in section",
+        },
+        "units": "metres",
+        "units_confirmed": True,
+        "lobes": [],
+        "repairs": [],
+        "assignment": {},
+        "blocked": False,
+        "entities": {
+            e.handle: {
+                "dxftype": e.dxftype,
+                "layer": e.layer,
+                "aci": e.aci,
+                "linetype": e.linetype,
+                "closed": e.closed,
+                "points": [
+                    {"x": str(p.x), "y": str(p.y), "bulge": str(p.bulge)} for p in e.points
+                ],
+                "text": e.text,
+                "insert": [str(e.insert[0]), str(e.insert[1])] if e.insert else None,
+            }
+            for e in model.entities
+        },
+    }
+
+
+def _profile():
+    return MappingProfile(
+        schema_version=1,
+        version="1",
+        units="metres",
+        gap_tolerance=Decimal("0.010"),
+        rules=[
+            RoleRule("existing", ["HT"], [], []),
+            RoleRule("design", ["TK"], [], []),
+            RoleRule("closure", ["CLOSE"], [], []),
+        ],
+    )
+
+
+def _setup_run(tmp_path):
+    src = tmp_path / "dummy_source.dwg"
+    src.write_bytes(DUMMY.read_bytes())
+    return start_run(tmp_path, [src])
+
+
+def _build_dxf(tmp_path, entities):
+    """Build a DXF in tmp_path from a list of entity dicts and parse it."""
+    doc = ezdxf.new("R2013")
+    msp = doc.modelspace()
+    for ent in entities:
+        kind = ent["kind"]
+        if kind == "TEXT":
+            msp.add_text(
+                ent["text"],
+                dxfattribs={"insert": (ent["x"], ent["y"]), "layer": ent.get("layer", "LABEL")},
+            )
+        elif kind == "LWPOLYLINE":
+            msp.add_lwpolyline(ent["points"], dxfattribs={"layer": ent.get("layer", "0")})
+        elif kind == "LINE":
+            msp.add_line(ent["p1"], ent["p2"], dxfattribs={"layer": ent.get("layer", "0")})
+    p = tmp_path / "test.dxf"
+    doc.saveas(p)
+    return parse_dxf(p)
+
+
+def _tracer_entities():
+    """The canonical tracer section geometry (Km30+620 at x=5)."""
+    return [
+        {"kind": "TEXT", "text": "Km30+620", "x": 5, "y": 3.5, "layer": "LABEL"},
+        {"kind": "LWPOLYLINE", "points": [(0, 0), (10, 0)], "layer": "HT"},
+        {"kind": "LWPOLYLINE", "points": [(0, 2), (10, 2)], "layer": "TK"},
+        {"kind": "LINE", "p1": (0, 0), "p2": (0, 2), "layer": "CLOSE"},
+        {"kind": "LINE", "p1": (10, 0), "p2": (10, 2), "layer": "CLOSE"},
+    ]
+
+
+# --- Task 1: region-bounded discovery (D-01, MAP-02 boundary) ---
+
+
+def test_outside_region_ignored(tmp_path):
+    entities = _tracer_entities() + [
+        {"kind": "TEXT", "text": "Km30+800", "x": 100, "y": 3.5, "layer": "LABEL"},
+        {"kind": "LWPOLYLINE", "points": [(100, 0), (110, 0)], "layer": "HT"},
+    ]
+    model = _build_dxf(tmp_path, entities)
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
+    proposals = discover(tmp_path, model, region, _profile())
+    assert len(proposals) == 1
+    assert proposals[0].section_id == "sec-30620"
+    for p in proposals:
+        for e in p.entities:
+            assert all(v.x != Decimal(100) for v in e.points)
+
+
+def test_on_boundary_included(tmp_path):
+    model = _build_dxf(tmp_path, _tracer_entities())
+    # xmin=0, xmax=10: vertices exactly on the edges are inside the closed bbox.
+    region = Region(Decimal("0"), Decimal("0"), Decimal("10"), Decimal("4"))
+    proposals = discover(tmp_path, model, region, _profile())
+    assert len(proposals) == 1
+    ht = [e for p in proposals for e in p.entities if e.layer == "HT"][0]
+    xs = {v.x for v in ht.points}
+    assert Decimal(0) in xs and Decimal(10) in xs
+
+
+def test_one_unit_outside_excluded(tmp_path):
+    entities = _tracer_entities() + [
+        {"kind": "LWPOLYLINE", "points": [(-0.001, 0), (-0.001, 2)], "layer": "HT"},
+    ]
+    model = _build_dxf(tmp_path, entities)
+    region = Region(Decimal("0"), Decimal("0"), Decimal("10"), Decimal("4"))
+    proposals = discover(tmp_path, model, region, _profile())
+    assert len(proposals) == 1
+    for p in proposals:
+        for e in p.entities:
+            assert all(v.x >= Decimal(0) for v in e.points)
+
+
+def test_empty_region(tmp_path):
+    model = _build_dxf(tmp_path, _tracer_entities())
+    zero = Region(Decimal("0"), Decimal("0"), Decimal("0"), Decimal("0"))
+    assert discover(tmp_path, model, zero, _profile()) == []
+    disjoint = Region(Decimal("100"), Decimal("100"), Decimal("110"), Decimal("110"))
+    assert discover(tmp_path, model, disjoint, _profile()) == []
+
+
+# --- Task 2: ordered proposals and low-confidence nearest labels (D-02) ---
+
+
+def _two_section_entities():
+    """Two labelled sections (Km30+620 at x=5, Km30+640 at x=15) with disjoint
+    geometry so the midpoint split does not create a shared boundary entity."""
+    return [
+        {"kind": "TEXT", "text": "Km30+620", "x": 5, "y": 3.5, "layer": "LABEL"},
+        {"kind": "LWPOLYLINE", "points": [(0, 0), (9, 0)], "layer": "HT"},
+        {"kind": "LWPOLYLINE", "points": [(0, 2), (9, 2)], "layer": "TK"},
+        {"kind": "LINE", "p1": (0, 0), "p2": (0, 2), "layer": "CLOSE"},
+        {"kind": "LINE", "p1": (9, 0), "p2": (9, 2), "layer": "CLOSE"},
+        {"kind": "TEXT", "text": "Km30+640", "x": 15, "y": 3.5, "layer": "LABEL"},
+        {"kind": "LWPOLYLINE", "points": [(11, 0), (20, 0)], "layer": "HT"},
+        {"kind": "LWPOLYLINE", "points": [(11, 2), (20, 2)], "layer": "TK"},
+        {"kind": "LINE", "p1": (11, 0), "p2": (11, 2), "layer": "CLOSE"},
+        {"kind": "LINE", "p1": (20, 0), "p2": (20, 2), "layer": "CLOSE"},
+    ]
+
+
+def test_ordered_by_metres(tmp_path):
+    model = _build_dxf(tmp_path, _two_section_entities())
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("22"), Decimal("4"))
+    proposals = discover(tmp_path, model, region, _profile())
+    assert [p.section_id for p in proposals] == ["sec-30620", "sec-30640"]
+
+
+def test_unique_confidence(tmp_path):
+    model = _build_dxf(tmp_path, _tracer_entities())
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
+    proposals = discover(tmp_path, model, region, _profile())
+    assert len(proposals) == 1
+    assert proposals[0].confidence == "unique"
+
+
+def test_low_confidence_nearest(tmp_path):
+    # A geometry cluster with no unique parseable TEXT -> low confidence with
+    # evidence naming the nearest original text and its distance (D-02).
+    entities = [
+        {"kind": "LWPOLYLINE", "points": [(0, 0), (10, 0)], "layer": "HT"},
+        {"kind": "LWPOLYLINE", "points": [(0, 2), (10, 2)], "layer": "TK"},
+        {"kind": "LINE", "p1": (0, 0), "p2": (0, 2), "layer": "CLOSE"},
+        {"kind": "LINE", "p1": (10, 0), "p2": (10, 2), "layer": "CLOSE"},
+        {"kind": "TEXT", "text": "30.087", "x": 5, "y": 3.5, "layer": "LABEL"},
+    ]
+    model = _build_dxf(tmp_path, entities)
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
+    proposals = discover(tmp_path, model, region, _profile())
+    assert len(proposals) == 1
+    p = proposals[0]
+    assert p.confidence == "low"
+    assert p.evidence["nearest_text"] == "30.087"
+    assert p.evidence["distance"] is not None
+    assert p.evidence["handle"]
+
+
+def test_ambiguous_text_not_silent(tmp_path):
+    # An Ambiguous label must not become a confirmed (unique) section identity.
+    entities = [
+        {"kind": "TEXT", "text": "30.087", "x": 5, "y": 3.5, "layer": "LABEL"},
+        {"kind": "LWPOLYLINE", "points": [(0, 0), (10, 0)], "layer": "HT"},
+    ]
+    model = _build_dxf(tmp_path, entities)
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
+    proposals = discover(tmp_path, model, region, _profile())
+    assert len(proposals) == 1
+    assert proposals[0].confidence == "low"
+    assert proposals[0].station is None  # no silent identity
+
+
+# --- Task 3: D-03 dual-region block and assignment ---
+
+
+def _shared_entity_entities():
+    """Two labelled sections plus a TK polyline spanning both local regions."""
+    return _two_section_entities() + [
+        {"kind": "LWPOLYLINE", "points": [(5, 1), (15, 1)], "layer": "TK"},
+    ]
+
+
+def _contested_handle(model):
+    return [e for e in model.entities if e.layer == "TK" and len(e.points) == 2 and e.points[0].x == Decimal(5)][0]
+
+
+def test_entity_in_two_regions_blocks_both(tmp_path):
+    model = _build_dxf(tmp_path, _shared_entity_entities())
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("22"), Decimal("4"))
+    proposals = discover(tmp_path, model, region, _profile())
+    assert len(proposals) == 2
+    by_id = {p.section_id: p for p in proposals}
+    p1, p2 = by_id["sec-30620"], by_id["sec-30640"]
+    assert p1.blocked and p2.blocked
+    contested = _contested_handle(model)
+    assert contested.handle in p1.block_reason
+    assert contested.handle in p2.block_reason
+    # the contested handle is not in either counted entity list
+    assert all(e.handle != contested.handle for e in p1.entities)
+    assert all(e.handle != contested.handle for e in p2.entities)
+
+
+def test_explicit_assignment_clears_one(tmp_path):
+    model = _build_dxf(tmp_path, _shared_entity_entities())
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("22"), Decimal("4"))
+    contested = _contested_handle(model)
+    assign = {contested.handle: "sec-30620"}
+    proposals = discover(tmp_path, model, region, _profile(), assign=assign)
+    by_id = {p.section_id: p for p in proposals}
+    p1, p2 = by_id["sec-30620"], by_id["sec-30640"]
+    assert not p1.blocked
+    assert not p2.blocked
+    assert any(e.handle == contested.handle for e in p1.entities)
+    assert all(e.handle != contested.handle for e in p2.entities)
+
+
+def test_assignment_persisted(tmp_path, tracer_model):
+    run_dir = _setup_run(tmp_path)
+    contested = [e for e in tracer_model.entities if e.layer == "HT"][0]
+    assign = {contested.handle: "sec-30620"}
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
+    discover(run_dir, tracer_model, region, _profile(), assign=assign)
+    assignments = json.loads((run_dir / "assignments.json").read_text(encoding="utf-8"))
+    assert assignments == {contested.handle: "sec-30620"}
+    # confirm_section copies the assignment onto the confirmed summary
+    summary = _tracer_summary(tracer_model)
+    summary["assignment"] = assign
+    confirm_section(run_dir, summary)
+    data = json.loads((run_dir / "summaries" / "sec-30620.json").read_text(encoding="utf-8"))
+    assert data["assignment"] == assign
+
+
+def test_no_double_count(tmp_path):
+    model = _build_dxf(tmp_path, _shared_entity_entities())
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("22"), Decimal("4"))
+    proposals = discover(tmp_path, model, region, _profile())
+    contested = _contested_handle(model)
+    for p in proposals:
+        assert all(e.handle != contested.handle for e in p.entities)
+
+
+def test_confirm_refuses_blocked(tmp_path, tracer_model):
+    run_dir = _setup_run(tmp_path)
+    summary = _tracer_summary(tracer_model)
+    h = [e for e in tracer_model.entities if e.layer == "HT"][0].handle
+    summary["blocked"] = True
+    summary["assignment"] = {}
+    summary["roles"]["existing"] = [h]
+    with pytest.raises(ProfileError):
+        confirm_section(run_dir, summary)
+    assert not (run_dir / "summaries" / "sec-30620.json").exists()
+    assert not (run_dir / "approvals.json").exists()
+
+
+def test_compute_refuses_shared_handle(tmp_path, tracer_model):
+    run_dir = _setup_run(tmp_path)
+    h = [e for e in tracer_model.entities if e.layer == "HT"][0].handle
+    s1 = _tracer_summary(tracer_model, section_id="sec-30620")
+    s2 = _tracer_summary(tracer_model, section_id="sec-30621")
+    confirm_section(run_dir, s1)
+    confirm_section(run_dir, s2)
+    with pytest.raises(AreaError) as ei:
+        compute_section_areas(run_dir, "sec-30620")
+    assert h in str(ei.value)
+
+
+def test_assign_then_unique_compute(tmp_path, tracer_model):
+    run_dir = _setup_run(tmp_path)
+    h = [e for e in tracer_model.entities if e.layer == "HT"][0].handle
+    s1 = _tracer_summary(tracer_model, section_id="sec-30620")
+    s1["assignment"] = {h: "sec-30620"}
+    # s2 shares handle H but owns no other geometry; assignment gives H to s1.
+    s2 = {
+        "section_id": "sec-30621",
+        "station": {"original": "Km30+620", "metres": "30620", "canonical_id": "30620"},
+        "roles": {"existing": [h], "design": [], "as-built": [], "k-boundary": []},
+        "closures": [],
+        "not_applicable": {
+            "as-built": "no as-built line in section",
+            "k-boundary": "no K boundary in section",
+        },
+        "units": "metres",
+        "units_confirmed": True,
+        "lobes": [],
+        "repairs": [],
+        "assignment": {h: "sec-30620"},
+        "blocked": False,
+        "entities": s1["entities"],
+    }
+    confirm_section(run_dir, s1)
+    confirm_section(run_dir, s2)
+    ed1 = [a for a in compute_section_areas(run_dir, "sec-30620") if a.kind == "existing-design"][0]
+    ed2 = [a for a in compute_section_areas(run_dir, "sec-30621") if a.kind == "existing-design"][0]
+    assert ed1.total == Decimal(20)  # owner includes H
+    assert ed2.total != Decimal(20)  # other excludes H
