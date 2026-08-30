@@ -4,6 +4,7 @@ slice with geometry but no unique parseable label is a low-confidence
 suggestion (D-02). An entity in two section local regions blocks both until
 explicitly assigned (D-03)."""
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -203,5 +204,175 @@ def discover(run_dir: Path, model, region: Region, profile, assign=None) -> list
 
     proposals.sort(
         key=lambda p: (p.station.metres if p.station else Decimal("inf"), p.section_id)
+    )
+    return proposals
+
+
+@dataclass
+class RepairProposal:
+    """A minimal local repair proposal (D-08, D-09, D-14). proposal_id is a
+    stable hash of kind + sorted handles + before/after strings so the same
+    inputs always yield the same id (MAP-03 idempotency)."""
+
+    proposal_id: str
+    kind: str  # bridge | trim-extend | closure
+    handles: list
+    before: list
+    after: list
+    tolerance: Decimal
+    units: str
+
+
+def _fmt(d: Decimal) -> str:
+    """Fixed-point Decimal string with trailing zeros stripped (3.0 -> 3)."""
+    s = format(d, "f")
+    if "." in s:
+        s = s.rstrip("0").rstrip(".")
+    return s
+
+
+def _point_str(p) -> dict:
+    return {"x": _fmt(p[0]), "y": _fmt(p[1])}
+
+
+def _distance(p1, p2) -> Decimal:
+    """Euclidean distance in Decimal arithmetic (D-08; never binary float)."""
+    dx = Decimal(p1[0]) - Decimal(p2[0])
+    dy = Decimal(p1[1]) - Decimal(p2[1])
+    return (dx * dx + dy * dy).sqrt()
+
+
+def _proposal_id(kind: str, handles: list, before: list, after: list) -> str:
+    payload = json.dumps(
+        {"kind": kind, "handles": sorted(handles), "before": before, "after": after},
+        sort_keys=True,
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _line_intersection(p1, p2, p3, p4):
+    """Intersection of the infinite lines through (p1,p2) and (p3,p4). Returns
+    (x, y) floats, or None when the lines are parallel or coincident."""
+    x1, y1 = float(p1[0]), float(p1[1])
+    x2, y2 = float(p2[0]), float(p2[1])
+    x3, y3 = float(p3[0]), float(p3[1])
+    x4, y4 = float(p4[0]), float(p4[1])
+    denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
+    if denom == 0:
+        return None
+    px = ((x1 * y2 - y1 * x2) * (x3 - x4) - (x1 - x2) * (x3 * y4 - y3 * x4)) / denom
+    py = ((x1 * y2 - y1 * x2) * (y3 - y4) - (y1 - y2) * (x3 * y4 - y3 * x4)) / denom
+    return (px, py)
+
+
+def _endpoint_tuples(entity):
+    """First and last vertex of a role line as (x, y) Decimal tuples, or None."""
+    pts = entity.points
+    if len(pts) < 2:
+        return None
+    return [(pts[0].x, pts[0].y), (pts[-1].x, pts[-1].y)]
+
+
+def _repair_to_dict(p: RepairProposal) -> dict:
+    return {
+        "proposal_id": p.proposal_id,
+        "kind": p.kind,
+        "handles": p.handles,
+        "before": p.before,
+        "after": p.after,
+        "tolerance": str(p.tolerance),
+        "units": p.units,
+    }
+
+
+def propose_repairs(run_dir: Path, model, section, profile, effective_tolerance: Decimal) -> list[RepairProposal]:
+    """Propose minimal local repairs (D-08, D-09, D-14): bridge a small
+    endpoint gap, trim/extend to one unambiguous intersection, or propose an
+    end closure. Never reshapes interior vertices and never auto-closes against
+    the region edge. Proposals are persisted under the run as repairs.json."""
+    from kcs_core.profile import propose_candidates
+
+    candidates = propose_candidates(profile, section.entities)
+    existing = candidates.get("existing", [])
+    design = candidates.get("design", [])
+    all_lines = [
+        e for role in ("existing", "design", "closure") for e in candidates.get(role, [])
+    ]
+
+    proposals: list[RepairProposal] = []
+
+    # Bridge / closure between the role-pair endpoints (D-08, D-14).
+    if existing and design:
+        ex_ends = _endpoint_tuples(existing[0])
+        de_ends = _endpoint_tuples(design[0])
+        if ex_ends and de_ends:
+            ex_left, ex_right = sorted(ex_ends, key=lambda p: (p[0], p[1]))
+            de_left, de_right = sorted(de_ends, key=lambda p: (p[0], p[1]))
+            handles = [existing[0].handle, design[0].handle]
+            for left_pair, right_pair in ((ex_left, de_left), (ex_right, de_right)):
+                dist = _distance(left_pair, right_pair)
+                before = [_point_str(left_pair), _point_str(right_pair)]
+                after = [_point_str(left_pair), _point_str(right_pair)]
+                kind = "bridge" if dist <= effective_tolerance else "closure"
+                proposals.append(
+                    RepairProposal(
+                        proposal_id=_proposal_id(kind, handles, before, after),
+                        kind=kind,
+                        handles=handles,
+                        before=before,
+                        after=after,
+                        tolerance=effective_tolerance,
+                        units=profile.units,
+                    )
+                )
+
+    # Trim-extend: a role line with exactly one intersection with all other
+    # confirmed lines, and an endpoint within tolerance of it (D-08).
+    for line in all_lines:
+        ends = _endpoint_tuples(line)
+        if not ends:
+            continue
+        intersections: set = set()
+        for other in all_lines:
+            if other.handle == line.handle:
+                continue
+            o_ends = _endpoint_tuples(other)
+            if not o_ends:
+                continue
+            inter = _line_intersection(ends[0], ends[1], o_ends[0], o_ends[1])
+            if inter is not None:
+                # Round away float noise (2.9999999999999996 -> 3.0) and
+                # normalize -0.0 to 0.0 before Decimal conversion.
+                x = round(inter[0], 6)
+                y = round(inter[1], 6)
+                if x == 0:
+                    x = 0.0
+                if y == 0:
+                    y = 0.0
+                intersections.add((Decimal(str(x)), Decimal(str(y))))
+        if len(intersections) != 1:
+            continue
+        (ix, iy) = next(iter(intersections))
+        for end in ends:
+            if _distance(end, (ix, iy)) <= effective_tolerance:
+                before = [_point_str(end)]
+                after = [_point_str((ix, iy))]
+                proposals.append(
+                    RepairProposal(
+                        proposal_id=_proposal_id("trim-extend", [line.handle], before, after),
+                        kind="trim-extend",
+                        handles=[line.handle],
+                        before=before,
+                        after=after,
+                        tolerance=effective_tolerance,
+                        units=profile.units,
+                    )
+                )
+                break
+
+    (run_dir / "repairs.json").write_text(
+        json.dumps([_repair_to_dict(p) for p in proposals], ensure_ascii=False, indent=2),
+        encoding="utf-8",
     )
     return proposals

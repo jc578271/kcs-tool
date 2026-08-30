@@ -11,7 +11,7 @@ import pytest
 
 from kcs_core.area import AreaError, compute_section_areas
 from kcs_core.cad import parse_dxf
-from kcs_core.geometry import Region, discover
+from kcs_core.geometry import Region, discover, propose_repairs
 from kcs_core.profile import (
     MappingProfile,
     ProfileError,
@@ -368,3 +368,91 @@ def test_assign_then_unique_compute(tmp_path, tracer_model):
     ed2 = [a for a in compute_section_areas(run_dir, "sec-30621") if a.kind == "existing-design"][0]
     assert ed1.total == Decimal(20)  # owner includes H
     assert ed2.total != Decimal(20)  # other excludes H
+
+
+# --- Task 4 (03-04): repair proposals (D-08, D-09, D-14) ---
+
+
+def _repair_section(tmp_path, entities):
+    model = _build_dxf(tmp_path, entities)
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
+    return model, discover(tmp_path, model, region, _profile())[0]
+
+
+def test_bridge_within_tolerance(tmp_path):
+    model, section = _repair_section(
+        tmp_path,
+        [
+            {"kind": "LWPOLYLINE", "points": [(0, 0), (5, 0)], "layer": "HT"},
+            {"kind": "LWPOLYLINE", "points": [(0, 2), (5, 0.005)], "layer": "TK"},
+        ],
+    )
+    repairs = propose_repairs(tmp_path, model, section, _profile(), Decimal("0.010"))
+    bridges = [r for r in repairs if r.kind == "bridge"]
+    assert len(bridges) == 1
+    b = bridges[0]
+    assert b.before == [{"x": "5", "y": "0"}, {"x": "5", "y": "0.005"}]
+    assert b.after == [{"x": "5", "y": "0"}, {"x": "5", "y": "0.005"}]
+    assert b.tolerance == Decimal("0.010")
+    assert b.units == "metres"
+    # idempotent proposal_id across two calls (MAP-03)
+    repairs2 = propose_repairs(tmp_path, model, section, _profile(), Decimal("0.010"))
+    b2 = [r for r in repairs2 if r.kind == "bridge"][0]
+    assert b.proposal_id == b2.proposal_id
+
+
+def test_no_bridge_over_tolerance(tmp_path):
+    model, section = _repair_section(
+        tmp_path,
+        [
+            {"kind": "LWPOLYLINE", "points": [(0, 0), (5, 0)], "layer": "HT"},
+            {"kind": "LWPOLYLINE", "points": [(0, 2), (5, 0.020)], "layer": "TK"},
+        ],
+    )
+    repairs = propose_repairs(tmp_path, model, section, _profile(), Decimal("0.010"))
+    assert [r for r in repairs if r.kind == "bridge"] == []
+
+
+def test_trim_extend_one_intersection(tmp_path):
+    model, section = _repair_section(
+        tmp_path,
+        [
+            {"kind": "LWPOLYLINE", "points": [(0, 0), (5, 0)], "layer": "HT"},
+            {"kind": "LWPOLYLINE", "points": [(3, 2), (3, 0.005)], "layer": "TK"},
+        ],
+    )
+    repairs = propose_repairs(tmp_path, model, section, _profile(), Decimal("0.010"))
+    trims = [r for r in repairs if r.kind == "trim-extend"]
+    assert len(trims) == 1
+    t = trims[0]
+    assert t.before == [{"x": "3", "y": "0.005"}]
+    assert t.after == [{"x": "3", "y": "0"}]
+
+
+def test_two_intersections_refused(tmp_path):
+    model, section = _repair_section(
+        tmp_path,
+        [
+            {"kind": "LWPOLYLINE", "points": [(0, 0), (5, 0)], "layer": "HT"},
+            {"kind": "LWPOLYLINE", "points": [(3, 2), (3, -1)], "layer": "TK"},
+            {"kind": "LWPOLYLINE", "points": [(0, 2), (5, 2)], "layer": "CLOSE"},
+        ],
+    )
+    repairs = propose_repairs(tmp_path, model, section, _profile(), Decimal("0.010"))
+    assert [r for r in repairs if r.kind == "trim-extend"] == []
+
+
+def test_closure_proposal_open_ends(tmp_path):
+    model, section = _repair_section(
+        tmp_path,
+        [
+            {"kind": "LWPOLYLINE", "points": [(0, 0), (10, 0)], "layer": "HT"},
+            {"kind": "LWPOLYLINE", "points": [(0, 2), (10, 2)], "layer": "TK"},
+        ],
+    )
+    repairs = propose_repairs(tmp_path, model, section, _profile(), Decimal("0.010"))
+    closures = [r for r in repairs if r.kind == "closure"]
+    assert len(closures) == 2
+    coords = {tuple((p["x"], p["y"]) for p in c.before) for c in closures}
+    assert (("0", "0"), ("0", "2")) in coords
+    assert (("10", "0"), ("10", "2")) in coords
