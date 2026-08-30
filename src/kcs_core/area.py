@@ -80,6 +80,26 @@ def _station_dict(station: Station) -> dict:
     }
 
 
+def _area_dict(a: StationArea) -> dict:
+    return {
+        "station": _station_dict(a.station),
+        "kind": a.kind,
+        "status": a.status,
+        "components": [{**c, "area": str(c["area"])} for c in a.components],
+        "total": str(a.total) if a.total is not None else None,
+        "exceptions": a.exceptions,
+        "unavailable_reason": a.unavailable_reason,
+    }
+
+
+def _discovered_sections(run_dir: Path) -> list[dict]:
+    path = run_dir / "sections.json"
+    if not path.exists():
+        raise AreaError(["no sections.json; run discover first"])
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return [sec for sec in data.get("sections", []) if not sec.get("excluded")]
+
+
 def _build_kind_geometry(summary, kind: str, handles) -> tuple[list, list, Decimal]:
     """Build the components, exceptions, and total for one area kind from its
     confirmed handles. Closed rings become Polygons gated on is_valid (D-16);
@@ -258,25 +278,62 @@ def compute_section_areas(run_dir: Path, section_id: str) -> list[StationArea]:
     return kinds
 
 
+def compute_areas(run_dir: Path) -> dict:
+    """Per-run areas payload. Confirmed sections compute even while others are
+    unanswered; run_status is complete only when every discovered (non-excluded)
+    section has a matching token. Paused payloads omit totals (D-11)."""
+    discovered = _discovered_sections(run_dir)
+    sections: dict[str, dict] = {}
+    kind_totals: dict[str, Decimal] = {}
+    complete = True
+    for sec in discovered:
+        sid = sec["section_id"]
+        summary_path = run_dir / "summaries" / f"{sid}.json"
+        if not summary_path.exists():
+            complete = False
+            continue
+        data = json.loads(summary_path.read_text(encoding="utf-8"))
+        token = _token(run_dir, sid)
+        if token is None or not token_valid(token, data):
+            complete = False
+            continue
+        kinds = compute_section_areas(run_dir, sid)
+        sections[sid] = {
+            "station": _station_dict(kinds[0].station),
+            "kinds": {a.kind: _area_dict(a) for a in kinds},
+        }
+        for a in kinds:
+            if a.status == "approved" and a.total is not None:
+                kind_totals[a.kind] = kind_totals.get(a.kind, Decimal(0)) + a.total
+    run_status = "complete" if complete else "paused"
+    for obj in sections.values():
+        obj["provisional"] = run_status != "complete"
+    payload = {"run_status": run_status, "sections": sections}
+    if run_status == "complete":
+        payload["totals"] = {k: format(v.normalize(), "f") for k, v in kind_totals.items()}
+    return payload
+
+
 def assert_writable(run_dir: Path) -> None:
-    """Refuse writes unless every discovered section has a valid token and no
-    source handle appears on two confirmed summaries (MAP-04, D-03)."""
+    """Refuse CAD/Excel writes unless every discovered section has a valid token
+    and no source handle appears on two confirmed summaries (MAP-04, D-03).
+    Provisional rows from a paused compute_areas are not a write license."""
     errors: list[str] = []
-    sections_path = run_dir / "sections.json"
-    if not sections_path.exists():
-        errors.append("no sections.json; run discover first")
-    else:
-        sections = json.loads(sections_path.read_text(encoding="utf-8"))
-        for sec in sections.get("sections", []):
-            sid = sec["section_id"]
-            summary_path = run_dir / "summaries" / f"{sid}.json"
-            if not summary_path.exists():
-                errors.append(f"section {sid} has no confirmed summary")
-                continue
-            data = json.loads(summary_path.read_text(encoding="utf-8"))
-            token = _token(run_dir, sid)
-            if token is None or not token_valid(token, data):
-                errors.append(f"section {sid} summary hash mismatch")
+    try:
+        discovered = _discovered_sections(run_dir)
+    except AreaError as e:
+        errors.extend(e.errors)
+        discovered = []
+    for sec in discovered:
+        sid = sec["section_id"]
+        summary_path = run_dir / "summaries" / f"{sid}.json"
+        if not summary_path.exists():
+            errors.append(f"section {sid} has no confirmed summary")
+            continue
+        data = json.loads(summary_path.read_text(encoding="utf-8"))
+        token = _token(run_dir, sid)
+        if token is None or not token_valid(token, data):
+            errors.append(f"section {sid} summary hash mismatch")
     # duplicate handle check across confirmed summaries
     summaries_dir = run_dir / "summaries"
     handle_owners: dict[str, list[str]] = {}
