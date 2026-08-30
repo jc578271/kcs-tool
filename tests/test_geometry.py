@@ -24,6 +24,56 @@ FIXTURE = Path(__file__).parent / "fixtures"
 DUMMY = FIXTURE / "dummy_source.dwg"
 
 
+def _tracer_summary(model, section_id="sec-30620"):
+    """Mirror conftest.build_tracer_summary (importlib mode cannot import it)."""
+    by_layer = {}
+    for e in model.entities:
+        by_layer.setdefault(e.layer, []).append(e)
+    existing = by_layer["HT"][0]
+    design = by_layer["TK"][0]
+    closures = by_layer["CLOSE"]
+    return {
+        "section_id": section_id,
+        "station": {
+            "original": "Km30+620",
+            "metres": "30620",
+            "canonical_id": "30620",
+        },
+        "roles": {
+            "existing": [existing.handle],
+            "design": [design.handle],
+            "as-built": [],
+            "k-boundary": [],
+        },
+        "closures": [c.handle for c in closures],
+        "not_applicable": {
+            "as-built": "no as-built line in section",
+            "k-boundary": "no K boundary in section",
+        },
+        "units": "metres",
+        "units_confirmed": True,
+        "lobes": [],
+        "repairs": [],
+        "assignment": {},
+        "blocked": False,
+        "entities": {
+            e.handle: {
+                "dxftype": e.dxftype,
+                "layer": e.layer,
+                "aci": e.aci,
+                "linetype": e.linetype,
+                "closed": e.closed,
+                "points": [
+                    {"x": str(p.x), "y": str(p.y), "bulge": str(p.bulge)} for p in e.points
+                ],
+                "text": e.text,
+                "insert": [str(e.insert[0]), str(e.insert[1])] if e.insert else None,
+            }
+            for e in model.entities
+        },
+    }
+
+
 def _profile():
     return MappingProfile(
         schema_version=1,
@@ -193,3 +243,128 @@ def test_ambiguous_text_not_silent(tmp_path):
     assert len(proposals) == 1
     assert proposals[0].confidence == "low"
     assert proposals[0].station is None  # no silent identity
+
+
+# --- Task 3: D-03 dual-region block and assignment ---
+
+
+def _shared_entity_entities():
+    """Two labelled sections plus a TK polyline spanning both local regions."""
+    return _two_section_entities() + [
+        {"kind": "LWPOLYLINE", "points": [(5, 1), (15, 1)], "layer": "TK"},
+    ]
+
+
+def _contested_handle(model):
+    return [e for e in model.entities if e.layer == "TK" and len(e.points) == 2 and e.points[0].x == Decimal(5)][0]
+
+
+def test_entity_in_two_regions_blocks_both(tmp_path):
+    model = _build_dxf(tmp_path, _shared_entity_entities())
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("22"), Decimal("4"))
+    proposals = discover(Path("."), model, region, _profile())
+    assert len(proposals) == 2
+    by_id = {p.section_id: p for p in proposals}
+    p1, p2 = by_id["sec-30620"], by_id["sec-30640"]
+    assert p1.blocked and p2.blocked
+    contested = _contested_handle(model)
+    assert contested.handle in p1.block_reason
+    assert contested.handle in p2.block_reason
+    # the contested handle is not in either counted entity list
+    assert all(e.handle != contested.handle for e in p1.entities)
+    assert all(e.handle != contested.handle for e in p2.entities)
+
+
+def test_explicit_assignment_clears_one(tmp_path):
+    model = _build_dxf(tmp_path, _shared_entity_entities())
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("22"), Decimal("4"))
+    contested = _contested_handle(model)
+    assign = {contested.handle: "sec-30620"}
+    proposals = discover(Path("."), model, region, _profile(), assign=assign)
+    by_id = {p.section_id: p for p in proposals}
+    p1, p2 = by_id["sec-30620"], by_id["sec-30640"]
+    assert not p1.blocked
+    assert not p2.blocked
+    assert any(e.handle == contested.handle for e in p1.entities)
+    assert all(e.handle != contested.handle for e in p2.entities)
+
+
+def test_assignment_persisted(tmp_path, tracer_model):
+    run_dir = _setup_run(tmp_path)
+    contested = [e for e in tracer_model.entities if e.layer == "HT"][0]
+    assign = {contested.handle: "sec-30620"}
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
+    discover(run_dir, tracer_model, region, _profile(), assign=assign)
+    assignments = json.loads((run_dir / "assignments.json").read_text(encoding="utf-8"))
+    assert assignments == {contested.handle: "sec-30620"}
+    # confirm_section copies the assignment onto the confirmed summary
+    summary = _tracer_summary(tracer_model)
+    summary["assignment"] = assign
+    confirm_section(run_dir, summary)
+    data = json.loads((run_dir / "summaries" / "sec-30620.json").read_text(encoding="utf-8"))
+    assert data["assignment"] == assign
+
+
+def test_no_double_count(tmp_path):
+    model = _build_dxf(tmp_path, _shared_entity_entities())
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("22"), Decimal("4"))
+    proposals = discover(Path("."), model, region, _profile())
+    contested = _contested_handle(model)
+    for p in proposals:
+        assert all(e.handle != contested.handle for e in p.entities)
+
+
+def test_confirm_refuses_blocked(tmp_path, tracer_model):
+    run_dir = _setup_run(tmp_path)
+    summary = _tracer_summary(tracer_model)
+    h = [e for e in tracer_model.entities if e.layer == "HT"][0].handle
+    summary["blocked"] = True
+    summary["assignment"] = {}
+    summary["roles"]["existing"] = [h]
+    with pytest.raises(ProfileError):
+        confirm_section(run_dir, summary)
+    assert not (run_dir / "summaries" / "sec-30620.json").exists()
+    assert not (run_dir / "approvals.json").exists()
+
+
+def test_compute_refuses_shared_handle(tmp_path, tracer_model):
+    run_dir = _setup_run(tmp_path)
+    h = [e for e in tracer_model.entities if e.layer == "HT"][0].handle
+    s1 = _tracer_summary(tracer_model, section_id="sec-30620")
+    s2 = _tracer_summary(tracer_model, section_id="sec-30621")
+    confirm_section(run_dir, s1)
+    confirm_section(run_dir, s2)
+    with pytest.raises(AreaError) as ei:
+        compute_section_areas(run_dir, "sec-30620")
+    assert h in str(ei.value)
+
+
+def test_assign_then_unique_compute(tmp_path, tracer_model):
+    run_dir = _setup_run(tmp_path)
+    h = [e for e in tracer_model.entities if e.layer == "HT"][0].handle
+    s1 = _tracer_summary(tracer_model, section_id="sec-30620")
+    s1["assignment"] = {h: "sec-30620"}
+    # s2 shares handle H but owns no other geometry; assignment gives H to s1.
+    s2 = {
+        "section_id": "sec-30621",
+        "station": {"original": "Km30+620", "metres": "30620", "canonical_id": "30620"},
+        "roles": {"existing": [h], "design": [], "as-built": [], "k-boundary": []},
+        "closures": [],
+        "not_applicable": {
+            "as-built": "no as-built line in section",
+            "k-boundary": "no K boundary in section",
+        },
+        "units": "metres",
+        "units_confirmed": True,
+        "lobes": [],
+        "repairs": [],
+        "assignment": {h: "sec-30620"},
+        "blocked": False,
+        "entities": s1["entities"],
+    }
+    confirm_section(run_dir, s1)
+    confirm_section(run_dir, s2)
+    ed1 = [a for a in compute_section_areas(run_dir, "sec-30620") if a.kind == "existing-design"][0]
+    ed2 = [a for a in compute_section_areas(run_dir, "sec-30621") if a.kind == "existing-design"][0]
+    assert ed1.total == Decimal(20)  # owner includes H
+    assert ed2.total != Decimal(20)  # other excludes H
