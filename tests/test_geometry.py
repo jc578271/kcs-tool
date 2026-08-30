@@ -123,3 +123,73 @@ def test_empty_region(tmp_path):
     assert discover(Path("."), model, zero, _profile()) == []
     disjoint = Region(Decimal("100"), Decimal("100"), Decimal("110"), Decimal("110"))
     assert discover(Path("."), model, disjoint, _profile()) == []
+
+
+# --- Task 2: ordered proposals and low-confidence nearest labels (D-02) ---
+
+
+def _two_section_entities():
+    """Two labelled sections (Km30+620 at x=5, Km30+640 at x=15) with disjoint
+    geometry so the midpoint split does not create a shared boundary entity."""
+    return [
+        {"kind": "TEXT", "text": "Km30+620", "x": 5, "y": 3.5, "layer": "LABEL"},
+        {"kind": "LWPOLYLINE", "points": [(0, 0), (9, 0)], "layer": "HT"},
+        {"kind": "LWPOLYLINE", "points": [(0, 2), (9, 2)], "layer": "TK"},
+        {"kind": "LINE", "p1": (0, 0), "p2": (0, 2), "layer": "CLOSE"},
+        {"kind": "LINE", "p1": (9, 0), "p2": (9, 2), "layer": "CLOSE"},
+        {"kind": "TEXT", "text": "Km30+640", "x": 15, "y": 3.5, "layer": "LABEL"},
+        {"kind": "LWPOLYLINE", "points": [(11, 0), (20, 0)], "layer": "HT"},
+        {"kind": "LWPOLYLINE", "points": [(11, 2), (20, 2)], "layer": "TK"},
+        {"kind": "LINE", "p1": (11, 0), "p2": (11, 2), "layer": "CLOSE"},
+        {"kind": "LINE", "p1": (20, 0), "p2": (20, 2), "layer": "CLOSE"},
+    ]
+
+
+def test_ordered_by_metres(tmp_path):
+    model = _build_dxf(tmp_path, _two_section_entities())
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("22"), Decimal("4"))
+    proposals = discover(Path("."), model, region, _profile())
+    assert [p.section_id for p in proposals] == ["sec-30620", "sec-30640"]
+
+
+def test_unique_confidence(tmp_path):
+    model = _build_dxf(tmp_path, _tracer_entities())
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
+    proposals = discover(Path("."), model, region, _profile())
+    assert len(proposals) == 1
+    assert proposals[0].confidence == "unique"
+
+
+def test_low_confidence_nearest(tmp_path):
+    # A geometry cluster with no unique parseable TEXT -> low confidence with
+    # evidence naming the nearest original text and its distance (D-02).
+    entities = [
+        {"kind": "LWPOLYLINE", "points": [(0, 0), (10, 0)], "layer": "HT"},
+        {"kind": "LWPOLYLINE", "points": [(0, 2), (10, 2)], "layer": "TK"},
+        {"kind": "LINE", "p1": (0, 0), "p2": (0, 2), "layer": "CLOSE"},
+        {"kind": "LINE", "p1": (10, 0), "p2": (10, 2), "layer": "CLOSE"},
+        {"kind": "TEXT", "text": "30.087", "x": 5, "y": 3.5, "layer": "LABEL"},
+    ]
+    model = _build_dxf(tmp_path, entities)
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
+    proposals = discover(Path("."), model, region, _profile())
+    assert len(proposals) == 1
+    p = proposals[0]
+    assert p.confidence == "low"
+    assert p.evidence["nearest_text"] == "30.087"
+    assert p.evidence["distance"] is not None
+    assert p.evidence["handle"]
+
+
+def test_ambiguous_text_not_silent(tmp_path):
+    # An Ambiguous label must not become a confirmed (unique) section identity.
+    entities = [
+        {"kind": "TEXT", "text": "30.087", "x": 5, "y": 3.5, "layer": "LABEL"},
+        {"kind": "LWPOLYLINE", "points": [(0, 0), (10, 0)], "layer": "HT"},
+    ]
+    model = _build_dxf(tmp_path, entities)
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
+    proposals = discover(Path("."), model, region, _profile())
+    assert len(proposals) == 1
+    assert proposals[0].confidence == "low"
+    assert proposals[0].station is None  # no silent identity
