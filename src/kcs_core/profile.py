@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
-from kcs_core.result import write_approvals, write_summary
+from kcs_core.result import write_approvals, write_profile, write_summary
 
 
 class ProfileError(Exception):
@@ -42,6 +42,30 @@ class ApprovalToken:
     reviewer: str
 
 
+def load_profile(path_or_run_dir) -> MappingProfile:
+    """Rebuild a MappingProfile from profile.json. Accepts a run directory or
+    the profile.json path directly; gap_tolerance is restored as Decimal (MAP-01)."""
+    p = Path(path_or_run_dir)
+    if p.is_dir():
+        p = p / "profile.json"
+    data = json.loads(p.read_text(encoding="utf-8"))
+    return MappingProfile(
+        schema_version=data["schema_version"],
+        version=data["version"],
+        units=data["units"],
+        gap_tolerance=Decimal(data["gap_tolerance"]),
+        rules=[
+            RoleRule(
+                role=r["role"],
+                layers=r.get("layers", []),
+                colors=r.get("colors", []),
+                linetypes=r.get("linetypes", []),
+            )
+            for r in data["rules"]
+        ],
+    )
+
+
 def propose_candidates(profile: MappingProfile, entities) -> dict[str, list]:
     """Map entities to role candidates by layer/color/linetype. Never sets an
     approved flag (D-04)."""
@@ -63,6 +87,104 @@ def summary_hash(summary: dict) -> str:
     return hashlib.sha256(
         json.dumps(summary, sort_keys=True, ensure_ascii=False).encode("utf-8")
     ).hexdigest()
+
+
+def token_valid(token, summary: dict) -> bool:
+    """True when the approval token's hash still matches the summary content
+    (D-05). Accepts an ApprovalToken or the persisted ledger dict."""
+    if isinstance(token, ApprovalToken):
+        return summary_hash(summary) == token.summary_hash
+    return summary_hash(summary) == token["summary_hash"]
+
+
+def _load_overrides(run_dir: Path) -> dict:
+    path = run_dir / "overrides.json"
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))
+    return {}
+
+
+def _write_overrides(run_dir: Path, overrides: dict) -> Path:
+    path = run_dir / "overrides.json"
+    path.write_text(
+        json.dumps(overrides, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return path
+
+
+def apply_run_override(run_dir: Path, role: str, handles: list[str]) -> Path:
+    """Record a run-local role correction. Does not change MappingProfile.version
+    or the reusable profile.json rules (D-06)."""
+    overrides = _load_overrides(run_dir)
+    overrides.setdefault("roles", {})[role] = list(handles)
+    return _write_overrides(run_dir, overrides)
+
+
+def set_run_gap_tolerance(run_dir: Path, value: Decimal) -> Path:
+    """Record a run-level gap_tolerance override with explicit units (D-09).
+    The reusable profile.json is unchanged."""
+    overrides = _load_overrides(run_dir)
+    overrides["gap_tolerance"] = str(value)
+    overrides["units"] = "metres"
+    return _write_overrides(run_dir, overrides)
+
+
+def effective_gap_tolerance(run_dir: Path) -> tuple[Decimal, str]:
+    """Effective gap_tolerance and units for a run: the run override wins over
+    the reusable profile default (D-09). Never calls discover."""
+    overrides = _load_overrides(run_dir)
+    if "gap_tolerance" in overrides:
+        return Decimal(overrides["gap_tolerance"]), overrides.get("units", "metres")
+    profile = load_profile(run_dir)
+    return profile.gap_tolerance, profile.units
+
+
+def promote_profile(run_dir: Path) -> MappingProfile:
+    """Bake run-local overrides into a new reusable profile version (D-06).
+    Reads overrides.json, ensures each overridden role is represented, bumps the
+    integer version (1 -> 2), writes profile.json, and returns the new profile."""
+    profile = load_profile(run_dir)
+    overrides = _load_overrides(run_dir)
+    rules = list(profile.rules)
+    existing_roles = {r.role for r in rules}
+    for role in overrides.get("roles", {}):
+        if role not in existing_roles:
+            rules.append(RoleRule(role, [], [], []))
+    new_profile = MappingProfile(
+        schema_version=profile.schema_version,
+        version=str(int(profile.version) + 1),
+        units=profile.units,
+        gap_tolerance=profile.gap_tolerance,
+        rules=rules,
+    )
+    write_profile(run_dir, new_profile)
+    return new_profile
+
+
+def _write_profile_snapshot(run_dir: Path) -> None:
+    """Persist the effective profile actually used at confirm time so a later
+    promote cannot rewrite history (D-06). No-op when no profile.json exists."""
+    if not (run_dir / "profile.json").exists():
+        return
+    profile = load_profile(run_dir)
+    gap, units = effective_gap_tolerance(run_dir)
+    snapshot = {
+        "profile_version": profile.version,
+        "gap_tolerance": str(gap),
+        "units": units,
+        "rules": [
+            {
+                "role": r.role,
+                "layers": r.layers,
+                "colors": r.colors,
+                "linetypes": r.linetypes,
+            }
+            for r in profile.rules
+        ],
+    }
+    (run_dir / "profile_snapshot.json").write_text(
+        json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
 
 
 def confirm_section(run_dir: Path, summary: dict) -> Path:
@@ -92,4 +214,5 @@ def confirm_section(run_dir: Path, summary: dict) -> Path:
         reviewer="human",
     )
     write_approvals(run_dir, token)
+    _write_profile_snapshot(run_dir)
     return run_dir / "summaries" / f"{section_id}.json"
