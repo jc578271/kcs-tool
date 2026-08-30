@@ -1,0 +1,395 @@
+{
+  "insunits": 6,
+  "measurement": 1,
+  "layers": {
+    "0": {
+      "color": 7,
+      "linetype": "Continuous"
+    },
+    "C-ROAD-PROF-TTLB": {
+      "color": 5,
+      "linetype": "Continuous"
+    },
+    "Defpoints": {
+      "color": 8,
+      "linetype": "Continuous"
+    },
+    "C-ROAD-MARK": {
+      "color": 212,
+      "linetype": "Continuous"
+    },
+    "DP-TN-Cor": {
+      "color": 8,
+      "linetype": "Continuous"
+    },
+    "DP-TN-GhiChuTracNgang": {
+      "color": 4,
+      "linetype": "Continuous"
+    },
+    "DP-TN-DanhCap": {
+      "color": 130,
+      "linetype": "Continuous"
+    },
+    "DP-TN-DiaChat1": {
+      "color": 12,
+      "linetype": "DASHED"
+    },
+    "DP-TN-DiaChat2": {
+      "color": 72,
+      "linetype": "DASHED"
+    },
+    "DP-TN-DiaChat3": {
+      "color": 52,
+      "linetype": "DASHED"
+    },
+    "DP-TN-DiaChat4": {
+      "color": 32,
+      "linetype": "DASHED"
+    },
+    "DP-TN-DiaChat5": {
+      "color": 132,
+      "linetype": "DASHED"
+    },
+    "DP-TN-DuongThietKe": {
+      "color": 1,
+      "linetype": "Continuous"
+    },
+    "DP-TN-DuongTuNhien": {
+      "color": 3,
+      "linetype": "DASHED"
+    },
+    "DP-TN-VetBun": {
+      "color": 221,
+      "linetype": "DASHED"
+    },
+    "DP-TN-DuongGiongThietKe": {
+      "color": 50,
+      "linetype": "Continuous"
+    },
+    "DP-TN-TenCoc": {
+      "color": 3,
+      "linetype": "Continuous"
+    },
+    "DP-TN-MSS": {
+      "color": 4,
+      "linetype": "Continuous"
+    },
+    "C-ROAD-SCTN-TEXT": {
+      "color": 7,
+      "linetype": "Continuous"
+    },
+    "DP-TN-MauBangTracNgang": {
+      "color": 100,
+      "linetype": "Continuous"
+    },
+    "DP-TN-CaoDoThietKe": {
+      "color": 4,
+      "linetype": "Continuous"
+    },
+    "DP-TN-KhoangCachLeThietKe": {
+      "color": 4,
+      "linetype": "Continuous"
+    },
+    "DP-TN-CaoDoTuNhien": {
+      "color": 3,
+      "linetype": "Continuous"
+    },
+    "DP-TN-KhoangCachLeTuNhien": {
+      "color": 3,
+      "linetype": "Continuous"
+    },
+    "text": {
+      "color": 4,
+      "linetype": "Continuous"
+    },
+    "Lop": {
+      "color": 7,
+      "linetype": "Continuous"
+    },
+    "CB-VL_RS-KM30+087÷Km34-PRO-TC_Section View Group - 1_Left": {
+      "color": 40,
+      "linetype": "Continuous"
+    },
+    "CB-BLOCKDAUCO-RS-KM30+087÷KM34-PRO-TC": {
+      "color": 3,
+      "linetype": "Continuous"
+    },
+    "FRAME": {
+      "color": 5,
+      "linetype": "Continuous"
+    },
+    "8": {
+      "color": 8,
+      "linetype": "Continuous"
+    },
+    "V-DCVHC": {
+      "color": 130,
+      "linetype": "Continuous"
+    },
+    "CB-DatumTam": {
+      "color": 11,
+      "linetype": "Continuous"
+    },
+    "03a Nen duong phai": {
+      "color": -4,
+      "linetype": "Continuous"
+    },
+    "Nghiem thu dot 1": {
+      "color": 5,
+      "linetype": "Continuous"
+    },
+    "02 Ly trinh": {
+      "color": 3,
+      "linetype": "Continuous"
+    },
+    "TN_Th_Nhien": {
+      "color": 3,
+      "linetype": "Continuous"
+    },
+    "Phan_Lop_Block_Bang_KL": {
+      "color": -6,
+      "linetype": "Continuous"
+    },
+    "Phan_Lop_Block_Diem": {
+      "color": -7,
+      "linetype": "Continuous"
+    },
+    "Phan_Lop_Block_Lop_PLD": {
+      "color": -5,
+      "linetype": "Continuous"
+    },
+    "Phan_Lop_DK_PLD": {
+      "color": -2,
+      "linetype": "Continuous"
+    },
+    "Phan_Lop_DK_TS": {
+      "color": -2,
+      "linetype": "Continuous"
+    },
+    "Phan_Lop_Duong_Pline_PLD": {
+      "color": -6,
+      "linetype": "Continuous"
+    },
+    "Phan_Lop_CM_noi_duong_ho": {
+      "color": 14,
+      "linetype": "Continuous"
+    },
+    "01 Ten coc": {
+      "color": 7,
+      "linetype": "Continuous"
+    },
+    "03 Nen duong trai": {
+      "color": 4,
+      "linetype": "Continuous"
+    },
+    "04 Le duong": {
+      "color": 4,
+      "linetype": "Continuous"
+    },
+    "06 Tim gđ1": {
+      "color": 3,
+      "linetype": "Continuous"
+    },
+    "07 Nen yeu": {
+      "color": 4,
+      "linetype": "Continuous"
+    },
+    "Nghiem thu dot 3": {
+      "color": 5,
+      "linetype": "Continuous"
+    },
+    "NT dot 4": {
+      "color": 5,
+      "linetype": "Continuous"
+    },
+    "06 NT dot 6": {
+      "color": 5,
+      "linetype": "Continuous"
+    },
+    "GhiChu": {
+      "color": 4,
+      "linetype": "Continuous"
+    },
+    "C-ROAD-CORR-PATT": {
+      "color": 150,
+      "linetype": "Continuous"
+    },
+    "07 Text NT": {
+      "color": 3,
+      "linetype": "Continuous"
+    },
+    "DP-TN-DiaChat6": {
+      "color": 112,
+      "linetype": "DASHED"
+    },
+    "DP-TN-DuongGiongTuNhien": {
+      "color": 253,
+      "linetype": "DASHED"
+    },
+    "CB-VL_RS-KM30+087÷Km34-PRO-TC_Section View Group - 1_Right": {
+      "color": 40,
+      "linetype": "Continuous"
+    },
+    "10 NT dot 5": {
+      "color": 5,
+      "linetype": "Continuous"
+    },
+    "DP-TD-DiaChat1": {
+      "color": 12,
+      "linetype": "DASHED"
+    },
+    "11 duong da 6a": {
+      "color": 1,
+      "linetype": "FENCELINE2"
+    },
+    "DP-GhiChuCaoDoTN": {
+      "color": 40,
+      "linetype": "Continuous"
+    },
+    "Texttinhtoan": {
+      "color": 7,
+      "linetype": "Continuous"
+    },
+    "08 NT dot 8": {
+      "color": 5,
+      "linetype": "Continuous"
+    },
+    "RGHK": {
+      "color": 4,
+      "linetype": "Continuous"
+    },
+    "plinetntn": {
+      "color": 3,
+      "linetype": "Continuous"
+    },
+    "entdauco": {
+      "color": 3,
+      "linetype": "Continuous"
+    },
+    "tenlop": {
+      "color": 1,
+      "linetype": "Continuous"
+    },
+    "DRGL": {
+      "color": 94,
+      "linetype": "Continuous"
+    },
+    "linedongtn": {
+      "color": 8,
+      "linetype": "Continuous"
+    },
+    "netcat": {
+      "color": 7,
+      "linetype": "Continuous"
+    },
+    "T_Dao ho mong TC": {
+      "color": 8,
+      "linetype": "Continuous"
+    },
+    "DP-TN-CaoDo": {
+      "color": 3,
+      "linetype": "Continuous"
+    },
+    "09 NT dot 9": {
+      "color": 5,
+      "linetype": "Continuous"
+    },
+    "10 NT dot 10": {
+      "color": 5,
+      "linetype": "Continuous"
+    },
+    "12 NT dot 11": {
+      "color": 5,
+      "linetype": "Continuous"
+    },
+    "14 NT dot 13": {
+      "color": 5,
+      "linetype": "Continuous"
+    },
+    "C-ROAD-SHAP": {
+      "color": 32,
+      "linetype": "Continuous"
+    },
+    "HK": {
+      "color": 2,
+      "linetype": "Continuous"
+    },
+    "Taluy Phai": {
+      "color": 1,
+      "linetype": "Continuous"
+    },
+    "do": {
+      "color": 1,
+      "linetype": "Continuous"
+    },
+    "07 Thay dat nen dao": {
+      "color": 1,
+      "linetype": "Continuous"
+    },
+    "8 Dap K98": {
+      "color": 5,
+      "linetype": "Continuous"
+    },
+    "08 Dap K98": {
+      "color": 5,
+      "linetype": "Continuous"
+    },
+    "09 Xao xoi lu K98": {
+      "color": 1,
+      "linetype": "Continuous"
+    },
+    "16 PL K98 cung thay dat nen dao": {
+      "color": 6,
+      "linetype": "Continuous"
+    },
+    "DP-TD-DuongThietKe": {
+      "color": 1,
+      "linetype": "Continuous"
+    },
+    "DAU_CO": {
+      "color": 3,
+      "linetype": "Continuous"
+    },
+    "MAU": {
+      "color": 2,
+      "linetype": "Continuous"
+    },
+    "HOKHOAN": {
+      "color": 2,
+      "linetype": "Continuous"
+    },
+    "Do_sau": {
+      "color": 1,
+      "linetype": "Continuous"
+    },
+    "Cao_do": {
+      "color": 3,
+      "linetype": "Continuous"
+    },
+    "TN_1": {
+      "color": 9,
+      "linetype": "Continuous"
+    },
+    ".250.N HACH": {
+      "color": 7,
+      "linetype": "Continuous"
+    }
+  },
+  "entity_type_counts": {
+    "HATCH": 966,
+    "LWPOLYLINE": 17965,
+    "INSERT": 36024,
+    "TEXT": 26715,
+    "ELLIPSE": 1861,
+    "MTEXT": 29722,
+    "LINE": 69108,
+    "3DFACE": 3200,
+    "LEADER": 3187,
+    "CIRCLE": 718,
+    "REGION": 4,
+    "OLE2FRAME": 44
+  },
+  "chosen_text": "KM30+280.00",
+  "chosen_text_handle": "1D8769",
+  "excerpt_entity_count": 41
+}

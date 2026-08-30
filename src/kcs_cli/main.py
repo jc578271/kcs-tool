@@ -2,11 +2,29 @@
 functions are wrapped by the MCP driver in Phase 6."""
 
 import argparse
+import json
+import shutil
 import sys
+from decimal import Decimal
 from pathlib import Path
 
+from kcs_core.area import AreaError, assert_writable, compute_section_areas
+from kcs_core.cad import CadError, parse_dxf, require_working_dxf
 from kcs_core.calc import VolumeError, compute_aea
-from kcs_core.result import load_tabular, write_volume
+from kcs_core.geometry import GeometryError, Region, discover
+from kcs_core.profile import (
+    MappingProfile,
+    ProfileError,
+    RoleRule,
+    confirm_section,
+)
+from kcs_core.result import (
+    load_tabular,
+    write_areas,
+    write_profile,
+    write_sections,
+    write_volume,
+)
 from kcs_core.run import StartRunError, start_run, verify_sources
 from kcs_core.station import Ambiguous, NamedPeg, Station, parse_station
 from kcs_core.tabular import IngestError, SeriesMapping, TabularMapping, ingest_tabular
@@ -106,6 +124,87 @@ def _cmd_volume(args: argparse.Namespace) -> int:
     return 0
 
 
+def _default_profile() -> MappingProfile:
+    """Tracer mapping profile (existing=HT, design=TK, closure=CLOSE)."""
+    return MappingProfile(
+        schema_version=1,
+        version="1",
+        units="metres",
+        gap_tolerance=Decimal("0.010"),
+        rules=[
+            RoleRule("existing", ["HT"], [], []),
+            RoleRule("design", ["TK"], [], []),
+            RoleRule("closure", ["CLOSE"], [], []),
+        ],
+    )
+
+
+def _parse_region(text: str) -> Region:
+    parts = text.split(",")
+    if len(parts) != 4:
+        raise GeometryError(["region must be xmin,ymin,xmax,ymax"])
+    return Region(*(Decimal(p.strip()) for p in parts))
+
+
+def _cmd_discover(args: argparse.Namespace) -> int:
+    run_dir = _resolve_run(args.run)
+    try:
+        work = run_dir / "work"
+        work.mkdir(parents=True, exist_ok=True)
+        src = Path(args.dxf).resolve()
+        target = work / src.name
+        if src != target.resolve():
+            shutil.copy2(src, target)
+        require_working_dxf(run_dir, target)
+        model = parse_dxf(target)
+        region = _parse_region(args.region)
+        profile = _default_profile()
+        proposals = discover(run_dir, model, region, profile)
+        write_sections(run_dir, proposals)
+        write_profile(run_dir, profile)
+    except (CadError, GeometryError) as e:
+        for err in e.errors:
+            print(err, file=sys.stderr)
+        return 1
+    print(str(run_dir / "sections.json"))
+    return 0
+
+
+def _cmd_confirm(args: argparse.Namespace) -> int:
+    run_dir = _resolve_run(args.run)
+    try:
+        summary = json.loads(Path(args.summary).read_text(encoding="utf-8"))
+        path = confirm_section(run_dir, summary)
+    except ProfileError as e:
+        for err in e.errors:
+            print(err, file=sys.stderr)
+        return 1
+    print(str(path))
+    return 0
+
+
+def _cmd_areas(args: argparse.Namespace) -> int:
+    run_dir = _resolve_run(args.run)
+    try:
+        assert_writable(run_dir)
+        summaries_dir = run_dir / "summaries"
+        section_ids = (
+            [args.section]
+            if args.section
+            else [f.stem for f in summaries_dir.glob("*.json")]
+        )
+        areas_by_section = {}
+        for sid in section_ids:
+            areas_by_section[sid] = compute_section_areas(run_dir, sid)
+        write_areas(run_dir, areas_by_section)
+    except AreaError as e:
+        for err in e.errors:
+            print(err, file=sys.stderr)
+        return 1
+    print(str(run_dir / "areas.json"))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="kcs")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -156,6 +255,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="area alias to compute; repeatable, default all ingested aliases",
     )
     p_volume.set_defaults(func=_cmd_volume)
+
+    p_discover = sub.add_parser("discover", help="propose sections in a CAD region")
+    p_discover.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_discover.add_argument("--dxf", required=True, type=Path, help="working DXF path")
+    p_discover.add_argument("--region", required=True, help="xmin,ymin,xmax,ymax")
+    p_discover.set_defaults(func=_cmd_discover)
+
+    p_confirm = sub.add_parser("confirm", help="confirm one complete section summary")
+    p_confirm.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_confirm.add_argument("--section", required=True, help="section id, e.g. sec-30620")
+    p_confirm.add_argument("--summary", required=True, type=Path, help="input summary JSON")
+    p_confirm.set_defaults(func=_cmd_confirm)
+
+    p_areas = sub.add_parser("areas", help="compute per-section per-kind areas")
+    p_areas.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_areas.add_argument("--section", help="section id; default all confirmed sections")
+    p_areas.set_defaults(func=_cmd_areas)
 
     return parser
 

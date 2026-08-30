@@ -14,6 +14,76 @@ from kcs_core.tabular import SeriesMapping, TabularMapping, TabularTable, TableR
 def _to_dict(obj):
     if isinstance(obj, Decimal):
         return str(obj)
+    # Phase 3 geometry/confirmation types. Lazy imports avoid the
+    # result <-> profile/area import cycle (profile/area import result writers).
+    from kcs_core.area import StationArea
+    from kcs_core.cad import CadEntity, DxfModel
+    from kcs_core.geometry import SectionProposal
+    from kcs_core.profile import ApprovalToken, MappingProfile
+
+    if isinstance(obj, DxfModel):
+        return {
+            "path": str(obj.path),
+            "insunits": obj.insunits,
+            "measurement": obj.measurement,
+            "entities": [_to_dict(e) for e in obj.entities],
+        }
+    if isinstance(obj, CadEntity):
+        return {
+            "handle": obj.handle,
+            "dxftype": obj.dxftype,
+            "layer": obj.layer,
+            "aci": obj.aci,
+            "linetype": obj.linetype,
+            "closed": obj.closed,
+            "points": [
+                {"x": str(p.x), "y": str(p.y), "bulge": str(p.bulge)} for p in obj.points
+            ],
+            "text": obj.text,
+            "insert": [str(obj.insert[0]), str(obj.insert[1])] if obj.insert else None,
+        }
+    if isinstance(obj, SectionProposal):
+        return {
+            "section_id": obj.section_id,
+            "station": _to_dict(obj.station),
+            "confidence": obj.confidence,
+            "blocked": obj.blocked,
+            "block_reason": obj.block_reason,
+            "entities": [_to_dict(e) for e in obj.entities],
+        }
+    if isinstance(obj, MappingProfile):
+        return {
+            "schema_version": obj.schema_version,
+            "version": obj.version,
+            "units": obj.units,
+            "gap_tolerance": str(obj.gap_tolerance),
+            "rules": [
+                {
+                    "role": r.role,
+                    "layers": r.layers,
+                    "colors": r.colors,
+                    "linetypes": r.linetypes,
+                }
+                for r in obj.rules
+            ],
+        }
+    if isinstance(obj, ApprovalToken):
+        return {
+            "section": obj.section,
+            "summary_hash": obj.summary_hash,
+            "approved": obj.approved,
+            "reviewer": obj.reviewer,
+        }
+    if isinstance(obj, StationArea):
+        return {
+            "station": _to_dict(obj.station),
+            "kind": obj.kind,
+            "status": obj.status,
+            "components": [{**c, "area": str(c["area"])} for c in obj.components],
+            "total": str(obj.total) if obj.total is not None else None,
+            "exceptions": obj.exceptions,
+            "unavailable_reason": obj.unavailable_reason,
+        }
     if isinstance(obj, Station):
         return {
             "original": obj.original,
@@ -91,6 +161,56 @@ def write_tabular(run_dir: Path, table: TabularTable) -> Path:
 def write_volume(run_dir: Path, result: VolumeResult) -> Path:
     path = run_dir / "volume.json"
     _dump(path, result)
+    return path
+
+
+def write_sections(run_dir: Path, proposals: list) -> Path:
+    path = run_dir / "sections.json"
+    _dump(path, {"sections": [_to_dict(p) for p in proposals]})
+    return path
+
+
+def write_profile(run_dir: Path, profile) -> Path:
+    path = run_dir / "profile.json"
+    _dump(path, profile)
+    return path
+
+
+def write_approvals(run_dir: Path, token) -> Path:
+    """Append one approval token to the ledger (create the file if absent)."""
+    path = run_dir / "approvals.json"
+    if path.exists():
+        ledger = json.loads(path.read_text(encoding="utf-8"))
+    else:
+        ledger = []
+    ledger.append(_to_dict(token))
+    path.write_text(
+        json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return path
+
+
+def write_areas(run_dir: Path, areas_by_section: dict) -> Path:
+    path = run_dir / "areas.json"
+    payload = {
+        "sections": {
+            sid: {
+                "station": _to_dict(kinds[0].station),
+                "kinds": {a.kind: _to_dict(a) for a in kinds},
+            }
+            for sid, kinds in areas_by_section.items()
+        }
+    }
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def write_summary(run_dir: Path, section_id: str, summary: dict) -> Path:
+    path = run_dir / "summaries" / f"{section_id}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     return path
 
 
