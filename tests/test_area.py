@@ -26,6 +26,87 @@ def _confirm(run_dir, summary):
     return run_dir / "summaries" / f"{summary['section_id']}.json"
 
 
+def _line_entity(layer, p1, p2, text=None):
+    return {
+        "dxftype": "LWPOLYLINE",
+        "layer": layer,
+        "aci": 0,
+        "linetype": "",
+        "closed": False,
+        "points": [
+            {"x": str(p1[0]), "y": str(p1[1]), "bulge": "0"},
+            {"x": str(p2[0]), "y": str(p2[1]), "bulge": "0"},
+        ],
+        "text": text,
+        "insert": None,
+    }
+
+
+def _ring_entity(layer, points):
+    return {
+        "dxftype": "LWPOLYLINE",
+        "layer": layer,
+        "aci": 0,
+        "linetype": "",
+        "closed": True,
+        "points": [{"x": str(x), "y": str(y), "bulge": "0"} for x, y in points],
+        "text": None,
+        "insert": None,
+    }
+
+
+def _text_entity(text, pos):
+    return {
+        "dxftype": "TEXT",
+        "layer": "LABEL",
+        "aci": 0,
+        "linetype": "",
+        "closed": None,
+        "points": [],
+        "text": text,
+        "insert": [str(pos[0]), str(pos[1])],
+    }
+
+
+def _summary_with_asbuilt(tracer_summary):
+    """tracer_summary plus a confirmed as-built line at y=1 (area 10 each side)."""
+    s = dict(tracer_summary)
+    s["roles"] = dict(s["roles"])
+    s["roles"]["as-built"] = ["AB1"]
+    s["entities"] = dict(s["entities"])
+    s["entities"]["AB1"] = _line_entity("HC", (0, 1), (10, 1))
+    s["not_applicable"] = {}
+    return s
+
+
+def _summary_with_k_region(tracer_summary):
+    """tracer_summary plus a confirmed k95 square at (20,0)-(22,2), area 4."""
+    s = dict(tracer_summary)
+    s["not_applicable"] = {"as-built": "no as-built line in section"}
+    handles = ["K1", "K2", "K3", "K4"]
+    ents = {
+        "K1": _line_entity("K95", (20, 0), (22, 0)),
+        "K2": _line_entity("K95", (22, 0), (22, 2)),
+        "K3": _line_entity("K95", (22, 2), (20, 2)),
+        "K4": _line_entity("K95", (20, 2), (20, 0)),
+    }
+    s["entities"] = dict(s["entities"])
+    s["entities"].update(ents)
+    s["entities"]["KTXT"] = _text_entity("K98 leftover", (21, 1))
+    s["roles"] = dict(s["roles"])
+    s["roles"]["k-boundary"] = handles
+    s["k_regions"] = [
+        {
+            "class": "k95",
+            "region_id": "k95-30620-a",
+            "provenance_text": "K95",
+            "suggested_order": ["bottom", "top"],
+            "handles": handles,
+        }
+    ]
+    return s
+
+
 def test_existing_design_area_20(tmp_path, tracer_summary):
     run_dir = _setup_run(tmp_path)
     _confirm(run_dir, tracer_summary)
@@ -88,3 +169,161 @@ def test_compute_unique_handle_after_assignment(tmp_path, tracer_summary, tracer
     ed2 = [a for a in compute_section_areas(run_dir, "sec-30621") if a.kind == "existing-design"][0]
     assert ed1.total == Decimal(20)  # owner includes H
     assert ed2.total != Decimal(20)  # other excludes H
+
+
+def test_existing_asbuilt_and_design_asbuilt(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    _confirm(run_dir, _summary_with_asbuilt(tracer_summary))
+    areas = compute_section_areas(run_dir, "sec-30620")
+    by_kind = {a.kind: a for a in areas}
+    for kind in ("existing-design", "existing-asbuilt", "design-asbuilt"):
+        a = by_kind[kind]
+        assert a.status == "approved"
+        assert a.total is not None
+        assert a.total > Decimal(0)
+    assert by_kind["existing-design"].total == Decimal(20)
+    assert by_kind["existing-asbuilt"].total == Decimal(10)
+    assert by_kind["design-asbuilt"].total == Decimal(10)
+
+
+def test_na_asbuilt_unavailable(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    s = dict(tracer_summary)
+    s["not_applicable"] = {"as-built": "no-hc", "k-boundary": "no K boundary in section"}
+    _confirm(run_dir, s)
+    areas = compute_section_areas(run_dir, "sec-30620")
+    by_kind = {a.kind: a for a in areas}
+    for kind in ("existing-asbuilt", "design-asbuilt"):
+        a = by_kind[kind]
+        assert a.unavailable_reason == "no-hc"
+        assert a.total is None
+    assert by_kind["existing-design"].total == Decimal(20)
+
+
+def test_k_region_confirmed_class(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    _confirm(run_dir, _summary_with_k_region(tracer_summary))
+    areas = compute_section_areas(run_dir, "sec-30620")
+    k95 = [a for a in areas if a.kind == "k95"][0]
+    assert k95.total == Decimal(4)
+    assert k95.components[0]["component_id"] == "k95-30620-a"
+    assert k95.components[0]["provenance_text"] == "K95"
+
+
+def test_k_suggested_order_not_identity(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    _confirm(run_dir, _summary_with_k_region(tracer_summary))
+    areas = compute_section_areas(run_dir, "sec-30620")
+    k95 = [a for a in areas if a.kind == "k95"][0]
+    assert k95.components[0]["suggested_order"] == ["bottom", "top"]
+    assert k95.components[0]["component_id"] == "k95-30620-a"
+
+
+def test_disconnected_sum(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    s = dict(tracer_summary)
+    s["roles"] = {"existing": ["S1"], "design": ["S2"], "as-built": [], "k-boundary": []}
+    s["closures"] = []
+    s["not_applicable"] = {"as-built": "no-hc", "k-boundary": "no K"}
+    s["entities"] = {
+        "S1": _ring_entity("HT", [(0, 0), (2, 0), (2, 2), (0, 2), (0, 0)]),
+        "S2": _ring_entity("TK", [(10, 0), (12, 0), (12, 2), (10, 2), (10, 0)]),
+    }
+    _confirm(run_dir, s)
+    areas = compute_section_areas(run_dir, "sec-30620")
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    assert len(ed.components) == 2
+    assert [c["area"] for c in ed.components] == [Decimal(4), Decimal(4)]
+    assert ed.total == Decimal(8)
+    assert len({c["component_id"] for c in ed.components}) == 2
+
+
+def test_crossing_lobes_no_netting(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    s = dict(tracer_summary)
+    s["roles"] = {"existing": ["E1"], "design": ["D1"], "as-built": [], "k-boundary": []}
+    s["closures"] = ["C1", "C2"]
+    s["not_applicable"] = {"as-built": "no-hc", "k-boundary": "no K"}
+    s["lobes"] = ["lob-30620-0", "lob-30620-1"]
+    s["entities"] = {
+        "E1": _line_entity("HT", (0, 0), (10, 0)),
+        "D1": _line_entity("TK", (0, 2), (10, -2)),
+        "C1": _line_entity("CLOSE", (0, 0), (0, 2)),
+        "C2": _line_entity("CLOSE", (10, 0), (10, -2)),
+    }
+    _confirm(run_dir, s)
+    areas = compute_section_areas(run_dir, "sec-30620")
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    assert len(ed.components) == 2
+    assert all(c["area"] > Decimal(0) for c in ed.components)
+    assert ed.total == sum(c["area"] for c in ed.components)
+    assert ed.total > Decimal(0)
+
+
+def test_self_intersection_exception(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    s = dict(tracer_summary)
+    s["roles"] = {"existing": ["BOW"], "design": [], "as-built": [], "k-boundary": []}
+    s["closures"] = []
+    s["not_applicable"] = {"as-built": "no-hc", "k-boundary": "no K"}
+    s["entities"] = {"BOW": _ring_entity("HT", [(0, 0), (2, 2), (2, 0), (0, 2), (0, 0)])}
+    _confirm(run_dir, s)
+    areas = compute_section_areas(run_dir, "sec-30620")
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    assert ed.total == Decimal(0)
+    assert len(ed.components) == 0
+    assert len(ed.exceptions) == 1
+    assert "Self-intersection" in ed.exceptions[0]["reason"]
+
+
+def test_unclosed_exception(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    s = dict(tracer_summary)
+    s["roles"] = {"existing": ["E1"], "design": ["D1"], "as-built": [], "k-boundary": []}
+    s["closures"] = []
+    s["not_applicable"] = {"as-built": "no-hc", "k-boundary": "no K"}
+    s["entities"] = {
+        "E1": _line_entity("HT", (0, 0), (10, 0)),
+        "D1": _line_entity("TK", (0, 2), (10, 2)),
+    }
+    _confirm(run_dir, s)
+    areas = compute_section_areas(run_dir, "sec-30620")
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    assert ed.total == Decimal(0)
+    assert len(ed.components) == 0
+    assert len(ed.exceptions) == 1
+    assert "unclosed" in ed.exceptions[0]["reason"]
+
+
+def test_touching_at_point(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    s = dict(tracer_summary)
+    s["roles"] = {"existing": ["S1", "S2"], "design": [], "as-built": [], "k-boundary": []}
+    s["closures"] = []
+    s["not_applicable"] = {"as-built": "no-hc", "k-boundary": "no K"}
+    s["entities"] = {
+        "S1": _ring_entity("HT", [(0, 0), (2, 0), (2, 2), (0, 2), (0, 0)]),
+        "S2": _ring_entity("HT", [(2, 0), (4, 0), (4, 2), (2, 2), (2, 0)]),
+    }
+    _confirm(run_dir, s)
+    areas = compute_section_areas(run_dir, "sec-30620")
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    assert len(ed.components) == 2
+    assert ed.total == Decimal(8)
+
+
+def test_exception_order(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    s = dict(tracer_summary)
+    s["roles"] = {"existing": ["B2", "B1"], "design": [], "as-built": [], "k-boundary": []}
+    s["closures"] = []
+    s["not_applicable"] = {"as-built": "no-hc", "k-boundary": "no K"}
+    s["entities"] = {
+        "B1": _ring_entity("HT", [(0, 0), (2, 2), (2, 0), (0, 2), (0, 0)]),
+        "B2": _ring_entity("HT", [(10, 0), (12, 2), (12, 0), (10, 2), (10, 0)]),
+    }
+    _confirm(run_dir, s)
+    areas = compute_section_areas(run_dir, "sec-30620")
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    ids = [e["id"] for e in ed.exceptions]
+    assert ids == sorted(ids)
