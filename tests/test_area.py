@@ -310,3 +310,20 @@ def test_touching_at_point(tmp_path, tracer_summary):
     ed = [a for a in areas if a.kind == "existing-design"][0]
     assert len(ed.components) == 2
     assert ed.total == Decimal(8)
+
+
+def test_exception_order(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    s = dict(tracer_summary)
+    s["roles"] = {"existing": ["B2", "B1"], "design": [], "as-built": [], "k-boundary": []}
+    s["closures"] = []
+    s["not_applicable"] = {"as-built": "no-hc", "k-boundary": "no K"}
+    s["entities"] = {
+        "B1": _ring_entity("HT", [(0, 0), (2, 2), (2, 0), (0, 2), (0, 0)]),
+        "B2": _ring_entity("HT", [(10, 0), (12, 2), (12, 0), (10, 2), (10, 0)]),
+    }
+    _confirm(run_dir, s)
+    areas = compute_section_areas(run_dir, "sec-30620")
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    ids = [e["id"] for e in ed.exceptions]
+    assert ids == sorted(ids)

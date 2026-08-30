@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from kcs_core.area import AreaError, assert_writable, compute_areas
 from kcs_core.cad import parse_dxf
 from kcs_core.geometry import Region, discover
 from kcs_core.profile import (
@@ -44,6 +45,79 @@ def _setup_run(tmp_path):
     src = tmp_path / "dummy_source.dwg"
     src.write_bytes(DUMMY.read_bytes())
     return start_run(tmp_path, [src])
+
+
+def _confirm(run_dir, summary):
+    confirm_section(run_dir, summary)
+    return run_dir / "summaries" / f"{summary['section_id']}.json"
+
+
+def _line_entity(layer, p1, p2):
+    return {
+        "dxftype": "LWPOLYLINE",
+        "layer": layer,
+        "aci": 0,
+        "linetype": "",
+        "closed": False,
+        "points": [
+            {"x": str(p1[0]), "y": str(p1[1]), "bulge": "0"},
+            {"x": str(p2[0]), "y": str(p2[1]), "bulge": "0"},
+        ],
+        "text": None,
+        "insert": None,
+    }
+
+
+def _write_sections(run_dir, section_ids):
+    sections = []
+    for sid in section_ids:
+        metres = sid.split("-")[1]
+        sections.append(
+            {
+                "section_id": sid,
+                "station": {
+                    "original": f"Km30+{metres}",
+                    "metres": metres,
+                    "canonical_id": metres,
+                },
+                "confidence": "unique",
+                "entities": [],
+                "blocked": False,
+                "block_reason": "",
+                "evidence": {},
+            }
+        )
+    (run_dir / "sections.json").write_text(
+        json.dumps({"sections": sections}, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def _rect_summary(section_id, metres):
+    eh, dh, c1, c2 = f"E-{section_id}", f"D-{section_id}", f"C1-{section_id}", f"C2-{section_id}"
+    entities = {
+        eh: _line_entity("HT", (0, 0), (10, 0)),
+        dh: _line_entity("TK", (0, 2), (10, 2)),
+        c1: _line_entity("CLOSE", (0, 0), (0, 2)),
+        c2: _line_entity("CLOSE", (10, 0), (10, 2)),
+    }
+    return {
+        "section_id": section_id,
+        "station": {
+            "original": f"Km30+{metres}",
+            "metres": metres,
+            "canonical_id": metres,
+        },
+        "roles": {"existing": [eh], "design": [dh], "as-built": [], "k-boundary": []},
+        "closures": [c1, c2],
+        "not_applicable": {"as-built": "no-hc", "k-boundary": "no K"},
+        "units": "metres",
+        "units_confirmed": True,
+        "lobes": [],
+        "repairs": [],
+        "assignment": {},
+        "blocked": False,
+        "entities": entities,
+    }
 
 
 def test_discover_region_only(tracer_model):
@@ -142,3 +216,75 @@ def test_cli_discover_confirm_areas(tmp_path, monkeypatch, tracer_summary):
     assert hashlib.sha256(src.read_bytes()).hexdigest() == hashlib.sha256(
         DUMMY.read_bytes()
     ).hexdigest()
+
+
+def test_paused_two_sections(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    _write_sections(run_dir, ["sec-30620", "sec-30640"])
+    _confirm(run_dir, tracer_summary)
+    payload = compute_areas(run_dir)
+    assert payload["run_status"] == "paused"
+    assert "totals" not in payload
+    assert "sec-30620" in payload["sections"]
+    assert payload["sections"]["sec-30620"]["provisional"] is True
+
+
+def test_complete_when_all_confirmed(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    _write_sections(run_dir, ["sec-30620", "sec-30640"])
+    _confirm(run_dir, tracer_summary)
+    _confirm(run_dir, _rect_summary("sec-30640", "30640"))
+    payload = compute_areas(run_dir)
+    assert payload["run_status"] == "complete"
+    assert "totals" in payload
+    assert payload["totals"]["existing-design"] == "40"
+
+
+def test_assert_writable_paused(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    _write_sections(run_dir, ["sec-30620", "sec-30640"])
+    _confirm(run_dir, tracer_summary)
+    with pytest.raises(AreaError) as ei:
+        assert_writable(run_dir)
+    assert "sec-30640" in str(ei.value)
+
+
+def test_assert_writable_stale_token(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    _write_sections(run_dir, ["sec-30620"])
+    _confirm(run_dir, tracer_summary)
+    summary_path = run_dir / "summaries" / "sec-30620.json"
+    data = json.loads(summary_path.read_text(encoding="utf-8"))
+    data["roles"]["existing"] = ["CHANGED"]
+    summary_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(AreaError) as ei:
+        assert_writable(run_dir)
+    assert "hash mismatch" in str(ei.value)
+
+
+def test_assert_writable_duplicate_handle(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    _write_sections(run_dir, ["sec-30620", "sec-30640"])
+    s1 = dict(tracer_summary, section_id="sec-30620")
+    s2 = dict(tracer_summary, section_id="sec-30640")
+    _confirm(run_dir, s1)
+    _confirm(run_dir, s2)
+    with pytest.raises(AreaError) as ei:
+        assert_writable(run_dir)
+    assert "handle" in str(ei.value)
+
+
+def test_cli_areas_exit_2_when_paused(tmp_path, monkeypatch, tracer_summary):
+    src = tmp_path / "dummy_source.dwg"
+    src.write_bytes(DUMMY.read_bytes())
+    run_dir = start_run(tmp_path, [src])
+    _write_sections(run_dir, ["sec-30620", "sec-30640"])
+    _confirm(run_dir, tracer_summary)
+    monkeypatch.chdir(tmp_path)
+    run_id = run_dir.name
+    rc = main(["areas", "--run", run_id])
+    assert rc == 2
+    areas = json.loads((run_dir / "areas.json").read_text(encoding="utf-8"))
+    assert areas["run_status"] == "paused"
+    assert "totals" not in areas
+    assert areas["sections"]["sec-30620"]["provisional"] is True
