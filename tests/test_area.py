@@ -42,6 +42,19 @@ def _line_entity(layer, p1, p2, text=None):
     }
 
 
+def _ring_entity(layer, points):
+    return {
+        "dxftype": "LWPOLYLINE",
+        "layer": layer,
+        "aci": 0,
+        "linetype": "",
+        "closed": True,
+        "points": [{"x": str(x), "y": str(y), "bulge": "0"} for x, y in points],
+        "text": None,
+        "insert": None,
+    }
+
+
 def _text_entity(text, pos):
     return {
         "dxftype": "TEXT",
@@ -204,3 +217,96 @@ def test_k_suggested_order_not_identity(tmp_path, tracer_summary):
     k95 = [a for a in areas if a.kind == "k95"][0]
     assert k95.components[0]["suggested_order"] == ["bottom", "top"]
     assert k95.components[0]["component_id"] == "k95-30620-a"
+
+
+def test_disconnected_sum(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    s = dict(tracer_summary)
+    s["roles"] = {"existing": ["S1"], "design": ["S2"], "as-built": [], "k-boundary": []}
+    s["closures"] = []
+    s["not_applicable"] = {"as-built": "no-hc", "k-boundary": "no K"}
+    s["entities"] = {
+        "S1": _ring_entity("HT", [(0, 0), (2, 0), (2, 2), (0, 2), (0, 0)]),
+        "S2": _ring_entity("TK", [(10, 0), (12, 0), (12, 2), (10, 2), (10, 0)]),
+    }
+    _confirm(run_dir, s)
+    areas = compute_section_areas(run_dir, "sec-30620")
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    assert len(ed.components) == 2
+    assert [c["area"] for c in ed.components] == [Decimal(4), Decimal(4)]
+    assert ed.total == Decimal(8)
+    assert len({c["component_id"] for c in ed.components}) == 2
+
+
+def test_crossing_lobes_no_netting(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    s = dict(tracer_summary)
+    s["roles"] = {"existing": ["E1"], "design": ["D1"], "as-built": [], "k-boundary": []}
+    s["closures"] = ["C1", "C2"]
+    s["not_applicable"] = {"as-built": "no-hc", "k-boundary": "no K"}
+    s["lobes"] = ["lob-30620-0", "lob-30620-1"]
+    s["entities"] = {
+        "E1": _line_entity("HT", (0, 0), (10, 0)),
+        "D1": _line_entity("TK", (0, 2), (10, -2)),
+        "C1": _line_entity("CLOSE", (0, 0), (0, 2)),
+        "C2": _line_entity("CLOSE", (10, 0), (10, -2)),
+    }
+    _confirm(run_dir, s)
+    areas = compute_section_areas(run_dir, "sec-30620")
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    assert len(ed.components) == 2
+    assert all(c["area"] > Decimal(0) for c in ed.components)
+    assert ed.total == sum(c["area"] for c in ed.components)
+    assert ed.total > Decimal(0)
+
+
+def test_self_intersection_exception(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    s = dict(tracer_summary)
+    s["roles"] = {"existing": ["BOW"], "design": [], "as-built": [], "k-boundary": []}
+    s["closures"] = []
+    s["not_applicable"] = {"as-built": "no-hc", "k-boundary": "no K"}
+    s["entities"] = {"BOW": _ring_entity("HT", [(0, 0), (2, 2), (2, 0), (0, 2), (0, 0)])}
+    _confirm(run_dir, s)
+    areas = compute_section_areas(run_dir, "sec-30620")
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    assert ed.total == Decimal(0)
+    assert len(ed.components) == 0
+    assert len(ed.exceptions) == 1
+    assert "Self-intersection" in ed.exceptions[0]["reason"]
+
+
+def test_unclosed_exception(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    s = dict(tracer_summary)
+    s["roles"] = {"existing": ["E1"], "design": ["D1"], "as-built": [], "k-boundary": []}
+    s["closures"] = []
+    s["not_applicable"] = {"as-built": "no-hc", "k-boundary": "no K"}
+    s["entities"] = {
+        "E1": _line_entity("HT", (0, 0), (10, 0)),
+        "D1": _line_entity("TK", (0, 2), (10, 2)),
+    }
+    _confirm(run_dir, s)
+    areas = compute_section_areas(run_dir, "sec-30620")
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    assert ed.total == Decimal(0)
+    assert len(ed.components) == 0
+    assert len(ed.exceptions) == 1
+    assert "unclosed" in ed.exceptions[0]["reason"]
+
+
+def test_touching_at_point(tmp_path, tracer_summary):
+    run_dir = _setup_run(tmp_path)
+    s = dict(tracer_summary)
+    s["roles"] = {"existing": ["S1", "S2"], "design": [], "as-built": [], "k-boundary": []}
+    s["closures"] = []
+    s["not_applicable"] = {"as-built": "no-hc", "k-boundary": "no K"}
+    s["entities"] = {
+        "S1": _ring_entity("HT", [(0, 0), (2, 0), (2, 2), (0, 2), (0, 0)]),
+        "S2": _ring_entity("HT", [(2, 0), (4, 0), (4, 2), (2, 2), (2, 0)]),
+    }
+    _confirm(run_dir, s)
+    areas = compute_section_areas(run_dir, "sec-30620")
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    assert len(ed.components) == 2
+    assert ed.total == Decimal(8)
