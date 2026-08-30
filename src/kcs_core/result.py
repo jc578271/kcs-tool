@@ -190,17 +190,9 @@ def write_approvals(run_dir: Path, token) -> Path:
     return path
 
 
-def write_areas(run_dir: Path, areas_by_section: dict) -> Path:
+def write_areas(run_dir: Path, payload: dict) -> Path:
+    """Persist compute_areas payload (run_status / sections / optional totals)."""
     path = run_dir / "areas.json"
-    payload = {
-        "sections": {
-            sid: {
-                "station": _to_dict(kinds[0].station),
-                "kinds": {a.kind: _to_dict(a) for a in kinds},
-            }
-            for sid, kinds in areas_by_section.items()
-        }
-    }
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return path
 

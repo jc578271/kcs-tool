@@ -8,7 +8,7 @@ import sys
 from decimal import Decimal
 from pathlib import Path
 
-from kcs_core.area import AreaError, assert_writable, compute_section_areas
+from kcs_core.area import AreaError, compute_areas
 from kcs_core.cad import CadError, parse_dxf, require_working_dxf
 from kcs_core.calc import VolumeError, compute_aea
 from kcs_core.geometry import (
@@ -195,22 +195,16 @@ def _cmd_confirm(args: argparse.Namespace) -> int:
 def _cmd_areas(args: argparse.Namespace) -> int:
     run_dir = _resolve_run(args.run)
     try:
-        assert_writable(run_dir)
-        summaries_dir = run_dir / "summaries"
-        section_ids = (
-            [args.section]
-            if args.section
-            else [f.stem for f in summaries_dir.glob("*.json")]
-        )
-        areas_by_section = {}
-        for sid in section_ids:
-            areas_by_section[sid] = compute_section_areas(run_dir, sid)
-        write_areas(run_dir, areas_by_section)
+        payload = compute_areas(run_dir)
+        write_areas(run_dir, payload)
     except AreaError as e:
         for err in e.errors:
             print(err, file=sys.stderr)
         return 1
     print(str(run_dir / "areas.json"))
+    if payload["run_status"] == "paused":
+        print("paused")
+        return 2
     return 0
 
 
