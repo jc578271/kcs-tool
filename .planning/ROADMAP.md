@@ -90,7 +90,25 @@ Plans:
   4. User can obtain per-station areas for existing–design, existing–as-built, design–as-built, and each K layer; unclosed or self-intersecting polygons stay on a named exception list and are not included in approved totals
   5. User sees the run pause, not complete, when a required checkpoint is unanswered; CLI refuses CAD/Excel writes without the same approval tokens
 
-**Plans**: TBD
+**Plans:** 5 plans
+
+Plans:
+**Wave 1**
+
+- [ ] 03-01-PLAN.md — Tracer: working DXF ingest, one-summary confirm, existing-design area 20
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 03-02-PLAN.md — Mapping profile persist, propose-not-approve, override vs promote, gap_tolerance
+- [ ] 03-03-PLAN.md — Region-bounded discovery, low-confidence labels, entity-in-two-regions block
+
+**Wave 3** *(blocked on Wave 2)*
+
+- [ ] 03-04-PLAN.md — Repair proposals (bridge/trim/closure), accept or reject without invented fallback
+
+**Wave 4** *(blocked on Wave 3)*
+
+- [ ] 03-05-PLAN.md — Remaining area kinds, lobes, exceptions, paused-run write refusal
 
 ### Phase 4: Remaining Quantities and Lift Cut
 
@@ -158,7 +176,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 |-------|----------------|--------|-----------|
 | 1. Immutable KCS Run | 2/2 | Complete    | 2026-08-28 |
 | 2. Golden AEA Quantities | 5/5 | Complete    | 2026-08-30 |
-| 3. Confirmed DWG Geometry | 0/? | Not started | - |
+| 3. Confirmed DWG Geometry | 0/5 | Not started | - |
 | 4. Remaining Quantities and Lift Cut | 0/? | Not started | - |
 | 5. KCS Dossier Export | 0/? | Not started | - |
 | 6. Audit Pack and One Core | 0/? | Not started | - |
