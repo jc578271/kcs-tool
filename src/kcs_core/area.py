@@ -53,16 +53,12 @@ def _line_from_entity(ent) -> LineString:
     return LineString(pts)
 
 
-def _build_lines(summary) -> list[LineString]:
+def _lines_from_handles(summary, handles) -> list[LineString]:
     sid = summary["section_id"]
     assignment = summary.get("assignment", {})
     entities = summary.get("entities", {})
     lines: list[LineString] = []
-    for role in ("existing", "design"):
-        for h in summary.get("roles", {}).get(role, []):
-            if assignment.get(h, sid) == sid and h in entities:
-                lines.append(_line_from_entity(entities[h]))
-    for h in summary.get("closures", []):
+    for h in handles:
         if assignment.get(h, sid) == sid and h in entities:
             lines.append(_line_from_entity(entities[h]))
     return lines
@@ -76,28 +72,97 @@ def _station(summary) -> Station:
     )
 
 
-def _compute_existing_design(summary) -> StationArea:
+def _station_dict(station: Station) -> dict:
+    return {
+        "original": station.original,
+        "metres": str(station.metres),
+        "canonical_id": station.canonical_id,
+    }
+
+
+def _polygonize_kind(summary, kind: str, handles) -> tuple[list, list, Decimal]:
+    """Node + polygonize the confirmed lines for a kind. Returns
+    (components, exceptions, total). A single polygon is a plain component
+    (D-12); multiple polygons are lobes that must each be confirmed via the
+    summary's lobes list (D-13). Invalid or unconfirmed polygons stay named
+    exceptions, never in totals (D-16)."""
     station = _station(summary)
-    lines = _build_lines(summary)
+    canonical = station.canonical_id
+    lines = _lines_from_handles(summary, handles)
     if not lines:
-        return StationArea(station, "existing-design", "approved", [], Decimal(0), [])
+        return [], [], Decimal(0)
     noded = unary_union(lines)
     segments = list(noded.geoms) if noded.geom_type == "MultiLineString" else [noded]
     polys = list(polygonize(segments))
+    confirmed_lobes = set(summary.get("lobes", []))
     components: list[dict] = []
     exceptions: list[dict] = []
     total = Decimal(0)
+    if not polys:
+        # Open pair: confirmed lines do not close into any region (D-14, D-16).
+        exceptions.append(
+            {
+                "id": f"{kind}-{canonical}-open",
+                "station": _station_dict(station),
+                "kind": kind,
+                "reason": "unclosed pair: no closed region from confirmed lines",
+            }
+        )
+        return components, exceptions, total
     for idx, poly in enumerate(polys):
-        cid = f"existing-design-{summary['section_id']}-{idx}"
+        cid = f"lob-{canonical}-{idx}" if len(polys) > 1 else f"{kind}-{canonical}-{idx}"
         if not is_valid(poly):
             exceptions.append(
-                {"component_id": cid, "is_valid_reason": is_valid_reason(poly)}
+                {
+                    "id": cid,
+                    "station": _station_dict(station),
+                    "kind": kind,
+                    "reason": is_valid_reason(poly),
+                }
+            )
+            continue
+        if len(polys) > 1 and cid not in confirmed_lobes:
+            exceptions.append(
+                {
+                    "id": cid,
+                    "station": _station_dict(station),
+                    "kind": kind,
+                    "reason": "unconfirmed lobe",
+                }
             )
             continue
         a = Decimal(str(poly.area))
         components.append({"component_id": cid, "area": a})
         total += a
-    return StationArea(station, "existing-design", "approved", components, total, exceptions)
+    exceptions.sort(key=lambda e: (Decimal(e["station"]["metres"]), e["id"]))
+    return components, exceptions, total
+
+
+def _compute_pair(summary, kind: str, roles: tuple) -> StationArea:
+    handles: list[str] = []
+    for role in roles:
+        handles.extend(summary.get("roles", {}).get(role, []))
+    handles.extend(summary.get("closures", []))
+    components, exceptions, total = _polygonize_kind(summary, kind, handles)
+    return StationArea(_station(summary), kind, "approved", components, total, exceptions)
+
+
+def _compute_k_region(summary, region: dict) -> StationArea:
+    station = _station(summary)
+    kind = region["class"]
+    region_id = region["region_id"]
+    components, exceptions, total = _polygonize_kind(summary, kind, region.get("handles", []))
+    for c in components:
+        c["component_id"] = region_id
+        c["provenance_text"] = region.get("provenance_text")
+        c["suggested_order"] = region.get("suggested_order")
+    return StationArea(station, kind, "approved", components, total, exceptions)
+
+
+def _unavailable(station: Station, kind: str, reason: str) -> StationArea:
+    return StationArea(
+        station, kind, "unavailable", [], None, [], unavailable_reason=reason
+    )
 
 
 def _token(run_dir: Path, section_id: str) -> dict | None:
@@ -138,26 +203,21 @@ def compute_section_areas(run_dir: Path, section_id: str) -> list[StationArea]:
     if token is None or not token_valid(token, target):
         raise AreaError([f"summary hash mismatch for section {section_id}"])
 
-    ed = _compute_existing_design(target)
+    ed = _compute_pair(target, "existing-design", ("existing", "design"))
     na = target.get("not_applicable", {})
     kinds = [ed]
-    for kind, reason_key in (
-        ("existing-asbuilt", "as-built"),
-        ("design-asbuilt", "as-built"),
-        ("k95", "k-boundary"),
-        ("k98", "k-boundary"),
-    ):
-        kinds.append(
-            StationArea(
-                station=ed.station,
-                kind=kind,
-                status="unavailable",
-                components=[],
-                total=None,
-                exceptions=[],
-                unavailable_reason=na.get(reason_key),
-            )
-        )
+    if na.get("as-built"):
+        kinds.append(_unavailable(ed.station, "existing-asbuilt", na["as-built"]))
+        kinds.append(_unavailable(ed.station, "design-asbuilt", na["as-built"]))
+    else:
+        kinds.append(_compute_pair(target, "existing-asbuilt", ("existing", "as-built")))
+        kinds.append(_compute_pair(target, "design-asbuilt", ("design", "as-built")))
+    if na.get("k-boundary"):
+        kinds.append(_unavailable(ed.station, "k95", na["k-boundary"]))
+        kinds.append(_unavailable(ed.station, "k98", na["k-boundary"]))
+    else:
+        for region in target.get("k_regions", []):
+            kinds.append(_compute_k_region(target, region))
     return kinds
 
 
