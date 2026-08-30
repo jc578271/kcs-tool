@@ -11,14 +11,23 @@ import pytest
 
 from kcs_core.area import AreaError, compute_section_areas
 from kcs_core.cad import parse_dxf
-from kcs_core.geometry import Region, discover
+from kcs_core.geometry import (
+    GeometryError,
+    Region,
+    apply_repair,
+    discover,
+    propose_repairs,
+    reject_repair,
+)
 from kcs_core.profile import (
     MappingProfile,
     ProfileError,
     RoleRule,
     confirm_section,
+    summary_hash,
 )
 from kcs_core.run import start_run
+from kcs_cli.main import main
 
 FIXTURE = Path(__file__).parent / "fixtures"
 DUMMY = FIXTURE / "dummy_source.dwg"
@@ -368,3 +377,207 @@ def test_assign_then_unique_compute(tmp_path, tracer_model):
     ed2 = [a for a in compute_section_areas(run_dir, "sec-30621") if a.kind == "existing-design"][0]
     assert ed1.total == Decimal(20)  # owner includes H
     assert ed2.total != Decimal(20)  # other excludes H
+
+
+# --- Task 4 (03-04): repair proposals (D-08, D-09, D-14) ---
+
+
+def _repair_section(tmp_path, entities):
+    model = _build_dxf(tmp_path, entities)
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
+    return model, discover(tmp_path, model, region, _profile())[0]
+
+
+def test_bridge_within_tolerance(tmp_path):
+    model, section = _repair_section(
+        tmp_path,
+        [
+            {"kind": "LWPOLYLINE", "points": [(0, 0), (5, 0)], "layer": "HT"},
+            {"kind": "LWPOLYLINE", "points": [(0, 2), (5, 0.005)], "layer": "TK"},
+        ],
+    )
+    repairs = propose_repairs(tmp_path, model, section, _profile(), Decimal("0.010"))
+    bridges = [r for r in repairs if r.kind == "bridge"]
+    assert len(bridges) == 1
+    b = bridges[0]
+    assert b.before == [{"x": "5", "y": "0"}, {"x": "5", "y": "0.005"}]
+    assert b.after == [{"x": "5", "y": "0"}, {"x": "5", "y": "0.005"}]
+    assert b.tolerance == Decimal("0.010")
+    assert b.units == "metres"
+    # idempotent proposal_id across two calls (MAP-03)
+    repairs2 = propose_repairs(tmp_path, model, section, _profile(), Decimal("0.010"))
+    b2 = [r for r in repairs2 if r.kind == "bridge"][0]
+    assert b.proposal_id == b2.proposal_id
+
+
+def test_no_bridge_over_tolerance(tmp_path):
+    model, section = _repair_section(
+        tmp_path,
+        [
+            {"kind": "LWPOLYLINE", "points": [(0, 0), (5, 0)], "layer": "HT"},
+            {"kind": "LWPOLYLINE", "points": [(0, 2), (5, 0.020)], "layer": "TK"},
+        ],
+    )
+    repairs = propose_repairs(tmp_path, model, section, _profile(), Decimal("0.010"))
+    assert [r for r in repairs if r.kind == "bridge"] == []
+
+
+def test_trim_extend_one_intersection(tmp_path):
+    model, section = _repair_section(
+        tmp_path,
+        [
+            {"kind": "LWPOLYLINE", "points": [(0, 0), (5, 0)], "layer": "HT"},
+            {"kind": "LWPOLYLINE", "points": [(3, 2), (3, 0.005)], "layer": "TK"},
+        ],
+    )
+    repairs = propose_repairs(tmp_path, model, section, _profile(), Decimal("0.010"))
+    trims = [r for r in repairs if r.kind == "trim-extend"]
+    assert len(trims) == 1
+    t = trims[0]
+    assert t.before == [{"x": "3", "y": "0.005"}]
+    assert t.after == [{"x": "3", "y": "0"}]
+
+
+def test_two_intersections_refused(tmp_path):
+    model, section = _repair_section(
+        tmp_path,
+        [
+            {"kind": "LWPOLYLINE", "points": [(0, 0), (5, 0)], "layer": "HT"},
+            {"kind": "LWPOLYLINE", "points": [(3, 2), (3, -1)], "layer": "TK"},
+            {"kind": "LWPOLYLINE", "points": [(0, 2), (5, 2)], "layer": "CLOSE"},
+        ],
+    )
+    repairs = propose_repairs(tmp_path, model, section, _profile(), Decimal("0.010"))
+    assert [r for r in repairs if r.kind == "trim-extend"] == []
+
+
+def test_closure_proposal_open_ends(tmp_path):
+    model, section = _repair_section(
+        tmp_path,
+        [
+            {"kind": "LWPOLYLINE", "points": [(0, 0), (10, 0)], "layer": "HT"},
+            {"kind": "LWPOLYLINE", "points": [(0, 2), (10, 2)], "layer": "TK"},
+        ],
+    )
+    repairs = propose_repairs(tmp_path, model, section, _profile(), Decimal("0.010"))
+    closures = [r for r in repairs if r.kind == "closure"]
+    assert len(closures) == 2
+    coords = {tuple((p["x"], p["y"]) for p in c.before) for c in closures}
+    assert (("0", "0"), ("0", "2")) in coords
+    assert (("10", "0"), ("10", "2")) in coords
+
+
+# --- Task 5 (03-04): accept or reject repairs (D-05, D-08, D-10) ---
+
+
+def _bridge_section(tmp_path):
+    """A section with a bridge-able right-end gap plus a left closure so the
+    tracer summary builder (which requires a CLOSE layer) works."""
+    return _repair_section(
+        tmp_path,
+        [
+            {"kind": "LWPOLYLINE", "points": [(0, 0), (5, 0)], "layer": "HT"},
+            {"kind": "LWPOLYLINE", "points": [(0, 2), (5, 0.005)], "layer": "TK"},
+            {"kind": "LINE", "p1": (0, 0), "p2": (0, 2), "layer": "CLOSE"},
+        ],
+    )
+
+
+def test_apply_repair_updates_summary(tmp_path):
+    model, section = _bridge_section(tmp_path)
+    run_dir = _setup_run(tmp_path)
+    repairs = propose_repairs(run_dir, model, section, _profile(), Decimal("0.010"))
+    bridge = [r for r in repairs if r.kind == "bridge"][0]
+    summary = _tracer_summary(model)
+    confirm_section(run_dir, summary)
+    old_token = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))[0]
+    apply_repair(run_dir, bridge.proposal_id)
+    new_summary = json.loads(
+        (run_dir / "summaries" / "sec-30620.json").read_text(encoding="utf-8")
+    )
+    assert new_summary["repairs"]
+    assert new_summary["repairs"][0]["proposal_id"] == bridge.proposal_id
+    assert new_summary["repairs"][0]["after"] == bridge.after
+    # applying a repair changes the summary content, so the old token fails (D-05)
+    assert summary_hash(new_summary) != old_token["summary_hash"]
+
+
+def test_reject_requires_reason(tmp_path):
+    model, section = _bridge_section(tmp_path)
+    run_dir = _setup_run(tmp_path)
+    repairs = propose_repairs(run_dir, model, section, _profile(), Decimal("0.010"))
+    bridge = [r for r in repairs if r.kind == "bridge"][0]
+    with pytest.raises(GeometryError):
+        reject_repair(run_dir, bridge.proposal_id, path="exclude", reason="")
+
+
+def test_reject_exclude(tmp_path):
+    model, section = _bridge_section(tmp_path)
+    run_dir = _setup_run(tmp_path)
+    repairs = propose_repairs(run_dir, model, section, _profile(), Decimal("0.010"))
+    bridge = [r for r in repairs if r.kind == "bridge"][0]
+    summary = _tracer_summary(model)
+    confirm_section(run_dir, summary)
+    reject_repair(run_dir, bridge.proposal_id, path="exclude", reason="gap:right")
+    exceptions = json.loads((run_dir / "exceptions.json").read_text(encoding="utf-8"))
+    assert any(
+        e["proposal_id"] == bridge.proposal_id and e["reason"] == "gap:right"
+        for e in exceptions
+    )
+    # no invented after-geometry: the confirmed summary is unchanged
+    data = json.loads((run_dir / "summaries" / "sec-30620.json").read_text(encoding="utf-8"))
+    assert data["repairs"] == []
+
+
+def test_reject_repick(tmp_path):
+    model, section = _repair_section(
+        tmp_path,
+        [
+            {"kind": "LWPOLYLINE", "points": [(0, 0), (5, 0)], "layer": "HT"},
+            {"kind": "LWPOLYLINE", "points": [(3, 2), (3, 0.005)], "layer": "TK"},
+        ],
+    )
+    run_dir = _setup_run(tmp_path)
+    repairs = propose_repairs(run_dir, model, section, _profile(), Decimal("0.010"))
+    trim = [r for r in repairs if r.kind == "trim-extend"][0]
+    reject_repair(run_dir, trim.proposal_id, path="repick", reason="wrong line")
+    repick = json.loads((run_dir / "repick.json").read_text(encoding="utf-8"))
+    # the design role's handle is dropped so the next confirm must re-pick
+    assert trim.handles[0] in repick.get("design", [])
+    # the section is left unconfirmed
+    assert not (run_dir / "summaries" / "sec-30620.json").exists()
+
+
+def test_cli_repair(tmp_path, monkeypatch):
+    model, section = _bridge_section(tmp_path)
+    run_dir = _setup_run(tmp_path)
+    repairs = propose_repairs(run_dir, model, section, _profile(), Decimal("0.010"))
+    bridge = [r for r in repairs if r.kind == "bridge"][0]
+    summary = _tracer_summary(model)
+    confirm_section(run_dir, summary)
+    monkeypatch.chdir(tmp_path)
+    run_id = run_dir.name
+
+    rc = main(["repair", "--run", run_id, "--proposal-id", bridge.proposal_id, "--accept"])
+    assert rc == 0
+    data = json.loads((run_dir / "summaries" / "sec-30620.json").read_text(encoding="utf-8"))
+    assert data["repairs"]
+
+    rc = main(
+        [
+            "repair",
+            "--run",
+            run_id,
+            "--proposal-id",
+            bridge.proposal_id,
+            "--reject",
+            "--reason",
+            "exclude:gap",
+        ]
+    )
+    assert rc == 0
+    exceptions = json.loads((run_dir / "exceptions.json").read_text(encoding="utf-8"))
+    assert any(e["proposal_id"] == bridge.proposal_id for e in exceptions)
+    # reject did not invent after-geometry: the summary repairs are unchanged
+    data2 = json.loads((run_dir / "summaries" / "sec-30620.json").read_text(encoding="utf-8"))
+    assert data2["repairs"] == data["repairs"]
