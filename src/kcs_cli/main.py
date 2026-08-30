@@ -159,7 +159,10 @@ def _cmd_discover(args: argparse.Namespace) -> int:
         model = parse_dxf(target)
         region = _parse_region(args.region)
         profile = _default_profile()
-        proposals = discover(run_dir, model, region, profile)
+        assign = None
+        if args.assign:
+            assign = json.loads(Path(args.assign).read_text(encoding="utf-8"))
+        proposals = discover(run_dir, model, region, profile, assign=assign)
         write_sections(run_dir, proposals)
         write_profile(run_dir, profile)
     except (CadError, GeometryError) as e:
@@ -260,6 +263,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_discover.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
     p_discover.add_argument("--dxf", required=True, type=Path, help="working DXF path")
     p_discover.add_argument("--region", required=True, help="xmin,ymin,xmax,ymax")
+    p_discover.add_argument(
+        "--assign",
+        type=Path,
+        help="path to a JSON object handle->section_id; copied into run_dir/assignments.json",
+    )
     p_discover.set_defaults(func=_cmd_discover)
 
     p_confirm = sub.add_parser("confirm", help="confirm one complete section summary")

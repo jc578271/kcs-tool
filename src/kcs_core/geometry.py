@@ -76,6 +76,25 @@ def _nearest_text(slice_entities, texts):
     return best, best_dist
 
 
+def _load_assignment(run_dir: Path, assign) -> dict:
+    """Resolve the run-local assignment: the explicit kwarg wins, else the
+    persisted run_dir/assignments.json. A non-empty mapping is persisted so the
+    ownership decision survives the process (D-03)."""
+    if assign is not None:
+        assignment = dict(assign)
+    else:
+        path = run_dir / "assignments.json"
+        if path.exists():
+            assignment = json.loads(path.read_text(encoding="utf-8"))
+        else:
+            assignment = {}
+    if assignment:
+        (run_dir / "assignments.json").write_text(
+            json.dumps(assignment, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    return assignment
+
+
 def discover(run_dir: Path, model, region: Region, profile, assign=None) -> list[SectionProposal]:
     """Propose one section per unique parseable station label inside the region,
     ordered by metres. Attach only in-region entities (D-01). A slice with
@@ -146,6 +165,41 @@ def discover(run_dir: Path, model, region: Region, profile, assign=None) -> list
                     },
                 )
             )
+
+    # D-03: an entity in two section local regions blocks both until assigned.
+    handle_sections: dict[str, list[str]] = {}
+    for p in proposals:
+        for e in p.entities:
+            handle_sections.setdefault(e.handle, []).append(p.section_id)
+
+    assignment = _load_assignment(run_dir, assign)
+
+    for p in proposals:
+        blocked_handles: list[str] = []
+        kept = []
+        for e in p.entities:
+            sids = handle_sections.get(e.handle, [])
+            if len(sids) > 1:
+                owner = assignment.get(e.handle)
+                if owner == p.section_id:
+                    kept.append(e)
+                elif owner is not None:
+                    continue  # assigned to another section; omit here
+                else:
+                    blocked_handles.append(e.handle)
+                    continue  # unassigned contested handle; omit until assigned
+            else:
+                kept.append(e)
+        p.entities = kept
+        if blocked_handles:
+            p.blocked = True
+            p.block_reason = "; ".join(
+                f"handle {h} in sections {', '.join(handle_sections[h])}"
+                for h in blocked_handles
+            )
+        else:
+            p.blocked = False
+            p.block_reason = ""
 
     proposals.sort(
         key=lambda p: (p.station.metres if p.station else Decimal("inf"), p.section_id)

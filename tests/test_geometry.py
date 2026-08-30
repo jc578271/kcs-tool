@@ -135,7 +135,7 @@ def test_outside_region_ignored(tmp_path):
     ]
     model = _build_dxf(tmp_path, entities)
     region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
-    proposals = discover(Path("."), model, region, _profile())
+    proposals = discover(tmp_path, model, region, _profile())
     assert len(proposals) == 1
     assert proposals[0].section_id == "sec-30620"
     for p in proposals:
@@ -147,7 +147,7 @@ def test_on_boundary_included(tmp_path):
     model = _build_dxf(tmp_path, _tracer_entities())
     # xmin=0, xmax=10: vertices exactly on the edges are inside the closed bbox.
     region = Region(Decimal("0"), Decimal("0"), Decimal("10"), Decimal("4"))
-    proposals = discover(Path("."), model, region, _profile())
+    proposals = discover(tmp_path, model, region, _profile())
     assert len(proposals) == 1
     ht = [e for p in proposals for e in p.entities if e.layer == "HT"][0]
     xs = {v.x for v in ht.points}
@@ -160,7 +160,7 @@ def test_one_unit_outside_excluded(tmp_path):
     ]
     model = _build_dxf(tmp_path, entities)
     region = Region(Decimal("0"), Decimal("0"), Decimal("10"), Decimal("4"))
-    proposals = discover(Path("."), model, region, _profile())
+    proposals = discover(tmp_path, model, region, _profile())
     assert len(proposals) == 1
     for p in proposals:
         for e in p.entities:
@@ -170,9 +170,9 @@ def test_one_unit_outside_excluded(tmp_path):
 def test_empty_region(tmp_path):
     model = _build_dxf(tmp_path, _tracer_entities())
     zero = Region(Decimal("0"), Decimal("0"), Decimal("0"), Decimal("0"))
-    assert discover(Path("."), model, zero, _profile()) == []
+    assert discover(tmp_path, model, zero, _profile()) == []
     disjoint = Region(Decimal("100"), Decimal("100"), Decimal("110"), Decimal("110"))
-    assert discover(Path("."), model, disjoint, _profile()) == []
+    assert discover(tmp_path, model, disjoint, _profile()) == []
 
 
 # --- Task 2: ordered proposals and low-confidence nearest labels (D-02) ---
@@ -198,14 +198,14 @@ def _two_section_entities():
 def test_ordered_by_metres(tmp_path):
     model = _build_dxf(tmp_path, _two_section_entities())
     region = Region(Decimal("-1"), Decimal("-1"), Decimal("22"), Decimal("4"))
-    proposals = discover(Path("."), model, region, _profile())
+    proposals = discover(tmp_path, model, region, _profile())
     assert [p.section_id for p in proposals] == ["sec-30620", "sec-30640"]
 
 
 def test_unique_confidence(tmp_path):
     model = _build_dxf(tmp_path, _tracer_entities())
     region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
-    proposals = discover(Path("."), model, region, _profile())
+    proposals = discover(tmp_path, model, region, _profile())
     assert len(proposals) == 1
     assert proposals[0].confidence == "unique"
 
@@ -222,7 +222,7 @@ def test_low_confidence_nearest(tmp_path):
     ]
     model = _build_dxf(tmp_path, entities)
     region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
-    proposals = discover(Path("."), model, region, _profile())
+    proposals = discover(tmp_path, model, region, _profile())
     assert len(proposals) == 1
     p = proposals[0]
     assert p.confidence == "low"
@@ -239,7 +239,7 @@ def test_ambiguous_text_not_silent(tmp_path):
     ]
     model = _build_dxf(tmp_path, entities)
     region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
-    proposals = discover(Path("."), model, region, _profile())
+    proposals = discover(tmp_path, model, region, _profile())
     assert len(proposals) == 1
     assert proposals[0].confidence == "low"
     assert proposals[0].station is None  # no silent identity
@@ -262,7 +262,7 @@ def _contested_handle(model):
 def test_entity_in_two_regions_blocks_both(tmp_path):
     model = _build_dxf(tmp_path, _shared_entity_entities())
     region = Region(Decimal("-1"), Decimal("-1"), Decimal("22"), Decimal("4"))
-    proposals = discover(Path("."), model, region, _profile())
+    proposals = discover(tmp_path, model, region, _profile())
     assert len(proposals) == 2
     by_id = {p.section_id: p for p in proposals}
     p1, p2 = by_id["sec-30620"], by_id["sec-30640"]
@@ -280,7 +280,7 @@ def test_explicit_assignment_clears_one(tmp_path):
     region = Region(Decimal("-1"), Decimal("-1"), Decimal("22"), Decimal("4"))
     contested = _contested_handle(model)
     assign = {contested.handle: "sec-30620"}
-    proposals = discover(Path("."), model, region, _profile(), assign=assign)
+    proposals = discover(tmp_path, model, region, _profile(), assign=assign)
     by_id = {p.section_id: p for p in proposals}
     p1, p2 = by_id["sec-30620"], by_id["sec-30640"]
     assert not p1.blocked
@@ -308,7 +308,7 @@ def test_assignment_persisted(tmp_path, tracer_model):
 def test_no_double_count(tmp_path):
     model = _build_dxf(tmp_path, _shared_entity_entities())
     region = Region(Decimal("-1"), Decimal("-1"), Decimal("22"), Decimal("4"))
-    proposals = discover(Path("."), model, region, _profile())
+    proposals = discover(tmp_path, model, region, _profile())
     contested = _contested_handle(model)
     for p in proposals:
         assert all(e.handle != contested.handle for e in p.entities)
