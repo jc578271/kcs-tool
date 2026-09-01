@@ -53,22 +53,42 @@ class DxfModel:
     entities: list[CadEntity]
 
 
-def _lwpolyline_vertices(e) -> list[Vertex]:
-    raw = list(e.get_points("xyb"))
-    vertices = [
-        Vertex(Decimal(str(x)), Decimal(str(y)), Decimal(str(b))) for x, y, b in raw
-    ]
-    # Densify bulged segments so arcs are not stored as chords (Pitfall 2).
-    if any(b != 0 for _, _, b in raw):
-        arc_points = []
-        for sub in e.virtual_entities():
-            if sub.dxftype() == "ARC":
-                for p in sub.flattening(0.1):
-                    arc_points.append(
-                        Vertex(Decimal(str(p[0])), Decimal(str(p[1])), Decimal(0))
-                    )
-        vertices = vertices + arc_points
+# Flattening sagitta for bulged LWPOLYLINE/POLYLINE arc segments, in metres —
+# the same unit MappingProfile.units uses (D-09, CR-04). Passed to ezdxf
+# flattening, never a bare undocumented numeric literal.
+ARC_SAGITTA = Decimal("0.1")
+
+
+def _densify_virtual(subentities) -> list[Vertex]:
+    """Walk ezdxf LINE/ARC virtual sub-entities in order, replacing every bulged
+    segment with ordered flattened samples (CR-04, ING-03). A straight LINE emits
+    its start vertex (its end only when it is the last sub-entity); an ARC emits
+    its flattened samples. A sample duplicating the previously emitted joint is
+    omitted. Segment start and end order are preserved; the original bulged chord
+    pair is not retained as a tail in front of the samples."""
+    subs = list(subentities)
+    vertices: list[Vertex] = []
+    last: Vertex | None = None
+    for i, sub in enumerate(subs):
+        if sub.dxftype() == "LINE":
+            samples = [(sub.dxf.start.x, sub.dxf.start.y)]
+            if i == len(subs) - 1:
+                samples.append((sub.dxf.end.x, sub.dxf.end.y))
+        elif sub.dxftype() == "ARC":
+            samples = [(p[0], p[1]) for p in sub.flattening(float(ARC_SAGITTA))]
+        else:
+            continue
+        for x, y in samples:
+            v = Vertex(Decimal(str(x)), Decimal(str(y)), Decimal(0))
+            if last is not None and v.x == last.x and v.y == last.y:
+                continue
+            vertices.append(v)
+            last = v
     return vertices
+
+
+def _lwpolyline_vertices(e) -> list[Vertex]:
+    return _densify_virtual(e.virtual_entities())
 
 
 def _line_vertices(e) -> list[Vertex]:
