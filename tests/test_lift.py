@@ -1,0 +1,176 @@
+"""LAY-01/LAY-02 Wave 0 tests: K98/K95 lift geometry, partial bottom lift,
+clip shortfall/components, override invalidation, and the DWG write gate
+(D-05..D-16).
+
+The kcs_core.lift module is created in 04-02/04-04; until then collection of
+this module errors at import. These tests are the Nyquist contract for it.
+"""
+
+import json
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from shapely.geometry import Polygon
+
+from kcs_core.cad import parse_dxf
+from kcs_core.lift import (
+    LiftError,
+    LiftProfile,
+    assert_lift_writable,
+    generate_lifts,
+    preview_canonical,
+)
+from kcs_core.profile import summary_hash, token_valid
+from kcs_core.run import start_run
+
+FIXTURE = Path(__file__).parent / "fixtures"
+K98_FIXTURE = FIXTURE / "tonghop_k98_excerpt.json"
+K95_FIXTURE = FIXTURE / "tonghop_k95_excerpt.json"
+ASYMMETRIC = FIXTURE / "lift_envelope_asymmetric.dxf"
+DUMMY = FIXTURE / "dummy_source.dwg"
+
+
+def _k98_profile():
+    data = json.loads(K98_FIXTURE.read_text(encoding="utf-8"))
+    return LiftProfile(
+        k98_lift_count=data["k98_lift_count"],
+        k98_lift_thickness=Decimal(data["k98_lift_thickness"]),
+        k98_half_width=Decimal(data["k98_half_width"]),
+        k95_lift_thickness=Decimal("0.25"),
+    )
+
+
+def _write_range_gate(run_dir):
+    path = run_dir / "lift_approvals.json"
+    path.write_text(
+        json.dumps(
+            [{"range": "sec-30087..sec-30700", "approved": True, "reviewer": "human"}],
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_k98_lift_geometry():
+    """Default profile yields two K98 lifts of thickness 0.15, left/right target
+    width 8.5, per-side area 1.275 (LAY-01, D-07, D-10, A1)."""
+    envelope = Polygon([(-10, 0), (10, 0), (10, 0.55), (-10, 0.55)])
+    section = generate_lifts(
+        envelope,
+        _k98_profile(),
+        upper_ref_y=Decimal("0.55"),
+        centerline_x=Decimal("0"),
+        reference_confirmed=True,
+        centerline_confirmed=True,
+        section_id="sec-30087",
+    )
+    k98 = [l for l in section.lifts if l.lift_class == "K98"]
+    assert len(k98) == 2
+    assert {l.lift_index for l in k98} == {1, 2}
+    for lift in k98:
+        assert lift.thickness == Decimal("0.15")
+        sides = {c.side for c in lift.components}
+        assert sides == {"L", "R"}
+        for c in lift.components:
+            assert c.area == Decimal("1.275")
+
+
+def test_write_gate():
+    """assert_lift_writable raises while the range gate is missing, and refuses
+    an output path that is the recorded source (D-13, D-16, LAY-02)."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp_path = Path(td)
+        src = tmp_path / "dummy_source.dwg"
+        src.write_bytes(DUMMY.read_bytes())
+        run_dir = start_run(tmp_path, [src])
+        # no range gate in lift_approvals.json -> raises
+        with pytest.raises(LiftError):
+            assert_lift_writable(run_dir, output_path=tmp_path / "out.dwg")
+        # with a range gate, output path equal to the recorded source -> raises
+        _write_range_gate(run_dir)
+        with pytest.raises(LiftError):
+            assert_lift_writable(run_dir, output_path=src)
+
+
+def test_partial_bottom_lift():
+    """A non-divisible remainder is one extra lift with thickness_actual less
+    than k95_lift_thickness and partial true (D-06, A2)."""
+    # envelope base at y=0.10 leaves a 0.15 K95 remainder below the 0.25 grid
+    envelope = Polygon([(-10, 0.10), (10, 0.10), (10, 0.55), (-10, 0.55)])
+    section = generate_lifts(
+        envelope,
+        _k98_profile(),
+        upper_ref_y=Decimal("0.55"),
+        centerline_x=Decimal("0"),
+        reference_confirmed=True,
+        centerline_confirmed=True,
+        section_id="sec-30620",
+    )
+    partial = [l for l in section.lifts if l.partial]
+    assert len(partial) == 1
+    p = partial[0]
+    assert p.lift_class == "K95"
+    assert p.thickness_actual < Decimal("0.25")
+    assert p.thickness_actual == Decimal("0.15")
+
+
+def test_clip_shortfall_and_components():
+    """loads lift_envelope_asymmetric.dxf (30700, 5.45/5.26); achieved width
+    below target sets a shortfall warning; left and right pieces keep distinct
+    component_id values (D-11, D-12)."""
+    model = parse_dxf(ASYMMETRIC)
+    env = [e for e in model.entities if e.layer == "ENV"][0]
+    pts = [(float(p.x), float(p.y)) for p in env.points]
+    envelope = Polygon(pts)
+    section = generate_lifts(
+        envelope,
+        _k98_profile(),
+        upper_ref_y=Decimal("0.30"),
+        centerline_x=Decimal("0"),
+        reference_confirmed=True,
+        centerline_confirmed=True,
+        section_id="sec-30700",
+    )
+    # achieved width (5.45/5.26) below target 8.5 -> shortfall warning
+    assert any("shortfall" in w.lower() for w in section.warnings)
+    # left and right pieces keep distinct component_id values (D-12)
+    for lift in section.lifts:
+        ids = [c.component_id for c in lift.components]
+        assert len(ids) == len(set(ids))
+        assert {c.side for c in lift.components} == {"L", "R"}
+
+
+def test_override_invalidates_approval():
+    """changing left_extent changes preview_canonical so token_valid is false
+    against the old hash (D-08)."""
+    base = {
+        "section_id": "sec-30620",
+        "profile": {
+            "k98_lift_count": 2,
+            "k98_lift_thickness": "0.15",
+            "k98_half_width": "8.5",
+            "k95_lift_thickness": "0.25",
+        },
+        "left_extent": "8.5",
+        "right_extent": "8.5",
+        "lifts": [],
+        "warnings": [],
+    }
+    canonical = preview_canonical(base)
+    token = {
+        "section": "sec-30620",
+        "summary_hash": summary_hash(canonical),
+        "approved": True,
+        "reviewer": "human",
+    }
+    assert token_valid(token, canonical)
+    # override changes left_extent -> canonical changes -> old token invalid
+    overridden = dict(base, left_extent="7.0")
+    overridden_canonical = preview_canonical(overridden)
+    assert overridden_canonical != canonical
+    assert not token_valid(token, overridden_canonical)

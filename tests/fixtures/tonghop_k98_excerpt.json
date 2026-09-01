@@ -1,0 +1,9 @@
+{
+  "station": "30087",
+  "k98_lift_count": 2,
+  "k98_lift_thickness": "0.15",
+  "k98_half_width": "8.5",
+  "per_side_area": "1.275",
+  "derived_total_depth": "0.30",
+  "tim_elevations": ["307.11", "306.96"]
+}

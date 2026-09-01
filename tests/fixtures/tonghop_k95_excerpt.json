@@ -1,0 +1,6 @@
+{
+  "station": "30620",
+  "k95_lift_thickness": "0.25",
+  "sample_elevations": ["303.24", "302.99"],
+  "note": "K95 width follows the envelope, not a fixed half-width"
+}
