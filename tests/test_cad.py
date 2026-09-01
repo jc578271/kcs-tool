@@ -39,17 +39,44 @@ def test_parse_dxf_insunits():
     assert text.text == "Km30+620"
 
 
-def test_lwpolyline_keeps_bulge(tmp_path):
+def test_lwpolyline_densify_off_chord(tmp_path):
+    # CR-04: a bulged segment must be stored as ordered flattened arc samples, not
+    # as the original chord pair concatenated with an arc tail. The old test only
+    # checked len>2 (true of chord-plus-tail) and first bulge==1, so it escaped CR-04.
     doc = ezdxf.new("R2013")
     msp = doc.modelspace()
-    lw = msp.add_lwpolyline([(0, 0, 1), (10, 0, 0)], format="xyb")
+    msp.add_lwpolyline([(0, 0, 1), (10, 0, 0)], format="xyb")
     p = tmp_path / "bulge.dxf"
     doc.saveas(p)
     model = parse_dxf(p)
     lws = [e for e in model.entities if e.dxftype == "LWPOLYLINE"]
     assert len(lws) == 1
-    assert lws[0].points[0].bulge == Decimal(1)
-    assert len(lws[0].points) > 2
+    pts = lws[0].points
+    assert len(pts) > 2
+    # segment start and end are preserved
+    assert pts[0].x == Decimal(0) and abs(pts[0].y) < Decimal("0.000001")
+    assert pts[-1].x == Decimal(10) and abs(pts[-1].y) < Decimal("0.000001")
+    # at least one interior sample lies off the chord y=0
+    assert any(abs(v.y) > Decimal("0.000001") for v in pts[1:-1])
+    # the bulge 1 is consumed; no stored vertex still carries it
+    assert not any(v.bulge == Decimal(1) for v in pts)
+
+
+def test_lwpolyline_chord_when_bulge_zero(tmp_path):
+    # straight (bulge 0) segments keep exactly their two vertices, in order
+    doc = ezdxf.new("R2013")
+    msp = doc.modelspace()
+    msp.add_lwpolyline([(0, 0, 0), (10, 0, 0)], format="xyb")
+    p = tmp_path / "chord.dxf"
+    doc.saveas(p)
+    model = parse_dxf(p)
+    lws = [e for e in model.entities if e.dxftype == "LWPOLYLINE"]
+    assert len(lws) == 1
+    pts = lws[0].points
+    assert [(v.x, v.y) for v in pts] == [
+        (Decimal(0), Decimal(0)),
+        (Decimal(10), Decimal(0)),
+    ]
 
 
 def test_require_working_dxf_hash_guard(tmp_path):
