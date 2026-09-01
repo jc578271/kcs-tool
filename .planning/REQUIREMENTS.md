@@ -19,13 +19,13 @@ Requirements for initial release. Each maps to roadmap phases.
 ### Mapping and review
 
 - [ ] **MAP-01**: User can store a per-project mapping profile for existing/design/as-built/K-layer CAD layers, colors, and linetypes
-- [ ] **MAP-02**: User must confirm existing, design, as-built, and K-boundary lines on every cross-section before that section is computed
+- [x] **MAP-02**: User must confirm existing, design, as-built, and K-boundary lines on every cross-section before that section is computed
 - [ ] **MAP-03**: User can review proposed CAD gap/topology repairs and apply them only after per-location approval
 - [ ] **MAP-04**: User sees the run pause, not complete, when a required checkpoint is unanswered; CLI and MCP refuse CAD/Excel writes without the same approval tokens
 
 ### Geometry and quantities
 
-- [ ] **GEO-01**: User can obtain per-station areas for existing–design, existing–as-built, design–as-built, and each K layer
+- [x] **GEO-01**: User can obtain per-station areas for existing–design, existing–as-built, design–as-built, and each K layer
 - [ ] **GEO-02**: User does not see unclosed or self-intersecting polygons included in approved totals; those stations stay on a named exception list
 - [x] **QTY-01**: User can request an arbitrary chainage range, including unequal station spacing and extra cọc, and receive interval lengths from actual station differences
 - [x] **QTY-02**: User can obtain volumes using average-end-area `V = L × (A₁ + A₂) / 2` matching the approved sample method
@@ -99,10 +99,10 @@ Which phases cover which requirements. Updated during roadmap creation.
 | ING-05 | Phase 7 | Pending |
 | ING-06 | Phase 1 | Complete |
 | MAP-01 | Phase 3 | Pending |
-| MAP-02 | Phase 3 | Pending |
+| MAP-02 | Phase 3 | Complete |
 | MAP-03 | Phase 3 | Pending |
 | MAP-04 | Phase 3 | Pending |
-| GEO-01 | Phase 3 | Pending |
+| GEO-01 | Phase 3 | Complete |
 | GEO-02 | Phase 3 | Pending |
 | QTY-01 | Phase 2 | Complete |
 | QTY-02 | Phase 2 | Complete |
