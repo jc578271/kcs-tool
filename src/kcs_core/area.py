@@ -223,14 +223,18 @@ def _unavailable(station: Station, kind: str, reason: str) -> StationArea:
 
 
 def _token(run_dir: Path, section_id: str) -> dict | None:
+    """Last approved ledger row for the section, or None (D-05, CR-01). The
+    ledger is append-only; a stale first token can never license compute after a
+    later re-confirm, so compute resolves to the most recent approved row."""
     approvals_path = run_dir / "approvals.json"
     if not approvals_path.exists():
         return None
     approvals = json.loads(approvals_path.read_text(encoding="utf-8"))
+    match = None
     for token in approvals:
-        if token.get("section") == section_id:
-            return token
-    return None
+        if token.get("section") == section_id and token.get("approved") is True:
+            match = token
+    return match
 
 
 def compute_section_areas(run_dir: Path, section_id: str) -> list[StationArea]:

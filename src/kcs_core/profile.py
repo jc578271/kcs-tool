@@ -90,11 +90,12 @@ def summary_hash(summary: dict) -> str:
 
 
 def token_valid(token, summary: dict) -> bool:
-    """True when the approval token's hash still matches the summary content
-    (D-05). Accepts an ApprovalToken or the persisted ledger dict."""
+    """True when the approval token is approved and its hash still matches the
+    summary content (D-05, CR-01). Accepts an ApprovalToken or the persisted
+    ledger dict. An unapproved row never licenses compute."""
     if isinstance(token, ApprovalToken):
-        return summary_hash(summary) == token.summary_hash
-    return summary_hash(summary) == token["summary_hash"]
+        return token.approved is True and summary_hash(summary) == token.summary_hash
+    return token.get("approved") is True and summary_hash(summary) == token["summary_hash"]
 
 
 def _load_overrides(run_dir: Path) -> dict:

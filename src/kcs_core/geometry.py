@@ -411,10 +411,29 @@ def apply_repair(run_dir: Path, proposal_id: str) -> dict:
             break
     if target is None:
         raise GeometryError([f"no confirmed summary owns repair {proposal_id}"])
+    kind = proposal["kind"]
+    if kind in ("bridge", "closure"):
+        # Insert a confirmed closure segment whose points are the proposal's
+        # after points; the handle becomes part of the working closures so
+        # polygonize can close the open pair (D-08, D-14, CR-02).
+        handle = f"repair:{proposal_id[:8]}"
+        target.setdefault("entities", {})[handle] = {
+            "dxftype": "LWPOLYLINE",
+            "layer": "repair",
+            "aci": 0,
+            "linetype": "",
+            "closed": False,
+            "points": [
+                {"x": p["x"], "y": p["y"], "bulge": "0"} for p in proposal["after"]
+            ],
+            "text": None,
+            "insert": None,
+        }
+        target.setdefault("closures", []).append(handle)
     target.setdefault("repairs", []).append(
         {
             "proposal_id": proposal["proposal_id"],
-            "kind": proposal["kind"],
+            "kind": kind,
             "after": proposal["after"],
         }
     )
