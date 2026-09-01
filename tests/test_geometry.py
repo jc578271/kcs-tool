@@ -26,6 +26,7 @@ from kcs_core.profile import (
     confirm_section,
     summary_hash,
 )
+from kcs_core.result import write_profile, write_sections
 from kcs_core.run import start_run
 from kcs_cli.main import main
 
@@ -810,3 +811,27 @@ def test_cli_repair(tmp_path, monkeypatch):
     # reject did not invent after-geometry: the summary repairs are unchanged
     data2 = json.loads((run_dir / "summaries" / "sec-30620.json").read_text(encoding="utf-8"))
     assert data2["repairs"] == data["repairs"]
+
+
+def test_cli_repair_propose(tmp_path, monkeypatch):
+    """kcs repair --propose --section persists repairs.json with a proposal_id
+    through propose_repairs (IN-01, MAP-03)."""
+    run_dir = _setup_run(tmp_path)
+    work = run_dir / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    dxf = work / "tracer_section.dxf"
+    dxf.write_bytes(TRACER.read_bytes())
+    write_profile(run_dir, _profile())
+    model = parse_dxf(dxf)
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
+    proposals = discover(run_dir, model, region, _profile())
+    write_sections(run_dir, proposals)
+    monkeypatch.chdir(tmp_path)
+    run_id = run_dir.name
+    rc = main(["repair", "--run", run_id, "--propose", "--section", "sec-30620"])
+    assert rc == 0
+    repairs = json.loads((run_dir / "repairs.json").read_text(encoding="utf-8"))
+    assert repairs
+    assert any(
+        r.get("kind") in ("bridge", "closure") and r.get("proposal_id") for r in repairs
+    )
