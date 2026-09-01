@@ -684,7 +684,10 @@ def test_cr02_trim_extend_replaces_endpoint(tmp_path):
         (run_dir / "summaries" / "sec-30620.json").read_text(encoding="utf-8")
     )
     tk_points = mutated["entities"][tk.handle]["points"]
-    xy = lambda pt: (Decimal(pt["x"]), Decimal(pt["y"]))
+
+    def xy(pt):
+        return (Decimal(pt["x"]), Decimal(pt["y"]))
+
     # trim-extend moves the matching working endpoint to after, others unchanged
     assert xy(tk_points[0]) == (Decimal("3"), Decimal("2"))
     assert xy(tk_points[-1]) == (Decimal("3"), Decimal("0"))
