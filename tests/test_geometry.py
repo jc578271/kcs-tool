@@ -26,10 +26,12 @@ from kcs_core.profile import (
     confirm_section,
     summary_hash,
 )
+from kcs_core.result import write_profile, write_sections
 from kcs_core.run import start_run
 from kcs_cli.main import main
 
 FIXTURE = Path(__file__).parent / "fixtures"
+TRACER = FIXTURE / "tracer_section.dxf"
 DUMMY = FIXTURE / "dummy_source.dwg"
 
 
@@ -530,6 +532,16 @@ def test_reject_exclude(tmp_path):
         e["proposal_id"] == bridge.proposal_id and e["reason"] == "gap:right"
         for e in exceptions
     )
+    # CR-03: the exclude records kind and section_id so compute can honour it.
+    e = next(e for e in exceptions if e["proposal_id"] == bridge.proposal_id)
+    assert e["kind"] == "existing-design"
+    assert e["section_id"] == "sec-30620"
+    # CR-03: the affected kind is omitted from approved totals.
+    areas = compute_section_areas(run_dir, "sec-30620")
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    assert ed.status != "approved"
+    assert ed.total is None
+    assert ed.unavailable_reason == "gap:right"
     # no invented after-geometry: the confirmed summary is unchanged
     data = json.loads((run_dir / "summaries" / "sec-30620.json").read_text(encoding="utf-8"))
     assert data["repairs"] == []
@@ -552,6 +564,76 @@ def test_reject_repick(tmp_path):
     assert trim.handles[0] in repick.get("design", [])
     # the section is left unconfirmed
     assert not (run_dir / "summaries" / "sec-30620.json").exists()
+    # CR-03: confirm refuses a summary that still lists the repicked handle.
+    with pytest.raises(ProfileError):
+        confirm_section(run_dir, _confirmed_summary(model))
+    assert not (run_dir / "summaries" / "sec-30620.json").exists()
+    # CR-03: a summary that replaces the dropped design handle is accepted.
+    replacement = _confirmed_summary(model)
+    replacement["roles"]["design"] = ["OTHER"]
+    confirm_section(run_dir, replacement)
+    assert (run_dir / "summaries" / "sec-30620.json").exists()
+
+
+# --- Task 8 (03-08): CR-03 exclude omits kind; repick refuses confirm handles ---
+
+
+def test_cr03_exclude_omits_kind(tmp_path):
+    """Rejecting a repair along the exclude path keeps the affected kind off the
+    approved totals: existing-design is status excluded with total None (not a
+    Decimal 0) and the named reason (D-10, GEO-02, CR-03)."""
+    model, section = _repair_section(
+        tmp_path,
+        [
+            {"kind": "LWPOLYLINE", "points": [(0, 0), (10, 0)], "layer": "HT"},
+            {"kind": "LWPOLYLINE", "points": [(0, 2), (10, 2)], "layer": "TK"},
+            {"kind": "LINE", "p1": (0, 0), "p2": (0, 2), "layer": "CLOSE"},
+            {"kind": "LINE", "p1": (10, 0), "p2": (10, 2), "layer": "CLOSE"},
+        ],
+    )
+    run_dir = _setup_run(tmp_path)
+    repairs = propose_repairs(run_dir, model, section, _profile(), Decimal("0.010"))
+    closure = [r for r in repairs if r.kind == "closure"][0]
+    confirm_section(run_dir, _tracer_summary(model))
+    # Before the exclude the section computes existing-design 20.
+    ed_before = [
+        a for a in compute_section_areas(run_dir, "sec-30620") if a.kind == "existing-design"
+    ][0]
+    assert ed_before.status == "approved" and ed_before.total == Decimal(20)
+
+    reject_repair(run_dir, closure.proposal_id, path="exclude", reason="gap:right")
+    areas = compute_section_areas(run_dir, "sec-30620")
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    assert ed.status != "approved"
+    assert ed.total is None
+    assert ed.unavailable_reason == "gap:right"
+    # Independently complete kinds in the same section still compute (D-07).
+    asbuilt = [a for a in areas if a.kind == "existing-asbuilt"][0]
+    assert asbuilt.unavailable_reason  # not-applicable -> unavailable, not excluded
+
+
+def test_cr03_repick_refuses_confirm(tmp_path):
+    """confirm_section refuses a summary that still lists a repicked handle and
+    accepts one that replaces it (D-10, CR-03)."""
+    model, section = _repair_section(
+        tmp_path,
+        [
+            {"kind": "LWPOLYLINE", "points": [(0, 0), (5, 0)], "layer": "HT"},
+            {"kind": "LWPOLYLINE", "points": [(3, 2), (3, 0.005)], "layer": "TK"},
+        ],
+    )
+    run_dir = _setup_run(tmp_path)
+    repairs = propose_repairs(run_dir, model, section, _profile(), Decimal("0.010"))
+    trim = [r for r in repairs if r.kind == "trim-extend"][0]
+    reject_repair(run_dir, trim.proposal_id, path="repick", reason="wrong line")
+    with pytest.raises(ProfileError) as ei:
+        confirm_section(run_dir, _confirmed_summary(model))
+    assert trim.handles[0] in str(ei.value)
+    assert not (run_dir / "summaries" / "sec-30620.json").exists()
+    replacement = _confirmed_summary(model)
+    replacement["roles"]["design"] = ["OTHER"]
+    confirm_section(run_dir, replacement)
+    assert (run_dir / "summaries" / "sec-30620.json").exists()
 
 
 # --- Task 6 (03-06): D-05 last-token recovery + MAP-03 apply-to-linework ---
