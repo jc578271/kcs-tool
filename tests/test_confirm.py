@@ -122,17 +122,17 @@ def _rect_summary(section_id, metres):
     }
 
 
-def test_discover_region_only(tracer_model):
+def test_discover_region_only(tracer_model, tmp_path):
     profile = _profile()
     region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
-    proposals = discover(Path("."), tracer_model, region, profile)
+    proposals = discover(tmp_path, tracer_model, region, profile)
     assert len(proposals) == 1
     p = proposals[0]
     assert p.section_id == "sec-30620"
     assert p.station.metres == Decimal(30620)
     assert p.confidence == "unique"
     disjoint = Region(Decimal("100"), Decimal("100"), Decimal("110"), Decimal("110"))
-    assert discover(Path("."), tracer_model, disjoint, profile) == []
+    assert discover(tmp_path, tracer_model, disjoint, profile) == []
 
 
 def test_profile_proposes_not_approves(tracer_model):
