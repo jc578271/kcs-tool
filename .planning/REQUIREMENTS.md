@@ -21,7 +21,7 @@ Requirements for initial release. Each maps to roadmap phases.
 - [x] **MAP-01**: User can store a per-project mapping profile for existing/design/as-built/K-layer CAD layers, colors, and linetypes
 - [x] **MAP-02**: User must confirm existing, design, as-built, and K-boundary lines on every cross-section before that section is computed
 - [x] **MAP-03**: User can review proposed CAD gap/topology repairs and apply them only after per-location approval
-- [ ] **MAP-04**: User sees the run pause, not complete, when a required checkpoint is unanswered; CLI and MCP refuse CAD/Excel writes without the same approval tokens
+- [x] **MAP-04**: User sees the run pause, not complete, when a required checkpoint is unanswered; CLI and MCP refuse CAD/Excel writes without the same approval tokens
 
 ### Geometry and quantities
 
@@ -30,12 +30,12 @@ Requirements for initial release. Each maps to roadmap phases.
 - [x] **QTY-01**: User can request an arbitrary chainage range, including unequal station spacing and extra cọc, and receive interval lengths from actual station differences
 - [x] **QTY-02**: User can obtain volumes using average-end-area `V = L × (A₁ + A₂) / 2` matching the approved sample method
 - [x] **QTY-03**: User can obtain printed totals that match golden workbook cells after the documented rounding policy; intermediate values keep full precision
-- [ ] **QTY-04**: User can obtain this-period remaining quantities versus BVTC and prior lots for nền only, without mixing shoulder (lề) into nền K95
+- [x] **QTY-04**: User can obtain this-period remaining quantities versus BVTC and prior lots for nền only, without mixing shoulder (lề) into nền K95
 
 ### Layer cut
 
-- [ ] **LAY-01**: User can generate K95/K98 lift boundaries from sample-derived, configurable thickness and lateral extent — not from the K-label string or invented TCVN folklore
-- [ ] **LAY-02**: User can preview hatch and labels, then write a new annotated DWG copy only after approval; the source DWG stays unchanged
+- [x] **LAY-01**: User can generate K95/K98 lift boundaries from sample-derived, configurable thickness and lateral extent — not from the K-label string or invented TCVN folklore
+- [x] **LAY-02**: User can preview hatch and labels, then write a new annotated DWG copy only after approval; the source DWG stays unchanged
 
 ### Dossier and audit
 
@@ -101,15 +101,15 @@ Which phases cover which requirements. Updated during roadmap creation.
 | MAP-01 | Phase 3 | Complete |
 | MAP-02 | Phase 3 | Complete |
 | MAP-03 | Phase 3 | Complete |
-| MAP-04 | Phase 3 | Pending |
+| MAP-04 | Phase 3 | Complete |
 | GEO-01 | Phase 3 | Complete |
 | GEO-02 | Phase 3 | Complete |
 | QTY-01 | Phase 2 | Complete |
 | QTY-02 | Phase 2 | Complete |
 | QTY-03 | Phase 2 | Complete |
-| QTY-04 | Phase 4 | Pending |
-| LAY-01 | Phase 4 | Pending |
-| LAY-02 | Phase 4 | Pending |
+| QTY-04 | Phase 4 | Complete |
+| LAY-01 | Phase 4 | Complete |
+| LAY-02 | Phase 4 | Complete |
 | DOC-01 | Phase 5 | Pending |
 | DOC-02 | Phase 5 | Pending |
 | DOC-03 | Phase 5 | Pending |

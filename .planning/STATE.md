@@ -3,16 +3,16 @@ gsd_state_version: 1.0
 current_phase: 04
 current_phase_name: Remaining Quantities and Lift Cut
 status: executing
-stopped_at: Phase 4 context gathered
-last_updated: "2026-09-01T18:15:45.482Z"
-last_activity: 2026-09-01
-last_activity_desc: Phase 03 complete, transitioned to Phase 4
-state_head: db924ed303f1e4e02b4986901f1ba258a5959dba
+stopped_at: Completed 04-01-PLAN.md
+last_updated: "2026-09-01T21:01:06.435Z"
+last_activity: 2026-09-02
+last_activity_desc: Phase 04 execution started
+state_head: 41e93d0c0517211441c3fc23d62073b47b3581ec
 progress:
   total_phases: 7
   completed_phases: 3
   total_plans: 20
-  completed_plans: 15
+  completed_plans: 16
   percent: 43
 ---
 
@@ -23,14 +23,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-01)
 
 **Core value:** Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm chứng, khớp hồ sơ mẫu đã duyệt sau cùng quy tắc làm tròn.
-**Current focus:** Phase 4 — Remaining Quantities and Lift Cut
+**Current focus:** Phase 04 — Remaining Quantities and Lift Cut
 
 ## Current Position
 
-Phase: 04 (Remaining Quantities and Lift Cut) — READY TO EXECUTE
-Plan: Not started
+Phase: 04 (Remaining Quantities and Lift Cut) — EXECUTING
+Plan: 2 of 5
 Status: Ready to execute
-Last activity: 2026-09-01 — Phase 03 complete, transitioned to Phase 4
+Last activity: 2026-09-02 — Phase 04 execution started
 
 Progress: [████░░░░░░] 43%
 
@@ -70,6 +70,7 @@ Progress: [████░░░░░░] 43%
 | Phase 03 P06 | 35min | 2 tasks | 4 files |
 | Phase 03-confirmed-dwg-geometry P07 | 13 | 2 tasks | 2 files |
 | Phase 03-confirmed-dwg-geometry P08 | 8 | 3 tasks | 6 files |
+| Phase 04-remaining-quantities-and-lift-cut P01 | 12 | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -101,6 +102,8 @@ Recent decisions affecting current work:
 - [Phase 03]: Applied repairs mutate working linework (repair: closure entities; trim-extend endpoint replacement) and compute resolves the last approved approvals.json row (last-wins), so re-confirm after apply restores compute_section_areas (CR-01/CR-02, D-05). — Ledger stays append-only; a stale first token can never license new geometry; token_valid requires approved True and matching summary_hash.
 - [Phase 03-confirmed-dwg-geometry]: ARC_SAGITTA is a named Decimal metres constant; a single _densify_virtual helper (shared by LWPOLYLINE and POLYLINE) densifies bulged segments to ordered flattened samples via ezdxf virtual_entities(), never retaining the original bulged chord pair as a tail (ING-03, CR-04). — CR-04 showed get_points('xyb') concatenated with virtual_entities ARC samples kept the bulged chord plus a tail (self-overlap/sliver), and POLYLINE vertex bulge was coerced to Decimal 0 so arcs silently collapsed to chords. Densifying both from the same LINE/ARC walk is fewer lines and keeps the CR-04 off-chord/ordered/start-end contract in one place.
 - [Phase 03]: [Phase 03-08]: reject_repair exclude records kind+section_id and compute_section_areas omits that kind from approved totals (status excluded, total None, never an approved 0); repick makes confirm_section refuse dropped handles. kcs discover loads profile.json when present (writes the default only on first discover), so a promoted version 2 survives rediscover. kcs repair --propose persists repairs.json via propose_repairs. discover writes cad_meta.json; compute_areas copies insunits/measurement/profile_version/gap_tolerance/units onto areas.json; compute_section_areas refuses unless units_confirmed is True.
+- [Phase 04]: K98 1.275 is per-side AREA (8.5 x 0.15), never a depth/thickness; stored as per_side_area in the fixture
+- [Phase 04]: reconcile_nen_row.json names lề as an excluded alias (le), never a nền operand
 
 ### Pending Todos
 
@@ -121,6 +124,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-01T17:09:14.812Z
-Stopped at: Phase 4 context gathered
-Resume file: .planning/phases/04-remaining-quantities-and-lift-cut/04-CONTEXT.md
+Last session: 2026-09-01T21:01:06.157Z
+Stopped at: Completed 04-01-PLAN.md
+Resume file: None
