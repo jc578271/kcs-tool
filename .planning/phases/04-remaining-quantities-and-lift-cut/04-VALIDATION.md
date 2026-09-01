@@ -57,7 +57,7 @@ created: 2026-09-02
 
 - [ ] `tests/test_reconcile.py` — nền-only reconstruction, mismatch checkpoint, negative overrun (QTY-04)
 - [ ] `tests/test_lift.py` — K98/K95 lift geometry, partial bottom lift, clip shortfall/components, override invalidation, write gate (LAY-01/LAY-02)
-- [ ] `tests/fixtures/tonghop_k98_excerpt.json` + `tonghop_k95_excerpt.json` + an asymmetric section envelope DXF — sample-derived golden data for LAY-01
+- [ ] `tests/fixtures/tonghop_k98_excerpt.json` + `tonghop_k95_excerpt.json` + `tests/fixtures/lift_envelope.dxf` (symmetric tracer) + `tests/fixtures/lift_envelope_asymmetric.dxf` (30700, W 5.45/5.26) — sample-derived golden data for LAY-01
 - [ ] `tests/fixtures/reconcile_nen_row.json` — golden per-station nền reconciliation row (from `Chi tiet KL DAP NEN theo MC.xlsx`)
 - [ ] Reuse existing `tests/fixtures/` and `tests/conftest.py` shared helpers; fixtures-only additions, no new framework install
 

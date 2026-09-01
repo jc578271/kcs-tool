@@ -311,19 +311,22 @@ write_approvals(run_dir, token)  # append-only; token_valid() checks hash on wri
 
 **Table is not empty:** Items A1–A5 require user/planner confirmation before locking profile defaults (`0.15`, `2`, `8.5`, `0.25`) and the workbook mapping into code. The planner should add `checkpoint:human-verify` tasks where these defaults enter the committed profile.
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **K98 profile representation: total depth vs lift count (D-07).**
+1. **K98 profile representation: total depth vs lift count (D-07).** (RESOLVED)
+   - RESOLVED: count×thickness locked at 04-02 checkpoint option-a (`k98_lift_count` 2, `k98_lift_thickness` 0.15; derived K98 total depth 0.30 shown in preview). Option-b total_depth-only is not the locked profile.
    - What we know: sample `Tong hop` has a fixed 3-row-per-station slot (STT lớp 1–3) with real fill in rows 1–2 and negligible/zero row 3 (K98). Consecutive layer tim deltas = 0.15 m. So K98 = **2 lifts × 0.15 m**; the natural profile is `lift_count = 2` + `thickness = 0.15`, with derived total depth 0.30. The "3rd filled" rows (e.g., 30588.93, 30600) carry area ≈ 0.0001–0.0005 — consistent with a **bottom partial lift** (D-06), not a real 3rd full lift.
    - What's unclear: whether the planner models K98 as `count(2) × thickness(0.15)` directly, or `total_depth(0.30)` with partial handling. Both reproduce the sample when defaults hold; they differ only under a user override.
    - Recommendation: model as **`k98_lift_count = 2`, `k98_lift_thickness = 0.15 m`**, `k98_half_width = 8.5 m`, `k95_lift_thickness = 0.25 m`, all Decimal, all configurable, with a bottom partial lift when a section's depth is not divisible. Show derived K98 total depth in the preview.
 
-2. **Which stations/ranges does the golden fixture need to commit?**
+2. **Which stations/ranges does the golden fixture need to commit?** (RESOLVED)
+   - RESOLVED: commit the K98 30087 excerpt (`tonghop_k98_excerpt.json`), the K95 30620 excerpt (`tonghop_k95_excerpt.json`), and the 30700 shortfall envelope (`lift_envelope_asymmetric.dxf`, W 5.45/5.26). Full-range workbooks stay under `templates/`.
    - What we know: the K98 golden range is `Km30+087–Km30+220`; the K95 golden range is `Km30+620–Km30+800`. Both `Tong hop` sheets were inspected.
    - What's unclear: how many stations to lock as fixtures for a trustworthy golden test (the K95 30620 block alone is ~73 rows).
    - Recommendation: commit a small contiguous excerpt per class (e.g., K98 30087–30100, K95 30620–30640) plus one asymmetric/shortfall station (K98 30700: W 5.45/5.26) to exercise D-11 clipping, and one partial-remainder station to exercise D-06.
 
-3. **Preview overlay rendering host.**
+3. **Preview overlay rendering host.** (RESOLVED)
+   - RESOLVED: core emits `preview.json` (parameter table) and `preview.dxf` (overlay); the AutoCAD host/Antigravity renders the visual; the approval hash covers the canonical JSON (D-08, D-14). No raster library.
    - What we know: D-14 requires a visual overlay (hatch + labels) and a parameter table; the core must emit something hashable for approval.
    - What's unclear: whether the visual is rendered by AutoCAD MCP ("preview the hatch then commit"), by a generated DXF the user opens, or by Antigravity from GeoJSON. The core cannot render a raster without a new dependency.
    - Recommendation: core emits `preview.json` (full parameter table + warnings) and a `preview.dxf`/GeoJSON overlay with per-component stable IDs and label text; the AutoCAD host/Antigravity renders the visual. The hash covers the canonical JSON, satisfying D-08/D-14 approval invalidation.
@@ -376,7 +379,7 @@ write_approvals(run_dir, token)  # append-only; token_valid() checks hash on wri
 ### Wave 0 Gaps
 - [ ] `tests/test_reconcile.py` — nền-only reconstruction, mismatch checkpoint, negative overrun (QTY-04)
 - [ ] `tests/test_lift.py` — K98/K95 lift geometry, partial bottom lift, clip shortfall/components, override invalidation, write gate (LAY-01/LAY-02)
-- [ ] `tests/fixtures/tonghop_k98_excerpt.json` + `tonghop_k95_excerpt.json` + an asymmetric section envelope DXF — sample-derived golden data for LAY-01 (source: the two workbooks inspected this session)
+- [ ] `tests/fixtures/tonghop_k98_excerpt.json` + `tonghop_k95_excerpt.json` + `lift_envelope.dxf` (symmetric tracer) + `lift_envelope_asymmetric.dxf` (30700, W 5.45/5.26) — sample-derived golden data for LAY-01 (source: the two workbooks inspected this session)
 - [ ] `tests/fixtures/reconcile_nen_row.json` — golden per-station nền reconciliation row (from `Chi tiet KL DAP NEN theo MC.xlsx`)
 - [ ] Reuse existing `tests/fixtures/` and `tests/conftest.py` shared helpers; add fixtures-only additions, no new framework install.
 
