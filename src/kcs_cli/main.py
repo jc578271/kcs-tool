@@ -7,6 +7,7 @@ import shutil
 import sys
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 from kcs_core.area import AreaError, compute_areas
 from kcs_core.cad import CadError, parse_dxf, require_working_dxf
@@ -16,6 +17,7 @@ from kcs_core.geometry import (
     Region,
     apply_repair,
     discover,
+    propose_repairs,
     reject_repair,
 )
 from kcs_core.profile import (
@@ -23,6 +25,8 @@ from kcs_core.profile import (
     ProfileError,
     RoleRule,
     confirm_section,
+    effective_gap_tolerance,
+    load_profile,
 )
 from kcs_core.result import (
     load_tabular,
@@ -210,8 +214,13 @@ def _cmd_areas(args: argparse.Namespace) -> int:
 
 def _cmd_repair(args: argparse.Namespace) -> int:
     run_dir = _resolve_run(args.run)
+    if args.propose:
+        return _propose_repair(args, run_dir)
     if args.reject and not args.reason:
         print("--reason is required with --reject", file=sys.stderr)
+        return 1
+    if not args.proposal_id:
+        print("--proposal-id is required with --accept or --reject", file=sys.stderr)
         return 1
     try:
         if args.accept:
@@ -223,6 +232,41 @@ def _cmd_repair(args: argparse.Namespace) -> int:
             print(err, file=sys.stderr)
         return 1
     print(str(run_dir))
+    return 0
+
+
+def _propose_repair(args: argparse.Namespace, run_dir: Path) -> int:
+    """Persist repairs.json for one section by calling propose_repairs, so a
+    later kcs repair --accept has a proposal_id to reference (IN-01, MAP-03).
+    Argument wiring only; no business math in the driver."""
+    try:
+        work = run_dir / "work"
+        dxf = next(p for p in work.glob("*.dxf"))
+        require_working_dxf(run_dir, dxf)
+        model = parse_dxf(dxf)
+        profile = load_profile(run_dir)
+        tol, _units = effective_gap_tolerance(run_dir)
+        sections = json.loads(
+            (run_dir / "sections.json").read_text(encoding="utf-8")
+        ).get("sections", [])
+        sec = next((s for s in sections if s["section_id"] == args.section), None)
+        if sec is None:
+            raise GeometryError([f"no discovered section {args.section}"])
+        owned = {e["handle"] for e in sec.get("entities", [])}
+        section = SimpleNamespace(
+            entities=[e for e in model.entities if e.handle in owned]
+        )
+        proposals = propose_repairs(run_dir, model, section, profile, tol)
+        if not proposals:
+            raise GeometryError([f"no repair proposals for section {args.section}"])
+    except (CadError, GeometryError, StopIteration) as e:
+        if isinstance(e, StopIteration):
+            print("no .dxf under run/work; run kcs discover first", file=sys.stderr)
+        else:
+            for err in e.errors:
+                print(err, file=sys.stderr)
+        return 1
+    print(str(run_dir / "repairs.json"))
     return 0
 
 
@@ -299,12 +343,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_areas.add_argument("--section", help="section id; default all confirmed sections")
     p_areas.set_defaults(func=_cmd_areas)
 
-    p_repair = sub.add_parser("repair", help="accept or reject a repair proposal")
+    p_repair = sub.add_parser("repair", help="propose, accept, or reject a repair")
     p_repair.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
-    p_repair.add_argument("--proposal-id", required=True)
+    p_repair.add_argument("--proposal-id", help="required with --accept or --reject")
     accept_reject = p_repair.add_mutually_exclusive_group(required=True)
     accept_reject.add_argument("--accept", action="store_true", help="apply the proposal")
     accept_reject.add_argument("--reject", action="store_true", help="reject the proposal")
+    accept_reject.add_argument(
+        "--propose", action="store_true", help="persist repairs.json for one section"
+    )
+    p_repair.add_argument("--section", help="section id; required with --propose")
     p_repair.add_argument("--reason", help="required with --reject")
     p_repair.add_argument(
         "--path",
