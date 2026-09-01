@@ -99,10 +99,11 @@ def _line_vertices(e) -> list[Vertex]:
 
 
 def _polyline_vertices(e) -> list[Vertex]:
-    return [
-        Vertex(Decimal(str(v.dxf.location.x)), Decimal(str(v.dxf.location.y)), Decimal(0))
-        for v in e.vertices
-    ]
+    # Densify old-style POLYLINE vertex bulge exactly like a LWPOLYLINE via ezdxf
+    # virtual_entities() (yields LINE/ARC honoring VERTEX bulge, including the
+    # last-to-first bulged segment when closed) so arcs are not stored as chords
+    # (CR-04, ING-03). Vertex bulge is never coerced to 0 before densify.
+    return _densify_virtual(e.virtual_entities())
 
 
 def parse_dxf(path: Path) -> DxfModel:
