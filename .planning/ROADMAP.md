@@ -15,7 +15,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Immutable KCS Run** - Start a job that never mutates sources and preserves station and Vietnamese identity (completed 2026-08-28)
 - [x] **Phase 2: Golden AEA Quantities** - Tabulated areas in, AEA volumes out, matching golden cells after rounding (completed 2026-08-30)
-- [ ] **Phase 3: Confirmed DWG Geometry** - DWG copy ingest, mapping, line/topology confirmation, honest per-station areas
+- [x] **Phase 3: Confirmed DWG Geometry** - DWG copy ingest, mapping, line/topology confirmation, honest per-station areas (completed 2026-09-01)
 - [ ] **Phase 4: Remaining Quantities and Lift Cut** - This-period nền remaining plus approved K95/K98 lift-cut DWG copy
 - [ ] **Phase 5: KCS Dossier Export** - Cloned XLSM, print-set PDF, and per-station quantity workbook
 - [ ] **Phase 6: Audit Pack and One Core** - Reconstructable audit, golden fail-closed, same numbers from CLI/MCP/Antigravity
@@ -90,7 +90,7 @@ Plans:
   4. User can obtain per-station areas for existing–design, existing–as-built, design–as-built, and each K layer; unclosed or self-intersecting polygons stay on a named exception list and are not included in approved totals
   5. User sees the run pause, not complete, when a required checkpoint is unanswered; CLI refuses CAD/Excel writes without the same approval tokens
 
-**Plans:** 8/8 plans executed
+**Plans:** 8/8 plans complete
 
 Plans:
 **Wave 1**
@@ -185,7 +185,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 |-------|----------------|--------|-----------|
 | 1. Immutable KCS Run | 2/2 | Complete    | 2026-08-28 |
 | 2. Golden AEA Quantities | 5/5 | Complete    | 2026-08-30 |
-| 3. Confirmed DWG Geometry | 8/8 | In Progress|  |
+| 3. Confirmed DWG Geometry | 8/8 | Complete    | 2026-09-01 |
 | 4. Remaining Quantities and Lift Cut | 0/? | Not started | - |
 | 5. KCS Dossier Export | 0/? | Not started | - |
 | 6. Audit Pack and One Core | 0/? | Not started | - |

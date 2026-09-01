@@ -17,13 +17,13 @@ Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm c
 - ✓ Công cụ có thể nhập mặt cắt từ DWG, PDF/ảnh và Excel/CSV mà không sửa file nguồn — Phase 1 (source immutability + CSV start-run slice: byte-identity, sha256, run.json manifest)
 - ✓ Phương pháp tính, nội suy tại biên khoảng lý trình và quy tắc làm tròn được suy ra, tài liệu hóa và kiểm thử từ các bảng KCS/khối lượng mẫu — Phase 2 (GoldenProfile v1: 2 dp + ROUND_HALF_UP; AEA over actual station differences; off-cọc interpolation at full precision; extrapolation/reversed/equal bounds refused)
 - ✓ Một ca K95 và một ca K98 đại diện trong `templates/` được dùng làm golden tests; kết quả tự động phải khớp số liệu mẫu sau làm tròn — Phase 2 (committed `tests/golden/k95_km30620_km30800.json` displayed 73484.24 and `k98_km30087_km30220.json` displayed 0.00; `compare_to_fixture` exact string compare)
+- ✓ Công cụ nhận diện hoặc cho phép xác nhận đường đen/hiện trạng, đường thiết kế, đường hoàn công và ranh giới từng lớp K trên mỗi mặt cắt — Phase 3 (MappingProfile persist + propose-not-approve; confirm_section per-section; region-bounded discover; repair propose/accept/reject; profile.json survives rediscover)
+- ✓ Người dùng có thể chọn một khoảng lý trình bất kỳ và nhận diện tích, khối lượng giữa đen–thiết kế, đen–hoàn công, thiết kế–hoàn công và riêng từng lớp K — Phase 3 (compute_section_areas per-station areas from confirmed role pairs; invalid geometry on named exception list, never in approved totals; units_confirmed gate; areas.json unit provenance)
 
 ### Active
 
 - [ ] Người dùng có thể yêu cầu và duyệt từng bước xử lý từ Antigravity; Antigravity gọi cùng một lõi nghiệp vụ qua CLI và MCP.
 - [ ] Với PDF/ảnh, công cụ nhận dạng vector/OCR khi có thể và bắt buộc người dùng xác nhận tỷ lệ, tim, cao độ và các đường hình học trước khi tính.
-- [ ] Công cụ nhận diện hoặc cho phép xác nhận đường đen/hiện trạng, đường thiết kế, đường hoàn công và ranh giới từng lớp K trên mỗi mặt cắt.
-- [ ] Người dùng có thể chọn một khoảng lý trình bất kỳ và nhận diện tích, khối lượng giữa đen–thiết kế, đen–hoàn công, thiết kế–hoàn công và riêng từng lớp K.
 - [ ] Công cụ sinh ranh giới K95/K98 từ đường chuẩn và quy tắc chiều dày/phạm vi cấu hình được, hiển thị preview và chỉ ghi vào bản sao DWG sau khi người dùng duyệt.
 - [ ] Công cụ xuất bảng Excel khối lượng, DWG đã cắt lớp/gắn nhãn, JSON kiểm toán, và bản sao hồ sơ KCS `.xlsm` giữ nguyên macro/định dạng rồi xuất PDF.
 - [ ] Khi dữ liệu thiếu, đường giao nhau không hợp lệ hoặc nhận dạng có độ tin cậy thấp, công cụ dừng tại checkpoint và nêu rõ nội dung cần người dùng xác nhận thay vì tự đoán.
@@ -81,6 +81,11 @@ Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm c
 | Biên ngoài cọc nội suy full precision thành InterpolatedRow; ngoại suy/biên đảo/bằng bị từ chối | Nội suy t = (bound-left)/(right-left) không quantize; exact-on-coc giữ nguyên station (D-05..D-08) | — Phase 2 (locked) |
 | Golden fixtures lưu displayed authority + volume full precision dạng JSON string; compare_to_fixture so khớp chuỗi chính xác | dtich G77 cached IEEE artifact không bao giờ là expected total; GoldenMismatch nêu bước sai đầu tiên (D-13, D-16) | — Phase 2 (locked) |
 | Ingest fail-closed: CSV thiếu field, XLSX station trống trên hàng có area, coalesce theo Station.metres | Ragged CSV/XLSX không bao giờ thành zero hay crash ngoài IngestError; trùng lặp nhóm theo Decimal equality (D-04, CR-01..03) | — Phase 2 (locked) |
+| Core không bao giờ mở DWG; AutoCAD MCP xuất DXF bản sao vào run/work | DWG là định dạng gốc AC1021; ezdxf chỉ đọc DXF; working DXF là file mới dưới run dir, hash-guard verify_sources trước parse (ING-03, T-03-01) | — Phase 3 (locked) |
+| LWPOLYLINE/POLYLINE bulge densify qua virtual_entities, không giữ chord gốc | ARC_SAGITTA = 0.1 m; một _densify_virtual dùng chung cho cả hai; cung không thành chord, không self-overlap/sliver (ING-03, CR-04) | — Phase 3 (locked) |
+| Applied repairs mutate working linework; compute dùng last approved approvals.json row (last-wins) | Re-confirm sau apply khôi phục compute_section_areas; ledger append-only, token cũ không license geometry mới; token_valid cần approved True + summary_hash khớp (CR-01/CR-02, D-05) | — Phase 3 (locked) |
+| reject_repair exclude ghi kind+section_id; compute omits kind đó khỏi approved totals | status excluded + total None + lý do, không bao giờ là approved 0; repick khiến confirm_section từ chối handle đã bỏ (D-10, CR-03) | — Phase 3 (locked) |
+| kcs discover load profile.json khi có; ghi default chỉ khi vắng | Profile version 2 được promote sống sót qua rediscover; discover ghi cad_meta.json; compute_areas copy insunits/measurement/profile_version/gap_tolerance/units lên areas.json; compute_section_areas từ chối khi units_confirmed chưa True (MAP-01, D-06, D-09, WR-04) | — Phase 3 (locked) |
 
 ## Evolution
 
@@ -100,4 +105,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-08-30 after Phase 2*
+*Last updated: 2026-09-01 after Phase 3*
