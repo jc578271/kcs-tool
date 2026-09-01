@@ -79,6 +79,28 @@ def test_lwpolyline_chord_when_bulge_zero(tmp_path):
     ]
 
 
+def test_polyline_densify_off_chord(tmp_path):
+    # CR-04 / ING-03: old-style POLYLINE vertex bulge densifies exactly like a
+    # LWPOLYLINE — ordered off-chord samples, not two chord vertices coerced to
+    # bulge Decimal 0 (which would silently collapse the arc to a chord).
+    doc = ezdxf.new("R2013")
+    msp = doc.modelspace()
+    pl = msp.add_polyline2d([(0, 0), (10, 0)])
+    pl.vertices[0].dxf.bulge = 1
+    p = tmp_path / "polyline_bulge.dxf"
+    doc.saveas(p)
+    model = parse_dxf(p)
+    pls = [e for e in model.entities if e.dxftype == "POLYLINE"]
+    assert len(pls) == 1
+    pts = pls[0].points
+    assert len(pts) > 2
+    # segment start and end are preserved
+    assert pts[0].x == Decimal(0) and abs(pts[0].y) < Decimal("0.000001")
+    assert pts[-1].x == Decimal(10) and abs(pts[-1].y) < Decimal("0.000001")
+    # at least one interior sample lies off the chord y=0
+    assert any(abs(v.y) > Decimal("0.000001") for v in pts[1:-1])
+
+
 def test_require_working_dxf_hash_guard(tmp_path):
     src = tmp_path / "dummy_source.dwg"
     src.write_bytes(DUMMY.read_bytes())
