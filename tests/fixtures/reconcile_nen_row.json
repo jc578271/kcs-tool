@@ -1,0 +1,45 @@
+{
+  "station": {
+    "original": "Km30+620",
+    "metres": "30620",
+    "canonical_id": "30620"
+  },
+  "aliases": {
+    "bvtc": "100",
+    "prior_dot1": "20",
+    "prior_dot4": "10",
+    "current_nen": "15",
+    "le": "5",
+    "workbook_k": "50",
+    "workbook_p": "55"
+  },
+  "selected_k_region_ids": ["kr-30620-nen-1"],
+  "k_region_areas": {
+    "kr-30620-nen-1": "15"
+  },
+  "expected": {
+    "remaining_before_current": "70",
+    "current_lot": "15",
+    "remaining_after_current": "55"
+  },
+  "sample_row": {
+    "station": {
+      "original": "Km30+620",
+      "metres": "30620",
+      "canonical_id": "30620"
+    },
+    "aliases": {
+      "bvtc": "734.55",
+      "prior_dot1": "578.6127662722138",
+      "prior_dot4": "141.67",
+      "current_nen": "11.844033177243546",
+      "le": "1.13",
+      "workbook_k": "1.2932005505426787",
+      "workbook_p": "11.529779461554929"
+    },
+    "selected_k_region_ids": ["kr-30620-nen-1"],
+    "k_region_areas": {
+      "kr-30620-nen-1": "11.844033177243546"
+    }
+  }
+}
