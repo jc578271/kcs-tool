@@ -548,6 +548,98 @@ def test_reject_repick(tmp_path):
     assert not (run_dir / "summaries" / "sec-30620.json").exists()
 
 
+# --- Task 6 (03-06): D-05 last-token recovery + MAP-03 apply-to-linework ---
+
+
+def test_cr01_reconfirm_after_apply_compute_succeeds(tmp_path):
+    """Confirm an open pair, apply both accepted closures, re-confirm, then
+    compute existing-design area 20 (D-05, D-08, D-14, CR-01, CR-02)."""
+    model, section = _repair_section(
+        tmp_path,
+        [
+            {"kind": "LWPOLYLINE", "points": [(0, 0), (10, 0)], "layer": "HT"},
+            {"kind": "LWPOLYLINE", "points": [(0, 2), (10, 2)], "layer": "TK"},
+        ],
+    )
+    run_dir = _setup_run(tmp_path)
+    repairs = propose_repairs(run_dir, model, section, _profile(), Decimal("0.010"))
+    closures = [r for r in repairs if r.kind == "closure"]
+    assert len(closures) == 2
+
+    ht = [e for e in model.entities if e.layer == "HT"][0]
+    tk = [e for e in model.entities if e.layer == "TK"][0]
+    entities = {}
+    for e in model.entities:
+        entities[e.handle] = {
+            "dxftype": e.dxftype,
+            "layer": e.layer,
+            "aci": e.aci,
+            "linetype": e.linetype,
+            "closed": e.closed,
+            "points": [
+                {"x": str(p.x), "y": str(p.y), "bulge": str(p.bulge)} for p in e.points
+            ],
+            "text": e.text,
+            "insert": [str(e.insert[0]), str(e.insert[1])] if e.insert else None,
+        }
+    summary = {
+        "section_id": "sec-30620",
+        "station": {"original": "Km30+620", "metres": "30620", "canonical_id": "30620"},
+        "roles": {
+            "existing": [ht.handle],
+            "design": [tk.handle],
+            "as-built": [],
+            "k-boundary": [],
+        },
+        "closures": [],
+        "not_applicable": {
+            "as-built": "no as-built line in section",
+            "k-boundary": "no K boundary in section",
+        },
+        "units": "metres",
+        "units_confirmed": True,
+        "lobes": [],
+        "repairs": [],
+        "assignment": {},
+        "blocked": False,
+        "entities": entities,
+    }
+
+    confirm_section(run_dir, summary)
+    ledger = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    assert len(ledger) == 1
+
+    for c in closures:
+        apply_repair(run_dir, c.proposal_id)
+
+    mutated = json.loads(
+        (run_dir / "summaries" / "sec-30620.json").read_text(encoding="utf-8")
+    )
+    # CR-02: accepted closures entered the working linework, not a sidecar only.
+    repair_pts = {
+        frozenset((p["x"], p["y"]) for p in e["points"])
+        for h, e in mutated["entities"].items()
+        if h.startswith("repair:")
+    }
+    assert repair_pts == {
+        frozenset((p["x"], p["y"]) for p in c.after) for c in closures
+    }
+    assert all(h.startswith("repair:") for h in mutated["closures"])
+
+    # D-05: re-confirm the mutated summary restores compute (append-only, last-wins).
+    confirm_section(run_dir, mutated)
+    ledger = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    assert len(ledger) == 2
+    assert ledger[-1]["approved"] is True
+    assert ledger[-1]["summary_hash"] == summary_hash(mutated)
+    assert ledger[0]["summary_hash"] != summary_hash(mutated)
+
+    areas = compute_section_areas(run_dir, "sec-30620")
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    assert ed.total == Decimal(20)
+    assert ed.exceptions == []
+
+
 def test_cli_repair(tmp_path, monkeypatch):
     model, section = _bridge_section(tmp_path)
     run_dir = _setup_run(tmp_path)
