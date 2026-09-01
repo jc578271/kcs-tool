@@ -463,6 +463,30 @@ def apply_repair(run_dir: Path, proposal_id: str) -> dict:
     return target
 
 
+def _summary_owning_handles(run_dir: Path, handles: list) -> str | None:
+    """Section_id of the confirmed summary that owns any of the given handles,
+    or None. Mirrors the apply_repair ownership lookup."""
+    summaries_dir = run_dir / "summaries"
+    if not summaries_dir.exists():
+        return None
+    for f in summaries_dir.glob("*.json"):
+        s = json.loads(f.read_text(encoding="utf-8"))
+        if any(h in s.get("entities", {}) for h in handles):
+            return s["section_id"]
+    return None
+
+
+def _excluded_kind(proposal: dict) -> str | None:
+    """Area kind an excluded repair removes from approved totals. A bridge or
+    closure proposal always pairs the existing+design roles, as does a
+    trim-extend on the design or existing role, so the affected kind is the
+    existing-design pair (D-10, CR-03)."""
+    role = proposal.get("role", "design")
+    if proposal.get("kind") in ("bridge", "closure") or role in ("existing", "design"):
+        return "existing-design"
+    return None
+
+
 def reject_repair(run_dir: Path, proposal_id: str, path: str, reason: str) -> dict:
     """Reject a repair. path is exclude or repick. Never invents fallback
     geometry (D-10). exclude appends a named exception; repick drops the
@@ -480,11 +504,17 @@ def reject_repair(run_dir: Path, proposal_id: str, path: str, reason: str) -> di
             if exceptions_path.exists()
             else []
         )
+        # D-10/CR-03: resolve the section that owns the proposal handles and the
+        # area kind a rejection excludes, so compute can honour the exclusion.
+        section_id = _summary_owning_handles(run_dir, proposal["handles"])
+        kind = _excluded_kind(proposal)
         exceptions.append(
             {
                 "id": f"ex-{proposal_id[:8]}",
                 "reason": reason,
                 "proposal_id": proposal_id,
+                "kind": kind,
+                "section_id": section_id,
             }
         )
         exceptions_path.write_text(

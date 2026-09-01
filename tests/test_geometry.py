@@ -26,7 +26,6 @@ from kcs_core.profile import (
     confirm_section,
     summary_hash,
 )
-from kcs_core.result import write_profile, write_sections
 from kcs_core.run import start_run
 from kcs_cli.main import main
 

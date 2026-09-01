@@ -237,6 +237,21 @@ def _token(run_dir: Path, section_id: str) -> dict | None:
     return match
 
 
+def _load_excluded_kinds(run_dir: Path) -> dict[tuple[str, str], str]:
+    """Mapping of (section_id, kind) -> reason from exceptions.json, so a
+    rejected-repair exclusion can omit that kind from approved totals (D-10,
+    CR-03). Rows without a resolvable kind are ignored."""
+    path = run_dir / "exceptions.json"
+    if not path.exists():
+        return {}
+    excluded: dict[tuple[str, str], str] = {}
+    for row in json.loads(path.read_text(encoding="utf-8")):
+        sid, kind = row.get("section_id"), row.get("kind")
+        if sid and kind:
+            excluded[(sid, kind)] = row.get("reason", "")
+    return excluded
+
+
 def compute_section_areas(run_dir: Path, section_id: str) -> list[StationArea]:
     summaries_dir = run_dir / "summaries"
     summaries: dict[str, dict] = {}
@@ -279,7 +294,20 @@ def compute_section_areas(run_dir: Path, section_id: str) -> list[StationArea]:
     else:
         for region in target.get("k_regions", []):
             kinds.append(_compute_k_region(target, region))
-    return kinds
+
+    # D-10/CR-03: an excluded kind is omitted from approved totals, not recorded
+    # as an approved numeric zero. Emit status excluded with total None and the
+    # named reason; independently complete kinds still compute (D-07).
+    excluded = _load_excluded_kinds(run_dir)
+    return [
+        StationArea(
+            a.station, a.kind, "excluded", [], None, [],
+            unavailable_reason=excluded[(section_id, a.kind)],
+        )
+        if (section_id, a.kind) in excluded
+        else a
+        for a in kinds
+    ]
 
 
 def compute_areas(run_dir: Path) -> dict:

@@ -188,9 +188,22 @@ def _write_profile_snapshot(run_dir: Path) -> None:
     )
 
 
+def _repicked_handles(run_dir: Path) -> list[str]:
+    """Handles listed for dropping across every role in repick.json (D-10)."""
+    path = run_dir / "repick.json"
+    if not path.exists():
+        return []
+    dropped: list[str] = []
+    for role, handles in json.loads(path.read_text(encoding="utf-8")).items():
+        if isinstance(handles, list):
+            dropped.extend(h for h in handles if isinstance(h, str))
+    return dropped
+
+
 def confirm_section(run_dir: Path, summary: dict) -> Path:
     """Persist one complete confirmed summary and its approval token. Refuses a
-    blocked section whose contested handles are not all assigned (D-03)."""
+    blocked section whose contested handles are not all assigned (D-03), and a
+    summary that still lists a handle dropped by a repick rejection (D-10)."""
     errors: list[str] = []
     if summary.get("blocked"):
         contested = set()
@@ -203,6 +216,19 @@ def confirm_section(run_dir: Path, summary: dict) -> Path:
             errors.append(
                 f"blocked section {summary['section_id']} has unassigned contested "
                 f"handles: {', '.join(missing)}"
+            )
+    # D-10/CR-03: a repick rejection dropped candidate handles; the next confirm
+    # must supply replacement handles rather than re-confirm the dropped ones.
+    repicked = set(_repicked_handles(run_dir))
+    if repicked:
+        still_listed: list[str] = []
+        for hs in summary.get("roles", {}).values():
+            still_listed.extend(h for h in hs if h in repicked)
+        still_listed.extend(h for h in summary.get("closures", []) if h in repicked)
+        if still_listed:
+            errors.append(
+                f"section {summary.get('section_id')} still lists repicked "
+                f"handles: {', '.join(sorted(still_listed))}"
             )
     if errors:
         raise ProfileError(errors)
