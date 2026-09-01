@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from kcs_core.area import AreaError, assert_writable, compute_areas
+from kcs_core.area import AreaError, assert_writable, compute_areas, compute_section_areas
 from kcs_core.cad import parse_dxf
 from kcs_core.geometry import Region, discover
 from kcs_core.profile import (
@@ -16,9 +16,11 @@ from kcs_core.profile import (
     ProfileError,
     RoleRule,
     confirm_section,
+    load_profile,
     propose_candidates,
     summary_hash,
 )
+from kcs_core.result import write_profile
 from kcs_core.run import start_run
 from kcs_cli.main import main
 
@@ -288,3 +290,97 @@ def test_cli_areas_exit_2_when_paused(tmp_path, monkeypatch, tracer_summary):
     assert areas["run_status"] == "paused"
     assert "totals" not in areas
     assert areas["sections"]["sec-30620"]["provisional"] is True
+
+
+# --- Task 9 (03-08): CR-05 profile survives rediscover; WR-04 areas.json units ---
+
+
+def test_cr05_discover_does_not_clobber_profile(tmp_path, monkeypatch):
+    """kcs discover must not replace a promoted version-2 profile with the
+    hardcoded default; a second discover leaves version 2 (MAP-01, D-06, CR-05)."""
+    src = tmp_path / "dummy_source.dwg"
+    src.write_bytes(DUMMY.read_bytes())
+    run_dir = start_run(tmp_path, [src])
+    work = run_dir / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    dxf = work / "tracer_section.dxf"
+    dxf.write_bytes(TRACER.read_bytes())
+    v2 = MappingProfile(
+        schema_version=1,
+        version="2",
+        units="metres",
+        gap_tolerance=Decimal("0.010"),
+        rules=[
+            RoleRule("existing", ["SAMPLE-HT"], [], []),
+            RoleRule("design", ["TK"], [], []),
+            RoleRule("closure", ["CLOSE"], [], []),
+        ],
+    )
+    write_profile(run_dir, v2)
+    monkeypatch.chdir(tmp_path)
+    run_id = run_dir.name
+    for _ in range(2):
+        rc = main(["discover", "--run", run_id, "--dxf", str(dxf), "--region=-1,-1,11,4"])
+        assert rc == 0
+    loaded = load_profile(run_dir)
+    assert loaded.version == "2"
+    existing = next(r for r in loaded.rules if r.role == "existing")
+    assert "SAMPLE-HT" in existing.layers
+
+
+def test_wr04_areas_json_copies_units(tmp_path, monkeypatch, tracer_summary):
+    """areas.json carries insunits, measurement, profile_version, gap_tolerance,
+    and units copied from cad_meta.json / profile_snapshot.json (D-06, D-09,
+    WR-04)."""
+    src = tmp_path / "dummy_source.dwg"
+    src.write_bytes(DUMMY.read_bytes())
+    run_dir = start_run(tmp_path, [src])
+    work = run_dir / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    dxf = work / "tracer_section.dxf"
+    dxf.write_bytes(TRACER.read_bytes())
+    monkeypatch.chdir(tmp_path)
+    run_id = run_dir.name
+    assert (
+        main(["discover", "--run", run_id, "--dxf", str(dxf), "--region=-1,-1,11,4"])
+        == 0
+    )
+    summary_path = tmp_path / "tracer_summary.json"
+    summary_path.write_text(
+        json.dumps(tracer_summary, ensure_ascii=False), encoding="utf-8"
+    )
+    assert (
+        main(
+            [
+                "confirm",
+                "--run",
+                run_id,
+                "--section",
+                "sec-30620",
+                "--summary",
+                str(summary_path),
+            ]
+        )
+        == 0
+    )
+    assert main(["areas", "--run", run_id]) == 0
+    areas = json.loads((run_dir / "areas.json").read_text(encoding="utf-8"))
+    model = parse_dxf(dxf)
+    assert areas["insunits"] == model.insunits
+    assert areas["measurement"] == model.measurement
+    snapshot = json.loads(
+        (run_dir / "profile_snapshot.json").read_text(encoding="utf-8")
+    )
+    assert areas["profile_version"] == snapshot["profile_version"]
+    assert areas["gap_tolerance"] == snapshot["gap_tolerance"]
+    assert areas["units"] == snapshot["units"]
+
+
+def test_units_unconfirmed_refuses_compute(tmp_path, tracer_summary):
+    """compute_section_areas refuses a confirmed summary whose units_confirmed is
+    not True (D-09)."""
+    run_dir = _setup_run(tmp_path)
+    _confirm(run_dir, dict(tracer_summary, units_confirmed=False))
+    with pytest.raises(AreaError) as ei:
+        compute_section_areas(run_dir, "sec-30620")
+    assert "units" in str(ei.value)
