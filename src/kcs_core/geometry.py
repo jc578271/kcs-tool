@@ -430,6 +430,28 @@ def apply_repair(run_dir: Path, proposal_id: str) -> dict:
             "insert": None,
         }
         target.setdefault("closures", []).append(handle)
+    elif kind == "trim-extend":
+        # Move the single matching endpoint to the proposed intersection point.
+        # after is already Decimal strings from propose_repairs; never round.
+        handle = proposal["handles"][0]
+        ent = target.get("entities", {}).get(handle)
+        if ent is None:
+            raise GeometryError([f"no entity for trim-extend handle {handle}"])
+        before = proposal["before"][0]
+        bx, by = Decimal(before["x"]), Decimal(before["y"])
+        x, y = proposal["after"][0]["x"], proposal["after"][0]["y"]
+        replaced = False
+        for pt in ent["points"]:
+            # compare numerically: the summary may store 3.0 while the proposal
+            # formats it as 3; never round the stored strings
+            if Decimal(pt["x"]) == bx and Decimal(pt["y"]) == by:
+                pt["x"], pt["y"] = x, y
+                replaced = True
+                break
+        if not replaced:
+            raise GeometryError(
+                [f"no vertex matching trim-extend before {before} on handle {handle}"]
+            )
     target.setdefault("repairs", []).append(
         {
             "proposal_id": proposal["proposal_id"],
