@@ -1,0 +1,1 @@
+No external API integration: Phase 4 reuses shapely/ezdxf/openpyxl/Decimal already in the venv and AutoCAD MCP as the existing CAD host; core emits remaining JSON, lift geometry, preview DXF/JSON, and write-gate instructions without a new SDK surface.
