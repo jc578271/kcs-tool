@@ -3,16 +3,16 @@ gsd_state_version: 1.0
 current_phase: 03
 current_phase_name: Confirmed DWG Geometry
 status: executing
-stopped_at: Completed 03-07-PLAN.md
-last_updated: "2026-09-01T07:21:09.985Z"
+stopped_at: Completed 03-08-PLAN.md
+last_updated: "2026-09-01T07:35:11.554Z"
 last_activity: 2026-09-01
 last_activity_desc: Phase 03 execution started
-state_head: f21f370bdf7be2b8f324f4c17d9f99c863cc83ba
+state_head: 2cc4a3d23f3f3222f582c2a0a5ba951386b7f551
 progress:
   total_phases: 7
   completed_phases: 2
   total_plans: 15
-  completed_plans: 14
+  completed_plans: 15
   percent: 29
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-08-30)
 ## Current Position
 
 Phase: 03 (Confirmed DWG Geometry) — EXECUTING
-Plan: 3 of 8
+Plan: 4 of 8
 Status: Ready to execute
 Last activity: 2026-09-01 — Phase 03 execution started
 
@@ -68,6 +68,7 @@ Progress: [███░░░░░░░] 29%
 | Phase 02 P05 | 2min | 3 tasks | 2 files |
 | Phase 03 P06 | 35min | 2 tasks | 4 files |
 | Phase 03-confirmed-dwg-geometry P07 | 13 | 2 tasks | 2 files |
+| Phase 03-confirmed-dwg-geometry P08 | 8 | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -98,6 +99,7 @@ Recent decisions affecting current work:
 - [Phase 02]: GoldenMismatch policy names 2 dp and ROUND_HALF_UP; synthetic 1.225 -> 1.23 inferred from Excel ROUND, no golden .xx5 cell (A2, D-15)
 - [Phase 03]: Applied repairs mutate working linework (repair: closure entities; trim-extend endpoint replacement) and compute resolves the last approved approvals.json row (last-wins), so re-confirm after apply restores compute_section_areas (CR-01/CR-02, D-05). — Ledger stays append-only; a stale first token can never license new geometry; token_valid requires approved True and matching summary_hash.
 - [Phase 03-confirmed-dwg-geometry]: ARC_SAGITTA is a named Decimal metres constant; a single _densify_virtual helper (shared by LWPOLYLINE and POLYLINE) densifies bulged segments to ordered flattened samples via ezdxf virtual_entities(), never retaining the original bulged chord pair as a tail (ING-03, CR-04). — CR-04 showed get_points('xyb') concatenated with virtual_entities ARC samples kept the bulged chord plus a tail (self-overlap/sliver), and POLYLINE vertex bulge was coerced to Decimal 0 so arcs silently collapsed to chords. Densifying both from the same LINE/ARC walk is fewer lines and keeps the CR-04 off-chord/ordered/start-end contract in one place.
+- [Phase 03]: [Phase 03-08]: reject_repair exclude records kind+section_id and compute_section_areas omits that kind from approved totals (status excluded, total None, never an approved 0); repick makes confirm_section refuse dropped handles. kcs discover loads profile.json when present (writes the default only on first discover), so a promoted version 2 survives rediscover. kcs repair --propose persists repairs.json via propose_repairs. discover writes cad_meta.json; compute_areas copies insunits/measurement/profile_version/gap_tolerance/units onto areas.json; compute_section_areas refuses unless units_confirmed is True.
 
 ### Pending Todos
 
@@ -119,6 +121,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-01T07:20:30.326Z
-Stopped at: Completed 03-07-PLAN.md
+Last session: 2026-09-01T07:34:41.938Z
+Stopped at: Completed 03-08-PLAN.md
 Resume file: None
