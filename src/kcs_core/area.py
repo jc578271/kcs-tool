@@ -274,6 +274,13 @@ def compute_section_areas(run_dir: Path, section_id: str) -> list[StationArea]:
         raise AreaError([f"no confirmed summary for section {section_id}"])
     target = summaries[section_id]
 
+    # D-09/WR-04: compute is gated on the units checkpoint; without confirmation
+    # the numbers cannot claim any INSUNITS basis.
+    if target.get("units_confirmed") is not True:
+        raise AreaError(
+            [f"section {section_id} units not confirmed (units_confirmed must be True)"]
+        )
+
     # D-05: the token must match the persisted summary's content hash.
     token = _token(run_dir, section_id)
     if token is None or not token_valid(token, target):
@@ -343,6 +350,19 @@ def compute_areas(run_dir: Path) -> dict:
     payload = {"run_status": run_status, "sections": sections}
     if run_status == "complete":
         payload["totals"] = {k: format(v.normalize(), "f") for k, v in kind_totals.items()}
+    # D-09/WR-04: copy quantity provenance (CAD units + effective profile) so a
+    # later consumer never mistakes areas.json for unitless coordinates.
+    cad_meta = run_dir / "cad_meta.json"
+    if cad_meta.exists():
+        meta = json.loads(cad_meta.read_text(encoding="utf-8"))
+        payload["insunits"] = meta.get("insunits")
+        payload["measurement"] = meta.get("measurement")
+    snapshot = run_dir / "profile_snapshot.json"
+    if snapshot.exists():
+        snap = json.loads(snapshot.read_text(encoding="utf-8"))
+        payload["profile_version"] = snap.get("profile_version")
+        payload["gap_tolerance"] = snap.get("gap_tolerance")
+        payload["units"] = snap.get("units")
     return payload
 
 

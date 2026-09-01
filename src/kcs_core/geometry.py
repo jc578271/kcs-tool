@@ -206,6 +206,18 @@ def discover(run_dir: Path, model, region: Region, profile, assign=None) -> list
     proposals.sort(
         key=lambda p: (p.station.metres if p.station else Decimal("inf"), p.section_id)
     )
+
+    # D-09/WR-04: persist CAD units provenance so compute_areas can copy it onto
+    # areas.json. The empty-region early return above skips this write. Confirm
+    # remains the units checkpoint; units_confirmed is never set here.
+    (run_dir / "cad_meta.json").write_text(
+        json.dumps(
+            {"insunits": model.insunits, "measurement": model.measurement},
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     return proposals
 
 

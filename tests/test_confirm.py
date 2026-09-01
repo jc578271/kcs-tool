@@ -179,7 +179,7 @@ def test_confirm_summary_roundtrip(tmp_path, tracer_summary):
 def test_confirm_refuses_blocked(tmp_path, tracer_summary):
     run_dir = _setup_run(tmp_path)
     blocked = dict(tracer_summary, blocked=True, assignment={})
-    with pytest.raises(ProfileError) as ei:
+    with pytest.raises(ProfileError):
         confirm_section(run_dir, blocked)
     assert not (run_dir / "summaries" / "sec-30620.json").exists()
     assert not (run_dir / "approvals.json").exists()

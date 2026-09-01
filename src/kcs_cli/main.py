@@ -168,13 +168,18 @@ def _cmd_discover(args: argparse.Namespace) -> int:
         require_working_dxf(run_dir, target)
         model = parse_dxf(target)
         region = _parse_region(args.region)
-        profile = _default_profile()
+        # D-06/CR-05: a promoted or edited profile survives rediscover; write the
+        # default only on the first discover when no profile.json exists yet.
+        if (run_dir / "profile.json").exists():
+            profile = load_profile(run_dir)
+        else:
+            profile = _default_profile()
+            write_profile(run_dir, profile)
         assign = None
         if args.assign:
             assign = json.loads(Path(args.assign).read_text(encoding="utf-8"))
         proposals = discover(run_dir, model, region, profile, assign=assign)
         write_sections(run_dir, proposals)
-        write_profile(run_dir, profile)
     except (CadError, GeometryError) as e:
         for err in e.errors:
             print(err, file=sys.stderr)

@@ -173,6 +173,7 @@ def _write_profile_snapshot(run_dir: Path) -> None:
         "profile_version": profile.version,
         "gap_tolerance": str(gap),
         "units": units,
+        "units_confirmed": True,  # confirm is the units checkpoint (D-09)
         "rules": [
             {
                 "role": r.role,
