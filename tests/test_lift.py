@@ -186,6 +186,41 @@ def test_clip_shortfall_and_components():
         assert {c.side for c in lift.components} == {"L", "R"}
 
 
+def test_confirm_gates_and_empty_envelope():
+    """Unconfirmed reference (D-05) or centerline (D-09) raises LiftError naming
+    the gate; an empty or None envelope raises LiftError before cutting
+    (LAY-01 empty, T-04-03)."""
+    envelope = Polygon([(-10, 0), (10, 0), (10, 0.55), (-10, 0.55)])
+    with pytest.raises(LiftError, match="reference"):
+        generate_lifts(
+            envelope, _k98_profile(),
+            upper_ref_y=Decimal("0.55"), centerline_x=Decimal("0"),
+            reference_confirmed=False, centerline_confirmed=True,
+            section_id="sec-30700",
+        )
+    with pytest.raises(LiftError, match="centerline"):
+        generate_lifts(
+            envelope, _k98_profile(),
+            upper_ref_y=Decimal("0.55"), centerline_x=Decimal("0"),
+            reference_confirmed=True, centerline_confirmed=False,
+            section_id="sec-30700",
+        )
+    with pytest.raises(LiftError, match="empty"):
+        generate_lifts(
+            Polygon([]), _k98_profile(),
+            upper_ref_y=Decimal("0.55"), centerline_x=Decimal("0"),
+            reference_confirmed=True, centerline_confirmed=True,
+            section_id="sec-30700",
+        )
+    with pytest.raises(LiftError, match="empty"):
+        generate_lifts(
+            None, _k98_profile(),
+            upper_ref_y=Decimal("0.55"), centerline_x=Decimal("0"),
+            reference_confirmed=True, centerline_confirmed=True,
+            section_id="sec-30700",
+        )
+
+
 def test_override_invalidates_approval():
     """changing left_extent changes preview_canonical so token_valid is false
     against the old hash (D-08)."""

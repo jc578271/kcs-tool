@@ -140,9 +140,10 @@ def generate_lifts(
         )
     if errors:
         raise LiftError(errors)
-    if not is_valid(envelope):
+    if envelope is None or envelope.is_empty or not is_valid(envelope):
+        reason = "empty envelope" if envelope is None or envelope.is_empty else is_valid_reason(envelope)
         raise LiftError(
-            [f"section {section_id}: envelope invalid: {is_valid_reason(envelope)} (D-12, T-04-03)"]
+            [f"section {section_id}: {reason} (LAY-01 empty, D-12, T-04-03)"]
         )
 
     cl_f = float(centerline_x)
