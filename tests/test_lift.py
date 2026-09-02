@@ -36,8 +36,9 @@ def _k98_profile():
     return LiftProfile(
         k98_lift_count=data["k98_lift_count"],
         k98_lift_thickness=Decimal(data["k98_lift_thickness"]),
-        k98_half_width=Decimal(data["k98_half_width"]),
         k95_lift_thickness=Decimal("0.25"),
+        left_extent=Decimal("8.5"),
+        right_extent=Decimal("8.5"),
     )
 
 
@@ -153,7 +154,6 @@ def test_override_invalidates_approval():
         "profile": {
             "k98_lift_count": 2,
             "k98_lift_thickness": "0.15",
-            "k98_half_width": "8.5",
             "k95_lift_thickness": "0.25",
         },
         "left_extent": "8.5",
