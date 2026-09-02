@@ -3,16 +3,16 @@ gsd_state_version: 1.0
 current_phase: 04
 current_phase_name: Remaining Quantities and Lift Cut
 status: executing
-stopped_at: Completed 04-02-PLAN.md
-last_updated: "2026-09-02T06:29:30.154Z"
+stopped_at: Completed 04-03-PLAN.md
+last_updated: "2026-09-02T06:40:51.499Z"
 last_activity: 2026-09-02
 last_activity_desc: Phase 04 execution started
-state_head: 2723bf0c7784649e8751b6ed47bb02ae0741a90d
+state_head: 044a38724acfb92790e7ff9d82f374ce8017517a
 progress:
   total_phases: 7
   completed_phases: 3
   total_plans: 20
-  completed_plans: 17
+  completed_plans: 18
   percent: 43
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-01)
 ## Current Position
 
 Phase: 04 (Remaining Quantities and Lift Cut) — EXECUTING
-Plan: 3 of 5
+Plan: 4 of 5
 Status: Ready to execute
 Last activity: 2026-09-02 — Phase 04 execution started
 
@@ -72,6 +72,7 @@ Progress: [████░░░░░░] 43%
 | Phase 03-confirmed-dwg-geometry P08 | 8 | 3 tasks | 6 files |
 | Phase 04-remaining-quantities-and-lift-cut P01 | 12 | 2 tasks | 7 files |
 | Phase 04 P04-02 | 22min | 2 tasks | 6 files |
+| Phase 04-remaining-quantities-and-lift-cut P03 | 25 | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -107,6 +108,10 @@ Recent decisions affecting current work:
 - [Phase 04]: reconcile_nen_row.json names lề as an excluded alias (le), never a nền operand
 - [Phase 04]: A1-A5 locked option-a (count x thickness): k98_lift_count 2, k98_lift_thickness 0.15, k95_lift_thickness 0.25, left_extent/right_extent independent 8.5; derived K98 total depth 0.30 shown in preview; defaults overridable per D-08/D-10 (D-07)
 - [Phase 04]: QTY-04 workbook roles per RESEARCH A4: D=BVTC nen, E/F=prior nen lots, G=current-lot corroboration, H=le excluded, K mixes le, P=nen-only Con lai; le aliases rejected as any nen operand (T-04-04)
+- [Phase 04]: remaining.json payload is {remaining_payload_hash, rows:[...]}; the hash pins the exact rows an overrun token may approve (D-04, QTY-04)
+- [Phase 04]: remaining_approvals.json is a separate overrun ledger so approvals.json confirm tokens stay valid (T-04-05)
+- [Phase 04]: A le alias, an empty BVTC role, or an alias reused across roles fails closed into one ReconcileError (A4, T-04-04)
+- [Phase 04]: Tong NT corroborates remaining_before_current; Còn lại corroborates remaining_after_current (D-01)
 
 ### Pending Todos
 
@@ -127,6 +132,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-02T06:29:29.862Z
-Stopped at: Completed 04-02-PLAN.md
+Last session: 2026-09-02T06:40:41.207Z
+Stopped at: Completed 04-03-PLAN.md
 Resume file: None
