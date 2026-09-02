@@ -3,16 +3,16 @@ gsd_state_version: 1.0
 current_phase: 04
 current_phase_name: Remaining Quantities and Lift Cut
 status: executing
-stopped_at: Completed 04-03-PLAN.md
-last_updated: "2026-09-02T06:40:51.499Z"
+stopped_at: Completed 04-04-PLAN.md
+last_updated: "2026-09-02T06:47:26.811Z"
 last_activity: 2026-09-02
 last_activity_desc: Phase 04 execution started
-state_head: 044a38724acfb92790e7ff9d82f374ce8017517a
+state_head: 367c6bd5bc34eb18ff27e325a7aabb730bd53b4a
 progress:
   total_phases: 7
   completed_phases: 3
   total_plans: 20
-  completed_plans: 18
+  completed_plans: 19
   percent: 43
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-01)
 ## Current Position
 
 Phase: 04 (Remaining Quantities and Lift Cut) — EXECUTING
-Plan: 4 of 5
+Plan: 5 of 5
 Status: Ready to execute
 Last activity: 2026-09-02 — Phase 04 execution started
 
@@ -73,6 +73,7 @@ Progress: [████░░░░░░] 43%
 | Phase 04-remaining-quantities-and-lift-cut P01 | 12 | 2 tasks | 7 files |
 | Phase 04 P04-02 | 22min | 2 tasks | 6 files |
 | Phase 04-remaining-quantities-and-lift-cut P03 | 25 | 2 tasks | 4 files |
+| Phase 04-remaining-quantities-and-lift-cut P04 | 65 | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -112,6 +113,9 @@ Recent decisions affecting current work:
 - [Phase 04]: remaining_approvals.json is a separate overrun ledger so approvals.json confirm tokens stay valid (T-04-05)
 - [Phase 04]: A le alias, an empty BVTC role, or an alias reused across roles fails closed into one ReconcileError (A4, T-04-04)
 - [Phase 04]: Tong NT corroborates remaining_before_current; Còn lại corroborates remaining_after_current (D-01)
+- [Phase 04]: Only a leftover shorter than k95_lift_thickness is the single partial bottom lift with thickness_actual; full K95 bands use the configured thickness (D-06, A2)
+- [Phase 04]: Empty or None envelope raises LiftError because shapely Polygon([]) passes is_valid but is_empty; the prior is_valid-only gate let empty input through (LAY-01 empty)
+- [Phase 04]: apply_section_override returns a new LiftProfile carrying the applied overrides; preview_canonical emits them under profile.override so any override changes summary_hash and invalidates the prior token (D-08, T-04-05)
 
 ### Pending Todos
 
@@ -132,6 +136,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-02T06:40:41.207Z
-Stopped at: Completed 04-03-PLAN.md
+Last session: 2026-09-02T06:47:26.509Z
+Stopped at: Completed 04-04-PLAN.md
 Resume file: None
