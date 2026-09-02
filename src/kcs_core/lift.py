@@ -13,12 +13,38 @@ from decimal import Decimal
 from json import loads
 from pathlib import Path
 
+import ezdxf
+import shutil
 from shapely import is_valid, is_valid_reason
 from shapely.geometry import Polygon
 
 from kcs_core.area import AreaError, assert_writable
-from kcs_core.profile import token_valid
+from kcs_core.profile import summary_hash, token_valid
 from kcs_core.run import verify_sources
+
+# Antigravity host steps that consume commit.json to produce one new DWG at the
+# output path. A documented constant, not a live client: the core only emits
+# instructions and never writes or opens a DWG (D-16, T-04-01). Do not list a
+# step that saves to the source drawing.
+LIFT_HOST_SEQUENCE = (
+    "AutoCAD drawing/open a new blank drawing or SaveAs copy of a non-source"
+    " template (never drawing/open on the source DWG)",
+    "for each commit.json component: draw the boundary hatch on its layer and place"
+    " the label text at the component centroid (label + component_id from the JSON)",
+    "drawing/save to the commit output_path (one new DWG copy; never one file per"
+    " section and never the recorded source)",
+)
+
+# Overlay layers (D-14 / D-15). Layer names are host cosmetics; component_id is
+# the stable traceable identity stored on the DXF entity.
+LAYER_K98 = "KCS_K98"
+LAYER_K95 = "KCS_K95"
+LAYER_ENVELOPE = "KCS_ENVELOPE"
+LAYER_REFERENCE = "KCS_REF"
+LAYER_CENTERLINE = "KCS_TIM"
+LAYER_SOURCE = "KCS_SOURCE"
+_K98_ACI = 1
+_K95_ACI = 5
 
 
 class LiftError(Exception):
@@ -94,6 +120,7 @@ class LiftComponent:
     area: Decimal
     partial: bool
     warnings: list[str]
+    geometry: object = None  # clipped shapely geometry, kept for the DXF overlay
 
 
 @dataclass
@@ -225,6 +252,7 @@ def generate_lifts(
                     area=area,
                     partial=partial,
                     warnings=list(lift_warnings),
+                    geometry=geom,
                 )
             )
         if not components:
@@ -287,6 +315,11 @@ def generate_lifts(
             lifts.append(band)
         section_warnings.extend(w)
 
+    if not lifts:
+        section_warnings.append(
+            f"section {section_id}: no lift components after clip (LAY-02 empty)"
+        )
+
     profile_snapshot = {
         "k98_lift_count": profile.k98_lift_count,
         "k98_lift_thickness": str(profile.k98_lift_thickness),
@@ -308,12 +341,44 @@ def _canon(value):
     return value
 
 
+def _geom_rings(geometry) -> list:
+    """Exterior coordinate rings of a component's geometry as string coordinates,
+    for the D-14 parameter table and commit instructions (D-15)."""
+    out: list = []
+    for poly in _polygons(geometry):
+        out.append([[str(x), str(y)] for x, y in poly.exterior.coords])
+    return out
+
+
 def preview_canonical(section) -> dict:
     """Canonical, hashable preview payload with Decimals serialized as strings
-    (D-08, D-13). Accepts a LiftSection or an already-canonical dict (the
-    override-invalidation test feeds a dict)."""
+    and every D-14 table field (D-08, D-13). Accepts a LiftSection or an
+    already-canonical dict (the override-invalidation test feeds a dict)."""
     if isinstance(section, dict):
         return _canon(dict(section))
+    components: list[dict] = []
+    clipped = False
+    for band in section.lifts:
+        for comp in band.components:
+            shortfall = comp.width_achieved < comp.width_target
+            clipped = clipped or shortfall
+            components.append(
+                {
+                    "component_id": comp.component_id,
+                    "k_class": comp.k_class,
+                    "lift_index": comp.lift_index,
+                    "side": comp.side,
+                    "configured_thickness": str(comp.thickness_configured),
+                    "actual_thickness": str(comp.thickness_actual),
+                    "width_target": str(comp.width_target),
+                    "width_achieved": str(comp.width_achieved),
+                    "area": str(comp.area),
+                    "partial": comp.partial,
+                    "clipped": shortfall,
+                    "warnings": list(comp.warnings),
+                    "geometry": _geom_rings(comp.geometry) if comp.geometry is not None else [],
+                }
+            )
     return {
         "section_id": section.section_id,
         "upper_ref_y": str(section.upper_ref_y),
@@ -321,6 +386,17 @@ def preview_canonical(section) -> dict:
         "profile": _canon(section.profile_snapshot),
         "left_extent": str(section.profile_snapshot["left_extent"]),
         "right_extent": str(section.profile_snapshot["right_extent"]),
+        "configured_thickness": str(section.profile_snapshot["k98_lift_thickness"]),
+        "actual_thickness": str(
+            max([Decimal(c["actual_thickness"]) for c in components], default=Decimal(0))
+        ),
+        "width_target": str(section.profile_snapshot["left_extent"]),
+        "width_achieved": str(
+            min([Decimal(c["width_achieved"]) for c in components], default=Decimal(0))
+        ),
+        "partial": [c["component_id"] for c in components if c["partial"]],
+        "clipped": clipped,
+        "components": components,
         "lifts": [
             {
                 "lift_class": band.lift_class,
@@ -340,6 +416,7 @@ def preview_canonical(section) -> dict:
                         "width_achieved": str(comp.width_achieved),
                         "area": str(comp.area),
                         "partial": comp.partial,
+                        "clipped": comp.width_achieved < comp.width_target,
                         "warnings": comp.warnings,
                     }
                     for comp in band.components
@@ -358,10 +435,10 @@ def assert_lift_writable(
     range_id: str | None = None,
     output_path: Path | None = None,
 ) -> None:
-    """Refuse a lift DWG write until sources verify, an approved lift range gate
-    exists, every target section's preview is persisted, the output stays under
-    run_dir with a .dwg suffix and never equals a recorded source, and Phase 3
-    confirm tokens still pass (LAY-02, D-13, D-16, T-04-01). Never writes.
+    """Refuse a lift DWG write until sources verify, every target section has a
+    persisted preview and a valid lift token, Phase 3 confirm tokens and the
+    range gate pass, and the output stays under run_dir with a .dwg suffix and
+    never equals a recorded source (LAY-02, D-13, D-16, T-04-01). Never writes.
     """
     section_ids = list(section_ids or [])
     status = verify_sources(run_dir)
@@ -370,15 +447,6 @@ def assert_lift_writable(
 
     approvals_path = run_dir / "lift_approvals.json"
     tokens = loads(approvals_path.read_text(encoding="utf-8")) if approvals_path.exists() else []
-    approved_range = any(
-        t.get("approved") is True and (t.get("gate") == "range" or "range" in t)
-        for t in tokens
-    )
-    if not approved_range:
-        raise LiftError(
-            [f"missing or unapproved lift range gate: {range_id or '(none)'} (D-13, D-16, T-04-01)"]
-        )
-
     for sid in section_ids:
         preview_file = run_dir / "previews" / f"{sid}.json"
         if not preview_file.exists():
@@ -392,6 +460,13 @@ def assert_lift_writable(
         if not any(token_valid(t, canonical) for t in section_tokens):
             raise LiftError([f"section {sid} approval does not match its preview (D-13)"])
 
+    # Phase 3 confirm tokens plus the lift range gate (when range_id is given)
+    # still gate CAD writes (MAP-04, D-16).
+    try:
+        assert_writable(run_dir, range_id=range_id)
+    except AreaError as e:
+        raise LiftError(list(e.errors)) from e
+
     if output_path is not None:
         op = Path(output_path)
         op = op if op.is_absolute() else (run_dir / op)
@@ -404,10 +479,203 @@ def assert_lift_writable(
             raise LiftError([f"output path {resolved} escapes the run directory (T-04-02)"])
         if resolved.suffix.lower() != ".dwg":
             raise LiftError([f"output path must end in .dwg: {resolved}"])
-
-    # Phase 3 confirm tokens still gate CAD writes (MAP-04).
-    try:
-        assert_writable(run_dir)
-    except AreaError as e:
-        raise LiftError(list(e.errors)) from e
     return None
+
+
+def _resolve_output(run_dir: Path, output_path) -> Path:
+    """Normalize a commit output path against the run directory (T-04-02)."""
+    op = Path(str(output_path))
+    return op if op.is_absolute() else run_dir / op
+
+
+def _target_section_ids(run_dir: Path) -> list[str]:
+    """Discovered (non-excluded) section ids that own a lift preview (D-16)."""
+    path = run_dir / "sections.json"
+    if not path.exists():
+        raise LiftError(["no sections.json; run kcs discover first"])
+    data = loads(path.read_text(encoding="utf-8"))
+    return [s["section_id"] for s in data.get("sections", []) if not s.get("excluded")]
+
+
+def range_canonical(run_dir: Path, section_ids) -> dict:
+    """Canonical dict {section_id: preview hash} for the range gate (D-16)."""
+    canonical: dict = {}
+    for sid in section_ids:
+        preview_file = run_dir / "previews" / f"{sid}.json"
+        if not preview_file.exists():
+            raise LiftError([f"no persisted preview for section {sid} (D-16)"])
+        canonical[sid] = summary_hash(loads(preview_file.read_text(encoding="utf-8")))
+    return canonical
+
+
+def section_approval_token(run_dir: Path, section_id: str, reviewer: str = "human") -> dict:
+    """A lift section token bound to its preview content hash (D-13, T-04-05)."""
+    preview_file = run_dir / "previews" / f"{section_id}.json"
+    if not preview_file.exists():
+        raise LiftError([f"no persisted preview for section {section_id} (D-16)"])
+    canonical = loads(preview_file.read_text(encoding="utf-8"))
+    return {
+        "section": section_id,
+        "summary_hash": summary_hash(canonical),
+        "approved": True,
+        "reviewer": reviewer,
+    }
+
+
+def range_approval_token(
+    run_dir: Path, range_id: str, section_ids=None, reviewer: str = "human"
+) -> dict:
+    """A range token bound to the canonical {section_id: preview hash} for the
+    requested range; the only token that licenses the DWG write (D-13, D-16)."""
+    section_ids = list(section_ids) if section_ids else _target_section_ids(run_dir)
+    canonical = range_canonical(run_dir, section_ids)
+    return {
+        "gate": "range",
+        "range": range_id,
+        "summary_hash": summary_hash(canonical),
+        "approved": True,
+        "reviewer": reviewer,
+    }
+
+
+def build_commit_instructions(
+    run_dir: Path, section_ids, range_id: str, output_path
+) -> dict:
+    """After assert_lift_writable passes, emit one atomic instruction payload for
+    a single new DWG copy at output_path covering every listed section (LAY-02,
+    D-16). Loads each section's persisted preview canonical (never the
+    overwrite-only preview.json) for components and geometry; never opens a DWG."""
+    section_ids = list(section_ids or _target_section_ids(run_dir))
+    output = _resolve_output(run_dir, output_path)
+    assert_lift_writable(run_dir, section_ids=section_ids, range_id=range_id, output_path=output)
+    sections: list[dict] = []
+    components: list[dict] = []
+    for sid in section_ids:
+        preview_file = run_dir / "previews" / f"{sid}.json"
+        canonical = loads(preview_file.read_text(encoding="utf-8"))
+        sections.append(
+            {
+                "section_id": sid,
+                "profile": canonical.get("profile"),
+                "clipped": canonical.get("clipped", False),
+            }
+        )
+        for comp in canonical.get("components", []):
+            k_class = comp.get("k_class", "K95")
+            layer = LAYER_K98 if k_class == "K98" else LAYER_K95
+            components.append(
+                {
+                    "component_id": comp["component_id"],
+                    "k_class": k_class,
+                    "lift_index": comp["lift_index"],
+                    "side": comp["side"],
+                    "thickness_actual": comp["actual_thickness"],
+                    "width_target": comp["width_target"],
+                    "width_achieved": comp["width_achieved"],
+                    "area": comp["area"],
+                    "partial": comp["partial"],
+                    "clipped": comp["clipped"],
+                    "layer": layer,
+                    "label": f"{k_class}-L{comp['lift_index']:02d}-{comp['side']} "
+                    f"t={comp['actual_thickness']}",
+                    "hatch": "SOLID",
+                    "geometry": comp.get("geometry", []),
+                }
+            )
+    return {
+        "output_path": str(output),
+        "sections": sections,
+        "components": components,
+        "host_sequence": list(LIFT_HOST_SEQUENCE),
+    }
+
+
+def overlay_identity(section, envelope) -> tuple[list, list]:
+    """Derive the D-14 reference line (horizontal at upper_ref_y across the
+    envelope) and centerline (vertical at centerline_x across the envelope)."""
+    minx, miny, maxx, maxy = envelope.bounds
+    up = float(section.upper_ref_y)
+    cx = float(section.centerline_x)
+    return ([(minx, up), (maxx, up)], [(cx, miny), (cx, maxy)])
+
+
+def _poly_centroid(geometry) -> tuple[float, float]:
+    centroid = geometry.centroid
+    return float(centroid.x), float(centroid.y)
+
+
+def write_preview_dxf(
+    run_dir: Path,
+    section,
+    envelope,
+    reference_line,
+    centerline_coords,
+    source_polylines=None,
+) -> Path:
+    """Write run_dir/previews/{section_id}.dxf (plus a last-written preview.dxf
+    copy) — the D-14 visual overlay. The envelope boundary and upper-reference
+    line ARE the confirmed source/reference identity; TIM/centerline_coords is
+    the confirmed centerline. Draws each component boundary + SOLID hatch on
+    KCS_K98 (ACI 1) or KCS_K95 (ACI 5) and a label at the component centroid
+    (D-15). Optional Phase 3 confirmed source polylines draw on KCS_SOURCE.
+    Never reads or writes a .dwg; no matplotlib/Pillow (A5)."""
+    doc = ezdxf.new()
+    doc.header["$INSUNITS"] = 6  # metres
+    doc.header["$MEASUREMENT"] = 1  # metric
+    if "KCS" not in doc.appids:
+        doc.appids.add("KCS")
+    msp = doc.modelspace()
+
+    # D-14 source identity: the confirmed fill envelope boundary.
+    if envelope is not None and not envelope.is_empty:
+        msp.add_lwpolyline(
+            [(float(x), float(y)) for x, y in envelope.exterior.coords][:-1],
+            close=True,
+            dxfattribs={"layer": LAYER_ENVELOPE, "color": 7},
+        )
+    if reference_line is not None:
+        msp.add_lwpolyline(
+            [(float(Decimal(str(p[0]))), float(Decimal(str(p[1])))) for p in reference_line],
+            dxfattribs={"layer": LAYER_REFERENCE, "color": 3},
+        )
+    if centerline_coords is not None:
+        msp.add_lwpolyline(
+            [(float(Decimal(str(p[0]))), float(Decimal(str(p[1])))) for p in centerline_coords],
+            dxfattribs={"layer": LAYER_CENTERLINE, "color": 6},
+        )
+    if source_polylines:
+        for ring in source_polylines:
+            msp.add_lwpolyline(
+                [(float(Decimal(str(p[0]))), float(Decimal(str(p[1])))) for p in ring],
+                dxfattribs={"layer": LAYER_SOURCE, "color": 2},
+            )
+
+    for lift in section.lifts:
+        layer = LAYER_K98 if lift.lift_class == "K98" else LAYER_K95
+        color = _K98_ACI if lift.lift_class == "K98" else _K95_ACI
+        for comp in lift.components:
+            _draw_component(msp, comp, layer, color)
+
+    previews = run_dir / "previews"
+    previews.mkdir(parents=True, exist_ok=True)
+    path = previews / f"{section.section_id}.dxf"
+    doc.saveas(path)
+    shutil.copy2(path, run_dir / "preview.dxf")
+    return path
+
+
+def _draw_component(msp, comp, layer, color) -> None:
+    polys = _polygons(comp.geometry)
+    if not polys:
+        return
+    cx, cy = _poly_centroid(comp.geometry)
+    for poly in polys:
+        ring = [(float(x), float(y)) for x, y in poly.exterior.coords]
+        msp.add_lwpolyline(ring[:-1], close=True, dxfattribs={"layer": layer, "color": color})
+        hatch = msp.add_hatch(dxfattribs={"layer": layer, "color": color})
+        hatch.set_pattern_fill("SOLID")
+        hatch.paths.add_polyline_path(ring, is_closed=True)
+    label = f"{comp.k_class}-L{comp.lift_index:02d}-{comp.side} t={comp.thickness_actual}"
+    text = msp.add_text(label, dxfattribs={"layer": layer, "color": color, "height": 0.08})
+    text.dxf.insert = (cx, cy)
+    text.set_xdata("KCS", [(1001, "KCS"), (1000, comp.component_id)])
