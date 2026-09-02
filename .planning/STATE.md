@@ -3,16 +3,16 @@ gsd_state_version: 1.0
 current_phase: 04
 current_phase_name: Remaining Quantities and Lift Cut
 status: executing
-stopped_at: Completed 04-01-PLAN.md
-last_updated: "2026-09-01T21:01:06.435Z"
+stopped_at: Completed 04-02-PLAN.md
+last_updated: "2026-09-02T06:29:30.154Z"
 last_activity: 2026-09-02
 last_activity_desc: Phase 04 execution started
-state_head: 41e93d0c0517211441c3fc23d62073b47b3581ec
+state_head: 2723bf0c7784649e8751b6ed47bb02ae0741a90d
 progress:
   total_phases: 7
   completed_phases: 3
   total_plans: 20
-  completed_plans: 16
+  completed_plans: 17
   percent: 43
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-01)
 ## Current Position
 
 Phase: 04 (Remaining Quantities and Lift Cut) — EXECUTING
-Plan: 2 of 5
+Plan: 3 of 5
 Status: Ready to execute
 Last activity: 2026-09-02 — Phase 04 execution started
 
@@ -71,6 +71,7 @@ Progress: [████░░░░░░] 43%
 | Phase 03-confirmed-dwg-geometry P07 | 13 | 2 tasks | 2 files |
 | Phase 03-confirmed-dwg-geometry P08 | 8 | 3 tasks | 6 files |
 | Phase 04-remaining-quantities-and-lift-cut P01 | 12 | 2 tasks | 7 files |
+| Phase 04 P04-02 | 22min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -104,6 +105,8 @@ Recent decisions affecting current work:
 - [Phase 03]: [Phase 03-08]: reject_repair exclude records kind+section_id and compute_section_areas omits that kind from approved totals (status excluded, total None, never an approved 0); repick makes confirm_section refuse dropped handles. kcs discover loads profile.json when present (writes the default only on first discover), so a promoted version 2 survives rediscover. kcs repair --propose persists repairs.json via propose_repairs. discover writes cad_meta.json; compute_areas copies insunits/measurement/profile_version/gap_tolerance/units onto areas.json; compute_section_areas refuses unless units_confirmed is True.
 - [Phase 04]: K98 1.275 is per-side AREA (8.5 x 0.15), never a depth/thickness; stored as per_side_area in the fixture
 - [Phase 04]: reconcile_nen_row.json names lề as an excluded alias (le), never a nền operand
+- [Phase 04]: A1-A5 locked option-a (count x thickness): k98_lift_count 2, k98_lift_thickness 0.15, k95_lift_thickness 0.25, left_extent/right_extent independent 8.5; derived K98 total depth 0.30 shown in preview; defaults overridable per D-08/D-10 (D-07)
+- [Phase 04]: QTY-04 workbook roles per RESEARCH A4: D=BVTC nen, E/F=prior nen lots, G=current-lot corroboration, H=le excluded, K mixes le, P=nen-only Con lai; le aliases rejected as any nen operand (T-04-04)
 
 ### Pending Todos
 
@@ -124,6 +127,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-01T21:01:06.157Z
-Stopped at: Completed 04-01-PLAN.md
+Last session: 2026-09-02T06:29:29.862Z
+Stopped at: Completed 04-02-PLAN.md
 Resume file: None
