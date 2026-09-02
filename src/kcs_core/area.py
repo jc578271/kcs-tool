@@ -12,7 +12,7 @@ from shapely import is_valid, is_valid_reason
 from shapely.geometry import LineString, Polygon
 from shapely.ops import polygonize, unary_union
 
-from kcs_core.profile import token_valid
+from kcs_core.profile import summary_hash, token_valid
 from kcs_core.station import Station
 
 
@@ -366,10 +366,42 @@ def compute_areas(run_dir: Path) -> dict:
     return payload
 
 
-def assert_writable(run_dir: Path) -> None:
+def _check_lift_range_gate(run_dir: Path, range_id: str, section_ids) -> list[str]:
+    """Require an approved lift range token in lift_approvals.json whose
+    summary_hash matches the canonical {section_id: preview hash} for every
+    caller-listed or discovered target section (D-16, T-04-05)."""
+    errors: list[str] = []
+    tokens = []
+    approvals_path = run_dir / "lift_approvals.json"
+    if approvals_path.exists():
+        tokens = json.loads(approvals_path.read_text(encoding="utf-8"))
+    canonical: dict[str, str] = {}
+    for sid in section_ids:
+        preview_file = run_dir / "previews" / f"{sid}.json"
+        if not preview_file.exists():
+            errors.append(f"section {sid} has no persisted lift preview (D-16)")
+            continue
+        canonical[sid] = summary_hash(json.loads(preview_file.read_text(encoding="utf-8")))
+    if errors:
+        return errors
+    if not canonical:
+        return [f"no target sections for lift range gate {range_id} (D-16)"]
+    if not any(
+        t.get("approved") is True
+        and (t.get("gate") == "range" or t.get("range") == range_id)
+        and token_valid(t, canonical)
+        for t in tokens
+    ):
+        errors.append(f"missing or unapproved lift range gate: {range_id} (D-13, D-16, T-04-01)")
+    return errors
+
+
+def assert_writable(run_dir: Path, range_id: str | None = None) -> None:
     """Refuse CAD/Excel writes unless every discovered section has a valid token
     and no source handle appears on two confirmed summaries (MAP-04, D-03).
-    Provisional rows from a paused compute_areas are not a write license."""
+    Provisional rows from a paused compute_areas are not a write license. When a
+    range_id is supplied (a lift DWG commit), an approved lift range gate bound
+    to the preview hashes is also required (LAY-02, D-16)."""
     errors: list[str] = []
     try:
         discovered = _discovered_sections(run_dir)
@@ -400,6 +432,14 @@ def assert_writable(run_dir: Path) -> None:
         errors.append(
             f"source handle {h} appears in multiple confirmed summaries: {', '.join(dupes[h])}"
         )
+    if range_id is not None:
+        section_ids = None
+        try:
+            section_ids = [sec["section_id"] for sec in _discovered_sections(run_dir)]
+        except AreaError as e:
+            errors.extend(e.errors)
+        if section_ids is not None:
+            errors.extend(_check_lift_range_gate(run_dir, range_id, section_ids))
     if errors:
         raise AreaError(errors)
     return None

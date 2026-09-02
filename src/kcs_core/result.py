@@ -285,6 +285,28 @@ def write_lift_profile(run_dir: Path, profile) -> Path:
     return path
 
 
+def write_lift_approvals(run_dir: Path, token: dict) -> Path:
+    """Append one lift approval token (section or range) to the lift_approvals.json
+    ledger (analog write_approvals but a separate file so confirm tokens stay
+    valid; D-13, D-16)."""
+    path = run_dir / "lift_approvals.json"
+    if path.exists():
+        ledger = json.loads(path.read_text(encoding="utf-8"))
+    else:
+        ledger = []
+    ledger.append(_to_dict(token))
+    path.write_text(json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def write_commit(run_dir: Path, payload: dict) -> Path:
+    """Write the single atomic commit.json instruction payload for one new DWG
+    copy under the run (LAY-02, D-16). Core never writes a .dwg itself."""
+    path = run_dir / "commit.json"
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
 def write_summary(run_dir: Path, section_id: str, summary: dict) -> Path:
     path = run_dir / "summaries" / f"{section_id}.json"
     path.parent.mkdir(parents=True, exist_ok=True)

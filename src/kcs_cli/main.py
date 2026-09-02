@@ -22,7 +22,18 @@ from kcs_core.geometry import (
     propose_repairs,
     reject_repair,
 )
-from kcs_core.lift import LiftError, LiftProfile, generate_lifts, preview_canonical
+from kcs_core.lift import (
+    LiftError,
+    LiftProfile,
+    apply_section_override,
+    build_commit_instructions,
+    generate_lifts,
+    overlay_identity,
+    preview_canonical,
+    range_approval_token,
+    section_approval_token,
+    write_preview_dxf,
+)
 from kcs_core.profile import (
     MappingProfile,
     ProfileError,
@@ -35,6 +46,8 @@ from kcs_core.reconcile import ReconcileError, ReconcileMapping, reconcile_run
 from kcs_core.result import (
     load_tabular,
     write_areas,
+    write_commit,
+    write_lift_approvals,
     write_lift_profile,
     write_preview,
     write_profile,
@@ -142,43 +155,84 @@ def _cmd_volume(args: argparse.Namespace) -> int:
 
 def _cmd_lift(args: argparse.Namespace) -> int:
     run_dir = _resolve_run(args.run)
-    if not args.preview:
-        print("--preview is the only supported action in this plan", file=sys.stderr)
-        return 1
+    section_id = args.section[0] if args.section else None
     try:
-        status = verify_sources(run_dir)
-        if status != "active":
-            raise LiftError([f"run is {status}; refusing to preview lifts"])
-        ring = json.loads(Path(args.envelope_json).read_text(encoding="utf-8"))
-        pts = [(float(Decimal(str(p[0]))), float(Decimal(str(p[1])))) for p in ring]
-        envelope = Polygon(pts)
-        profile = LiftProfile(
-            k98_lift_count=2,
-            k98_lift_thickness=Decimal("0.15"),
-            k95_lift_thickness=Decimal("0.25"),
-            left_extent=Decimal("8.5"),
-            right_extent=Decimal("8.5"),
-        )
-        section = generate_lifts(
-            envelope,
-            profile,
-            upper_ref_y=Decimal(args.upper_ref),
-            centerline_x=Decimal(args.centerline),
-            reference_confirmed=bool(args.reference_confirmed),
-            centerline_confirmed=bool(args.centerline_confirmed),
-            section_id=args.section,
-        )
-        write_preview(run_dir, args.section, preview_canonical(section))
-        write_lift_profile(run_dir, profile)
-    except (LiftError, OSError, ValueError) as e:
-        if isinstance(e, LiftError):
+        if args.preview:
+            if not section_id:
+                raise LiftError(["--section is required with --preview"])
+            status = verify_sources(run_dir)
+            if status != "active":
+                raise LiftError([f"run is {status}; refusing to preview lifts"])
+            ring = json.loads(Path(args.envelope_json).read_text(encoding="utf-8"))
+            pts = [(float(Decimal(str(p[0]))), float(Decimal(str(p[1])))) for p in ring]
+            envelope = Polygon(pts)
+            profile = LiftProfile(
+                k98_lift_count=2,
+                k98_lift_thickness=Decimal("0.15"),
+                k95_lift_thickness=Decimal("0.25"),
+                left_extent=Decimal("8.5"),
+                right_extent=Decimal("8.5"),
+            )
+            if args.override:
+                profile = apply_section_override(
+                    profile, json.loads(Path(args.override).read_text(encoding="utf-8"))
+                )
+            section = generate_lifts(
+                envelope,
+                profile,
+                upper_ref_y=Decimal(args.upper_ref),
+                centerline_x=Decimal(args.centerline),
+                reference_confirmed=bool(args.reference_confirmed),
+                centerline_confirmed=bool(args.centerline_confirmed),
+                section_id=section_id,
+            )
+            write_preview(run_dir, section_id, preview_canonical(section))
+            ref_line, tim_line = overlay_identity(section, envelope)
+            write_preview_dxf(run_dir, section, envelope, ref_line, tim_line)
+            write_lift_profile(run_dir, profile)
+            print(str(run_dir / "previews" / f"{section_id}.json"))
+            _print_preview_errors(section)
+            return 0
+        if args.approve_section:
+            if not section_id:
+                raise LiftError(["--section is required with --approve-section"])
+            write_lift_approvals(
+                run_dir, section_approval_token(run_dir, section_id, args.reviewer)
+            )
+            print(str(run_dir / "lift_approvals.json"))
+            return 0
+        if args.approve_range:
+            if not args.range_id:
+                raise LiftError(["--range-id is required with --approve-range"])
+            write_lift_approvals(
+                run_dir, range_approval_token(run_dir, args.range_id, reviewer=args.reviewer)
+            )
+            print(str(run_dir / "lift_approvals.json"))
+            return 0
+        if args.commit:
+            if not args.range_id or not args.output:
+                raise LiftError(["--range-id and --output are required with --commit"])
+            payload = build_commit_instructions(run_dir, args.section, args.range_id, args.output)
+            write_commit(run_dir, payload)
+            print(str(run_dir / "commit.json"))
+            return 0
+        print("one of --preview/--approve-section/--approve-range/--commit is required",
+              file=sys.stderr)
+        return 1
+    except (LiftError, AreaError, OSError, ValueError) as e:
+        if isinstance(e, (LiftError, AreaError)):
             for err in e.errors:
                 print(err, file=sys.stderr)
         else:
             print(str(e), file=sys.stderr)
         return 1
-    print(str(run_dir / "previews" / f"{args.section}.json"))
-    return 0
+
+
+def _print_preview_errors(section) -> None:
+    """Echo the section's preview warnings/shortfalls to stderr so the CLI user
+    sees them before approving (D-14)."""
+    for w in section.warnings:
+        print(w, file=sys.stderr)
 
 
 def _cmd_remaining(args: argparse.Namespace) -> int:
@@ -437,11 +491,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_remaining.add_argument("--end", help="range end; also computes AEA")
     p_remaining.set_defaults(func=_cmd_remaining)
 
-    p_lift = sub.add_parser("lift", help="generate and preview a K95/K98 lift cut")
+    p_lift = sub.add_parser("lift", help="generate/preview/approve/commit a K95/K98 lift cut")
     p_lift.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
-    p_lift.add_argument("--section", required=True, help="section id, e.g. sec-30087")
-    p_lift.add_argument("--preview", action="store_true", help="write previews/{section_id}.json")
-    p_lift.add_argument("--envelope-json", type=Path, help="JSON list of [x,y] rings")
+    p_lift.add_argument(
+        "--section",
+        action="append",
+        metavar="SECTION_ID",
+        help="section id(s), e.g. sec-30087; repeatable, used for --approve-section"
+        " and (optionally) the --commit target list",
+    )
+    action = p_lift.add_mutually_exclusive_group(required=True)
+    action.add_argument("--preview", action="store_true", help="write previews/{section_id}.json + .dxf")
+    action.add_argument("--approve-section", action="store_true", help="approve one section's preview")
+    action.add_argument("--approve-range", action="store_true", help="approve the whole range gate")
+    action.add_argument("--commit", action="store_true", help="write commit.json after all gates pass")
+    p_lift.add_argument("--range-id", help="range id; required with --approve-range/--commit")
+    p_lift.add_argument("--output", type=Path, help="output DWG path (under the run, .dwg); --commit")
+    p_lift.add_argument("--override", type=Path, help="JSON section override merged before preview")
+    p_lift.add_argument("--reviewer", default="human", help="reviewer name for approval tokens")
+    p_lift.add_argument("--envelope-json", type=Path, help="JSON list of [x,y] rings (--preview only)")
     p_lift.add_argument("--upper-ref", help="upper reference elevation (Decimal string)")
     p_lift.add_argument("--centerline", help="centerline x (Decimal string)")
     p_lift.add_argument("--reference-confirmed", action="store_true")
