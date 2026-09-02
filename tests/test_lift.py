@@ -17,6 +17,7 @@ from kcs_core.cad import parse_dxf
 from kcs_core.lift import (
     LiftError,
     LiftProfile,
+    apply_section_override,
     assert_lift_writable,
     generate_lifts,
     preview_canonical,
@@ -222,21 +223,20 @@ def test_confirm_gates_and_empty_envelope():
 
 
 def test_override_invalidates_approval():
-    """changing left_extent changes preview_canonical so token_valid is false
-    against the old hash (D-08)."""
-    base = {
-        "section_id": "sec-30620",
-        "profile": {
-            "k98_lift_count": 2,
-            "k98_lift_thickness": "0.15",
-            "k95_lift_thickness": "0.25",
-        },
-        "left_extent": "8.5",
-        "right_extent": "8.5",
-        "lifts": [],
-        "warnings": [],
-    }
-    canonical = preview_canonical(base)
+    """apply_section_override returns a new profile whose generated preview
+    changes summary_hash, so the old approval token no longer validates (D-08,
+    T-04-05)."""
+    envelope = Polygon([(-10, 0), (10, 0), (10, 0.55), (-10, 0.55)])
+    section = generate_lifts(
+        envelope,
+        _k98_profile(),
+        upper_ref_y=Decimal("0.55"),
+        centerline_x=Decimal("0"),
+        reference_confirmed=True,
+        centerline_confirmed=True,
+        section_id="sec-30620",
+    )
+    canonical = preview_canonical(section)
     token = {
         "section": "sec-30620",
         "summary_hash": summary_hash(canonical),
@@ -244,8 +244,22 @@ def test_override_invalidates_approval():
         "reviewer": "human",
     }
     assert token_valid(token, canonical)
-    # override changes left_extent -> canonical changes -> old token invalid
-    overridden = dict(base, left_extent="7.0")
-    overridden_canonical = preview_canonical(overridden)
+    # override changes left_extent -> new profile, not the input, mutated in place
+    overridden = apply_section_override(_k98_profile(), {"left_extent": "7.0"})
+    assert overridden.left_extent == Decimal("7.0")
+    assert overridden.overrides == {"left_extent": "7.0"}
+    overridden_section = generate_lifts(
+        envelope,
+        overridden,
+        upper_ref_y=Decimal("0.55"),
+        centerline_x=Decimal("0"),
+        reference_confirmed=True,
+        centerline_confirmed=True,
+        section_id="sec-30620",
+    )
+    overridden_canonical = preview_canonical(overridden_section)
     assert overridden_canonical != canonical
+    # the override is explicit in the canonical preview (D-07/D-08)
+    assert overridden_canonical["profile"]["override"] == {"left_extent": "7.0"}
+    assert canonical["profile"]["override"] is None
     assert not token_valid(token, overridden_canonical)

@@ -37,6 +37,48 @@ class LiftProfile:
     k95_lift_thickness: Decimal
     left_extent: Decimal
     right_extent: Decimal
+    overrides: dict | None = None  # applied section overrides, explicit in preview (D-08)
+
+
+_ALLOWED_OVERRIDES = (
+    "k98_lift_count",
+    "k98_lift_thickness",
+    "k95_lift_thickness",
+    "left_extent",
+    "right_extent",
+)
+
+
+def apply_section_override(profile: LiftProfile, override: dict) -> LiftProfile:
+    """Return a NEW LiftProfile with the allowed fields replaced by the override
+    dict (D-08). Never mutates the input profile. Records the applied overrides so
+    the preview canonical JSON shows exactly which fields a D-07 run changed; any
+    change moves summary_hash and invalidates a prior approval token (T-04-05)."""
+    params = {
+        "k98_lift_count": profile.k98_lift_count,
+        "k98_lift_thickness": profile.k98_lift_thickness,
+        "k95_lift_thickness": profile.k95_lift_thickness,
+        "left_extent": profile.left_extent,
+        "right_extent": profile.right_extent,
+    }
+    applied: dict = {}
+    for key, raw in override.items():
+        if key not in _ALLOWED_OVERRIDES:
+            continue
+        if key == "k98_lift_count":
+            value = int(Decimal(str(raw)))
+        else:
+            value = Decimal(str(raw))
+        params[key] = value
+        applied[key] = str(value)
+    return LiftProfile(
+        k98_lift_count=params["k98_lift_count"],
+        k98_lift_thickness=params["k98_lift_thickness"],
+        k95_lift_thickness=params["k95_lift_thickness"],
+        left_extent=params["left_extent"],
+        right_extent=params["right_extent"],
+        overrides=applied if applied else None,
+    )
 
 
 @dataclass
@@ -251,6 +293,7 @@ def generate_lifts(
         "k95_lift_thickness": str(profile.k95_lift_thickness),
         "left_extent": str(profile.left_extent),
         "right_extent": str(profile.right_extent),
+        "override": _canon(profile.overrides) if profile.overrides else None,
     }
     return LiftSection(section_id, upper_ref_y, centerline_x, profile_snapshot, lifts, section_warnings)
 
