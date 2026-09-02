@@ -2,17 +2,17 @@
 gsd_state_version: 1.0
 current_phase: 04
 current_phase_name: Remaining Quantities and Lift Cut
-status: executing
-stopped_at: Completed 04-04-PLAN.md
-last_updated: "2026-09-02T06:47:26.811Z"
+status: verifying
+stopped_at: Completed 04-05-PLAN.md (phase 04 complete)
+last_updated: "2026-09-02T07:05:04.138Z"
 last_activity: 2026-09-02
 last_activity_desc: Phase 04 execution started
-state_head: 367c6bd5bc34eb18ff27e325a7aabb730bd53b4a
+state_head: b26470524b75b1affe8292983b8fe65e7f62fbbb
 progress:
   total_phases: 7
   completed_phases: 3
   total_plans: 20
-  completed_plans: 19
+  completed_plans: 20
   percent: 43
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-09-01)
 
 Phase: 04 (Remaining Quantities and Lift Cut) — EXECUTING
 Plan: 5 of 5
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-09-02 — Phase 04 execution started
 
 Progress: [████░░░░░░] 43%
@@ -74,6 +74,7 @@ Progress: [████░░░░░░] 43%
 | Phase 04 P04-02 | 22min | 2 tasks | 6 files |
 | Phase 04-remaining-quantities-and-lift-cut P03 | 25 | 2 tasks | 4 files |
 | Phase 04-remaining-quantities-and-lift-cut P04 | 65 | 3 tasks | 2 files |
+| Phase 04-remaining-quantities-and-lift-cut P05 | 130 | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -116,6 +117,8 @@ Recent decisions affecting current work:
 - [Phase 04]: Only a leftover shorter than k95_lift_thickness is the single partial bottom lift with thickness_actual; full K95 bands use the configured thickness (D-06, A2)
 - [Phase 04]: Empty or None envelope raises LiftError because shapely Polygon([]) passes is_valid but is_empty; the prior is_valid-only gate let empty input through (LAY-01 empty)
 - [Phase 04]: apply_section_override returns a new LiftProfile carrying the applied overrides; preview_canonical emits them under profile.override so any override changes summary_hash and invalidates the prior token (D-08, T-04-05)
+- [Phase 04]: Preview overlay DXF is the D-14 source/reference identity (envelope + upper reference); component_id stored as appid-KCS xdata and in the hashed preview JSON (D-15)
+- [Phase 04]: Range gate is the only commit license, bound to the canonical {section_id: preview_hash}; sequential --preview never cross-invalidates; commit.json is one output_path .dwg, core never writes a DWG (D-16, T-04-01)
 
 ### Pending Todos
 
@@ -136,6 +139,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-02T06:47:26.509Z
-Stopped at: Completed 04-04-PLAN.md
+Last session: 2026-09-02T07:05:03.900Z
+Stopped at: Completed 04-05-PLAN.md (phase 04 complete)
 Resume file: None

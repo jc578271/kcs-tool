@@ -131,7 +131,7 @@ Plans:
   2. User can generate K95/K98 lift boundaries from sample-derived, configurable thickness and lateral extent — not from the K-label string
   3. User can preview hatch and labels, then write a new annotated DWG copy only after approval; the source DWG stays unchanged
 
-**Plans:** 4/5 plans executed
+**Plans:** 5/5 plans executed
 
 Plans:
 **Wave 1**
@@ -149,7 +149,7 @@ Plans:
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
-- [ ] 04-05-PLAN.md — Preview overlay, range gate, one commit.json
+- [x] 04-05-PLAN.md — Preview overlay, range gate, one commit.json
 
 ### Phase 5: KCS Dossier Export
 
@@ -204,7 +204,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 1. Immutable KCS Run | 2/2 | Complete    | 2026-08-28 |
 | 2. Golden AEA Quantities | 5/5 | Complete    | 2026-08-30 |
 | 3. Confirmed DWG Geometry | 8/8 | Complete    | 2026-09-01 |
-| 4. Remaining Quantities and Lift Cut | 4/5 | In Progress|  |
+| 4. Remaining Quantities and Lift Cut | 5/5 | In Progress|  |
 | 5. KCS Dossier Export | 0/? | Not started | - |
 | 6. Audit Pack and One Core | 0/? | Not started | - |
 | 7. Confirmed PDF/Image Ingest | 0/? | Not started | - |
