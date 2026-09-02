@@ -19,12 +19,12 @@ Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm c
 - ✓ Một ca K95 và một ca K98 đại diện trong `templates/` được dùng làm golden tests; kết quả tự động phải khớp số liệu mẫu sau làm tròn — Phase 2 (committed `tests/golden/k95_km30620_km30800.json` displayed 73484.24 and `k98_km30087_km30220.json` displayed 0.00; `compare_to_fixture` exact string compare)
 - ✓ Công cụ nhận diện hoặc cho phép xác nhận đường đen/hiện trạng, đường thiết kế, đường hoàn công và ranh giới từng lớp K trên mỗi mặt cắt — Phase 3 (MappingProfile persist + propose-not-approve; confirm_section per-section; region-bounded discover; repair propose/accept/reject; profile.json survives rediscover)
 - ✓ Người dùng có thể chọn một khoảng lý trình bất kỳ và nhận diện tích, khối lượng giữa đen–thiết kế, đen–hoàn công, thiết kế–hoàn công và riêng từng lớp K — Phase 3 (compute_section_areas per-station areas from confirmed role pairs; invalid geometry on named exception list, never in approved totals; units_confirmed gate; areas.json unit provenance)
+- ✓ Công cụ sinh ranh giới K95/K98 từ đường chuẩn và quy tắc chiều dày/phạm vi cấu hình được, hiển thị preview và chỉ ghi vào bản sao DWG sau khi người dùng duyệt — Phase 4 (LiftProfile count/thickness/extents; generate_lifts K98 2×0.15 + K95 0.25 + one partial; preview DXF/JSON overlay; approve-section/range tokens; one commit.json; AutoCAD MCP host copy per LIFT_HOST_SEQUENCE; source DWG immutable)
 
 ### Active
 
 - [ ] Người dùng có thể yêu cầu và duyệt từng bước xử lý từ Antigravity; Antigravity gọi cùng một lõi nghiệp vụ qua CLI và MCP.
 - [ ] Với PDF/ảnh, công cụ nhận dạng vector/OCR khi có thể và bắt buộc người dùng xác nhận tỷ lệ, tim, cao độ và các đường hình học trước khi tính.
-- [ ] Công cụ sinh ranh giới K95/K98 từ đường chuẩn và quy tắc chiều dày/phạm vi cấu hình được, hiển thị preview và chỉ ghi vào bản sao DWG sau khi người dùng duyệt.
 - [ ] Công cụ xuất bảng Excel khối lượng, DWG đã cắt lớp/gắn nhãn, JSON kiểm toán, và bản sao hồ sơ KCS `.xlsm` giữ nguyên macro/định dạng rồi xuất PDF.
 - [ ] Khi dữ liệu thiếu, đường giao nhau không hợp lệ hoặc nhận dạng có độ tin cậy thấp, công cụ dừng tại checkpoint và nêu rõ nội dung cần người dùng xác nhận thay vì tự đoán.
 
@@ -86,6 +86,13 @@ Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm c
 | Applied repairs mutate working linework; compute dùng last approved approvals.json row (last-wins) | Re-confirm sau apply khôi phục compute_section_areas; ledger append-only, token cũ không license geometry mới; token_valid cần approved True + summary_hash khớp (CR-01/CR-02, D-05) | — Phase 3 (locked) |
 | reject_repair exclude ghi kind+section_id; compute omits kind đó khỏi approved totals | status excluded + total None + lý do, không bao giờ là approved 0; repick khiến confirm_section từ chối handle đã bỏ (D-10, CR-03) | — Phase 3 (locked) |
 | kcs discover load profile.json khi có; ghi default chỉ khi vắng | Profile version 2 được promote sống sót qua rediscover; discover ghi cad_meta.json; compute_areas copy insunits/measurement/profile_version/gap_tolerance/units lên areas.json; compute_section_areas từ chối khi units_confirmed chưa True (MAP-01, D-06, D-09, WR-04) | — Phase 3 (locked) |
+| K98 1.275 là diện tích mỗi bên (8.5 × 0.15), không phải chiều dày; lưu per_side_area | Tránh nhầm depth/thickness; fixture Tong hop K98 ghi rõ per-side area (D-07, A1) | — Phase 4 (locked) |
+| A1-A5 option-a: count × thickness (k98 2×0.15, k95 0.25, L/R extent độc lập 8.5) | Chiều dày/phạm vi suy từ golden Tong hop, sample-derived, override được (D-07, D-08, D-10) | — Phase 4 (locked) |
+| QTY-04 roles: D=BVTC nền, E/F=prior nền, G=current-lot, H=lề loại trừ, K trộn lề, P=Còn lại nền-only | lề (le) bị từ chối làm mọi operand nền; fail-closed một ReconcileError (A4, T-04-04) | — Phase 4 (locked) |
+| remaining.json = {remaining_payload_hash, rows}; overrun token gắn hash | Hash pin đúng rows mà token overrun có thể duyệt; remaining_approvals.json là ledger riêng (D-04, T-04-05) | — Phase 4 (locked) |
+| Chỉ leftover ngắn hơn k95_lift_thickness là partial bottom lift duy nhất | Không trải đều phần dư; full K95 band dùng chiều dày cấu hình (D-06, A2) | — Phase 4 (locked) |
+| Preview overlay DXF là identity D-14 (envelope + upper reference); component_id là xdata appid-KCS + trong JSON hash | Nhãn D-15 (class/index/side/thickness); token gắn preview_canonical hash (D-15) | — Phase 4 (locked) |
+| Range gate là license commit duy nhất, gắn {section_id: preview_hash}; commit.json một output_path .dwg | Sequential preview không cross-invalidate; core không bao giờ mở/ghi DWG; host AutoCAD vẽ bản sao (D-16, T-04-01) | — Phase 4 (locked) |
 
 ## Evolution
 
@@ -105,4 +112,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-09-01 after Phase 3*
+*Last updated: 2026-09-02 after Phase 4*
