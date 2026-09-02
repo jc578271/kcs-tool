@@ -255,6 +255,16 @@ def test_mapping_duplicate_alias_across_roles():
     assert "ambiguous" in str(ei.value)
 
 
+def test_empty_prior_nen_total():
+    """An empty prior_nen list yields prior_nen_total 0 and remaining_before
+    equal to BVTC (QTY-04 empty)."""
+    mapping = ReconcileMapping(bvtc="bvtc", prior_nen=[])
+    row = reconcile_station(mapping, {"bvtc": "70"}, [], {}, None)
+    assert str(row.prior_nen_total) == "0"
+    assert str(row.remaining_before_current) == "70"
+    assert str(row.bvtc_nen) == "70"
+
+
 # --- Task 2 (04-03): signed overrun approval + three series into compute_aea ---
 
 
