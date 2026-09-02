@@ -98,6 +98,43 @@ def test_write_gate():
             assert_lift_writable(run_dir, output_path=src)
 
 
+def test_cli_lift_preview(tmp_path):
+    """kcs lift --preview writes previews/{section_id}.json (with Decimal-as-string
+    areas) plus a matching last-written preview.json copy (LAY-02, D-13, D-14)."""
+    from kcs_cli.main import main
+    from kcs_core.run import start_run
+
+    src = tmp_path / "dummy_source.dwg"
+    src.write_bytes(DUMMY.read_bytes())
+    run_dir = start_run(tmp_path, [src])
+    env = tmp_path / "env.json"
+    env.write_text(json.dumps([[-10, 0], [10, 0], [10, 0.55], [-10, 0.55]]), encoding="utf-8")
+    rc = main(
+        [
+            "lift", "--preview",
+            "--run", str(run_dir),
+            "--section", "sec-30087",
+            "--envelope-json", str(env),
+            "--upper-ref", "0.55",
+            "--centerline", "0",
+            "--reference-confirmed",
+            "--centerline-confirmed",
+        ]
+    )
+    assert rc == 0
+    per = run_dir / "previews" / "sec-30087.json"
+    assert per.exists()
+    data = json.loads(per.read_text(encoding="utf-8"))
+    k98 = [lift for lift in data["lifts"] if lift["lift_class"] == "K98"]
+    assert len(k98) == 2
+    areas = [comp["area"] for lift in k98 for comp in lift["components"]]
+    assert all(a == "1.275" for a in areas)
+    # last-written preview.json copy matches the per-section canonical
+    assert (
+        run_dir / "preview.json"
+    ).read_text(encoding="utf-8") == per.read_text(encoding="utf-8")
+
+
 def test_partial_bottom_lift():
     """A non-divisible remainder is one extra lift with thickness_actual less
     than k95_lift_thickness and partial true (D-06, A2)."""

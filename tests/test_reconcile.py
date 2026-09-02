@@ -82,3 +82,67 @@ def test_overrun_negative():
     assert str(row.overrun_magnitude) == "10"
     assert row.status == "overrun"
     assert str(row.remaining_after_current) != "0"
+
+
+def test_cli_remaining(tmp_path):
+    """kcs remaining writes remaining.json with Decimal-as-string fields and
+    exits 0 on status ok (QTY-04, ING-06, D-13)."""
+    from kcs_core.run import start_run
+    from kcs_core.tabular import SeriesMapping, TabularMapping, ingest_tabular
+    from kcs_cli.main import main
+
+    src = tmp_path / "in.csv"
+    src.write_text(
+        "station,bvtc,prior_dot1,prior_dot4,workbook_k,workbook_p,le\n"
+        "Km30+620,100,20,10,55,55,5\n",
+        encoding="utf-8",
+    )
+    run_dir = start_run(tmp_path, [src])
+    ingest_tabular(
+        run_dir,
+        src,
+        TabularMapping(
+            sheet=None,
+            station_col="station",
+            areas=[
+                SeriesMapping("bvtc", "bvtc"),
+                SeriesMapping("prior_dot1", "prior_dot1"),
+                SeriesMapping("prior_dot4", "prior_dot4"),
+                SeriesMapping("workbook_k", "workbook_k"),
+                SeriesMapping("workbook_p", "workbook_p"),
+                SeriesMapping("le", "le"),
+            ],
+        ),
+    )
+    mp = tmp_path / "map.json"
+    mp.write_text(
+        json.dumps(
+            {
+                "bvtc": "bvtc",
+                "prior_nen": ["prior_dot1", "prior_dot4"],
+                "current_nen": "current_nen",
+                "tong_nt": "workbook_p",
+                "con_lai": "workbook_k",
+                "le": ["le"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    ka = tmp_path / "kareas.json"
+    ka.write_text(json.dumps({"kr-30620-nen-1": "15"}), encoding="utf-8")
+    rc = main(
+        [
+            "remaining",
+            "--run", str(run_dir),
+            "--map", str(mp),
+            "--k-region", "kr-30620-nen-1",
+            "--k-areas", str(ka),
+        ]
+    )
+    assert rc == 0
+    path = run_dir / "remaining.json"
+    assert path.exists()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["remaining_before_current"] == "70"
+    assert data["current_lot"] == "15"
+    assert data["remaining_after_current"] == "55"

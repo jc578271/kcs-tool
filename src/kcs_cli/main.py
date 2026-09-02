@@ -9,6 +9,8 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
+from shapely.geometry import Polygon
+
 from kcs_core.area import AreaError, compute_areas
 from kcs_core.cad import CadError, parse_dxf, require_working_dxf
 from kcs_core.calc import VolumeError, compute_aea
@@ -20,6 +22,7 @@ from kcs_core.geometry import (
     propose_repairs,
     reject_repair,
 )
+from kcs_core.lift import LiftError, LiftProfile, generate_lifts, preview_canonical
 from kcs_core.profile import (
     MappingProfile,
     ProfileError,
@@ -28,10 +31,14 @@ from kcs_core.profile import (
     effective_gap_tolerance,
     load_profile,
 )
+from kcs_core.reconcile import ReconcileError, ReconcileMapping, reconcile_station
 from kcs_core.result import (
     load_tabular,
     write_areas,
+    write_lift_profile,
+    write_preview,
     write_profile,
+    write_remaining,
     write_sections,
     write_volume,
 )
@@ -131,6 +138,86 @@ def _cmd_volume(args: argparse.Namespace) -> int:
             print(err, file=sys.stderr)
         return 1
     print(str(run_dir / "volume.json"))
+    return 0
+
+
+def _cmd_lift(args: argparse.Namespace) -> int:
+    run_dir = _resolve_run(args.run)
+    if not args.preview:
+        print("--preview is the only supported action in this plan", file=sys.stderr)
+        return 1
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise LiftError([f"run is {status}; refusing to preview lifts"])
+        ring = json.loads(Path(args.envelope_json).read_text(encoding="utf-8"))
+        pts = [(float(Decimal(str(p[0]))), float(Decimal(str(p[1])))) for p in ring]
+        envelope = Polygon(pts)
+        profile = LiftProfile(
+            k98_lift_count=2,
+            k98_lift_thickness=Decimal("0.15"),
+            k95_lift_thickness=Decimal("0.25"),
+            left_extent=Decimal("8.5"),
+            right_extent=Decimal("8.5"),
+        )
+        section = generate_lifts(
+            envelope,
+            profile,
+            upper_ref_y=Decimal(args.upper_ref),
+            centerline_x=Decimal(args.centerline),
+            reference_confirmed=bool(args.reference_confirmed),
+            centerline_confirmed=bool(args.centerline_confirmed),
+            section_id=args.section,
+        )
+        write_preview(run_dir, args.section, preview_canonical(section))
+        write_lift_profile(run_dir, profile)
+    except (LiftError, OSError, ValueError) as e:
+        if isinstance(e, LiftError):
+            for err in e.errors:
+                print(err, file=sys.stderr)
+        else:
+            print(str(e), file=sys.stderr)
+        return 1
+    print(str(run_dir / "previews" / f"{args.section}.json"))
+    return 0
+
+
+def _cmd_remaining(args: argparse.Namespace) -> int:
+    run_dir = _resolve_run(args.run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise ReconcileError([f"run is {status}; refusing to reconcile remaining"])
+        table = load_tabular(run_dir)
+        if not table.rows:
+            raise ReconcileError(["empty table: no stations"])
+        mp = json.loads(Path(args.map).read_text(encoding="utf-8"))
+        mapping = ReconcileMapping(
+            bvtc=mp["bvtc"],
+            prior_nen=list(mp.get("prior_nen", [])),
+            current_nen=mp.get("current_nen"),
+            tong_nt=mp.get("tong_nt"),
+            con_lai=mp.get("con_lai"),
+            le=list(mp.get("le", [])),
+        )
+        kareas = json.loads(Path(args.k_areas).read_text(encoding="utf-8"))
+        # Tracer: reconstruct every station row, persist the first.
+        rows = [
+            reconcile_station(mapping, row.areas, args.k_region, kareas, station=row.station)
+            for row in table.rows
+        ]
+        write_remaining(run_dir, rows[0])
+    except (ReconcileError, OSError, ValueError) as e:
+        if isinstance(e, ReconcileError):
+            for err in e.errors:
+                print(err, file=sys.stderr)
+        else:
+            print(str(e), file=sys.stderr)
+        return 1
+    print(str(run_dir / "remaining.json"))
+    if rows[0].status in ("mismatch", "overrun"):
+        print(rows[0].status)
+        return 2
     return 0
 
 
@@ -325,6 +412,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="area alias to compute; repeatable, default all ingested aliases",
     )
     p_volume.set_defaults(func=_cmd_volume)
+
+    p_remaining = sub.add_parser("remaining", help="reconstruct nền-only remaining quantities")
+    p_remaining.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_remaining.add_argument("--map", required=True, type=Path, help="UTF-8 JSON column-role map")
+    p_remaining.add_argument(
+        "--k-region",
+        action="append",
+        required=True,
+        metavar="REGION_ID",
+        help="selected approved k_region area id; repeatable",
+    )
+    p_remaining.add_argument(
+        "--k-areas",
+        required=True,
+        type=Path,
+        help="JSON object region_id -> string Decimal",
+    )
+    p_remaining.set_defaults(func=_cmd_remaining)
+
+    p_lift = sub.add_parser("lift", help="generate and preview a K95/K98 lift cut")
+    p_lift.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_lift.add_argument("--section", required=True, help="section id, e.g. sec-30087")
+    p_lift.add_argument("--preview", action="store_true", help="write previews/{section_id}.json")
+    p_lift.add_argument("--envelope-json", type=Path, help="JSON list of [x,y] rings")
+    p_lift.add_argument("--upper-ref", help="upper reference elevation (Decimal string)")
+    p_lift.add_argument("--centerline", help="centerline x (Decimal string)")
+    p_lift.add_argument("--reference-confirmed", action="store_true")
+    p_lift.add_argument("--centerline-confirmed", action="store_true")
+    p_lift.set_defaults(func=_cmd_lift)
 
     p_discover = sub.add_parser("discover", help="propose sections in a CAD region")
     p_discover.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")

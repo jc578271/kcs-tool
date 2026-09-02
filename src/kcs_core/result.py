@@ -19,7 +19,9 @@ def _to_dict(obj):
     from kcs_core.area import StationArea
     from kcs_core.cad import CadEntity, DxfModel
     from kcs_core.geometry import SectionProposal
+    from kcs_core.lift import LiftProfile
     from kcs_core.profile import ApprovalToken, MappingProfile
+    from kcs_core.reconcile import ReconcileRow
 
     if isinstance(obj, DxfModel):
         return {
@@ -73,6 +75,36 @@ def _to_dict(obj):
             "summary_hash": obj.summary_hash,
             "approved": obj.approved,
             "reviewer": obj.reviewer,
+        }
+    if isinstance(obj, ReconcileRow):
+        return {
+            "station": _to_dict(obj.station),
+            "bvtc_nen": str(obj.bvtc_nen),
+            "prior_nen_total": str(obj.prior_nen_total),
+            "remaining_before_current": str(obj.remaining_before_current),
+            "selected_k_region_ids": list(obj.selected_k_region_ids),
+            "current_lot": str(obj.current_lot),
+            "remaining_after_current": str(obj.remaining_after_current),
+            "workbook_con_lai": (
+                str(obj.workbook_con_lai) if obj.workbook_con_lai is not None else None
+            ),
+            "workbook_tong_nt": (
+                str(obj.workbook_tong_nt) if obj.workbook_tong_nt is not None else None
+            ),
+            "status": obj.status,
+            "overrun_magnitude": (
+                str(obj.overrun_magnitude) if obj.overrun_magnitude is not None else None
+            ),
+            "checkpoints": list(obj.checkpoints),
+            "operands": list(obj.operands),
+        }
+    if isinstance(obj, LiftProfile):
+        return {
+            "k98_lift_count": obj.k98_lift_count,
+            "k98_lift_thickness": str(obj.k98_lift_thickness),
+            "k95_lift_thickness": str(obj.k95_lift_thickness),
+            "left_extent": str(obj.left_extent),
+            "right_extent": str(obj.right_extent),
         }
     if isinstance(obj, StationArea):
         return {
@@ -194,6 +226,31 @@ def write_areas(run_dir: Path, payload: dict) -> Path:
     """Persist compute_areas payload (run_status / sections / optional totals)."""
     path = run_dir / "areas.json"
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def write_remaining(run_dir: Path, obj) -> Path:
+    """Persist a reconstructed nền remaining row as Decimal-string JSON."""
+    path = run_dir / "remaining.json"
+    _dump(path, obj)
+    return path
+
+
+def write_preview(run_dir: Path, section_id: str, canonical: dict) -> Path:
+    """Persist a per-section canonical lift preview under previews/{section_id}.json
+    (analog write_summary) plus a last-written preview.json copy; both carry the
+    same payload. Returns the per-section path."""
+    payload = json.dumps(canonical, ensure_ascii=False, indent=2)
+    per_section = run_dir / "previews" / f"{section_id}.json"
+    per_section.parent.mkdir(parents=True, exist_ok=True)
+    per_section.write_text(payload, encoding="utf-8")
+    (run_dir / "preview.json").write_text(payload, encoding="utf-8")
+    return per_section
+
+
+def write_lift_profile(run_dir: Path, profile) -> Path:
+    path = run_dir / "lift_profile.json"
+    _dump(path, profile)
     return path
 
 

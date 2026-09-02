@@ -8,7 +8,7 @@ thickness/area/width leaves as Decimal. Nothing here renders or writes a DWG;
 assert_lift_writable only refuses unapproved/out-of-scope output (LAY-02).
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from decimal import Decimal
 from json import loads
 from pathlib import Path
@@ -111,11 +111,12 @@ _AREA_QUANT = Decimal("0.000000000001")  # 1e-12 float-serialization floor
 
 
 def _area_sum(polys) -> Decimal:
-    """Sum polygon areas, quantized to a fine 1e-12 floor so the shapely float
-    artifact (8.5 x 0.15 -> 1.2750000000000001) never breaks Decimal equality.
-    Far finer than the 2 dp report cell (GoldenProfile), so it is not rounding."""
+    """Sum polygon areas, quantized to a fine 1e-12 floor then normalized so the
+    shapely float artifact (8.5 x 0.15 -> 1.2750000000000001) never breaks Decimal
+    equality or leaks trailing zeros into the preview. Far finer than the 2 dp
+    report cell (GoldenProfile), so it is not rounding."""
     total = sum((Decimal(str(p.area)) for p in polys), Decimal(0))
-    return total.quantize(_AREA_QUANT)
+    return total.quantize(_AREA_QUANT).normalize()
 
 
 def generate_lifts(
@@ -278,30 +279,30 @@ def preview_canonical(section) -> dict:
         "right_extent": str(section.profile_snapshot["right_extent"]),
         "lifts": [
             {
-                "lift_class": l.lift_class,
-                "lift_index": l.lift_index,
-                "thickness": str(l.thickness),
-                "thickness_actual": str(l.thickness_actual),
-                "partial": l.partial,
+                "lift_class": band.lift_class,
+                "lift_index": band.lift_index,
+                "thickness": str(band.thickness),
+                "thickness_actual": str(band.thickness_actual),
+                "partial": band.partial,
                 "components": [
                     {
-                        "component_id": c.component_id,
-                        "k_class": c.k_class,
-                        "lift_index": c.lift_index,
-                        "side": c.side,
-                        "thickness_actual": str(c.thickness_actual),
-                        "thickness_configured": str(c.thickness_configured),
-                        "width_target": str(c.width_target),
-                        "width_achieved": str(c.width_achieved),
-                        "area": str(c.area),
-                        "partial": c.partial,
-                        "warnings": c.warnings,
+                        "component_id": comp.component_id,
+                        "k_class": comp.k_class,
+                        "lift_index": comp.lift_index,
+                        "side": comp.side,
+                        "thickness_actual": str(comp.thickness_actual),
+                        "thickness_configured": str(comp.thickness_configured),
+                        "width_target": str(comp.width_target),
+                        "width_achieved": str(comp.width_achieved),
+                        "area": str(comp.area),
+                        "partial": comp.partial,
+                        "warnings": comp.warnings,
                     }
-                    for c in l.components
+                    for comp in band.components
                 ],
-                "warnings": _canon(l.warnings),
+                "warnings": _canon(band.warnings),
             }
-            for l in section.lifts
+            for band in section.lifts
         ],
         "warnings": _canon(section.warnings),
     }
