@@ -15,14 +15,24 @@ from shapely.geometry import Polygon
 
 from kcs_core.cad import parse_dxf
 from kcs_core.lift import (
+    LAYER_CENTERLINE,
+    LAYER_ENVELOPE,
+    LAYER_K95,
+    LAYER_K98,
+    LAYER_REFERENCE,
     LiftError,
     LiftProfile,
     apply_section_override,
     assert_lift_writable,
+    build_commit_instructions,
     generate_lifts,
     preview_canonical,
+    range_approval_token,
+    section_approval_token,
+    write_preview_dxf,
 )
 from kcs_core.profile import summary_hash, token_valid
+from kcs_core.result import write_commit, write_lift_approvals, write_preview
 from kcs_core.run import start_run
 
 FIXTURE = Path(__file__).parent / "fixtures"
@@ -263,3 +273,92 @@ def test_override_invalidates_approval():
     assert overridden_canonical["profile"]["override"] == {"left_extent": "7.0"}
     assert canonical["profile"]["override"] is None
     assert not token_valid(token, overridden_canonical)
+
+
+def test_preview_overlay(tmp_path):
+    """write_preview_dxf writes previews/{section_id}.dxf (plus preview.dxf copy)
+    whose TEXT labels carry K98/L{idx}/{side}/t=0.15, whose KCS_K98 and KCS_K95
+    layers carry component boundaries + hatch, and whose envelope/upper-reference/
+    centerline entities carry the D-14 source/reference/centerline identity;
+    the component_id is stored as DXF xdata on the entity (D-14, D-15)."""
+    import ezdxf
+
+    from kcs_core.run import start_run
+
+    src = tmp_path / "dummy_source.dwg"
+    src.write_bytes(DUMMY.read_bytes())
+    run_dir = start_run(tmp_path, [src])
+    envelope = Polygon([(-10, 0), (10, 0), (10, 0.55), (-10, 0.55)])
+    section = generate_lifts(
+        envelope,
+        _k98_profile(),
+        upper_ref_y=Decimal("0.55"),
+        centerline_x=Decimal("0"),
+        reference_confirmed=True,
+        centerline_confirmed=True,
+        section_id="sec-30087",
+    )
+    ref_line = [(-10, 0.55), (10, 0.55)]
+    tim_line = [(0, 0), (0, 0.55)]
+    path = write_preview_dxf(run_dir, section, envelope, ref_line, tim_line)
+    assert path == run_dir / "previews" / "sec-30087.dxf"
+    assert (run_dir / "preview.dxf").exists()
+
+    model = parse_dxf(path)
+    texts = [e.text for e in model.entities if e.dxftype == "TEXT"]
+    k98_labels = [
+        t for t in texts
+        if "K98" in t and ("L01" in t or "L02" in t) and "t=0.15" in t
+    ]
+    assert k98_labels  # K98 labels present
+    assert any("L" in t or "R" in t for t in k98_labels)
+
+    layers = {e.layer for e in model.entities}
+    assert LAYER_K98 in layers
+    assert LAYER_K95 in layers
+    assert LAYER_ENVELOPE in layers
+    assert LAYER_REFERENCE in layers
+    assert LAYER_CENTERLINE in layers
+
+    # component_id stored as xdata appid KCS on the label entity (D-15)
+    doc = ezdxf.readfile(path)
+    found: list[str] = []
+    for e in doc.modelspace():
+        if e.dxftype() == "TEXT":
+            vals = [v for tag, v in e.get_xdata("KCS") if tag == 1000]
+            found.extend(v for v in vals if isinstance(v, str))
+    expected_ids = {
+        c.component_id for band in section.lifts for c in band.components
+    }
+    assert expected_ids
+    assert expected_ids.issubset(set(found))
+
+
+def test_preview_empty_components(tmp_path):
+    """A clip that yields no area still writes previews/{section_id}.json with a
+    warning, and write_preview_dxf does not raise (LAY-02 empty)."""
+    from kcs_core.run import start_run
+
+    src = tmp_path / "dummy_source.dwg"
+    src.write_bytes(DUMMY.read_bytes())
+    run_dir = start_run(tmp_path, [src])
+    # envelope far out of lateral reach of the confirmed centerline -> no clip
+    envelope = Polygon([(100, 0), (105, 0), (105, 0.20), (100, 0.20)])
+    section = generate_lifts(
+        envelope,
+        _k98_profile(),
+        upper_ref_y=Decimal("0.20"),
+        centerline_x=Decimal("0"),
+        reference_confirmed=True,
+        centerline_confirmed=True,
+        section_id="sec-30700",
+    )
+    assert not section.lifts
+    assert any("no lift components" in w for w in section.warnings)
+    write_preview(run_dir, "sec-30700", preview_canonical(section))
+    preview = json.loads((run_dir / "previews" / "sec-30700.json").read_text(encoding="utf-8"))
+    assert preview["components"] == []
+    assert "warnings" in preview
+    # overlay write still succeeds with zero components
+    write_preview_dxf(run_dir, section, envelope, None, None)
+    assert (run_dir / "previews" / "sec-30700.dxf").exists()
