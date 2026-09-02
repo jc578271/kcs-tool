@@ -137,24 +137,27 @@ def test_cli_lift_preview(tmp_path):
 
 def test_partial_bottom_lift():
     """A non-divisible remainder is one extra lift with thickness_actual less
-    than k95_lift_thickness and partial true (D-06, A2)."""
-    # envelope base at y=0.10 leaves a 0.15 K95 remainder below the 0.25 grid
-    envelope = Polygon([(-10, 0.10), (10, 0.10), (10, 0.55), (-10, 0.55)])
+    than k95_lift_thickness and partial true (D-06, A2). Envelope height 0.70:
+    after K98 2 x 0.15 the leftover 0.40 becomes one full K95 0.25 plus one
+    partial K95 thickness_actual 0.15; only the last leftover is partial."""
+    envelope = Polygon([(-10, 0.0), (10, 0.0), (10, 0.70), (-10, 0.70)])
     section = generate_lifts(
         envelope,
         _k98_profile(),
-        upper_ref_y=Decimal("0.55"),
+        upper_ref_y=Decimal("0.70"),
         centerline_x=Decimal("0"),
         reference_confirmed=True,
         centerline_confirmed=True,
         section_id="sec-30620",
     )
+    k95 = [l for l in section.lifts if l.lift_class == "K95"]
+    assert len(k95) == 2  # one full 0.25 band plus one partial 0.15 band
     partial = [l for l in section.lifts if l.partial]
-    assert len(partial) == 1
+    assert len(partial) == 1  # exactly one partial lift, never spread (D-06)
     p = partial[0]
     assert p.lift_class == "K95"
     assert p.thickness_actual < Decimal("0.25")
-    assert p.thickness_actual == Decimal("0.15")
+    assert p.thickness_actual == Decimal("0.15")  # 0.70 - 0.30 - 0.25 = 0.15
 
 
 def test_clip_shortfall_and_components():
