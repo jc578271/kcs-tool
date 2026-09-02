@@ -229,10 +229,41 @@ def write_areas(run_dir: Path, payload: dict) -> Path:
     return path
 
 
-def write_remaining(run_dir: Path, obj) -> Path:
-    """Persist a reconstructed nền remaining row as Decimal-string JSON."""
+def write_remaining(run_dir: Path, rows) -> Path:
+    """Persist the reconstructed nền remaining rows and bind an overrun-approval
+    hash to their canonical payload (D-04). Each row serializes Decimal as a
+    string; remaining_payload_hash pins the exact rows so an overrun token can
+    only approve the payload it matched."""
     path = run_dir / "remaining.json"
-    _dump(path, obj)
+    payload = {"rows": [_to_dict(r) for r in rows]}
+    from kcs_core.profile import summary_hash
+
+    payload["remaining_payload_hash"] = summary_hash({"rows": payload["rows"]})
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return path
+
+
+def write_remaining_volume(run_dir: Path, result: VolumeResult) -> Path:
+    """Persist the three-series AEA result without clobbering volume.json."""
+    path = run_dir / "remaining_volume.json"
+    _dump(path, result)
+    return path
+
+
+def write_remaining_approvals(run_dir: Path, token: dict) -> Path:
+    """Append one overrun approval token to the remaining_approvals.json ledger
+    (analog write_approvals but a separate file so confirm tokens stay valid)."""
+    path = run_dir / "remaining_approvals.json"
+    if path.exists():
+        ledger = json.loads(path.read_text(encoding="utf-8"))
+    else:
+        ledger = []
+    ledger.append(_to_dict(token))
+    path.write_text(
+        json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     return path
 
 

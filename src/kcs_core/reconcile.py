@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 
-from kcs_core.result import load_tabular
+from kcs_core.result import load_tabular, write_remaining, write_remaining_volume
 from kcs_core.run import verify_sources
 from kcs_core.tabular import SeriesMapping, TabularMapping, TabularTable, TableRow
 
@@ -204,16 +204,90 @@ def load_k_region_areas(run_dir) -> dict[str, Decimal]:
     return out
 
 
+def remaining_hash(rows: list[ReconcileRow]) -> str:
+    """Hash of the canonical remaining payload (same base write_remaining uses
+    for remaining_payload_hash) so an overrun approval token binds to the exact
+    rows (D-04, T-04-05)."""
+    from kcs_core.profile import summary_hash
+    from kcs_core.result import _to_dict
+
+    return summary_hash({"rows": [_to_dict(r) for r in rows]})
+
+
+def _remaining_approvals(run_dir: Path) -> list[dict]:
+    path = run_dir / "remaining_approvals.json"
+    if not path.exists():
+        return []
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _overrun_gate(run_dir: Path, rows: list[ReconcileRow], finalize: bool) -> None:
+    """finalize requires, for every overrun row, an approved, hash-matching
+    remaining_approvals.json token (D-04, T-04-05). Without the token the run
+    stays paused; write_remaining never clamps a negative value."""
+    overruns = [r for r in rows if r.status == "overrun"]
+    if not overruns or not finalize:
+        return
+    payload_hash = remaining_hash(rows)
+    approved = any(
+        t.get("gate") == "overrun"
+        and t.get("approved") is True
+        and t.get("summary_hash") == payload_hash
+        for t in _remaining_approvals(run_dir)
+    )
+    if not approved:
+        stations = ", ".join(str(r.station.original) if r.station else "?" for r in overruns)
+        raise ReconcileError(
+            [
+                f"overrun at {stations}: needs an approved remaining_approvals.json "
+                f"overrun token (hash {payload_hash}) before finalize (D-04)"
+            ]
+        )
+
+
+def _remaining_table(rows: list[ReconcileRow]) -> TabularTable:
+    """The three nền series as a TabularTable so compute_aea owns interval math
+    and report rounding (QTY-02 reuse; no second volume formula)."""
+    mapping = TabularMapping(
+        sheet=None,
+        station_col="station",
+        areas=[
+            SeriesMapping("remaining_before_current", "remaining_before_current"),
+            SeriesMapping("current_lot", "current_lot"),
+            SeriesMapping("remaining_after_current", "remaining_after_current"),
+        ],
+    )
+    table_rows = [
+        TableRow(
+            r.station,
+            {
+                "remaining_before_current": r.remaining_before_current,
+                "current_lot": r.current_lot,
+                "remaining_after_current": r.remaining_after_current,
+            },
+            {},
+        )
+        for r in rows
+    ]
+    return TabularTable(mapping=mapping, rows=table_rows)
+
+
 def reconcile_run(
     run_dir,
     mapping: ReconcileMapping,
     selected_k_region_ids: list[str],
     k_region_areas=None,
+    start=None,
+    end=None,
+    finalize=False,
 ) -> list[ReconcileRow]:
     """Reconcile every tabular row against the nền-only balance. verify_sources
     must be active. Rows are the workbook corroboration: a disagreement with the
     mapped Còn lại / Tổng NT pauses at a named checkpoint (D-01). The workbook
-    cell is never copied into a computed field."""
+    cell is never copied into a computed field. A signed negative
+    remaining_after_current pauses at overrun (D-04); finalize requires a
+    matching approval token. With start/end the three nền series run through
+    compute_aea into remaining_volume.json."""
     run_dir = Path(run_dir)
     status = verify_sources(run_dir)
     if status != "active":
@@ -232,4 +306,18 @@ def reconcile_run(
                 station=row.station,
             )
         )
+
+    write_remaining(run_dir, rows)
+    _overrun_gate(run_dir, rows, finalize)
+
+    if start and end:
+        from kcs_core.calc import compute_aea
+
+        result = compute_aea(
+            _remaining_table(rows),
+            start,
+            end,
+            series=["remaining_before_current", "current_lot", "remaining_after_current"],
+        )
+        write_remaining_volume(run_dir, result)
     return rows

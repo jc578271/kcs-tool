@@ -31,14 +31,13 @@ from kcs_core.profile import (
     effective_gap_tolerance,
     load_profile,
 )
-from kcs_core.reconcile import ReconcileError, ReconcileMapping, reconcile_station
+from kcs_core.reconcile import ReconcileError, ReconcileMapping, reconcile_run
 from kcs_core.result import (
     load_tabular,
     write_areas,
     write_lift_profile,
     write_preview,
     write_profile,
-    write_remaining,
     write_sections,
     write_volume,
 )
@@ -185,12 +184,6 @@ def _cmd_lift(args: argparse.Namespace) -> int:
 def _cmd_remaining(args: argparse.Namespace) -> int:
     run_dir = _resolve_run(args.run)
     try:
-        status = verify_sources(run_dir)
-        if status != "active":
-            raise ReconcileError([f"run is {status}; refusing to reconcile remaining"])
-        table = load_tabular(run_dir)
-        if not table.rows:
-            raise ReconcileError(["empty table: no stations"])
         mp = json.loads(Path(args.map).read_text(encoding="utf-8"))
         mapping = ReconcileMapping(
             bvtc=mp["bvtc"],
@@ -200,13 +193,18 @@ def _cmd_remaining(args: argparse.Namespace) -> int:
             con_lai=mp.get("con_lai"),
             le=list(mp.get("le", [])),
         )
-        kareas = json.loads(Path(args.k_areas).read_text(encoding="utf-8"))
-        # Tracer: reconstruct every station row, persist the first.
-        rows = [
-            reconcile_station(mapping, row.areas, args.k_region, kareas, station=row.station)
-            for row in table.rows
-        ]
-        write_remaining(run_dir, rows[0])
+        kareas = None
+        if args.k_areas:
+            kareas = json.loads(Path(args.k_areas).read_text(encoding="utf-8"))
+        rows = reconcile_run(
+            run_dir,
+            mapping,
+            args.k_region,
+            k_region_areas=kareas,
+            start=args.start,
+            end=args.end,
+            finalize=args.finalize,
+        )
     except (ReconcileError, OSError, ValueError) as e:
         if isinstance(e, ReconcileError):
             for err in e.errors:
@@ -215,8 +213,9 @@ def _cmd_remaining(args: argparse.Namespace) -> int:
             print(str(e), file=sys.stderr)
         return 1
     print(str(run_dir / "remaining.json"))
-    if rows[0].status in ("mismatch", "overrun"):
-        print(rows[0].status)
+    bad = sorted({r.status for r in rows if r.status in ("mismatch", "overrun")})
+    if bad:
+        print(", ".join(bad))
         return 2
     return 0
 
@@ -425,10 +424,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_remaining.add_argument(
         "--k-areas",
-        required=True,
         type=Path,
-        help="JSON object region_id -> string Decimal",
+        help="JSON object region_id -> string Decimal; default load approved "
+        "k_region areas from areas.json",
     )
+    p_remaining.add_argument(
+        "--finalize",
+        action="store_true",
+        help="require an approved overrun token before writing volume",
+    )
+    p_remaining.add_argument("--start", help="range start; also computes AEA")
+    p_remaining.add_argument("--end", help="range end; also computes AEA")
     p_remaining.set_defaults(func=_cmd_remaining)
 
     p_lift = sub.add_parser("lift", help="generate and preview a K95/K98 lift cut")

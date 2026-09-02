@@ -153,9 +153,10 @@ def test_cli_remaining(tmp_path):
     path = run_dir / "remaining.json"
     assert path.exists()
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert data["remaining_before_current"] == "70"
-    assert data["current_lot"] == "15"
-    assert data["remaining_after_current"] == "55"
+    row0 = data["rows"][0]
+    assert row0["remaining_before_current"] == "70"
+    assert row0["current_lot"] == "15"
+    assert row0["remaining_after_current"] == "55"
 
 
 def _build_run(tmp_path, header, rows):
@@ -252,3 +253,80 @@ def test_mapping_duplicate_alias_across_roles():
     with pytest.raises(ReconcileError) as ei:
         reconcile_station(mapping, {"x": "10"}, [], {}, None)
     assert "ambiguous" in str(ei.value)
+
+
+# --- Task 2 (04-03): signed overrun approval + three series into compute_aea ---
+
+
+def _overrun_run(tmp_path):
+    """remaining_before 70, current_lot 80 -> remaining_after -10 (overrun)."""
+    run_dir = _build_run(
+        tmp_path,
+        ["station", "bvtc", "prior_dot1"],
+        [("Km30+620", "80", "10")],
+    )
+    mapping = ReconcileMapping(bvtc="bvtc", prior_nen=["prior_dot1"])
+    return run_dir, mapping, {"kr-30620-nen-1": "80"}
+
+
+def test_overrun_negative_reconcile_run(tmp_path):
+    """reconcile_run keeps a signed negative remaining_after with its overrun
+    magnitude, never clamped to zero (D-04)."""
+    from kcs_core.reconcile import reconcile_run
+
+    run_dir, mapping, kareas = _overrun_run(tmp_path)
+    rows = reconcile_run(run_dir, mapping, ["kr-30620-nen-1"], k_region_areas=kareas)
+    assert rows[0].status == "overrun"
+    assert str(rows[0].remaining_after_current) == "-10"
+    assert str(rows[0].overrun_magnitude) == "10"
+    assert str(rows[0].remaining_after_current) != "0"
+
+
+def test_overrun_refuses_finalize(tmp_path):
+    """finalize=True raises until remaining_approvals.json has an approved token
+    whose summary_hash matches the remaining payload (D-04, T-04-05)."""
+    from kcs_core.reconcile import reconcile_run
+    from kcs_core.result import write_remaining_approvals
+
+    run_dir, mapping, kareas = _overrun_run(tmp_path)
+    # paused: overrun row persists, no error
+    rows = reconcile_run(run_dir, mapping, ["kr-30620-nen-1"], k_region_areas=kareas)
+    assert rows[0].status == "overrun"
+
+    with pytest.raises(ReconcileError) as ei:
+        reconcile_run(run_dir, mapping, ["kr-30620-nen-1"], k_region_areas=kareas,
+                      finalize=True)
+    assert "overrun" in str(ei.value)
+
+    payload_hash = json.loads(
+        (run_dir / "remaining.json").read_text(encoding="utf-8")
+    )["remaining_payload_hash"]
+    write_remaining_approvals(
+        run_dir, {"gate": "overrun", "approved": True, "summary_hash": payload_hash}
+    )
+    rows = reconcile_run(run_dir, mapping, ["kr-30620-nen-1"], k_region_areas=kareas,
+                         finalize=True)
+    assert rows[0].status == "overrun"
+
+
+def test_remaining_aea(tmp_path):
+    """compute_aea over remaining_after_current uses actual station differences
+    and GoldenProfile.round_report only on displayed totals (QTY-02 reuse)."""
+    from kcs_core.reconcile import reconcile_run
+
+    run_dir = _build_run(
+        tmp_path,
+        ["station", "bvtc", "prior_dot1"],
+        [("Km30+620", "80", "10"), ("Km30+640", "80", "10")],
+    )
+    mapping = ReconcileMapping(bvtc="bvtc", prior_nen=["prior_dot1"])
+    reconcile_run(
+        run_dir, mapping, ["kr-30620-nen-1"], {"kr-30620-nen-1": "15"},
+        start="Km30+620", end="Km30+640",
+    )
+    data = json.loads((run_dir / "remaining_volume.json").read_text(encoding="utf-8"))
+    # remaining_after 55 and 55 over length 20 -> 20*(55+55)/2 = 1100 full precision
+    assert data["totals_full"]["remaining_after_current"] == "1100"
+    assert data["totals_displayed"]["remaining_after_current"] == "1100.00"
+    lengths = [i["length"] for i in data["intervals"]["remaining_after_current"]]
+    assert lengths == ["20"]
