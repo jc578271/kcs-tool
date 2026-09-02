@@ -6,9 +6,18 @@ module errors at import. These tests are the Nyquist contract for that module.
 """
 
 import json
+from decimal import Decimal
 from pathlib import Path
 
-from kcs_core.reconcile import ReconcileError, ReconcileMapping, reconcile_station
+import pytest
+
+from kcs_core.reconcile import (
+    ReconcileError,
+    ReconcileMapping,
+    load_k_region_areas,
+    reconcile_run,
+    reconcile_station,
+)
 
 FIXTURE = Path(__file__).parent / "fixtures" / "reconcile_nen_row.json"
 
@@ -63,6 +72,7 @@ def test_mismatch_checkpoint():
     assert str(row.remaining_before_current) == "70"
     assert str(row.current_lot) == "15"
     assert str(row.remaining_after_current) == "55"
+    assert "workbook_con_lai_mismatch" in row.checkpoints
 
 
 def test_overrun_negative():
@@ -94,7 +104,7 @@ def test_cli_remaining(tmp_path):
     src = tmp_path / "in.csv"
     src.write_text(
         "station,bvtc,prior_dot1,prior_dot4,workbook_k,workbook_p,le\n"
-        "Km30+620,100,20,10,55,55,5\n",
+        "Km30+620,100,20,10,55,70,5\n",
         encoding="utf-8",
     )
     run_dir = start_run(tmp_path, [src])
@@ -146,3 +156,99 @@ def test_cli_remaining(tmp_path):
     assert data["remaining_before_current"] == "70"
     assert data["current_lot"] == "15"
     assert data["remaining_after_current"] == "55"
+
+
+def _build_run(tmp_path, header, rows):
+    """ingest a small tabular source under a fresh run; alias == column name."""
+    from kcs_core.run import start_run
+    from kcs_core.tabular import SeriesMapping, TabularMapping, ingest_tabular
+
+    src = tmp_path / "in.csv"
+    lines = [",".join(header)] + [",".join(str(c) for c in r) for r in rows]
+    src.write_text("\n".join(lines), encoding="utf-8")
+    run_dir = start_run(tmp_path, [src])
+    ingest_tabular(
+        run_dir,
+        src,
+        TabularMapping(
+            sheet=None,
+            station_col="station",
+            areas=[SeriesMapping(a, a) for a in header if a != "station"],
+        ),
+    )
+    return run_dir
+
+
+# --- Task 1 (04-03): fail-closed mapping + selected k_region current-lot (D-03, A4) ---
+
+
+def test_selected_k_regions_only(tmp_path):
+    """Only the selected approved k_region IDs feed current_lot (D-03); two
+    approved regions where the user picks one yield that one's area, not both."""
+    run_dir = _build_run(
+        tmp_path,
+        ["station", "bvtc", "prior_dot1", "prior_dot4"],
+        [("Km30+620", "100", "20", "10")],
+    )
+    areas = {
+        "sections": {
+            "sec-30620": {
+                "kinds": {
+                    "k95": {
+                        "status": "approved",
+                        "total": "15",
+                        "components": [{"component_id": "kr-30620-nen-1", "area": "15"}],
+                    },
+                    "k98": {
+                        "status": "approved",
+                        "total": "9",
+                        "components": [{"component_id": "kr-30620-nen-2", "area": "9"}],
+                    },
+                }
+            }
+        }
+    }
+    (run_dir / "areas.json").write_text(json.dumps(areas), encoding="utf-8")
+
+    selected = load_k_region_areas(run_dir)
+    assert selected["kr-30620-nen-1"] == Decimal("15")
+    assert selected["kr-30620-nen-2"] == Decimal("9")
+
+    mapping = ReconcileMapping(bvtc="bvtc", prior_nen=["prior_dot1", "prior_dot4"])
+    rows = reconcile_run(run_dir, mapping, ["kr-30620-nen-1"])
+    assert rows[0].selected_k_region_ids == ["kr-30620-nen-1"]
+    assert str(rows[0].current_lot) == "15"
+    assert str(rows[0].current_lot) != "24"  # the unselected k98 region is omitted
+
+
+def test_mapping_rejects_le_as_operand():
+    """A le alias mapped as an operand role is refused (D-01, T-04-04)."""
+    mapping = ReconcileMapping(bvtc="le", prior_nen=["prior_dot1"], le=["le"])
+    with pytest.raises(ReconcileError) as ei:
+        reconcile_station(mapping, {"prior_dot1": "10"}, [], {}, None)
+    assert "le" in str(ei.value)
+
+
+def test_mapping_missing_bvtc():
+    """An absent BVTC operand raises instead of becoming a zero remaining_before
+    (QTY-04 empty, A4)."""
+    mapping = ReconcileMapping(bvtc="bvtc", prior_nen=["prior_dot1"])
+    with pytest.raises(ReconcileError) as ei:
+        reconcile_station(mapping, {"prior_dot1": "10"}, [], {}, None)
+    assert "BVTC" in str(ei.value)
+
+
+def test_mapping_empty_bvtc_fails_closed():
+    """An empty BVTC role string fails closed (A4)."""
+    mapping = ReconcileMapping(bvtc="", prior_nen=[])
+    with pytest.raises(ReconcileError) as ei:
+        reconcile_station(mapping, {"x": "10"}, [], {}, None)
+    assert "BVTC" in str(ei.value)
+
+
+def test_mapping_duplicate_alias_across_roles():
+    """The same alias in two roles is ambiguous and refused (A4)."""
+    mapping = ReconcileMapping(bvtc="x", prior_nen=["x"])
+    with pytest.raises(ReconcileError) as ei:
+        reconcile_station(mapping, {"x": "10"}, [], {}, None)
+    assert "ambiguous" in str(ei.value)
