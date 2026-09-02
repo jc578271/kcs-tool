@@ -275,6 +275,191 @@ def test_override_invalidates_approval():
     assert not token_valid(token, overridden_canonical)
 
 
+def _make_run_with_sections(tmp_path, section_ids):
+    """A run with discovered (Phase 3 confirmed) sections so assert_writable and
+    the range gate reach their target checks (D-16, MAP-04)."""
+    from kcs_core.profile import confirm_section
+
+    src = tmp_path / "dummy_source.dwg"
+    src.write_bytes(DUMMY.read_bytes())
+    run_dir = start_run(tmp_path, [src])
+    sections = []
+    for sid in section_ids:
+        metres = sid.split("-")[1]
+        sections.append(
+            {
+                "section_id": sid,
+                "station": {
+                    "original": f"Km30+{metres}",
+                    "metres": metres,
+                    "canonical_id": metres,
+                },
+                "confidence": "unique",
+                "entities": [],
+                "blocked": False,
+                "block_reason": "",
+                "evidence": {},
+            }
+        )
+    (run_dir / "sections.json").write_text(
+        json.dumps({"sections": sections}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    for sid in section_ids:
+        confirm_section(run_dir, _rect_summary(sid))
+    return run_dir
+
+
+def _rect_summary(section_id):
+    """Minimal confirmed summary (existing/design/closure rectangle) for a
+    section, mirroring test_confirm's helper (D-03, MAP-04)."""
+    metres = section_id.split("-")[1]
+    eh, dh, c1, c2 = (f"E-{section_id}", f"D-{section_id}",
+                      f"C1-{section_id}", f"C2-{section_id}")
+    entities = {
+        eh: {"dxftype": "LWPOLYLINE", "layer": "HT", "aci": 0, "linetype": "",
+             "closed": False, "points": [
+                 {"x": "0", "y": "0", "bulge": "0"}, {"x": "10", "y": "0", "bulge": "0"}]},
+        dh: {"dxftype": "LWPOLYLINE", "layer": "TK", "aci": 0, "linetype": "",
+             "closed": False, "points": [
+                 {"x": "0", "y": "2", "bulge": "0"}, {"x": "10", "y": "2", "bulge": "0"}]},
+        c1: {"dxftype": "LWPOLYLINE", "layer": "CLOSE", "aci": 0, "linetype": "",
+             "closed": False, "points": [
+                 {"x": "0", "y": "0", "bulge": "0"}, {"x": "0", "y": "2", "bulge": "0"}]},
+        c2: {"dxftype": "LWPOLYLINE", "layer": "CLOSE", "aci": 0, "linetype": "",
+             "closed": False, "points": [
+                 {"x": "10", "y": "0", "bulge": "0"}, {"x": "10", "y": "2", "bulge": "0"}]},
+    }
+    return {
+        "section_id": section_id,
+        "station": {"original": f"Km30+{metres}", "metres": metres, "canonical_id": metres},
+        "roles": {"existing": [eh], "design": [dh], "as-built": [], "k-boundary": []},
+        "closures": [c1, c2],
+        "not_applicable": {"as-built": "no-hc", "k-boundary": "no K"},
+        "units": "metres",
+        "units_confirmed": True,
+        "lobes": [],
+        "repairs": [],
+        "assignment": {},
+        "blocked": False,
+        "entities": entities,
+    }
+
+
+def _write_preview_for(run_dir, section_id):
+    envelope = Polygon([(-10, 0), (10, 0), (10, 0.55), (-10, 0.55)])
+    section = generate_lifts(
+        envelope,
+        _k98_profile(),
+        upper_ref_y=Decimal("0.55"),
+        centerline_x=Decimal("0"),
+        reference_confirmed=True,
+        centerline_confirmed=True,
+        section_id=section_id,
+    )
+    write_preview(run_dir, section_id, preview_canonical(section))
+    return section
+
+
+def test_write_gate_source_and_range(tmp_path):
+    """assert_lift_writable refuses while a listed section lacks an approved lift
+    token or the range gate, refuses output_path equal to a recorded source
+    (T-04-01), and returns None once section tokens + range token + Phase 3
+    assert_writable all pass (D-13, D-16)."""
+    run_dir = _make_run_with_sections(tmp_path, ["sec-30087"])
+    _write_preview_for(run_dir, "sec-30087")
+    # no section token -> D-13
+    with pytest.raises(LiftError, match="token"):
+        assert_lift_writable(run_dir, section_ids=["sec-30087"], range_id="R1",
+                             output_path=run_dir / "out.dwg")
+    # section token but no range token -> D-16 range gate
+    write_lift_approvals(run_dir, section_approval_token(run_dir, "sec-30087"))
+    with pytest.raises(LiftError, match="range"):
+        assert_lift_writable(run_dir, section_ids=["sec-30087"], range_id="R1",
+                             output_path=run_dir / "out.dwg")
+    # range present; output_path is the recorded source -> T-04-01
+    write_lift_approvals(run_dir, range_approval_token(run_dir, "R1"))
+    src = tmp_path / "dummy_source.dwg"
+    with pytest.raises(LiftError, match="source"):
+        assert_lift_writable(run_dir, section_ids=["sec-30087"], range_id="R1",
+                             output_path=src)
+    # all gates pass -> None
+    assert (
+        assert_lift_writable(run_dir, section_ids=["sec-30087"], range_id="R1",
+                             output_path=run_dir / "out.dwg")
+        is None
+    )
+
+
+def test_commit_one_file(tmp_path):
+    """After sequential previews of at least two sections, both previews persist;
+    build_commit_instructions loads every listed section file and yields a single
+    output_path (a .dwg under the run) whose components include both sections'
+    component_id sets; there is no per-section DWG path (D-13, D-16)."""
+    run_dir = _make_run_with_sections(tmp_path, ["sec-30087", "sec-30620"])
+    _write_preview_for(run_dir, "sec-30087")
+    _write_preview_for(run_dir, "sec-30620")
+    assert (run_dir / "previews" / "sec-30087.json").exists()
+    assert (run_dir / "previews" / "sec-30620.json").exists()
+    for sid in ("sec-30087", "sec-30620"):
+        write_lift_approvals(run_dir, section_approval_token(run_dir, sid))
+    write_lift_approvals(run_dir, range_approval_token(run_dir, "sec-30087..sec-30620"))
+    payload = build_commit_instructions(
+        run_dir, ["sec-30087", "sec-30620"], "sec-30087..sec-30620", run_dir / "annotated.dwg"
+    )
+    write_commit(run_dir, payload)
+    commit = json.loads((run_dir / "commit.json").read_text(encoding="utf-8"))
+    assert commit["output_path"].endswith("annotated.dwg")
+    component_ids = {c["component_id"] for c in commit["components"]}
+    for sid in ("sec-30087", "sec-30620"):
+        assert any(cid.startswith(sid) for cid in component_ids)
+    # one output path, no per-section .dwg entries
+    assert len([s for s in commit["sections"] if "dwg" in {k.lower() for k in s}]) == 0
+    assert "host_sequence" in commit
+
+
+def test_cli_lift_commit_refused(tmp_path, monkeypatch):
+    """kcs lift --commit exits 1 (stderr from LiftError) while unapproved and
+    writes no commit.json."""
+    from kcs_cli.main import main
+
+    run_dir = _make_run_with_sections(tmp_path, ["sec-30087"])
+    _write_preview_for(run_dir, "sec-30087")
+    monkeypatch.chdir(tmp_path)
+    rc = main([
+        "lift", "--commit", "--run", str(run_dir),
+        "--range-id", "R1", "--output", "out.dwg",
+    ])
+    assert rc == 1
+    assert not (run_dir / "commit.json").exists()
+
+
+def test_cli_lift_commit_ok(tmp_path, monkeypatch):
+    """After --approve-section for each target and --approve-range, --commit
+    writes commit.json covering both sections' components."""
+    from kcs_cli.main import main
+
+    run_dir = _make_run_with_sections(tmp_path, ["sec-30087", "sec-30620"])
+    _write_preview_for(run_dir, "sec-30087")
+    _write_preview_for(run_dir, "sec-30620")
+    for sid in ("sec-30087", "sec-30620"):
+        assert main([
+            "lift", "--approve-section", "--run", str(run_dir), "--section", sid
+        ]) == 0
+    assert main([
+        "lift", "--approve-range", "--run", str(run_dir), "--range-id", "R1"
+    ]) == 0
+    monkeypatch.chdir(tmp_path)
+    assert main([
+        "lift", "--commit", "--run", str(run_dir),
+        "--range-id", "R1", "--output", "out.dwg",
+    ]) == 0
+    commit = json.loads((run_dir / "commit.json").read_text(encoding="utf-8"))
+    component_ids = {c["component_id"] for c in commit["components"]}
+    for sid in ("sec-30087", "sec-30620"):
+        assert any(cid.startswith(sid) for cid in component_ids)
+
+
 def test_preview_overlay(tmp_path):
     """write_preview_dxf writes previews/{section_id}.dxf (plus preview.dxf copy)
     whose TEXT labels carry K98/L{idx}/{side}/t=0.15, whose KCS_K98 and KCS_K95
