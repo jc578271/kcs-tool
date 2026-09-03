@@ -22,6 +22,7 @@ CLAUDE.md). openpyxl is safe here only because we build a NEW plain .xlsx.
 
 import hashlib
 import json
+import os
 import re
 import shutil
 from decimal import Decimal
@@ -86,6 +87,31 @@ def _num(value) -> float | None:
     if value is None:
         return None
     return float(str(Decimal(str(value))))
+
+
+def _write_json_atomic(path: Path, payload) -> Path:
+    """Write payload as UTF-8 JSON to path atomically (temp file + os.replace).
+
+    A crash mid-write can never truncate the target: the payload is written to
+    a uniquely named temp file in the same directory, then os.replace moves it
+    onto the target. On any exception the temp file is removed and the error
+    re-raised, so a failed write leaves the previous file intact and no stray
+    temp files (I9)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{os.getpid()}.tmp"
+    try:
+        tmp.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return path
 
 
 def checking_blocked(run_dir: Path) -> list[str]:
@@ -524,9 +550,7 @@ def _write_cell_diff(run_dir: Path, report) -> Path:
         ],
     }
     path = run_dir / "dossier" / "cell_diff.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    return path
+    return _write_json_atomic(path, payload)
 
 
 def fill_dossier(
@@ -634,11 +658,7 @@ def fill_dossier(
 def _write_print_manifest(run_dir: Path, manifest: dict) -> Path:
     """Persist run_dir/dossier/print_manifest.json (inspectable, D-11/D-12)."""
     path = run_dir / "dossier" / "print_manifest.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    return path
+    return _write_json_atomic(path, manifest)
 
 
 def build_manifest(run_dir: Path, staged_xlsm: Path, template: Path) -> dict:
@@ -697,10 +717,7 @@ def write_dossier_approvals(run_dir: Path, token: dict) -> Path:
     if path.exists():
         ledger = json.loads(path.read_text(encoding="utf-8"))
     ledger.append(token)
-    path.write_text(
-        json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    return path
+    return _write_json_atomic(path, ledger)
 
 
 def _last_dossier_token(run_dir: Path, gate: str) -> dict | None:
@@ -856,9 +873,7 @@ def export_dossier_pdf(
         "order": order,
         "staged_xlsm_sha256": hashlib.sha256(Path(staged_xlsm).read_bytes()).hexdigest(),
     }
-    (run_dir / "dossier" / "print_preview.json").write_text(
-        json.dumps(preview, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    _write_json_atomic(run_dir / "dossier" / "print_preview.json", preview)
     return pdf
 
 

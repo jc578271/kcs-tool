@@ -15,6 +15,10 @@ Rules enforced in this module from the phase decisions:
   raises a single TemplateMapError carrying that list.
 - cell_diff walks the core mapping's insertion order and reports the first plus
   every remaining mapped mismatch; totals-only agreement is insufficient (D-03).
+
+Path resolution (I3, I4): templates/ and the committed fixture paths resolve
+checkout-relative to this repository; a missing templates tree refuses
+selection with no fallback.
 """
 
 import json
@@ -146,9 +150,12 @@ def load_cell_map(k_class: str, expected: dict | None = None) -> dict:
 
 
 def classify_template(path: Path) -> str | None:
-    """K95/K98/None from a parent folder name. K95 needs a folder containing
-    'Dap nen K95' with no le/thay/Dao; K98 needs 'Dap K98' with no le. lề, đào
-    and thay đất are out of this phase (T-05-02)."""
+    """K95/K98/None from a parent folder name (I3).
+
+    The matcher scans each parent folder name for the K95 token 'Dap nen K95'
+    (rejecting any name carrying the excluded le/thay/Dao tokens) or the K98
+    token 'Dap K98' (rejecting any name carrying the le token). lề, đào and
+    thay đất are out of this phase (T-05-02)."""
     path = Path(path)
     for parent in path.parents:
         name = parent.name

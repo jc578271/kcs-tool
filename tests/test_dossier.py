@@ -981,6 +981,70 @@ def test_aea_numbers_and_alias_refusal(tmp_path):
     assert "remaining_after_current" in str(ei.value)
 
 
+def test_atomic_ledger(tmp_path, monkeypatch):
+    """I9: a pre-existing dossier_approvals.json with one token survives a
+    failed write (os.replace raises once): the file content is unchanged, no
+    stray temp files remain, and the next successful write appends without
+    losing the first token. The same interrupted-write pattern is asserted for
+    cell_diff.json."""
+    import os
+    from types import SimpleNamespace
+
+    import kcs_core.dossier as d
+
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    d.write_dossier_approvals(run_dir, {"gate": "first", "approved": True})
+    ledger_path = run_dir / "dossier_approvals.json"
+    before = ledger_path.read_text(encoding="utf-8")
+
+    real_replace = os.replace
+    calls = {"n": 0}
+
+    def flaky_replace(src, dst):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError("simulated crash mid-write")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", flaky_replace)
+    with pytest.raises(OSError):
+        d.write_dossier_approvals(run_dir, {"gate": "second", "approved": True})
+
+    # the original ledger is intact and no temp files remain
+    assert ledger_path.read_text(encoding="utf-8") == before
+    assert not list(run_dir.glob(".*.tmp"))
+
+    # the next successful write appends without losing the first token
+    d.write_dossier_approvals(run_dir, {"gate": "second", "approved": True})
+    ledger = _load(ledger_path)
+    assert [t["gate"] for t in ledger] == ["first", "second"]
+
+    # cell_diff.json goes through the same atomic writer
+    report = SimpleNamespace(
+        first=SimpleNamespace(sheet="KL", ref="F13", core="2.00", excel="9.00"),
+        diffs=[SimpleNamespace(sheet="KL", ref="F13", core="2.00", excel="9.00")],
+    )
+    d._write_cell_diff(run_dir, report)
+    diff_path = run_dir / "dossier" / "cell_diff.json"
+    before_cd = diff_path.read_text(encoding="utf-8")
+
+    calls2 = {"n": 0}
+
+    def flaky2(src, dst):
+        calls2["n"] += 1
+        if calls2["n"] == 1:
+            raise OSError("simulated crash mid-write")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", flaky2)
+    with pytest.raises(OSError):
+        d._write_cell_diff(run_dir, report)
+    assert diff_path.read_text(encoding="utf-8") == before_cd
+    assert not list((run_dir / "dossier").glob(".*.tmp"))
+
+
 # ---------------------------------------------------------------------------
 # DOC-01 official XLSM fill (05-04): write gate, mapped projection, cell-diff
 # block. fill_and_recalc is monkeypatched (Excel is the 05-05 live contract).
