@@ -124,3 +124,50 @@ def _sheet_blank(ws) -> bool:
         return False
     except Exception:
         return True
+
+
+def export_pdf(
+    staged_xlsm: Path,
+    pdf_path: Path,
+    print_sheets: list[str] | None = None,
+) -> None:
+    """Export one combined print-set PDF honoring print areas (DOC-02, D-10).
+
+    pdf_path must not already exist (never overwrite; T-05-01). Opens the
+    staged copy with UpdateLinks=0 (T-05-04). Only sheets named in
+    print_sheets are exported: every other worksheet is set xlSheetHidden, and
+    the tabs are temporarily reordered (Worksheet.Move) so the visible tab
+    order equals print_sheets (Excel emits pages in tab order, which is not the
+    template macro order; D-10). The print group is selected and written to a
+    single PDF via SaveAs FileFormat 57 (xlTypePDF), which honors each sheet's
+    print area (the plan's IgnorePrintAreas=False intent; ExportAsFixedFormat
+    is broken in this host environment, documented in 05-05-SUMMARY). Visibility
+    is restored before Close (SaveChanges=False). Host boundary: OSError on a
+    pre-existing output, RuntimeError on COM failure."""
+    staged_xlsm = Path(staged_xlsm)
+    pdf_path = Path(pdf_path)
+    if pdf_path.exists():
+        raise OSError(f"pdf path already exists: {pdf_path}")
+    print_sheets = list(print_sheets or [])
+
+    excel = win32com.client.DispatchEx("Excel.Application")
+    excel.Visible = False
+    excel.DisplayAlerts = False
+    try:
+        wb = excel.Workbooks.Open(str(staged_xlsm), UpdateLinks=0)
+        try:
+            orig_visible = {s.Name: int(s.Visible) for s in wb.Sheets}
+            for s in wb.Sheets:
+                if s.Name not in print_sheets:
+                    s.Visible = 0  # xlSheetHidden: only the print set is exported
+            for name in reversed(print_sheets):
+                wb.Sheets(name).Move(Before=wb.Sheets(1))
+            wb.Sheets(print_sheets[0]).Activate()
+            wb.Sheets(print_sheets).Select()  # export exactly this group, in tab order
+            wb.SaveAs(str(pdf_path), FileFormat=57)  # xlTypePDF; honors print areas
+            for name, visible in orig_visible.items():
+                wb.Sheets(name).Visible = visible
+        finally:
+            wb.Close(SaveChanges=False)
+    finally:
+        excel.Quit()

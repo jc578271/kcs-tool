@@ -303,6 +303,114 @@ def test_manifest_blank(tmp_path, monkeypatch):
     assert pm["warnings"]
 
 
+def test_pdf_gates(tmp_path, monkeypatch):
+    """D-05/D-09/D-11/D-12/D-13: export_dossier_pdf is gated on a valid
+    content-bound print_manifest approval and a clean cell_diff; promote_pair
+    requires a current pdf approval and byte-copies both staged files to a
+    unique template-style stem under run_dir/dossier/, never overwriting (a
+    second promote uses a -2 suffix). Source template stays byte-identical."""
+    import hashlib
+
+    import kcs_core.dossier as d
+    import kcs_core.office as office
+
+    from kcs_core.run import start_run
+
+    order = _load(PRINT_SET)["order"]
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok"), ("Km30+200", "200.00", "ok")])
+    _seed_volume(run_dir, [(100.0, 30.0), (100.0, 40.0)])
+    monkeypatch.setattr(d, "assert_dossier_writable", lambda *a, **k: None)
+
+    staging_dir = run_dir / "dossier" / "staging"
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    staged = staging_dir / "DIAGNOSTIC-1.xlsm"
+    staged.write_bytes(b"PK staged xlsm")
+    template = tmp_path / "04-1 KCS K95 Km30+620 - Km30+800 dot 13 ok.xlsm"
+    template.write_bytes(b"PK template")
+
+    def fake_export(s, pdf, print_sheets=None):
+        Path(pdf).write_bytes(b"%PDF-1.4 fake binary /Type /Page body")
+        return None
+
+    monkeypatch.setattr(office, "export_pdf", fake_export)
+    monkeypatch.setattr(d, "_pdf_page_count", lambda path: 6)
+
+    layout = [
+        {"name": n, "print_area": "A1:E9", "page_count": 1, "paper": 9,
+         "orientation": 1, "blank": False}
+        for n in order
+    ]
+    monkeypatch.setattr(d.template_map, "print_set_from_macro", lambda t: order)
+    monkeypatch.setattr(d.office, "inspect_print_layout", lambda staged, sheets: layout)
+    manifest = d.build_manifest(run_dir, staged, template)
+    assert manifest["warnings"] == []
+
+    # GATE: no print_manifest approval token yet refuses export (D-11)
+    with pytest.raises(d.DossierError) as ei:
+        d.export_dossier_pdf(run_dir, "rid-1", staged)
+    assert "print_manifest" in str(ei.value)
+
+    d.write_dossier_approvals(run_dir, d.manifest_token(manifest))
+
+    # GATE: manifest content changed after approval invalidates the token (D-11)
+    pm = _load(run_dir / "dossier" / "print_manifest.json")
+    pm["order"] = list(reversed(pm["order"]))
+    (run_dir / "dossier" / "print_manifest.json").write_text(
+        json.dumps(pm, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    with pytest.raises(d.DossierError):
+        d.export_dossier_pdf(run_dir, "rid-1", staged)
+    (run_dir / "dossier" / "print_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    # GATE: cell_diff.json with remaining diffs refuses (D-05)
+    (run_dir / "dossier" / "cell_diff.json").write_text(
+        json.dumps(
+            {"first": {"ref": "F13"}, "count": 1,
+             "diffs": [{"sheet": "KL", "ref": "F13", "core": "2.00", "excel": "9.00"}]},
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(d.DossierError) as ei:
+        d.export_dossier_pdf(run_dir, "rid-1", staged)
+    assert "cell diff" in str(ei.value)
+    (run_dir / "dossier" / "cell_diff.json").write_text(
+        json.dumps({"first": None, "count": 0, "diffs": []}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+    # clean export -> staged .pdf + compact print_preview.json
+    pdf = d.export_dossier_pdf(run_dir, "rid-1", staged)
+    assert pdf.suffix == ".pdf"
+    assert pdf.is_relative_to(run_dir / "dossier" / "staging")
+    preview = _load(run_dir / "dossier" / "print_preview.json")
+    assert preview["page_count"] == 6 and preview["order"] == order
+
+    # pdf approval then promote_pair -> unique template-style stem (D-09/D-13)
+    meta = dict(preview)
+    meta["pdf_sha256"] = hashlib.sha256(pdf.read_bytes()).hexdigest()
+    d.write_dossier_approvals(run_dir, d.pdf_token(meta, reviewer="human"))
+
+    xlsm_out, pdf_out = d.promote_pair(
+        run_dir, staged, pdf, template, "Km30+087", "Km30+800"
+    )
+    assert xlsm_out.exists() and pdf_out.exists()
+    assert xlsm_out.is_relative_to(run_dir / "dossier")
+    assert not xlsm_out.is_relative_to(run_dir / "dossier" / "staging")
+    assert "Km30+087-Km30+800" in xlsm_out.name
+    assert xlsm_out.stem == pdf_out.stem
+    assert template.read_bytes() == b"PK template"  # source untouched
+
+    # promote again: same stem, -2 suffix, never overwrites (D-09)
+    xlsm2, pdf2 = d.promote_pair(run_dir, staged, pdf, template, "Km30+087", "Km30+800")
+    assert xlsm2.name == f"{xlsm_out.stem}-2.xlsm"
+    assert pdf2.name == f"{pdf_out.stem}-2.pdf"
+
+
 def test_checking_workbook(tmp_path):
     """write_checking emits the three tidy sheets Theo lý trình / Khoảng AEA /
     Lớp K with the exact header contracts in checking_xlsx_expected.json;
@@ -719,3 +827,41 @@ def test_cli_select(tmp_path, capsys, monkeypatch):
     )
     assert rc == 1
     assert "no remaining.json" in capsys.readouterr().err
+
+
+def test_cli_manifest(tmp_path, capsys, monkeypatch):
+    """kcs dossier --manifest and --approve-manifest are thin wrappers over
+    build_manifest + manifest_token/write_dossier_approvals that print the
+    resulting JSON paths and exit 0 (D-11)."""
+    import kcs_core.dossier as d
+
+    from kcs_cli.main import main
+    from kcs_core.run import start_run
+
+    order = _load(PRINT_SET)["order"]
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    staging_dir = run_dir / "dossier" / "staging"
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    (staging_dir / "DIAGNOSTIC-1.xlsm").write_bytes(b"PK staged")
+    template = tmp_path / "04-1 KCS K95 Km30+620 - Km30+800 dot 13 ok.xlsm"
+    template.write_bytes(b"PK template")
+
+    layout = [
+        {"name": n, "print_area": "A1:E9", "page_count": 1, "paper": 9,
+         "orientation": 1, "blank": False}
+        for n in order
+    ]
+    monkeypatch.setattr(d.template_map, "print_set_from_macro", lambda t: order)
+    monkeypatch.setattr(d.office, "inspect_print_layout", lambda staged, sheets: layout)
+
+    rc = main(
+        ["dossier", "--manifest", "--run", str(run_dir), "--template", str(template)]
+    )
+    assert rc == 0
+    assert capsys.readouterr().out.strip().endswith("print_manifest.json")
+
+    rc = main(["dossier", "--approve-manifest", "--run", str(run_dir)])
+    assert rc == 0
+    assert capsys.readouterr().out.strip().endswith("dossier_approvals.json")
+    ledger = _load(run_dir / "dossier_approvals.json")
+    assert any(t["gate"] == "print_manifest" for t in ledger)

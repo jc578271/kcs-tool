@@ -131,7 +131,8 @@ def test_clone_package_parts(tmp_path):
 def test_export_pdf(tmp_path):
     """export_pdf writes a PDF honoring print areas for the print-set sheets in
     the manifest order BIA1 then DM then PYC then NT then KT then KL (DOC-02,
-    D-10, D-12, D-13)."""
+    D-10, D-12, D-13). A real sample .xlsm is used so Excel can open a valid
+    workbook; page count and non-empty pages are checked with pymupdf."""
     import fitz
 
     from kcs_core.office import export_pdf
@@ -139,10 +140,14 @@ def test_export_pdf(tmp_path):
     order = json.loads(PRINT_SET.read_text(encoding="utf-8"))["order"]
     assert order == ["BIA1", "DM", "PYC", "NT", "KT", "KL"]
 
+    sample = _sample_xlsm("Dap nen K95")
+    if sample is None:
+        pytest.skip("no sample K95 .xlsm under templates/")
+
     staged = tmp_path / "staged.xlsm"
-    staged.write_bytes(b"PK\x03\x04 fake xlsm package for Wave 0 contract")
+    shutil.copy2(sample, staged)
     pdf = tmp_path / "out.pdf"
-    export_pdf(staged, pdf)
+    export_pdf(staged, pdf, order)
 
     assert pdf.exists()
     assert pdf.stat().st_size > 0

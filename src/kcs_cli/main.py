@@ -2,6 +2,7 @@
 functions are wrapped by the MCP driver in Phase 6."""
 
 import argparse
+import hashlib
 import json
 import shutil
 import sys
@@ -15,7 +16,17 @@ from kcs_core.area import AreaError, compute_areas
 from kcs_core.cad import CadError, parse_dxf, require_working_dxf
 from kcs_core.calc import VolumeError, compute_aea
 from kcs_core import template_map
-from kcs_core.dossier import DossierError, fill_dossier, write_checking
+from kcs_core.dossier import (
+    DossierError,
+    build_manifest,
+    export_dossier_pdf,
+    fill_dossier,
+    manifest_token,
+    pdf_token,
+    promote_pair,
+    write_checking,
+    write_dossier_approvals,
+)
 from kcs_core.geometry import (
     GeometryError,
     Region,
@@ -300,9 +311,86 @@ def _dossier_counts(run_dir: Path) -> tuple[int, int]:
     return len(rows), lift_count
 
 
+def _latest_staging(run_dir: Path, suffix: str) -> Path | None:
+    """Most recently staged dossier artifact by suffix (.xlsm/.pdf), or None."""
+    staging_dir = run_dir / "dossier" / "staging"
+    if not staging_dir.is_dir():
+        return None
+    files = sorted(
+        staging_dir.glob(f"*{suffix}"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    return files[0] if files else None
+
+
+def _load_json(path: Path) -> dict | None:
+    if not path.exists():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def _cmd_dossier(args: argparse.Namespace) -> int:
     run_dir = _resolve_run(args.run)
     try:
+        if args.manifest:
+            if not args.template:
+                print("--template is required with --manifest", file=sys.stderr)
+                return 1
+            staged = args.staged or _latest_staging(run_dir, ".xlsm")
+            if not staged:
+                print("no staged .xlsm; run kcs dossier --fill first", file=sys.stderr)
+                return 1
+            build_manifest(run_dir, staged, args.template)
+            print(str(run_dir / "dossier" / "print_manifest.json"))
+            return 0
+        if args.approve_manifest:
+            manifest = _load_json(run_dir / "dossier" / "print_manifest.json")
+            if not manifest:
+                print("no print_manifest.json; run kcs dossier --manifest first",
+                      file=sys.stderr)
+                return 1
+            write_dossier_approvals(run_dir, manifest_token(manifest, args.reviewer))
+            print(str(run_dir / "dossier_approvals.json"))
+            return 0
+        if args.pdf:
+            if not args.range_id:
+                print("--range-id is required with --pdf", file=sys.stderr)
+                return 1
+            staged = args.staged or _latest_staging(run_dir, ".xlsm")
+            if not staged:
+                print("no staged .xlsm; run kcs dossier --fill first", file=sys.stderr)
+                return 1
+            pdf = export_dossier_pdf(run_dir, args.range_id, staged, reviewer=args.reviewer)
+            print(str(pdf))
+            return 0
+        if args.approve_pdf:
+            if not args.range_id or not (args.start and args.end) or not args.template:
+                print(
+                    "--range-id, --start, --end and --template are required with "
+                    "--approve-pdf",
+                    file=sys.stderr,
+                )
+                return 1
+            staged = args.staged or _latest_staging(run_dir, ".xlsm")
+            pdf = args.pdf_path or _latest_staging(run_dir, ".pdf")
+            if not staged or not pdf:
+                print("no staged .xlsm/.pdf; run kcs dossier --pdf first", file=sys.stderr)
+                return 1
+            preview = _load_json(run_dir / "dossier" / "print_preview.json")
+            if not preview:
+                print("no print_preview.json; run kcs dossier --pdf first",
+                      file=sys.stderr)
+                return 1
+            meta = dict(preview)
+            meta["pdf_sha256"] = hashlib.sha256(pdf.read_bytes()).hexdigest()
+            write_dossier_approvals(run_dir, pdf_token(meta, args.reviewer))
+            xlsm_out, pdf_out = promote_pair(
+                run_dir, staged, pdf, args.template, args.start, args.end
+            )
+            print(str(xlsm_out))
+            print(str(pdf_out))
+            return 0
         if args.checking:
             if not (args.start and args.end and args.k_class):
                 print(
@@ -356,7 +444,11 @@ def _cmd_dossier(args: argparse.Namespace) -> int:
             )
             print(str(path))
             return 0
-        print("one of --checking/--select/--fill is required", file=sys.stderr)
+        print(
+            "one of --checking/--select/--fill/--manifest/--approve-manifest/"
+            "--pdf/--approve-pdf is required",
+            file=sys.stderr,
+        )
         return 1
     except (DossierError, template_map.TemplateMapError) as e:
         for err in e.errors:
@@ -662,20 +754,41 @@ def build_parser() -> argparse.ArgumentParser:
     dossier_action.add_argument(
         "--fill", action="store_true", help="clone+fill the matching template into dossier/staging (cell-diff gated)"
     )
+    dossier_action.add_argument(
+        "--manifest", action="store_true", help="build the ordered print manifest (macro print set)"
+    )
+    dossier_action.add_argument(
+        "--approve-manifest", action="store_true", help="approve the current print_manifest.json (content-bound)"
+    )
+    dossier_action.add_argument(
+        "--pdf", action="store_true", help="export the staged combined print-set PDF (gated on approvals)"
+    )
+    dossier_action.add_argument(
+        "--approve-pdf", action="store_true", help="approve the staged PDF then promote the XLSM/PDF pair"
+    )
     p_dossier.add_argument("--start", help="chainage range start")
     p_dossier.add_argument("--end", help="chainage range end")
     p_dossier.add_argument("--k-class", choices=["K95", "K98"], help="K class")
-    p_dossier.add_argument("--range-id", help="range id; required with --fill")
+    p_dossier.add_argument("--range-id", help="range id; required with --fill/--pdf/--approve-pdf")
     p_dossier.add_argument(
         "--templates", type=Path, help="templates root (default repo templates/)"
     )
     p_dossier.add_argument(
-        "--template", type=Path, help="explicit template path (--select/--fill)"
+        "--template", type=Path, help="explicit template path (--select/--fill/--manifest/--approve-pdf)"
     )
     p_dossier.add_argument(
         "--draft",
         action="store_true",
         help="force DRAFT marking; default auto when the run is unresolved",
+    )
+    p_dossier.add_argument(
+        "--staged", type=Path, help="staged .xlsm path (default latest under dossier/staging)"
+    )
+    p_dossier.add_argument(
+        "--pdf-path", type=Path, help="staged .pdf path (--approve-pdf; default latest)"
+    )
+    p_dossier.add_argument(
+        "--reviewer", default="human", help="reviewer name for approval tokens"
     )
     p_dossier.set_defaults(func=_cmd_dossier)
 

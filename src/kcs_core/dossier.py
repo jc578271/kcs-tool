@@ -20,8 +20,10 @@ Excel COM, never calls compute_aea, and never saves a .xlsm (host/core split,
 CLAUDE.md). openpyxl is safe here only because we build a NEW plain .xlsx.
 """
 
+import hashlib
 import json
 import re
+import shutil
 from decimal import Decimal
 from pathlib import Path
 
@@ -30,7 +32,7 @@ from openpyxl import Workbook
 from kcs_core import office, template_map
 from kcs_core.area import AreaError, assert_writable
 from kcs_core.golden import GoldenProfile
-from kcs_core.profile import summary_hash
+from kcs_core.profile import summary_hash, token_valid
 from kcs_core.run import verify_sources
 from kcs_core.station import Station, parse_station
 
@@ -643,3 +645,176 @@ def _last_dossier_token(run_dir: Path, gate: str) -> dict | None:
         if tok.get("gate") == gate:
             return tok
     return None
+
+
+# ---------------------------------------------------------------------------
+# DOC-02 print-set PDF + unique-stem pair promotion (D-05, D-09, D-12, D-13).
+# The core counts PDF pages with a stdlib byte scan (T-05-SC: no pymupdf).
+# ---------------------------------------------------------------------------
+
+
+def _pdf_page_count(path: Path) -> int:
+    """Number of page objects in a PDF via a stdlib byte scan (T-05-SC).
+
+    Counts /Type /Page minus /Type /Pages so the catalog node is not counted as
+    a page. Zero bytes -> 0 (empty)."""
+    data = Path(path).read_bytes()
+    if not data:
+        return 0
+    return data.count(b"/Type /Page") - data.count(b"/Type /Pages")
+
+
+def _unique_staging_pdf(staging_dir: Path) -> Path:
+    """Clearly non-final staging .pdf path that never collides (D-05/D-09)."""
+    base = staging_dir / "DIAGNOSTIC"
+    candidate = base.with_suffix(".pdf")
+    n = 2
+    while candidate.exists():
+        candidate = staging_dir / f"DIAGNOSTIC-{n}.pdf"
+        n += 1
+    return candidate
+
+
+def _unique_stem_paths(out_dir: Path, stem: str) -> tuple[Path, Path]:
+    """Never-overwrite (stem).xlsm/.pdf pair; -2, -3, ... on collision (D-09)."""
+    xlsm = out_dir / f"{stem}.xlsm"
+    pdf = out_dir / f"{stem}.pdf"
+    n = 2
+    while xlsm.exists() or pdf.exists():
+        xlsm = out_dir / f"{stem}-{n}.xlsm"
+        pdf = out_dir / f"{stem}-{n}.pdf"
+        n += 1
+    return xlsm, pdf
+
+
+_KM_PART = r"Km\s*\d+\+\d+(?:[.,]\d+)?|Km\s*\d{3,6}"
+_RANGE_SPAN = re.compile(rf"\s*({_KM_PART})\s*[-–]\s*({_KM_PART})\s*", re.I)
+_KM_TOKEN = re.compile(_KM_PART, re.I)
+
+
+def _promotion_stem(template: Path, start_original: str, end_original: str) -> str:
+    """Template-style stem with the filename range replaced by the requested
+    original station labels, keeping the dossier/đợt prefix (D-09)."""
+    name = Path(template).stem
+    m = _RANGE_SPAN.search(name)
+    if m:
+        span = m.start(), m.end()
+    else:
+        toks = list(_KM_TOKEN.finditer(name))
+        if not toks:
+            raise DossierError(
+                [f"cannot find a Km range in template name: {name} (D-09)"]
+            )
+        span = toks[0].start(), toks[-1].end()
+    stem = name[: span[0]] + f"{start_original}-{end_original}" + name[span[1]:]
+    return stem.strip()
+
+
+def export_dossier_pdf(
+    run_dir: Path,
+    range_id: str,
+    staged_xlsm: Path,
+    reviewer: str = "human",
+) -> Path:
+    """Export the staged printing PDF gated on approvals and a clean cell diff.
+
+    assert_dossier_writable first (D-17), refuses any mapped cell diff (D-05),
+    requires a manifest and a token_valid print_manifest approval for the
+    current manifest (D-11). Exports via office.export_pdf in manifest order
+    and compares _pdf_page_count to the approved manifest page total. A
+    mismatch or zero pages raises leaving both staged files (D-12/D-13).
+    On success writes run_dir/dossier/print_preview.json (compact page
+    count/order) and returns the staged .pdf."""
+    run_dir = Path(run_dir)
+    assert_dossier_writable(run_dir, range_id)
+
+    diff = _load_json(run_dir / "dossier" / "cell_diff.json") or {}
+    if diff.get("diffs"):
+        raise DossierError(
+            [
+                f"{len(diff['diffs'])} mapped cell diff(s) remain; refusing to "
+                f"export a PDF (D-05)"
+            ]
+        )
+
+    manifest = _load_json(run_dir / "dossier" / "print_manifest.json")
+    if not manifest:
+        raise DossierError(["no print_manifest.json; run build_manifest first (D-11)"])
+    tok = _last_dossier_token(run_dir, "print_manifest")
+    if not tok or not token_valid(tok, manifest):
+        raise DossierError(
+            ["stale or missing print_manifest approval; approve the manifest first (D-11)"]
+        )
+
+    staging_dir = run_dir / "dossier" / "staging"
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    pdf = _unique_staging_pdf(staging_dir)
+    order = manifest["order"]
+    office.export_pdf(Path(staged_xlsm), pdf, order)
+
+    count = _pdf_page_count(pdf)
+    expected = sum(int(s.get("page_count") or 0) for s in manifest["sheets"])
+    if count == 0 or count != expected:
+        raise DossierError(
+            [
+                f"PDF page count {count} != approved manifest {expected}; kept "
+                f"staging {pdf}; fix print areas and re-approve the manifest (D-12/D-13)"
+            ]
+        )
+
+    preview = {"page_count": count, "order": order}
+    (run_dir / "dossier" / "print_preview.json").write_text(
+        json.dumps(preview, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return pdf
+
+
+def pdf_token(meta: dict, reviewer: str = "human") -> dict:
+    """Content-bound final PDF approval token (D-13). meta carries order,
+    page_count and pdf_sha256."""
+    return {
+        "gate": "pdf",
+        "summary_hash": summary_hash(meta),
+        "approved": True,
+        "reviewer": reviewer,
+    }
+
+
+def promote_pair(
+    run_dir: Path,
+    staged_xlsm: Path,
+    staged_pdf: Path,
+    template: Path,
+    start_original: str,
+    end_original: str,
+) -> tuple[Path, Path]:
+    """Promote the staged XLSM/PDF to a unique template-style stem in
+    run_dir/dossier/ without overwriting anything (D-09, T-05-01).
+
+    Requires a pdf approval that is valid against the current print_preview.json
+    plus the staged pdf's sha256 (D-13). Both official files share one stem
+    (template name with its Km range replaced by requested originals) and are
+    byte-copied from staging only; existing paths get -2, -3, ... Suffixes.
+    Source templates and existing accepted paths are never written."""
+    run_dir = Path(run_dir)
+
+    preview = _load_json(run_dir / "dossier" / "print_preview.json")
+    if not preview:
+        raise DossierError(
+            ["no print_preview.json; run export_dossier_pdf and approve first (D-13)"]
+        )
+    pdf_path = Path(staged_pdf)
+    meta = dict(preview)
+    meta["pdf_sha256"] = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+    tok = _last_dossier_token(run_dir, "pdf")
+    if not tok or not token_valid(tok, meta):
+        raise DossierError(
+            ["stale or missing pdf approval; approve the pdf first (D-13)"]
+        )
+
+    stem = _promotion_stem(Path(template), start_original, end_original)
+    out_dir = run_dir / "dossier"
+    xlsm_path, pdf_out = _unique_stem_paths(out_dir, stem)
+    shutil.copy2(Path(staged_xlsm), xlsm_path)
+    shutil.copy2(pdf_path, pdf_out)
+    return xlsm_path, pdf_out
