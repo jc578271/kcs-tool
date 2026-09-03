@@ -3,16 +3,16 @@ gsd_state_version: 1.0
 current_phase: 05
 current_phase_name: KCS Dossier Export
 status: executing
-stopped_at: Phase 5 context gathered
-last_updated: "2026-09-02T17:50:18.002Z"
-last_activity: 2026-09-02
-last_activity_desc: Phase 04 complete, transitioned to Phase 5
-state_head: 4cfb04bb9bcf66ca4d175e088eee4ae0ab0543a4
+stopped_at: Completed 05-01-PLAN.md
+last_updated: "2026-09-03T13:47:17.078Z"
+last_activity: 2026-09-03
+last_activity_desc: Phase 05 execution started
+state_head: 804a2d79fe6a58551ef9603012890b80e49ecbae
 progress:
   total_phases: 7
   completed_phases: 4
   total_plans: 25
-  completed_plans: 20
+  completed_plans: 21
   percent: 57
 ---
 
@@ -27,10 +27,10 @@ See: .planning/PROJECT.md (updated 2026-09-02)
 
 ## Current Position
 
-Phase: 05 (KCS Dossier Export) — READY TO EXECUTE
-Plan: Not started
+Phase: 05 (KCS Dossier Export) — EXECUTING
+Plan: 2 of 5
 Status: Ready to execute
-Last activity: 2026-09-02 — Phase 04 complete, transitioned to Phase 5
+Last activity: 2026-09-03 — Phase 05 execution started
 
 Progress: [██████░░░░] 57%
 
@@ -76,6 +76,7 @@ Progress: [██████░░░░] 57%
 | Phase 04-remaining-quantities-and-lift-cut P03 | 25 | 2 tasks | 4 files |
 | Phase 04-remaining-quantities-and-lift-cut P04 | 65 | 3 tasks | 2 files |
 | Phase 04-remaining-quantities-and-lift-cut P05 | 130 | 2 tasks | 5 files |
+| Phase 05-kcs-dossier-export P01 | 4 min | 2 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -120,6 +121,7 @@ Recent decisions affecting current work:
 - [Phase 04]: apply_section_override returns a new LiftProfile carrying the applied overrides; preview_canonical emits them under profile.override so any override changes summary_hash and invalidates the prior token (D-08, T-04-05)
 - [Phase 04]: Preview overlay DXF is the D-14 source/reference identity (envelope + upper reference); component_id stored as appid-KCS xdata and in the hashed preview JSON (D-15)
 - [Phase 04]: Range gate is the only commit license, bound to the canonical {section_id: preview_hash}; sequential --preview never cross-invalidates; commit.json is one output_path .dwg, core never writes a DWG (D-16, T-04-01)
+- [Phase 05-kcs-dossier-export]: Fingerprint fixtures (template_fingerprint_k95/k98.json) extracted from the live sample XLSMs read-only (zipfile + openpyxl, never Workbook.save) so package_parts counts, sheets, print areas and capacity are real; mitigates T-05-01/T-05-02. — Wave 0 seed only: derived_formulas holds the five live D-03 refs (KL!F13, KL!E14, KL!I14, dtich!G60, dtich!G77); the full station/interval/total address list is deferred to 05-03 per RESEARCH A2 and the plan's "do not invent a guessed full list". capacity_lifts 0 for both classes (station-grain data band only); defined_names limited to lytrinh1 (intersects mapped refs), excluding the ~599-name junk dump.
 
 ### Pending Todos
 
@@ -139,6 +141,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-02T16:24:06.409Z
-Stopped at: Phase 5 context gathered
-Resume file: .planning/phases/05-kcs-dossier-export/05-CONTEXT.md
+Last session: 2026-09-03T13:46:47.517Z
+Stopped at: Completed 05-01-PLAN.md
+Resume file: None

@@ -168,7 +168,7 @@ Plans:
 Plans:
 **Wave 1**
 
-- [ ] 05-01-PLAN.md — Wave 0 tests, fingerprint fixtures, pywin32
+- [x] 05-01-PLAN.md — Wave 0 tests, fingerprint fixtures, pywin32
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
