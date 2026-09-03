@@ -127,7 +127,7 @@ Each task was committed atomically:
 1. **Task 1: Write DOC Wave 0 tests and fingerprint / checking / print-set fixtures** - `a41edc7` (test)
 2. **Task 2: Write Excel COM Wave 0 tests and add pywin32** - `804a2d7` (test)
 
-**Plan metadata:** `(pending metadata commit)`
+**Plan metadata:** `2379fbc` (docs: complete 05-01 plan)
 
 _Note: both tasks are TDD-RED Wave 0 scaffolds — implementation of kcs_core.dossier/template_map/office is deliberately deferred to 05-02..05-05, so there is no GREEN commit in this plan by design._
 
