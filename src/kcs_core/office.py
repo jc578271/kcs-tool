@@ -66,3 +66,61 @@ def fill_and_recalc(
         return results
     finally:
         excel.Quit()
+
+
+def inspect_print_layout(staged_xlsm: Path, sheets: list[str]) -> list[dict]:
+    """Read each print-set sheet's print area, page setting, and blankness (D-11).
+
+    sheets is the template macro print list (D-10), not worksheet tab order.
+    Opens with UpdateLinks=0 (T-05-04) and never saves. page_count is
+    HPageBreaks.Count + 1 when a print area is set, else 0 (a missing/empty
+    print area blocks export, D-12). blank is True when UsedRange is missing or
+    is a single empty cell. This is the host boundary: OSError/RuntimeError on
+    COM failure; no domain rules here."""
+    staged_xlsm = Path(staged_xlsm)
+    sheets = list(sheets or [])
+    excel = win32com.client.DispatchEx("Excel.Application")
+    excel.Visible = False
+    excel.DisplayAlerts = False
+    try:
+        wb = excel.Workbooks.Open(str(staged_xlsm), UpdateLinks=0)
+        try:
+            layout: list[dict] = []
+            for name in sheets:
+                ws = wb.Sheets(name)
+                print_area = None
+                area = ws.PageSetup.PrintArea
+                if area:
+                    print_area = str(area)
+                page_count = (int(ws.HPageBreaks.Count) + 1) if print_area else 0
+                paper = int(ws.PageSetup.PaperSize)
+                orientation = int(ws.PageSetup.Orientation)
+                layout.append(
+                    {
+                        "name": name,
+                        "print_area": print_area,
+                        "page_count": page_count,
+                        "paper": paper,
+                        "orientation": orientation,
+                        "blank": _sheet_blank(ws),
+                    }
+                )
+            return layout
+        finally:
+            wb.Close(SaveChanges=False)
+    finally:
+        excel.Quit()
+
+
+def _sheet_blank(ws) -> bool:
+    """True when the sheet has no used range, or a single empty cell (D-12)."""
+    try:
+        used = ws.UsedRange
+        if used is None:
+            return True
+        if int(used.Count) == 1:
+            val = used.Value
+            return val is None or (isinstance(val, str) and not val.strip())
+        return False
+    except Exception:
+        return True

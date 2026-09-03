@@ -552,3 +552,94 @@ def fill_dossier(
             ]
         )
     return staging
+
+
+# ---------------------------------------------------------------------------
+# DOC-02 print manifest + content-bound approval (D-10, D-11, D-12)
+# print_manifest.json / dossier_approvals.json are written here (dossier.py),
+# not in result.py (PATTERNS.md MOD declined).
+# ---------------------------------------------------------------------------
+
+
+def _write_print_manifest(run_dir: Path, manifest: dict) -> Path:
+    """Persist run_dir/dossier/print_manifest.json (inspectable, D-11/D-12)."""
+    path = run_dir / "dossier" / "print_manifest.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return path
+
+
+def build_manifest(run_dir: Path, staged_xlsm: Path, template: Path) -> dict:
+    """Build the ordered print manifest from the template macro print set (D-10).
+
+    order = print_set_from_macro(template); an empty set raises (DOC-02 empty).
+    inspect_print_layout reads each listed sheet's print area/page/blankness in
+    macro order. A listed sheet with a missing/empty print area or a blank used
+    range blocks export: print_manifest.json is written anyway (inspectable)
+    and then DossierError names every bad sheet — the sheet is never dropped
+    from the list (D-12)."""
+    run_dir = Path(run_dir)
+    order = template_map.print_set_from_macro(template)
+    if not order:
+        raise DossierError(
+            ["empty print set from template macro; refusing to build a manifest (DOC-02)"]
+        )
+    layout = office.inspect_print_layout(Path(staged_xlsm), order)
+
+    warnings: list[str] = []
+    errors: list[str] = []
+    for row in layout:
+        if not row.get("print_area") or row.get("blank"):
+            msg = (
+                f"print-set sheet {row['name']}: missing/invalid print area or "
+                f"blank rendered page (D-12)"
+            )
+            warnings.append(msg)
+            errors.append(msg)
+
+    manifest = {"order": order, "sheets": layout, "warnings": warnings}
+    _write_print_manifest(run_dir, manifest)
+    if errors:
+        raise DossierError(errors)
+    return manifest
+
+
+def manifest_token(manifest: dict, reviewer: str = "human") -> dict:
+    """Content-bound print_manifest approval token (D-11)."""
+    return {
+        "gate": "print_manifest",
+        "summary_hash": summary_hash(manifest),
+        "approved": True,
+        "reviewer": reviewer,
+    }
+
+
+def write_dossier_approvals(run_dir: Path, token: dict) -> Path:
+    """Append one approval token to run_dir/dossier_approvals.json (ledger).
+
+    One ledger file per gate set keeps manifest/PDF/other approvals valid
+    independently; mirrors write_lift_approvals shape (PATTERNS.md)."""
+    run_dir = Path(run_dir)
+    path = run_dir / "dossier_approvals.json"
+    ledger: list = []
+    if path.exists():
+        ledger = json.loads(path.read_text(encoding="utf-8"))
+    ledger.append(token)
+    path.write_text(
+        json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return path
+
+
+def _last_dossier_token(run_dir: Path, gate: str) -> dict | None:
+    """Most recent dossier_approvals token for a gate; None when absent."""
+    path = run_dir / "dossier_approvals.json"
+    if not path.exists():
+        return None
+    ledger = json.loads(path.read_text(encoding="utf-8"))
+    for tok in reversed(ledger):
+        if tok.get("gate") == gate:
+            return tok
+    return None

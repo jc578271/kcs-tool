@@ -204,8 +204,103 @@ def test_cell_diff():
     assert report.first.ref == "B"
 
 
-def test_manifest():
-    pytest.skip("05-05 implements print-set manifest extraction and approval")
+def test_manifest(tmp_path, monkeypatch):
+    """D-10/D-11/D-12/DOC-02: build_manifest order is the template macro print
+    set (BIA1 then DM then PYC then NT then KT then KL); each entry carries
+    print_area, page_count, paper, orientation; warnings is empty on a clean
+    layout. manifest_token binds the approval to that content (reviewer human);
+    token_valid True for the exact manifest, False once the order is shuffled.
+    An empty print_set_from_macro result raises DossierError (DOC-02 empty)."""
+    import kcs_core.dossier as d
+
+    from kcs_core.profile import token_valid
+    from kcs_core.run import start_run
+
+    order = _load(PRINT_SET)["order"]
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    staged = tmp_path / "staged.xlsm"
+    staged.write_bytes(b"PK staged")
+    template = tmp_path / "t.xlsm"
+    template.write_bytes(b"PK template")
+
+    monkeypatch.setattr(d.template_map, "print_set_from_macro", lambda t: order)
+    layout = [
+        {
+            "name": n,
+            "print_area": "A1:E9",
+            "page_count": 1,
+            "paper": 9,
+            "orientation": 1,
+            "blank": False,
+        }
+        for n in order
+    ]
+    monkeypatch.setattr(d.office, "inspect_print_layout", lambda staged, sheets: layout)
+
+    manifest = d.build_manifest(run_dir, staged, template)
+    assert manifest["order"] == order
+    assert [s["name"] for s in manifest["sheets"]] == order
+    assert manifest["warnings"] == []
+    for s in manifest["sheets"]:
+        assert s["print_area"] and s["page_count"] == 1
+        assert "paper" in s and "orientation" in s
+    pm = _load(run_dir / "dossier" / "print_manifest.json")
+    assert pm["order"] == order
+
+    tok = d.manifest_token(manifest, reviewer="human")
+    assert tok["gate"] == "print_manifest" and tok["approved"] is True
+    assert token_valid(tok, manifest) is True
+    shuffled = dict(manifest)
+    shuffled["order"] = list(reversed(order))
+    assert token_valid(tok, shuffled) is False
+
+    d.write_dossier_approvals(run_dir, tok)
+    ledger = _load(run_dir / "dossier_approvals.json")
+    assert any(t["gate"] == "print_manifest" for t in ledger)
+
+    # empty print set blocks the manifest (DOC-02 empty)
+    monkeypatch.setattr(d.template_map, "print_set_from_macro", lambda t: [])
+    with pytest.raises(d.DossierError) as ei:
+        d.build_manifest(run_dir, staged, template)
+    assert "empty print set" in str(ei.value)
+
+
+def test_manifest_blank(tmp_path, monkeypatch):
+    """D-12: a listed sheet that is blank blocks export with that sheet named,
+    and is retained (not omitted) in the inspectable print_manifest.json."""
+    import kcs_core.dossier as d
+
+    from kcs_core.run import start_run
+
+    order = _load(PRINT_SET)["order"]
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    staged = tmp_path / "staged.xlsm"
+    staged.write_bytes(b"PK staged")
+    template = tmp_path / "t.xlsm"
+    template.write_bytes(b"PK template")
+
+    monkeypatch.setattr(d.template_map, "print_set_from_macro", lambda t: order)
+    layout = [
+        {
+            "name": n,
+            "print_area": "A1:E9",
+            "page_count": 1,
+            "paper": 9,
+            "orientation": 1,
+            "blank": False,
+        }
+        for n in order
+    ]
+    layout[2]["blank"] = True  # PYC renders blank
+    monkeypatch.setattr(d.office, "inspect_print_layout", lambda staged, sheets: layout)
+
+    with pytest.raises(d.DossierError) as ei:
+        d.build_manifest(run_dir, staged, template)
+    assert "PYC" in str(ei.value)
+    # the manifest is still written (inspectable) and keeps the problematic sheet
+    pm = _load(run_dir / "dossier" / "print_manifest.json")
+    assert [s["name"] for s in pm["sheets"]] == order
+    assert pm["warnings"]
 
 
 def test_checking_workbook(tmp_path):
