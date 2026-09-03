@@ -21,13 +21,18 @@ CLAUDE.md). openpyxl is safe here only because we build a NEW plain .xlsx.
 """
 
 import json
+import re
 from decimal import Decimal
 from pathlib import Path
 
 from openpyxl import Workbook
 
+from kcs_core import office, template_map
+from kcs_core.area import AreaError, assert_writable
+from kcs_core.golden import GoldenProfile
 from kcs_core.profile import summary_hash
 from kcs_core.run import verify_sources
+from kcs_core.station import Station, parse_station
 
 THEO_HEADERS = ["STT", "Lý trình", "canonical_id", "area", "status", "warnings"]
 AEA_HEADERS = ["Từ", "Đến", "L", "A1", "A2", "V_core", "V_check", "delta"]
@@ -251,3 +256,299 @@ def _fill_lop_k(wb: Workbook, run_dir: Path) -> None:
                     preview_hash,
                 ]
             )
+
+
+# ---------------------------------------------------------------------------
+# DOC-01 official XLSM projection: write gate, mapped projection, fill_dossier
+# (D-01..D-09). Core remains the numeric authority; Excel COM is the host.
+# ---------------------------------------------------------------------------
+
+
+def assert_dossier_writable(
+    run_dir: Path,
+    range_id: str,
+    output_path: Path | None = None,
+) -> None:
+    """Refuse an official XLSM write until sources are active, the checking
+    workbook reports no unresolved rows, Phase 3 confirm tokens and the lift
+    range gate pass, and an output path stays under the run with a .xlsm
+    suffix and is never a recorded source (D-09, D-17, T-05-01, T-05-03)."""
+    run_dir = Path(run_dir)
+    status = verify_sources(run_dir)
+    if status != "active":
+        raise DossierError([f"run is {status}; refusing an official XLSM (D-13)"])
+    blocked = checking_blocked(run_dir)
+    if blocked:
+        raise DossierError([f"official XLSM write blocked: {reason} (D-17)" for reason in blocked])
+    try:
+        assert_writable(run_dir, range_id=range_id)
+    except AreaError as e:
+        raise DossierError(list(e.errors)) from e
+
+    if output_path is not None:
+        op = Path(output_path)
+        op = op if op.is_absolute() else (run_dir / op)
+        resolved = op.resolve()
+        manifest = _load_json(run_dir / "run.json") or {}
+        for rec in manifest.get("sources", []):
+            if resolved == Path(rec["path"]).resolve():
+                raise DossierError([f"output path {resolved} is a recorded source (T-05-01)"])
+        if not resolved.is_relative_to(run_dir.resolve()):
+            raise DossierError([f"output path {resolved} escapes the run directory (T-05-03)"])
+        if resolved.suffix.lower() != ".xlsm":
+            raise DossierError([f"output path must end in .xlsm: {resolved}"])
+    return None
+
+
+def _ref_row(ref) -> int:
+    """Row number from a single-cell ref like 'N4' -> 4 (for row grouping)."""
+    digits = re.sub(r"\D", "", str(ref))
+    return int(digits) if digits else 0
+
+
+def _cell_key(cell: dict) -> tuple:
+    return (_ref_row(cell.get("ref", "")), cell.get("sheet", ""), cell.get("ref", ""))
+
+
+def _station_original(label) -> str:
+    res = parse_station(str(label))
+    return res.original if isinstance(res, Station) else str(label)
+
+
+def _identity_values(cell_map: dict, run_dir: Path, start: str, end: str, station_count: int) -> dict:
+    """Identity writable cells (D-02/D-04) mapped from run.json/start-end/layer count."""
+    run = _load_json(run_dir / "run.json") or {}
+    label = run.get("label") or "KCS"
+    start_orig = _station_original(start)
+    end_orig = _station_original(end)
+    lookup = {
+        ("In HS", "B2"): start_orig,
+        ("In HS", "D2"): end_orig,
+        ("In HS", "E2"): str(station_count),
+        ("DATA", "B2"): label,
+        ("DATA", "B3"): start_orig,
+        ("DATA", "B4"): end_orig,
+        ("DATA", "B5"): f"{start_orig} - {end_orig}",
+        ("Muc luc", "D2"): start_orig,
+        ("Muc luc", "E2"): end_orig,
+        ("PYC", "O3"): label,
+        ("PYC", "O4"): label,
+        ("PYC", "M9"): label,
+    }
+    out: dict[str, dict] = {}
+    for wi in cell_map.get("writable_inputs", []):
+        if wi.get("role") == "identity":
+            out.setdefault(wi["sheet"], {})[wi["ref"]] = lookup.get(
+                (wi["sheet"], wi["ref"]), label
+            )
+    return out
+
+
+def _remaining_intervals(rv: dict | None) -> list[dict]:
+    """remaining_volume.json intervals for the nền remaining_after series."""
+    if not rv:
+        return []
+    intervals = rv.get("intervals", {}) or {}
+    alias = (
+        "remaining_after_current"
+        if "remaining_after_current" in intervals
+        else (next(iter(intervals), None))
+    )
+    return (intervals.get(alias) if alias else None) or []
+
+
+def _fill_station_inputs(cell_map: dict, rem_rows: list[dict]) -> dict[str, dict]:
+    """Station_input writable cells: row i (ascending) takes station row i;
+    refs beyond the remaining.json list are cleared to None (D-04)."""
+    cells = [wi for wi in cell_map.get("writable_inputs", []) if wi.get("role") == "station_input"]
+    out: dict[str, dict] = {}
+    for i, wi in enumerate(sorted(cells, key=_cell_key)):
+        value = None
+        if i < len(rem_rows):
+            value = (rem_rows[i].get("station") or {}).get("original")
+        out.setdefault(wi["sheet"], {})[wi["ref"]] = value
+    return out
+
+
+def lift_components(run_dir: Path, k_class: str) -> list[dict]:
+    """previews/*.json components matching k_class (empty when none; D-15)."""
+    k_class = k_class.upper()
+    comps: list[dict] = []
+    previews_dir = run_dir / "previews"
+    if not previews_dir.is_dir():
+        return comps
+    for p in sorted(previews_dir.glob("*.json")):
+        preview = _load_json(p) or {}
+        for comp in preview.get("components", []) or []:
+            if (comp.get("k_class") or "").upper() == k_class:
+                comps.append(comp)
+    return comps
+
+
+def _fill_lift_inputs(cell_map: dict, lift_comps: list[dict]) -> dict[str, dict]:
+    """lift_input writable cells: row i takes component i; excess cleared (D-04)."""
+    cells = [wi for wi in cell_map.get("writable_inputs", []) if wi.get("role") == "lift_input"]
+    out: dict[str, dict] = {}
+    for i, wi in enumerate(sorted(cells, key=_cell_key)):
+        value = None
+        if i < len(lift_comps):
+            value = lift_comps[i].get("area")
+        out.setdefault(wi["sheet"], {})[wi["ref"]] = value
+    return out
+
+
+def _derived_expected(cell_map: dict, rem_rows: list[dict], intervals: list[dict]) -> dict[str, dict]:
+    """Every derived_formulas ref with its core report value (D-03/D-04).
+
+    In-range refs take round_report(remaining/volume) values; refs on cleared
+    (out-of-range) rows expect None so a leftover sample number becomes a
+    mapped diff. Formula refs are never writable inputs."""
+    profile = GoldenProfile()
+    areas: list = []
+    for r in rem_rows:
+        v = r.get("remaining_after_current")
+        areas.append(str(profile.round_report(Decimal(str(v)))) if v is not None else None)
+    lengths = [str(profile.round_report(Decimal(str(i["length"])))) for i in intervals]
+    volumes = [str(profile.round_report(Decimal(str(i["volume"])))) for i in intervals]
+    total = (
+        str(profile.round_report(sum((Decimal(str(i["volume"])) for i in intervals), Decimal(0))))
+        if intervals
+        else None
+    )
+    sources = {
+        "per_station_area": areas,
+        "interval_length": lengths,
+        "interval_volume": volumes,
+    }
+    out: dict[str, dict] = {}
+    for role, cells in cell_map.get("derived_formulas", {}).items():
+        src = sources.get(role, [])
+        ordered = sorted(cells, key=_cell_key)
+        for i, cell in enumerate(ordered):
+            value = src[i] if i < len(src) else (total if role == "printed_total" and i == 0 else None)
+            out.setdefault(cell["sheet"], {})[cell["ref"]] = value
+    return out
+
+
+def mapped_projection(run_dir: Path, k_class: str, start: str, end: str) -> tuple[dict, dict]:
+    """Project the persisted run tree onto the committed cell map (D-01..D-04).
+
+    Returns (writes, derived_expected): writes holds only writable_inputs
+    values (identity + station/lift inputs; stale rows None; derived_formulas
+    refs never written), and derived_expected holds every derived_formulas ref
+    keyed by sheet/ref with its core report value (None for out-of-range rows).
+    No geometry or AEA is recomputed here."""
+    run_dir = Path(run_dir)
+    k_class = k_class.upper()
+    cell_map = template_map.load_cell_map(k_class)
+    remaining = _load_json(run_dir / "remaining.json") or {}
+    rem_rows = remaining.get("rows", []) or []
+    rv = _load_json(run_dir / "remaining_volume.json")
+    intervals = _remaining_intervals(rv)
+
+    writes: dict[str, dict] = {}
+    for part in (
+        _identity_values(cell_map, run_dir, start, end, len(rem_rows)),
+        _fill_station_inputs(cell_map, rem_rows),
+        _fill_lift_inputs(cell_map, lift_components(run_dir, k_class)),
+    ):
+        for sheet, refs in part.items():
+            writes.setdefault(sheet, {}).update(refs)
+
+    return writes, _derived_expected(cell_map, rem_rows, intervals)
+
+
+def _unique_staging(staging_dir: Path) -> Path:
+    """A clearly non-final staging .xlsm path that never collides (D-05/D-09).
+
+    Always DIAGNOSTIC-prefixed so a staged workbook can never be mistaken for
+    an accepted dossier; promotion to the accepted stem is 05-05."""
+    base = staging_dir / "DIAGNOSTIC"
+    candidate = base.with_suffix(".xlsm")
+    n = 2
+    while candidate.exists():
+        candidate = staging_dir / f"DIAGNOSTIC-{n}.xlsm"
+        n += 1
+    return candidate
+
+
+def _write_cell_diff(run_dir: Path, report) -> Path:
+    """Persist run_dir/dossier/cell_diff.json (first + every remaining diff,
+    ensure_ascii False indent 2) — the plan declines a result.py writer."""
+    payload = {
+        "first": (
+            {"sheet": report.first.sheet, "ref": report.first.ref,
+             "core": report.first.core, "excel": report.first.excel}
+            if report.first
+            else None
+        ),
+        "count": len(report.diffs),
+        "diffs": [
+            {"sheet": d.sheet, "ref": d.ref, "core": d.core, "excel": d.excel}
+            for d in report.diffs
+        ],
+    }
+    path = run_dir / "dossier" / "cell_diff.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def fill_dossier(
+    run_dir: Path,
+    range_id: str,
+    k_class: str,
+    start: str,
+    end: str,
+    templates_root: Path | None = None,
+    explicit: Path | None = None,
+) -> Path:
+    """Clone + fill the matching K95/K98 XLSM gated on sources, approvals,
+    fingerprint/capacity, and a clean core-vs-Excel cell diff (DOC-01, D-01..D-09).
+
+    Returns the staged .xlsm path on a clean diff (no accepted stem written —
+    promotion is 05-05). On any mapped diff it leaves the DIAGNOSTIC-prefixed
+    clone, writes cell_diff.json, and raises DossierError (D-05)."""
+    run_dir = Path(run_dir)
+    k_class = k_class.upper()
+    if templates_root is None:
+        templates_root = Path(__file__).resolve().parents[2] / "templates"
+
+    cell_map = template_map.load_cell_map(k_class)
+    writes, derived_expected = mapped_projection(run_dir, k_class, start, end)
+
+    rem_rows = (_load_json(run_dir / "remaining.json") or {}).get("rows", []) or []
+    station_count = len(rem_rows)
+    lift_count = len(lift_components(run_dir, k_class))
+
+    template = template_map.select_template(
+        templates_root, k_class, start, end,
+        explicit=explicit, station_count=station_count, lift_count=lift_count,
+    )
+    fp = template_map.fingerprint(template)
+    fperr = template_map.validate_fingerprint(fp, cell_map)
+    if fperr:
+        raise DossierError([f"{msg}" for msg in fperr])
+
+    staging_dir = run_dir / "dossier" / "staging"
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    staging = _unique_staging(staging_dir)
+    assert_dossier_writable(run_dir, range_id, output_path=staging)
+
+    derived_refs: dict[str, list[str]] = {
+        sheet: sorted(refs) for sheet, refs in derived_expected.items()
+    }
+    results = office.fill_and_recalc(template, staging, writes, derived_refs)
+    report = template_map.cell_diff(derived_expected, results)
+    _write_cell_diff(run_dir, report)
+
+    if report.diffs:
+        raise DossierError(
+            [
+                f"mapped core-vs-Excel diff at {report.first.sheet}!{report.first.ref}"
+                f" (core {report.first.core} vs excel {report.first.excel}); "
+                f"kept DIAGNOSTIC staging {staging} and cell_diff.json; "
+                f"{len(report.diffs)} mapped diff(s) remain (D-05)"
+            ]
+        )
+    return staging

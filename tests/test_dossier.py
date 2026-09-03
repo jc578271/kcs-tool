@@ -297,3 +297,276 @@ def test_cli_checking(tmp_path, capsys):
     assert printed.endswith("checking.xlsx")
     assert Path(printed).exists()
     assert (run_dir / "dossier" / "checking.xlsx").exists()
+
+
+# ---------------------------------------------------------------------------
+# DOC-01 official XLSM fill (05-04): write gate, mapped projection, cell-diff
+# block. fill_and_recalc is monkeypatched (Excel is the 05-05 live contract).
+# ---------------------------------------------------------------------------
+
+
+def _seed_remaining(run_dir, specs):
+    """specs: list of (original_label, remaining_after, status)."""
+    rows = []
+    for sid, (orig, area, status) in enumerate(specs, start=1):
+        rows.append(
+            {
+                "station": {
+                    "original": orig,
+                    "metres": str(30000 + sid * 100),
+                    "canonical_id": str(30000 + sid * 100),
+                },
+                "remaining_after_current": area,
+                "status": status,
+            }
+        )
+    (run_dir / "remaining.json").write_text(
+        json.dumps({"rows": rows}, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def _seed_volume(run_dir, intervals):
+    """intervals: list of (length, volume)."""
+    rows = [
+        {
+            "from_m": "30000",
+            "to_m": "30000",
+            "length": str(length),
+            "a1": "0",
+            "a2": "0",
+            "volume": str(volume),
+        }
+        for length, volume in intervals
+    ]
+    (run_dir / "remaining_volume.json").write_text(
+        json.dumps(
+            {
+                "intervals": {"remaining_after_current": rows},
+                "totals_displayed": {"remaining_after_current": "0"},
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+
+def _fake_fill_chain(monkeypatch, run_dir, k_class, start, end, cell_map, template, override=()):
+    """Monkeypatch template selection/fingerprint, the dossier write gate, and
+    the Excel COM boundary so fill_dossier runs hermetically and returns mapped
+    derived values from mapped_projection (optionally overridden)."""
+    import kcs_core.dossier as d
+    import kcs_core.office as office
+    import kcs_core.template_map as tm
+
+    monkeypatch.setattr(tm, "select_template", lambda *a, **k: template)
+    monkeypatch.setattr(
+        tm, "fingerprint", lambda p: tm.Fingerprint.from_expected(cell_map)
+    )
+    monkeypatch.setattr(tm, "validate_fingerprint", lambda fp, exp: [])
+    monkeypatch.setattr(d, "assert_dossier_writable", lambda *a, **k: None)
+
+    def fake_fill(t, staging, writes, derived_refs):
+        _, expected = d.mapped_projection(run_dir, k_class, start, end)
+        results = {}
+        for sheet, refs in (derived_refs or {}).items():
+            results[sheet] = {r: (expected.get(sheet) or {}).get(r) for r in refs}
+        for sheet, ref, val in override:
+            results.setdefault(sheet, {})[ref] = val
+        staging.parent.mkdir(parents=True, exist_ok=True)
+        staging.write_bytes(b"PK fake staged xlsm")
+        return results
+
+    monkeypatch.setattr(office, "fill_and_recalc", fake_fill)
+
+
+def test_fill_blocks_on_diff(tmp_path, monkeypatch):
+    """D-03/D-05: a mapped core-vs-Excel difference after recalc blocks
+    promotion — fill_dossier raises DossierError, writes cell_diff.json with
+    the first plus remaining diffs, keeps a DIAGNOSTIC-prefixed clone under
+    dossier/staging, and writes no accepted .xlsm under dossier/."""
+    import kcs_core.dossier as d
+
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok"), ("Km30+200", "200.00", "ok")])
+    _seed_volume(run_dir, [(100.0, 30.0), (100.0, 40.0)])
+    template = tmp_path / "template.xlsm"
+    template.write_bytes(b"dummy")
+    _fake_fill_chain(
+        monkeypatch, run_dir, "K95", "Km30+087", "Km30+800",
+        _load(K95_FP), template, override=[("KL", "F13", "999.00")],
+    )
+
+    with pytest.raises(d.DossierError) as ei:
+        d.fill_dossier(run_dir, "rid-1", "K95", "Km30+087", "Km30+800", templates_root=tmp_path)
+    message = str(ei.value)
+    assert "KL" in message and "F13" in message and "DIAGNOSTIC" in message
+
+    diff = _load(run_dir / "dossier" / "cell_diff.json")
+    assert diff["count"] >= 1
+    assert diff["first"]["ref"] == "F13"
+    assert diff["diffs"][0]["ref"] == "F13"
+
+    staged = list((run_dir / "dossier" / "staging").glob("DIAGNOSTIC*.xlsm"))
+    assert staged, "expected a DIAGNOSTIC staging clone on a mapped diff"
+    # no accepted .xlsm is written directly under dossier/
+    assert not list((run_dir / "dossier").glob("*.xlsm"))
+
+
+def test_fill_clean_diff(tmp_path, monkeypatch):
+    """D-03: when every mapped interval L/V and printed total agrees after
+    round_report, fill_dossier returns a staging .xlsm, writes cell_diff.json
+    with empty diffs, and writes no accepted stem under run_dir/dossier/."""
+    import kcs_core.dossier as d
+
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok"), ("Km30+200", "200.00", "ok")])
+    _seed_volume(run_dir, [(100.0, 30.0), (100.0, 40.0)])
+    template = tmp_path / "template.xlsm"
+    template.write_bytes(b"dummy")
+    _fake_fill_chain(
+        monkeypatch, run_dir, "K95", "Km30+087", "Km30+800",
+        _load(K95_FP), template,
+    )
+
+    staging = d.fill_dossier(run_dir, "rid-1", "K95", "Km30+087", "Km30+800", templates_root=tmp_path)
+    assert staging.suffix == ".xlsm"
+    assert staging.is_relative_to(run_dir / "dossier" / "staging")
+    assert staging.name.startswith("DIAGNOSTIC")
+    assert staging.exists()
+
+    diff = _load(run_dir / "dossier" / "cell_diff.json")
+    assert diff["first"] is None
+    assert diff["count"] == 0
+    assert diff["diffs"] == []
+    assert not list((run_dir / "dossier").glob("*.xlsm"))
+
+
+def test_clear_stale_mapped_inputs(tmp_path, monkeypatch):
+    """D-04: out-of-range station/lift writable inputs are cleared to None,
+    derived_formulas refs are never written, and stale sample rows on extra
+    derived cells are mapped diffs (expected None, not a DossierError)."""
+    import kcs_core.dossier as d
+    import kcs_core.template_map as tm
+
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok")])  # one station in range
+    _seed_volume(run_dir, [(100.0, 30.0)])
+    # one K95 lift preview component, so one lift_input row is filled
+    (run_dir / "previews").mkdir(parents=True, exist_ok=True)
+    (run_dir / "previews" / "sec-30087.json").write_text(
+        json.dumps(
+            {"components": [{"k_class": "K95", "area": "12.50"}]},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    custom = {
+        **_load(K95_FP),
+        "writable_inputs": [
+            {"sheet": "DATA", "ref": "B2", "role": "identity"},
+            {"sheet": "Lýtrinh", "ref": "N4", "role": "station_input"},
+            {"sheet": "Lýtrinh", "ref": "N5", "role": "station_input"},
+            {"sheet": "Lýtrinh", "ref": "N6", "role": "station_input"},
+            {"sheet": "KL", "ref": "I4", "role": "lift_input"},
+            {"sheet": "KL", "ref": "I5", "role": "lift_input"},
+        ],
+        "derived_formulas": {
+            "per_station_area": [
+                {"sheet": "KL", "ref": "F13"},
+                {"sheet": "KL", "ref": "F14"},
+                {"sheet": "KL", "ref": "F15"},
+            ],
+            "interval_length": [{"sheet": "KL", "ref": "E16"}],
+            "interval_volume": [{"sheet": "KL", "ref": "I16"}],
+            "printed_total": [{"sheet": "dtich", "ref": "G77"}],
+        },
+    }
+    monkeypatch.setattr(tm, "load_cell_map", lambda k: custom)
+    writes, expected = d.mapped_projection(run_dir, "K95", "Km30+087", "Km30+800")
+
+    # in-range station/lift inputs are filled row-by-row; extra rows are None
+    assert writes["Lýtrinh"]["N4"] == "Km30+087"
+    assert writes["Lýtrinh"]["N5"] is None
+    assert writes["Lýtrinh"]["N6"] is None
+    assert writes["KL"]["I4"] == "12.50"
+    assert writes["KL"]["I5"] is None
+
+    # a derived_formulas ref never appears as a writable input key (D-04)
+    derived_refs = {c["ref"] for cells in custom["derived_formulas"].values() for c in cells}
+    assert not (derived_refs & set(writes.get("KL", {})))
+
+    # extra derived cells on cleared rows expect None in derived_expected
+    assert expected["KL"]["F13"] == "100.00"
+    assert expected["KL"]["F14"] is None
+    assert expected["KL"]["F15"] is None
+
+    # a leftover sample number on an extra-row derived ref is a mapped diff
+    template = tmp_path / "template.xlsm"
+    template.write_bytes(b"dummy")
+    _fake_fill_chain(
+        monkeypatch, run_dir, "K95", "Km30+087", "Km30+800",
+        custom, template, override=[("KL", "F14", "99.00")],
+    )
+    with pytest.raises(d.DossierError) as ei:
+        d.fill_dossier(run_dir, "rid-1", "K95", "Km30+087", "Km30+800", templates_root=tmp_path)
+    assert "F14" in str(ei.value)
+    diff = _load(run_dir / "dossier" / "cell_diff.json")
+    assert diff["first"]["ref"] == "F14"
+
+
+def test_write_gate_dossier(tmp_path, monkeypatch):
+    """D-09/D-17/T-05-01/T-05-03: assert_dossier_writable refuses locked runs,
+    unresolved (blocked) checking rows, missing approvals, recorded-source and
+    escaping output paths, and non-.xlsm suffixes."""
+    import kcs_core.dossier as d
+
+    from kcs_core.run import start_run
+
+    # locked sources refuse (D-09)
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    manifest = _load(run_dir / "run.json")
+    manifest["status"] = "locked"
+    (run_dir / "run.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    with pytest.raises(d.DossierError):
+        d.assert_dossier_writable(run_dir, "rid-1", output_path=str(run_dir / "d.xlsm"))
+
+    # checking_blocked reasons refuse before COM (D-17)
+    blocked_run = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(blocked_run, [("Km30+087", "-5.00", "overrun")])
+    with pytest.raises(d.DossierError) as ei:
+        d.assert_dossier_writable(
+            blocked_run, "rid-1", output_path=str(blocked_run / "d.xlsm")
+        )
+    assert any("blocked" in err for err in ei.value.errors)
+
+    # no confirmed summaries -> assert_writable(AreaError) wraps as DossierError
+    bare = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    with pytest.raises(d.DossierError) as ei:
+        d.assert_dossier_writable(bare, "rid-1")
+    assert ei.value.errors
+
+    # output-path guard (approval gate neutralised to reach it)
+    monkeypatch.setattr(d, "assert_writable", lambda run_dir, range_id=None: None)
+    with pytest.raises(d.DossierError) as ei:
+        d.assert_dossier_writable(
+            bare, "rid-1", output_path=str(FIXTURE / "dummy_source.dwg")
+        )
+    assert "recorded source" in ei.value.errors[0]
+    escape = bare.resolve().parent / "escape.xlsm"
+    with pytest.raises(d.DossierError) as ei:
+        d.assert_dossier_writable(bare, "rid-1", output_path=str(escape))
+    assert "escapes" in ei.value.errors[0]
+    with pytest.raises(d.DossierError) as ei:
+        d.assert_dossier_writable(bare, "rid-1", output_path=str(bare / "ok.txt"))
+    assert "xlsm" in ei.value.errors[0]
+    assert d.assert_dossier_writable(bare, "rid-1", output_path=str(bare / "ok.xlsm")) is None
