@@ -14,6 +14,7 @@ from shapely.geometry import Polygon
 from kcs_core.area import AreaError, compute_areas
 from kcs_core.cad import CadError, parse_dxf, require_working_dxf
 from kcs_core.calc import VolumeError, compute_aea
+from kcs_core.dossier import DossierError, write_checking
 from kcs_core.geometry import (
     GeometryError,
     Region,
@@ -272,6 +273,33 @@ def _cmd_remaining(args: argparse.Namespace) -> int:
         print(", ".join(bad))
         return 2
     return 0
+
+
+def _cmd_dossier(args: argparse.Namespace) -> int:
+    run_dir = _resolve_run(args.run)
+    try:
+        if args.checking:
+            if not (args.start and args.end and args.k_class):
+                print(
+                    "--start, --end and --k-class are required with --checking",
+                    file=sys.stderr,
+                )
+                return 1
+            path = write_checking(
+                run_dir,
+                k_class=args.k_class,
+                start=args.start,
+                end=args.end,
+                draft=True if args.draft else None,
+            )
+            print(str(path))
+            return 0
+        print("one of --checking/--fill/--pdf is required", file=sys.stderr)
+        return 1
+    except DossierError as e:
+        for err in e.errors:
+            print(err, file=sys.stderr)
+        return 1
 
 
 def _default_profile() -> MappingProfile:
@@ -556,6 +584,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="reject path; default exclude",
     )
     p_repair.set_defaults(func=_cmd_repair)
+
+    p_dossier = sub.add_parser("dossier", help="export KCS dossier artifacts")
+    p_dossier.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    dossier_action = p_dossier.add_mutually_exclusive_group(required=True)
+    dossier_action.add_argument(
+        "--checking", action="store_true", help="write the per-station checking workbook (xlsx)"
+    )
+    p_dossier.add_argument("--start", help="chainage range start (checking)")
+    p_dossier.add_argument("--end", help="chainage range end (checking)")
+    p_dossier.add_argument("--k-class", choices=["K95", "K98"], help="K class (checking)")
+    p_dossier.add_argument(
+        "--draft",
+        action="store_true",
+        help="force DRAFT marking; default auto when the run is unresolved",
+    )
+    p_dossier.set_defaults(func=_cmd_dossier)
 
     return parser
 
