@@ -163,7 +163,7 @@ Plans:
   2. User can export a PDF of the KCS print set with print areas honored
   3. User can export a working quantity workbook (xlsx) at per-station grain for checking before opening the XLSM
 
-**Plans:** 8/9 plans executed (5 executed, 4 gap closure from verification gaps)
+**Plans:** 9/9 plans executed (5 executed, 4 gap closure from verification gaps)
 
 Plans:
 **Wave 1**
@@ -200,7 +200,7 @@ Plans:
 
 **Wave 9** *(gap closure; blocked on Wave 8)*
 
-- [ ] 05-09-PLAN.md — Checking vocabulary, page-count agreement, crash-safe dossier writes
+- [x] 05-09-PLAN.md — Checking vocabulary, page-count agreement, crash-safe dossier writes
 
 ### Phase 6: Audit Pack and One Core
 
@@ -242,6 +242,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 2. Golden AEA Quantities | 5/5 | Complete    | 2026-08-30 |
 | 3. Confirmed DWG Geometry | 8/8 | Complete    | 2026-09-01 |
 | 4. Remaining Quantities and Lift Cut | 5/5 | Complete    | 2026-09-02 |
-| 5. KCS Dossier Export | 8/9 | In Progress|  |
+| 5. KCS Dossier Export | 9/9 | In Progress|  |
 | 6. Audit Pack and One Core | 0/? | Not started | - |
 | 7. Confirmed PDF/Image Ingest | 0/? | Not started | - |
