@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from kcs_core.dossier import DossierError, write_checking
+from kcs_core.dossier import DossierError, write_checking  # noqa: F401 (contract import; DossierError used by CLI)
 
 FIXTURE = Path(__file__).parent / "fixtures"
 CHECKING = FIXTURE / "checking_xlsx_expected.json"
@@ -51,7 +51,7 @@ def test_checking_workbook(tmp_path):
     from openpyxl import load_workbook
 
     expected = _load(CHECKING)
-    run_dir = start_run(tmp_path, [])
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
     out = tmp_path / "checking.xlsx"
     write_checking(run_dir, out, draft=False)
     assert out.exists()
@@ -90,7 +90,7 @@ def test_draft(tmp_path):
     expected = _load(CHECKING)
     # a bare start_run has no range gate or approvals; draft generation still
     # succeeds because it never licenses an official write (D-17)
-    run_dir = start_run(tmp_path, [])
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
     out = tmp_path / "checking-draft.xlsx"
     write_checking(run_dir, out, draft=True)
     assert out.exists()
