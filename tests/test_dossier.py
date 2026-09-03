@@ -160,6 +160,50 @@ def test_fingerprint_fail_closed():
     check(rep(station_table=""), "station table")
 
 
+def test_cell_diff():
+    """D-03: first plus all remaining mapped diffs after round_report; equal
+    post-round values are not diffs; totals-only agreement is insufficient;
+    empty maps are empty; walk order is core insertion order."""
+    import kcs_core.template_map as tm
+
+    # a station mapped cell differs while totals match == still reported (D-03)
+    core = {"KL": {"G77": "100.00", "F13": "2.00"}}
+    excel = {"KL": {"G77": "100.00", "F13": "2.01"}}
+    report = tm.cell_diff(core, excel)
+    assert report.diffs
+    assert report.first is not None and report.first.ref == "F13"
+    assert [d.ref for d in report.diffs] == ["F13"]
+    assert (report.first.core, report.first.excel) == ("2.00", "2.01")
+
+    # interval L/V mapped cell disagrees → reported even if totals match (D-03)
+    core = {"KL": {"E14": "5.00", "G77": "100.00"}}
+    excel = {"KL": {"E14": "5.01", "G77": "100.00"}}
+    report = tm.cell_diff(core, excel)
+    assert report.first is not None and report.first.ref == "E14"
+
+    # equal after round_report (1.234 vs 1.23 vs 1.230) is not a diff (D-03)
+    assert tm.cell_diff({"KL": {"A1": "1.234"}}, {"KL": {"A1": "1.230"}}).diffs == []
+    assert (
+        tm.cell_diff({"KL": {"A1": "1.234"}}, {"KL": {"A1": "1.23"}}).first is None
+    )
+
+    # empty core and excel maps are empty / first None (DOC-01 empty)
+    empty = tm.cell_diff({}, {})
+    assert empty.diffs == [] and empty.first is None
+
+    # None-versus-None is not a diff; None-versus-number is (D-03)
+    assert tm.cell_diff({"KL": {"A1": None}}, {"KL": {"A1": None}}).diffs == []
+    n_d = tm.cell_diff({"KL": {"A1": None}}, {"KL": {"A1": "5"}})
+    assert n_d.diffs and n_d.first.ref == "A1"
+
+    # walk order is the core mapping's insertion order, not magnitude (DOC-01)
+    core = {"KL": {"B": "1", "A": "2", "C": "3"}}
+    excel = {"KL": {"B": "9", "A": "9", "C": "9"}}
+    report = tm.cell_diff(core, excel)
+    assert [d.ref for d in report.diffs] == ["B", "A", "C"]
+    assert report.first.ref == "B"
+
+
 def test_manifest():
     pytest.skip("05-05 implements print-set manifest extraction and approval")
 

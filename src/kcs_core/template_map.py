@@ -20,12 +20,13 @@ Rules enforced in this module from the phase decisions:
 import json
 import re
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 
 import openpyxl
 
+from kcs_core.golden import GoldenProfile
 from kcs_core.station import Station, parse_station
 
 
@@ -93,6 +94,28 @@ class Fingerprint:
             capacity_rows=expected.get("capacity_rows", 0),
             capacity_lifts=expected.get("capacity_lifts", 0),
         )
+
+
+@dataclass
+class CellDiff:
+    """One mapped core-versus-Excel cell mismatch after report rounding (D-03)."""
+
+    sheet: str
+    ref: str
+    core: str
+    excel: str
+
+
+@dataclass
+class CellDiffReport:
+    """first is the first mismatch; diffs lists every mismatch in map-walk order.
+
+    Totals-only agreement is insufficient (D-03): a per-station or interval
+    L/V mismatch is reported even when totals match.
+    """
+
+    first: CellDiff | None
+    diffs: list[CellDiff] = field(default_factory=list)
 
 
 def _fixture_path(k_class: str) -> Path:
@@ -478,3 +501,40 @@ def select_template(
             + " — pass explicit"
         ]
     )
+
+
+def _report_str(value, profile: GoldenProfile) -> str:
+    """Quantize one mapped cell to the report policy before string compare (D-03).
+
+    None stays None (None-versus-None is not a diff); a non-numeric value is
+    compared by its raw string."""
+    if value is None:
+        return "None"
+    try:
+        return str(profile.round_report(Decimal(str(value))))
+    except Exception:
+        return str(value)
+
+
+def cell_diff(core: dict, excel: dict, profile=None) -> CellDiffReport:
+    """Report first plus every remaining mapped core-versus-Excel difference
+    (D-03, D-05). Map-walk order is the core mapping's insertion order, not
+    sorted by magnitude (DOC-01 ordering).
+
+    core/excel are sheet -> ref -> value. Both sides quantize with
+    GoldenProfile.round_report before string compare; equal post-round values
+    (1.234 vs 1.23 vs 1.230) are not diffs and a 0.01 gap after round_report is
+    (D-03 adjacency). Per-station areas, interval L/V, and printed totals are
+    ordinary mapped refs — no totals-only shortcut."""
+    profile = profile or GoldenProfile()
+    diffs: list[CellDiff] = []
+    excel_sheets = excel if isinstance(excel, dict) else {}
+    for sheet in core:
+        excel_map = excel_sheets.get(sheet, {}) if isinstance(excel_sheets.get(sheet), dict) else {}
+        for ref, core_val in core[sheet].items():
+            excel_val = excel_map.get(ref) if ref in excel_map else None
+            c = _report_str(core_val, profile)
+            e = _report_str(excel_val, profile)
+            if c != e:
+                diffs.append(CellDiff(sheet=sheet, ref=ref, core=c, excel=e))
+    return CellDiffReport(first=diffs[0] if diffs else None, diffs=diffs)
