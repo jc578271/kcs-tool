@@ -106,3 +106,28 @@ def test_draft(tmp_path):
     for row in theo.iter_rows(min_row=2):
         for cell in row:
             assert not (cell.value is not None and isinstance(cell.value, (int, float)))
+
+
+def test_cli_checking(tmp_path, capsys):
+    """kcs dossier --checking resolves the run and writes the default checking
+    workbook under run_dir/dossier, printing its path (DOC-03, D-14)."""
+    from kcs_core.run import start_run
+    from kcs_cli.main import main
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    rc = main(
+        [
+            "dossier",
+            "--checking",
+            "--run", str(run_dir),
+            "--start", "Km30+087",
+            "--end", "Km32+000",
+            "--k-class", "K95",
+        ]
+    )
+    assert rc == 0
+    printed = capsys.readouterr().out.strip()
+    # the printed path is the default checking.xlsx under the tmp run (D-14)
+    assert printed.endswith("checking.xlsx")
+    assert Path(printed).exists()
+    assert (run_dir / "dossier" / "checking.xlsx").exists()
