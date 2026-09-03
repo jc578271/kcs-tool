@@ -330,7 +330,7 @@ def test_fingerprint_live_regression(tmp_path, monkeypatch):
         assert any("Lýtrinh!N99" in e for e in oob_errors)
 
     # real-samples arm: golden K95 (skips when the templates tree is absent)
-    repo_root = Path(__file__).resolve().parents[2]
+    repo_root = Path(__file__).resolve().parents[1]
     templates_root = repo_root / "templates"
     if not templates_root.is_dir():
         pytest.skip("no real templates tree")
