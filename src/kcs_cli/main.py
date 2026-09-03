@@ -388,17 +388,8 @@ def _cmd_dossier(args: argparse.Namespace) -> int:
             print(str(pdf_out))
             return 0
         if args.checking:
-            if not (args.start and args.end and args.k_class):
-                print(
-                    "--start, --end and --k-class are required with --checking",
-                    file=sys.stderr,
-                )
-                return 1
             path = write_checking(
                 run_dir,
-                k_class=args.k_class,
-                start=args.start,
-                end=args.end,
                 draft=True if args.draft else None,
             )
             print(str(path))

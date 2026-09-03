@@ -12,7 +12,7 @@ Design rules from D-14..D-17:
 - A paused run still emits a DRAFT workbook; a run whose sources are locked,
   or whose output path already exists, refuses the write (D-17, D-09).
 - checking_blocked collects every unresolved row (mismatch/overrun/
-  excluded/not-approved/no-remaining-row); non-empty means official XLSM/PDF
+  non-approved-kind/no-remaining-row); non-empty means official XLSM/PDF
   fill must refuse later and the workbook is titled (DRAFT).
 
 This module owns the checking path and later JSON sidecars. It never touches
@@ -22,6 +22,7 @@ CLAUDE.md). openpyxl is safe here only because we build a NEW plain .xlsx.
 
 import hashlib
 import json
+import os
 import re
 import shutil
 from decimal import Decimal
@@ -56,7 +57,10 @@ LOP_K_HEADERS = [
 ]
 DRAFT_TITLE = "Theo lý trình (DRAFT)"
 BLOCK_STATUSES = {"mismatch", "overrun"}
-UNRESOLVED_SECTION_STATUSES = {"excluded", "not approved"}
+# A section kind resolves only with status approved (area.py emits exactly
+# approved/unavailable/excluded); any other status — unavailable and excluded
+# included — blocks the gate, so vocabulary drift fails closed (gap 9, D-17).
+TERMINAL_SECTION_STATUSES = {"approved"}
 
 
 class DossierError(Exception):
@@ -85,12 +89,38 @@ def _num(value) -> float | None:
     return float(str(Decimal(str(value))))
 
 
+def _write_json_atomic(path: Path, payload) -> Path:
+    """Write payload as UTF-8 JSON to path atomically (temp file + os.replace).
+
+    A crash mid-write can never truncate the target: the payload is written to
+    a uniquely named temp file in the same directory, then os.replace moves it
+    onto the target. On any exception the temp file is removed and the error
+    re-raised, so a failed write leaves the previous file intact and no stray
+    temp files (I9)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{os.getpid()}.tmp"
+    try:
+        tmp.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return path
+
+
 def checking_blocked(run_dir: Path) -> list[str]:
     """Reasons that keep official XLSM/PDF closed (D-17).
 
     One reason per remaining.json row with status mismatch/overrun, per
-    areas.json section kind with status excluded/not approved, and per
-    requested station that has no remaining row.
+    areas.json section kind whose status is anything other than approved (a
+    kind resolves only with status approved — unavailable and excluded both
+    block, per D-17), and per requested station that has no remaining row.
     """
     reasons: list[str] = []
 
@@ -107,7 +137,7 @@ def checking_blocked(run_dir: Path) -> list[str]:
         for sec_id, sec in (areas.get("sections") or {}).items():
             for kind_cat, kind in (sec.get("kinds") or {}).items():
                 status = kind.get("status")
-                if status in UNRESOLVED_SECTION_STATUSES:
+                if status not in TERMINAL_SECTION_STATUSES:
                     reasons.append(f"{sec_id}/{kind_cat}: {status}")
 
     run = _load_json(run_dir / "run.json") or {}
@@ -125,9 +155,6 @@ def write_checking(
     run_dir: Path,
     out_path: Path | None = None,
     *,
-    k_class: str | None = None,
-    start: str | None = None,
-    end: str | None = None,
     draft: bool | None = None,
 ) -> Path:
     """Write the per-station checking workbook and return its path.
@@ -203,16 +230,18 @@ def _fill_aea(wb: Workbook, run_dir: Path) -> None:
 
     rv = _load_json(run_dir / "remaining_volume.json")
     intervals = (rv or {}).get("intervals", {}) or {}
-    alias = (
-        "remaining_after_current"
-        if "remaining_after_current" in intervals
-        else (next(iter(intervals), None))
-    )
-    for interval in (intervals.get(alias) if alias else None) or []:
+    if "remaining_after_current" not in intervals:
+        raise DossierError(
+            [
+                "remaining_volume.json lacks the remaining_after_current series; "
+                "refusing to fill the AEA sheet (I8)"
+            ]
+        )
+    for interval in intervals["remaining_after_current"] or []:
         ws.append(
             [
-                interval.get("from_m"),
-                interval.get("to_m"),
+                _num(interval.get("from_m")),
+                _num(interval.get("to_m")),
                 _num(interval.get("length")),
                 _num(interval.get("a1")),
                 _num(interval.get("a2")),
@@ -352,16 +381,22 @@ def _identity_values(cell_map: dict, run_dir: Path, start: str, end: str, statio
 
 
 def _remaining_intervals(rv: dict | None) -> list[dict]:
-    """remaining_volume.json intervals for the nền remaining_after series."""
+    """remaining_volume.json intervals for the nền remaining_after series.
+
+    Refuses (never a first-series fallback) when the remaining_after_current
+    alias is absent, so the wrong volume series can never feed the official
+    XLSM fill projection (I8)."""
     if not rv:
         return []
     intervals = rv.get("intervals", {}) or {}
-    alias = (
-        "remaining_after_current"
-        if "remaining_after_current" in intervals
-        else (next(iter(intervals), None))
-    )
-    return (intervals.get(alias) if alias else None) or []
+    if "remaining_after_current" not in intervals:
+        raise DossierError(
+            [
+                "remaining_volume.json lacks the remaining_after_current series; "
+                "refusing to project intervals (I8)"
+            ]
+        )
+    return intervals["remaining_after_current"] or []
 
 
 def _fill_station_inputs(cell_map: dict, rem_rows: list[dict]) -> dict[str, dict]:
@@ -515,9 +550,7 @@ def _write_cell_diff(run_dir: Path, report) -> Path:
         ],
     }
     path = run_dir / "dossier" / "cell_diff.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    return path
+    return _write_json_atomic(path, payload)
 
 
 def fill_dossier(
@@ -625,11 +658,7 @@ def fill_dossier(
 def _write_print_manifest(run_dir: Path, manifest: dict) -> Path:
     """Persist run_dir/dossier/print_manifest.json (inspectable, D-11/D-12)."""
     path = run_dir / "dossier" / "print_manifest.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    return path
+    return _write_json_atomic(path, manifest)
 
 
 def build_manifest(run_dir: Path, staged_xlsm: Path, template: Path) -> dict:
@@ -688,10 +717,7 @@ def write_dossier_approvals(run_dir: Path, token: dict) -> Path:
     if path.exists():
         ledger = json.loads(path.read_text(encoding="utf-8"))
     ledger.append(token)
-    path.write_text(
-        json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    return path
+    return _write_json_atomic(path, ledger)
 
 
 def _last_dossier_token(run_dir: Path, gate: str) -> dict | None:
@@ -716,11 +742,17 @@ def _pdf_page_count(path: Path) -> int:
     """Number of page objects in a PDF via a stdlib byte scan (T-05-SC).
 
     Counts /Type /Page minus /Type /Pages so the catalog node is not counted as
-    a page. Zero bytes -> 0 (empty)."""
+    a page, tolerating both the spaced and no-space byte spellings of the type
+    token (gap 10). The page token is matched as a substring (no word boundary)
+    so the /Type /Pages tree node is counted once in the page total and then
+    subtracted — the same prefix-subtraction the original single-spelling count
+    performed. Zero bytes -> 0 (empty)."""
     data = Path(path).read_bytes()
     if not data:
         return 0
-    return data.count(b"/Type /Page") - data.count(b"/Type /Pages")
+    page = len(re.findall(rb"/Type\s*/Page", data))
+    pages = len(re.findall(rb"/Type\s*/Pages", data))
+    return page - pages
 
 
 def _unique_staging_pdf(staging_dir: Path) -> Path:
@@ -841,9 +873,7 @@ def export_dossier_pdf(
         "order": order,
         "staged_xlsm_sha256": hashlib.sha256(Path(staged_xlsm).read_bytes()).hexdigest(),
     }
-    (run_dir / "dossier" / "print_preview.json").write_text(
-        json.dumps(preview, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    _write_json_atomic(run_dir / "dossier" / "print_preview.json", preview)
     return pdf
 
 

@@ -744,6 +744,34 @@ def test_pdf_export_requires_order(tmp_path, monkeypatch):
         assert "print_manifest.json" in str(ei.value)
 
 
+def test_pdf_page_count_spellings(tmp_path):
+    """Gap 10 (DOC-02): _pdf_page_count counts both the spaced and no-space
+    page-object spellings (the old single-spelling count returned 0 for the
+    no-space form), subtracts the /Type /Pages tree node, and returns 0 for an
+    empty file."""
+    import kcs_core.dossier as d
+
+    # no-space spelling counts (the old single-spelling count returned 0)
+    no_space = tmp_path / "nospace.pdf"
+    no_space.write_bytes(b"%PDF-1.4\n/Type/Page\n/Type/Page\n/Type/Pages\n")
+    assert d._pdf_page_count(no_space) == 2
+
+    # spaced spelling counts too
+    spaced = tmp_path / "spaced.pdf"
+    spaced.write_bytes(b"%PDF-1.4\n/Type /Page\n/Type /Page\n/Type /Pages\n")
+    assert d._pdf_page_count(spaced) == 2
+
+    # the tree node /Type /Pages is excluded (not counted as a page)
+    tree_only = tmp_path / "tree.pdf"
+    tree_only.write_bytes(b"%PDF-1.4\n/Type/Pages\n")
+    assert d._pdf_page_count(tree_only) == 0
+
+    # empty file returns 0
+    empty = tmp_path / "empty.pdf"
+    empty.write_bytes(b"")
+    assert d._pdf_page_count(empty) == 0
+
+
 def test_checking_workbook(tmp_path):
     """write_checking emits the three tidy sheets Theo lý trình / Khoảng AEA /
     Lớp K with the exact header contracts in checking_xlsx_expected.json;
@@ -754,6 +782,7 @@ def test_checking_workbook(tmp_path):
 
     expected = _load(CHECKING)
     run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_volume(run_dir, [(100.0, 30.0)])
     out = tmp_path / "checking.xlsx"
     write_checking(run_dir, out, draft=False)
     assert out.exists()
@@ -793,6 +822,7 @@ def test_draft(tmp_path):
     # a bare start_run has no range gate or approvals; draft generation still
     # succeeds because it never licenses an official write (D-17)
     run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_volume(run_dir, [(100.0, 30.0)])
     out = tmp_path / "checking-draft.xlsx"
     write_checking(run_dir, out, draft=True)
     assert out.exists()
@@ -817,14 +847,12 @@ def test_cli_checking(tmp_path, capsys):
     from kcs_cli.main import main
 
     run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_volume(run_dir, [(100.0, 30.0)])
     rc = main(
         [
             "dossier",
             "--checking",
             "--run", str(run_dir),
-            "--start", "Km30+087",
-            "--end", "Km32+000",
-            "--k-class", "K95",
         ]
     )
     assert rc == 0
@@ -833,6 +861,188 @@ def test_cli_checking(tmp_path, capsys):
     assert printed.endswith("checking.xlsx")
     assert Path(printed).exists()
     assert (run_dir / "dossier" / "checking.xlsx").exists()
+
+
+def _seed_areas(run_dir, status):
+    """Seed areas.json with one section kind carrying the given status."""
+    (run_dir / "areas.json").write_text(
+        json.dumps(
+            {
+                "sections": {
+                    "sec-30087": {"kinds": {"k95": {"status": status}}}
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_unclassified_kind_blocks(tmp_path):
+    """Gap 9 (DOC-03): a section kind whose status is anything other than
+    approved — the real unavailable status and excluded both — blocks the
+    checking gate and yields a DRAFT workbook; all-approved kinds yield the
+    official filename. D-17's current excluded-blocking is preserved, not
+    reversed."""
+    import kcs_core.dossier as d
+
+    from kcs_core.run import start_run
+    from openpyxl import load_workbook
+
+    # unavailable arm: the real status area.py emits for uncomputable kinds
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok")])
+    _seed_volume(run_dir, [(100.0, 30.0)])
+    _seed_areas(run_dir, "unavailable")
+    reasons = d.checking_blocked(run_dir)
+    assert any("sec-30087/k95" in r and "unavailable" in r for r in reasons)
+    path = d.write_checking(run_dir)
+    assert path.name == "checking-DRAFT.xlsx"
+    assert path.exists()
+    wb = load_workbook(path)
+    assert any("DRAFT" in s for s in wb.sheetnames)
+
+    # excluded arm: D-17's current excluded-blocking is preserved, not reversed
+    run_dir2 = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir2, [("Km30+087", "100.00", "ok")])
+    _seed_volume(run_dir2, [(100.0, 30.0)])
+    _seed_areas(run_dir2, "excluded")
+    assert any("excluded" in r for r in d.checking_blocked(run_dir2))
+
+    # all-approved arm: clean kinds + clean remaining rows -> official filename
+    run_dir3 = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir3, [("Km30+087", "100.00", "ok")])
+    _seed_volume(run_dir3, [(100.0, 30.0)])
+    _seed_areas(run_dir3, "approved")
+    assert d.checking_blocked(run_dir3) == []
+    path3 = d.write_checking(run_dir3)
+    assert path3.name == "checking.xlsx"
+
+
+def test_aea_numbers_and_alias_refusal(tmp_path):
+    """Gap 12 / I8 (DOC-01/DOC-03): _fill_aea writes from_m/to_m as numeric
+    cells (never text), and a remaining_volume.json whose intervals lack the
+    remaining_after_current alias makes both _fill_aea and _remaining_intervals
+    raise DossierError naming the missing series — never a first-series
+    fallback."""
+    import kcs_core.dossier as d
+
+    from kcs_core.run import start_run
+    from openpyxl import load_workbook
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok")])
+    _seed_volume(run_dir, [(100.0, 30.0)])
+    out = tmp_path / "checking.xlsx"
+    d.write_checking(run_dir, out, draft=False)
+    wb = load_workbook(out)
+    aea = wb["Khoảng AEA"]
+    for row in aea.iter_rows(min_row=2):
+        from_m = row[0].value
+        to_m = row[1].value
+        if from_m is None:
+            continue
+        assert isinstance(from_m, (int, float))
+        assert isinstance(to_m, (int, float))
+
+    # missing alias: _fill_aea refuses (via write_checking)
+    run_dir2 = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir2, [("Km30+087", "100.00", "ok")])
+    (run_dir2 / "remaining_volume.json").write_text(
+        json.dumps(
+            {
+                "intervals": {
+                    "bvtc": [
+                        {
+                            "from_m": "30000",
+                            "to_m": "30100",
+                            "length": "100",
+                            "a1": "0",
+                            "a2": "0",
+                            "volume": "30",
+                        }
+                    ]
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(d.DossierError) as ei:
+        d.write_checking(run_dir2, tmp_path / "c2.xlsx", draft=False)
+    assert "remaining_after_current" in str(ei.value)
+
+    # missing alias: _remaining_intervals refuses (the fill projection path)
+    rv = json.loads((run_dir2 / "remaining_volume.json").read_text(encoding="utf-8"))
+    with pytest.raises(d.DossierError) as ei:
+        d._remaining_intervals(rv)
+    assert "remaining_after_current" in str(ei.value)
+
+
+def test_atomic_ledger(tmp_path, monkeypatch):
+    """I9: a pre-existing dossier_approvals.json with one token survives a
+    failed write (os.replace raises once): the file content is unchanged, no
+    stray temp files remain, and the next successful write appends without
+    losing the first token. The same interrupted-write pattern is asserted for
+    cell_diff.json."""
+    import os
+    from types import SimpleNamespace
+
+    import kcs_core.dossier as d
+
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    d.write_dossier_approvals(run_dir, {"gate": "first", "approved": True})
+    ledger_path = run_dir / "dossier_approvals.json"
+    before = ledger_path.read_text(encoding="utf-8")
+
+    real_replace = os.replace
+    calls = {"n": 0}
+
+    def flaky_replace(src, dst):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError("simulated crash mid-write")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", flaky_replace)
+    with pytest.raises(OSError):
+        d.write_dossier_approvals(run_dir, {"gate": "second", "approved": True})
+
+    # the original ledger is intact and no temp files remain
+    assert ledger_path.read_text(encoding="utf-8") == before
+    assert not list(run_dir.glob(".*.tmp"))
+
+    # the next successful write appends without losing the first token
+    d.write_dossier_approvals(run_dir, {"gate": "second", "approved": True})
+    ledger = _load(ledger_path)
+    assert [t["gate"] for t in ledger] == ["first", "second"]
+
+    # cell_diff.json goes through the same atomic writer
+    report = SimpleNamespace(
+        first=SimpleNamespace(sheet="KL", ref="F13", core="2.00", excel="9.00"),
+        diffs=[SimpleNamespace(sheet="KL", ref="F13", core="2.00", excel="9.00")],
+    )
+    d._write_cell_diff(run_dir, report)
+    diff_path = run_dir / "dossier" / "cell_diff.json"
+    before_cd = diff_path.read_text(encoding="utf-8")
+
+    calls2 = {"n": 0}
+
+    def flaky2(src, dst):
+        calls2["n"] += 1
+        if calls2["n"] == 1:
+            raise OSError("simulated crash mid-write")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", flaky2)
+    with pytest.raises(OSError):
+        d._write_cell_diff(run_dir, report)
+    assert diff_path.read_text(encoding="utf-8") == before_cd
+    assert not list((run_dir / "dossier").glob(".*.tmp"))
 
 
 # ---------------------------------------------------------------------------

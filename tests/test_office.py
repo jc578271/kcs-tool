@@ -77,23 +77,20 @@ def _sample_xlsm(parent_contains: str) -> Path | None:
     return None
 
 
-def _excel_available() -> bool:
+def _require_excel() -> None:
+    """Skip the current test when Excel/pywin32 is unavailable (I6: the probe
+    runs at test time, never at pytest collection, so collecting the suite
+    never spawns Excel)."""
     try:
         import win32com.client
 
         excel = win32com.client.DispatchEx("Excel.Application")
         excel.Quit()
-        return True
     except Exception:
-        return False
+        pytest.skip("Microsoft Excel / pywin32 not available")
 
 
-pytestmark = [
-    pytest.mark.requires_excel,
-    pytest.mark.skipif(
-        not _excel_available(), reason="Microsoft Excel / pywin32 not available"
-    ),
-]
+pytestmark = [pytest.mark.requires_excel]
 
 
 def _has_vba_part(path: Path) -> bool:
@@ -114,6 +111,7 @@ def test_fill_and_recalc(tmp_path):
     skipped (Excel is present but no sample template is committed)."""
     from kcs_core.office import fill_and_recalc
 
+    _require_excel()
     sample = _sample_xlsm("Dap nen K95")
     if sample is None:
         pytest.skip("no sample K95 .xlsm under templates/")
@@ -142,6 +140,7 @@ def test_clone_package_parts(tmp_path):
 
     from kcs_core.office import fill_and_recalc
 
+    _require_excel()
     sample = _sample_xlsm("Dap K98") or _sample_xlsm("Dap nen K95")
     if sample is None:
         pytest.skip("no sample .xlsm under templates/")
@@ -174,6 +173,7 @@ def test_export_pdf(tmp_path):
 
     from kcs_core.office import export_pdf
 
+    _require_excel()
     order = json.loads(PRINT_SET.read_text(encoding="utf-8"))["order"]
     assert order == ["BIA1", "DM", "PYC", "NT", "KT", "KL"]
 
@@ -323,6 +323,7 @@ def test_fill_dossier_golden(tmp_path):
 
     from kcs_core.dossier import fill_dossier
 
+    _require_excel()
     order = json.loads(PRINT_SET.read_text(encoding="utf-8"))["order"]
 
     arms = [
@@ -368,3 +369,29 @@ def test_fill_dossier_golden(tmp_path):
         if k_class == "K98":
             with zipfile.ZipFile(staging) as z:
                 assert "xl/vbaProject.bin" in z.namelist()
+
+
+def test_page_count_agreement(tmp_path):
+    """Gap 10 (DOC-02): on the real golden sample, the exported PDF's
+    _pdf_page_count equals the manifest's expected sum of per-sheet page_count
+    values from inspect_print_layout — both halves of the page-count agreement
+    count the same physical pages. Skips (never fails) when Excel or the sample
+    is absent."""
+    import kcs_core.dossier as d
+
+    from kcs_core.office import export_pdf
+    from kcs_core.run import start_run
+
+    _require_excel()
+    sample = _golden_sample("K95")
+    if sample is None:
+        pytest.skip("no golden K95 sample under templates/")
+
+    run_dir = start_run(tmp_path, [DUMMY])
+    staged = tmp_path / "staged.xlsm"
+    shutil.copy2(sample, staged)
+    manifest = d.build_manifest(run_dir, staged, sample)
+    expected = sum(int(s.get("page_count") or 0) for s in manifest["sheets"])
+    pdf = tmp_path / "out.pdf"
+    export_pdf(staged, pdf, manifest["order"])
+    assert d._pdf_page_count(pdf) == expected
