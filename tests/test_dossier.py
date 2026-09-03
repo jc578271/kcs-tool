@@ -160,6 +160,172 @@ def test_fingerprint_fail_closed():
     check(rep(station_table=""), "station table")
 
 
+def _build_synthetic_workbook(tmp_path):
+    """A synthetic-but-valid K95-shaped workbook for the live fingerprint
+    regression (gap 1, DOC-01). Saved as .xlsx so package_parts are all zero
+    and has_vba is False; the print set, print areas, writable cells (one left
+    empty), derived formula cells, and the lytrinh1 defined name mirror the
+    committed K95 fixture shape."""
+    from openpyxl import Workbook
+    from openpyxl.workbook.defined_name import DefinedName
+
+    wb = Workbook()
+    wb.remove(wb.active)
+
+    code = wb.create_sheet("code in")
+    code["A1"] = (
+        "Sub lnloc()\nSheets(\"BIA1\").PrintOut\nSheets(\"DM\").PrintOut\n"
+        "Sheets(\"PYC\").PrintOut\nSheets(\"NT\").PrintOut\n"
+        "Sheets(\"KT\").PrintOut\nSheets(\"KL\").PrintOut\nEnd Sub"
+    )
+
+    for name in ("BIA1", "DM", "PYC", "NT", "KT", "KL"):
+        ws = wb.create_sheet(name)
+        ws.print_area = "A1:E9"
+
+    ly = wb.create_sheet("Lýtrinh")
+    ly["N4"] = "Km30+087"
+    ly["N5"] = None  # empty in-band station cell must stay a valid writable input
+    ly["L4"] = "1"
+    ly["L5"] = "2"
+    ly["L6"] = "3"
+
+    data = wb.create_sheet("DATA")
+    data["B2"] = "KCS"
+    data["B3"] = "Km30+087"
+    ml = wb.create_sheet("Muc luc")
+    ml["D2"] = "Km30+087"
+    ihs = wb.create_sheet("In HS")
+    ihs["B2"] = "Km30+087"
+    pyc = wb.create_sheet("PYC")
+    pyc["O3"] = "KCS"
+
+    kl = wb.create_sheet("KL")
+    kl["F13"] = "=SUM(A1:A2)"
+    kl["E14"] = "=B1-B2"
+    kl["I14"] = "=C1*C2"
+    dt = wb.create_sheet("dtich")
+    dt["G60"] = "=SUM(D1:D2)"
+    dt["G77"] = "=SUM(E1:E2)"
+
+    wb.defined_names.add(DefinedName("lytrinh1", attr_text="Lýtrinh!$N$4"))
+
+    path = tmp_path / "synthetic_k95.xlsx"
+    wb.save(path)
+    return path
+
+
+def _synthetic_expected():
+    """Clean synthetic expected dict matching _build_synthetic_workbook. The
+    out-of-bounds ref (Lýtrinh!N99) is deliberately NOT here so the clean
+    validate_fingerprint == [] assertion holds; it is exercised separately."""
+    sheets = [
+        "code in", "BIA1", "DM", "PYC", "NT", "KT", "KL",
+        "Lýtrinh", "DATA", "Muc luc", "In HS", "dtich",
+    ]
+    return {
+        "k_class": "K95",
+        "sheet_count": len(sheets),
+        "sheets": sheets,
+        "print_set": ["BIA1", "DM", "PYC", "NT", "KT", "KL"],
+        "print_areas": {n: "A1:E9" for n in ("BIA1", "DM", "PYC", "NT", "KT", "KL")},
+        "has_vba": False,
+        "package_parts": {"ctrlProps": 0, "ole": 0, "externalLinks": 0, "printerSettings": 0},
+        "identity": {},
+        "station_table": "Lýtrinh L4:P191",
+        "required_sheets": sheets,
+        "writable_inputs": [
+            {"sheet": "DATA", "ref": "B2", "role": "identity"},
+            {"sheet": "DATA", "ref": "B3", "role": "identity"},
+            {"sheet": "Muc luc", "ref": "D2", "role": "identity"},
+            {"sheet": "In HS", "ref": "B2", "role": "identity"},
+            {"sheet": "PYC", "ref": "O3", "role": "identity"},
+            {"sheet": "Lýtrinh", "ref": "N4", "role": "station_input"},
+            {"sheet": "Lýtrinh", "ref": "N5", "role": "station_input"},
+        ],
+        "derived_formulas": {
+            "per_station_area": [{"sheet": "KL", "ref": "F13"}],
+            "interval_length": [{"sheet": "KL", "ref": "E14"}],
+            "interval_volume": [{"sheet": "KL", "ref": "I14"}, {"sheet": "dtich", "ref": "G60"}],
+            "printed_total": [{"sheet": "dtich", "ref": "G77"}],
+        },
+        "defined_names": ["lytrinh1"],
+        "capacity_rows": 3,
+        "capacity_lifts": 0,
+    }
+
+
+def test_fingerprint_live_regression(tmp_path, monkeypatch):
+    """Gap 1 (DOC-01): fingerprint() sees live cells through a row/column bounds
+    test, not the always-False Worksheet membership gate. No monkeypatch of
+    fingerprint or validate_fingerprint. The synthetic workbook proves the
+    writable and derived sets; the real golden K95 arm skips when the templates
+    tree is absent."""
+    import openpyxl
+
+    import kcs_core.template_map as tm
+
+    path = _build_synthetic_workbook(tmp_path)
+    expected = _synthetic_expected()
+
+    # fingerprint loads the workbook exactly once (print-set read reuses it)
+    calls: list = []
+    orig_load = openpyxl.load_workbook
+
+    def counting_load(*a, **k):
+        calls.append(a)
+        return orig_load(*a, **k)
+
+    monkeypatch.setattr(openpyxl, "load_workbook", counting_load)
+    fp = tm.fingerprint(path)
+    assert len(calls) == 1
+
+    # every in-bounds non-formula mapped cell is live, including the EMPTY N5
+    live_w = {(wi["sheet"], wi["ref"]) for wi in fp.writable_inputs}
+    for wi in expected["writable_inputs"]:
+        assert (wi["sheet"], wi["ref"]) in live_w
+    assert ("Lýtrinh", "N5") in live_w
+
+    # every mapped formula cell is live in the right role
+    for role, cells in expected["derived_formulas"].items():
+        live = {(c["sheet"], c["ref"]) for c in fp.derived_formulas[role]}
+        for cell in cells:
+            assert (cell["sheet"], cell["ref"]) in live
+
+    # clean fingerprint validates with no errors
+    assert tm.validate_fingerprint(fp, expected) == []
+
+    # an out-of-bounds mapped ref is dropped from the live set and reported as
+    # a missing writable input (fail-closed direction kept)
+    oob_expected = {
+        **expected,
+        "writable_inputs": expected["writable_inputs"]
+        + [{"sheet": "Lýtrinh", "ref": "N99", "role": "station_input"}],
+    }
+    assert ("Lýtrinh", "N99") not in live_w
+    oob_errors = tm.validate_fingerprint(fp, oob_expected)
+    assert any("Lýtrinh!N99" in e for e in oob_errors)
+
+    # real-samples arm: golden K95 (skips when the templates tree is absent)
+    repo_root = Path(__file__).resolve().parents[2]
+    templates_root = repo_root / "templates"
+    if not templates_root.is_dir():
+        pytest.skip("no real templates tree")
+    golden = next(
+        templates_root.rglob("04-1 KCS K95 Km30+620 - Km30+800 dot 13 ok.xlsm"),
+        None,
+    )
+    if golden is None:
+        pytest.skip("no golden K95 sample")
+    real_fp = tm.fingerprint(golden)
+    assert len(real_fp.writable_inputs) == 13
+    for role in ("per_station_area", "interval_length", "interval_volume", "printed_total"):
+        assert real_fp.derived_formulas[role]
+    for err in tm.validate_fingerprint(real_fp, _load(K95_FP)):
+        assert "writable input" not in err
+        assert "derived formula" not in err
+
+
 def test_cell_diff():
     """D-03: first plus all remaining mapped diffs after round_report; equal
     post-round values are not diffs; totals-only agreement is insufficient;
