@@ -163,7 +163,7 @@ Plans:
   2. User can export a PDF of the KCS print set with print areas honored
   3. User can export a working quantity workbook (xlsx) at per-station grain for checking before opening the XLSM
 
-**Plans:** 2/5 plans executed
+**Plans:** 3/5 plans executed
 
 Plans:
 **Wave 1**
@@ -176,7 +176,7 @@ Plans:
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 05-03-PLAN.md — Template selection, fingerprint, cell-diff
+- [x] 05-03-PLAN.md — Template selection, fingerprint, cell-diff
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
@@ -226,6 +226,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 2. Golden AEA Quantities | 5/5 | Complete    | 2026-08-30 |
 | 3. Confirmed DWG Geometry | 8/8 | Complete    | 2026-09-01 |
 | 4. Remaining Quantities and Lift Cut | 5/5 | Complete    | 2026-09-02 |
-| 5. KCS Dossier Export | 2/5 | In Progress|  |
+| 5. KCS Dossier Export | 3/5 | In Progress|  |
 | 6. Audit Pack and One Core | 0/? | Not started | - |
 | 7. Confirmed PDF/Image Ingest | 0/? | Not started | - |
