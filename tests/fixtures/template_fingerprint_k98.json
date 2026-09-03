@@ -78,33 +78,1199 @@
     "Muc luc"
   ],
   "writable_inputs": [
-    {"sheet": "DATA", "ref": "B2", "role": "identity"},
-    {"sheet": "DATA", "ref": "B3", "role": "identity"},
-    {"sheet": "DATA", "ref": "B4", "role": "identity"},
-    {"sheet": "DATA", "ref": "B5", "role": "identity"},
-    {"sheet": "Muc luc", "ref": "D2", "role": "identity"},
-    {"sheet": "Muc luc", "ref": "E2", "role": "identity"},
-    {"sheet": "In HS", "ref": "B2", "role": "identity"},
-    {"sheet": "In HS", "ref": "D2", "role": "identity"},
-    {"sheet": "In HS", "ref": "E2", "role": "identity"},
-    {"sheet": "PYC", "ref": "O3", "role": "identity"},
-    {"sheet": "PYC", "ref": "O4", "role": "identity"},
-    {"sheet": "PYC", "ref": "M9", "role": "identity"},
-    {"sheet": "Lýtrinh", "ref": "N4", "role": "station_input"}
+    {
+      "sheet": "In HS",
+      "ref": "B2",
+      "role": "identity"
+    },
+    {
+      "sheet": "In HS",
+      "ref": "D2",
+      "role": "identity"
+    },
+    {
+      "sheet": "Muc luc",
+      "ref": "D2",
+      "role": "identity"
+    },
+    {
+      "sheet": "Muc luc",
+      "ref": "E2",
+      "role": "identity"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N4",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N5",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N6",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N7",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N8",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N9",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N10",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N11",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N12",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N13",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N14",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N15",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N16",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N17",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N18",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N19",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N20",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N21",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N22",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N23",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N24",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N25",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N26",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N27",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N28",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N29",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N30",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N31",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N32",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N33",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N34",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N35",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N36",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N37",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N38",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N39",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N40",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N41",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N42",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N43",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N44",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N45",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N46",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N47",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N48",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N49",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N50",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N51",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N52",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N53",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N54",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N55",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N56",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N57",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N58",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N59",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N60",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N61",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N62",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N63",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N64",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N65",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N66",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N67",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N68",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N69",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N70",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N71",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N72",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N73",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N74",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N75",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N76",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N77",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N78",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N79",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N80",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N81",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N82",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N83",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N84",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N85",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N86",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N87",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N88",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N89",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N90",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N91",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N92",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N93",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N94",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N95",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N96",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N97",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N98",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N99",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N100",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N101",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N102",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N103",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N104",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N105",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N106",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N107",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N108",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "N109",
+      "role": "station_input"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O4",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O5",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O6",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O7",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O8",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O9",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O10",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O11",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O12",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O13",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O14",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O15",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O16",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O17",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O18",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O19",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O20",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O21",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O22",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O23",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O24",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O25",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O26",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O27",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O28",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O29",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O30",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O31",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O32",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O33",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O34",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O35",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O36",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O37",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O38",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O39",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O40",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O41",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O42",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O43",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O44",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O45",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O46",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O47",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O48",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O49",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O50",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O51",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O52",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O53",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O54",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O55",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O56",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O57",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O58",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O59",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O60",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O61",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O62",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O63",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O64",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O65",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O66",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O67",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O68",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O69",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O70",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O71",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O72",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O73",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O74",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O75",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O76",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O77",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O78",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O79",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O80",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O81",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O82",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O83",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O84",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O85",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O86",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O87",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O88",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O89",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O90",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O91",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O92",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O93",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O94",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O95",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O96",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O97",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O98",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O99",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O100",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O101",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O102",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O103",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O104",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O105",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O106",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O107",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O108",
+      "role": "station_area"
+    },
+    {
+      "sheet": "Lýtrinh",
+      "ref": "O109",
+      "role": "station_area"
+    }
   ],
   "derived_formulas": {
     "per_station_area": [
-      {"sheet": "KL", "ref": "F13"}
+      {
+        "sheet": "dtich",
+        "ref": "D26"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "D27"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "D28"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "D29"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "D30"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "D31"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "D32"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "D33"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "D34"
+      }
     ],
     "interval_length": [
-      {"sheet": "KL", "ref": "E14"}
+      {
+        "sheet": "dtich",
+        "ref": "C27"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "C28"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "C29"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "C30"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "C31"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "C32"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "C33"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "C34"
+      }
     ],
     "interval_volume": [
-      {"sheet": "KL", "ref": "I14"},
-      {"sheet": "dtich", "ref": "G60"}
+      {
+        "sheet": "dtich",
+        "ref": "G27"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "G28"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "G29"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "G30"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "G31"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "G32"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "G33"
+      },
+      {
+        "sheet": "dtich",
+        "ref": "G34"
+      }
     ],
     "printed_total": [
-      {"sheet": "dtich", "ref": "G77"}
+      {
+        "sheet": "dtich",
+        "ref": "G77"
+      }
     ]
   },
   "defined_names": [

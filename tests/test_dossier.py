@@ -268,7 +268,7 @@ def _synthetic_expected():
             "printed_total": [{"sheet": "dtich", "ref": "G77"}],
         },
         "defined_names": ["lytrinh1"],
-        "capacity_rows": 3,
+        "capacity_rows": 2,
         "capacity_lifts": 0,
     }
 
@@ -329,7 +329,11 @@ def test_fingerprint_live_regression(tmp_path, monkeypatch):
         oob_errors = tm.validate_fingerprint(fp, oob_expected)
         assert any("Lýtrinh!N99" in e for e in oob_errors)
 
-    # real-samples arm: golden K95 (skips when the templates tree is absent)
+    # real-samples arm: golden K95 and K98 (skips when the templates tree is
+    # absent). The committed maps must validate clean in FULL against the live
+    # golden templates (gap 2, DOC-01) — capacity now included. The writable
+    # count is derived dynamically from the committed map, not hard-coded
+    # (cross-plan data contract, 05-06 checker note).
     repo_root = Path(__file__).resolve().parents[1]
     templates_root = repo_root / "templates"
     if not templates_root.is_dir():
@@ -341,12 +345,20 @@ def test_fingerprint_live_regression(tmp_path, monkeypatch):
     if golden is None:
         pytest.skip("no golden K95 sample")
     real_fp = tm.fingerprint(golden)
-    assert len(real_fp.writable_inputs) == 13
+    assert len(real_fp.writable_inputs) == len(_load(K95_FP)["writable_inputs"])
     for role in ("per_station_area", "interval_length", "interval_volume", "printed_total"):
         assert real_fp.derived_formulas[role]
-    for err in tm.validate_fingerprint(real_fp, _load(K95_FP)):
-        assert "writable input" not in err
-        assert "derived formula" not in err
+    assert tm.validate_fingerprint(real_fp, _load(K95_FP)) == []
+
+    golden98 = next(
+        templates_root.rglob("04-1_1 KCS dap K98 Km30087-Km30220 dot 13.xlsm"),
+        None,
+    )
+    if golden98 is None:
+        pytest.skip("no golden K98 sample")
+    real_fp98 = tm.fingerprint(golden98)
+    assert len(real_fp98.writable_inputs) == len(_load(K98_FP)["writable_inputs"])
+    assert tm.validate_fingerprint(real_fp98, _load(K98_FP)) == []
 
 
 def test_cell_diff():
@@ -788,18 +800,18 @@ def test_fill_blocks_on_diff(tmp_path, monkeypatch):
     template.write_bytes(b"dummy")
     _fake_fill_chain(
         monkeypatch, run_dir, "K95", "Km30+087", "Km30+800",
-        _load(K95_FP), template, override=[("KL", "F13", "999.00")],
+        _load(K95_FP), template, override=[("dtich", "D26", "999.00")],
     )
 
     with pytest.raises(d.DossierError) as ei:
         d.fill_dossier(run_dir, "rid-1", "K95", "Km30+087", "Km30+800", templates_root=tmp_path)
     message = str(ei.value)
-    assert "KL" in message and "F13" in message and "DIAGNOSTIC" in message
+    assert "dtich" in message and "D26" in message and "DIAGNOSTIC" in message
 
     diff = _load(run_dir / "dossier" / "cell_diff.json")
     assert diff["count"] >= 1
-    assert diff["first"]["ref"] == "F13"
-    assert diff["diffs"][0]["ref"] == "F13"
+    assert diff["first"]["ref"] == "D26"
+    assert diff["diffs"][0]["ref"] == "D26"
 
     staged = list((run_dir / "dossier" / "staging").glob("DIAGNOSTIC*.xlsm"))
     assert staged, "expected a DIAGNOSTIC staging clone on a mapped diff"
