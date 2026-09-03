@@ -357,7 +357,7 @@ def _cmd_dossier(args: argparse.Namespace) -> int:
             if not staged:
                 print("no staged .xlsm; run kcs dossier --fill first", file=sys.stderr)
                 return 1
-            pdf = export_dossier_pdf(run_dir, args.range_id, staged, reviewer=args.reviewer)
+            pdf = export_dossier_pdf(run_dir, args.range_id, staged)
             print(str(pdf))
             return 0
         if args.approve_pdf:
@@ -382,7 +382,7 @@ def _cmd_dossier(args: argparse.Namespace) -> int:
             meta["pdf_sha256"] = hashlib.sha256(pdf.read_bytes()).hexdigest()
             write_dossier_approvals(run_dir, pdf_token(meta, args.reviewer))
             xlsm_out, pdf_out = promote_pair(
-                run_dir, staged, pdf, args.template, args.start, args.end
+                run_dir, args.range_id, staged, pdf, args.template, args.start, args.end
             )
             print(str(xlsm_out))
             print(str(pdf_out))
@@ -458,7 +458,7 @@ def _cmd_dossier(args: argparse.Namespace) -> int:
         for err in e.errors:
             print(err, file=sys.stderr)
         return 1
-    except (OSError, RuntimeError) as e:
+    except (OSError, RuntimeError, ValueError, KeyError) as e:
         print(str(e), file=sys.stderr)
         return 1
 

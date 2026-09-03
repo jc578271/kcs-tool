@@ -15,6 +15,7 @@ error. The PDF export path (export_pdf) belongs to 05-05, not here.
 import shutil
 from pathlib import Path
 
+import pywintypes
 import win32com.client
 
 
@@ -40,32 +41,35 @@ def fill_and_recalc(
     writes = writes or {}
     derived_refs = derived_refs or {}
 
-    excel = win32com.client.DispatchEx("Excel.Application")
-    excel.Visible = False
-    excel.DisplayAlerts = False
     try:
-        # T-05-04 / STACK.md: never update external links on a KCS .xlsm.
-        wb = excel.Workbooks.Open(str(staging), UpdateLinks=0)
+        excel = win32com.client.DispatchEx("Excel.Application")
+        excel.Visible = False
+        excel.DisplayAlerts = False
         try:
-            for sheet, cells in writes.items():
-                ws = wb.Sheets(sheet)
-                for ref, value in cells.items():
-                    rng = ws.Range(ref)
-                    if value is None:
-                        rng.ClearContents()  # D-04: clear a stale writable input
-                    else:
-                        rng.Value = value
-            excel.CalculateFull()  # D-02: full recalc, not per-cell.
-            results: dict = {}
-            for sheet, refs in derived_refs.items():
-                ws = wb.Sheets(sheet)
-                results[sheet] = {ref: ws.Range(ref).Value for ref in refs}
-            wb.Save()  # stays .xlsm (macros preserved)
+            # T-05-04 / STACK.md: never update external links on a KCS .xlsm.
+            wb = excel.Workbooks.Open(str(staging), UpdateLinks=0)
+            try:
+                for sheet, cells in writes.items():
+                    ws = wb.Sheets(sheet)
+                    for ref, value in cells.items():
+                        rng = ws.Range(ref)
+                        if value is None:
+                            rng.ClearContents()  # D-04: clear a stale writable input
+                        else:
+                            rng.Value = value
+                excel.CalculateFull()  # D-02: full recalc, not per-cell.
+                results: dict = {}
+                for sheet, refs in derived_refs.items():
+                    ws = wb.Sheets(sheet)
+                    results[sheet] = {ref: ws.Range(ref).Value for ref in refs}
+                wb.Save()  # stays .xlsm (macros preserved)
+            finally:
+                wb.Close(SaveChanges=False)
+            return results
         finally:
-            wb.Close(SaveChanges=False)
-        return results
-    finally:
-        excel.Quit()
+            excel.Quit()
+    except pywintypes.com_error as e:
+        raise RuntimeError(f"Excel COM failure during fill_and_recalc: {e}") from e
 
 
 def inspect_print_layout(staged_xlsm: Path, sheets: list[str]) -> list[dict]:
@@ -79,37 +83,40 @@ def inspect_print_layout(staged_xlsm: Path, sheets: list[str]) -> list[dict]:
     COM failure; no domain rules here."""
     staged_xlsm = Path(staged_xlsm)
     sheets = list(sheets or [])
-    excel = win32com.client.DispatchEx("Excel.Application")
-    excel.Visible = False
-    excel.DisplayAlerts = False
     try:
-        wb = excel.Workbooks.Open(str(staged_xlsm), UpdateLinks=0)
+        excel = win32com.client.DispatchEx("Excel.Application")
+        excel.Visible = False
+        excel.DisplayAlerts = False
         try:
-            layout: list[dict] = []
-            for name in sheets:
-                ws = wb.Sheets(name)
-                print_area = None
-                area = ws.PageSetup.PrintArea
-                if area:
-                    print_area = str(area)
-                page_count = (int(ws.HPageBreaks.Count) + 1) if print_area else 0
-                paper = int(ws.PageSetup.PaperSize)
-                orientation = int(ws.PageSetup.Orientation)
-                layout.append(
-                    {
-                        "name": name,
-                        "print_area": print_area,
-                        "page_count": page_count,
-                        "paper": paper,
-                        "orientation": orientation,
-                        "blank": _sheet_blank(ws),
-                    }
-                )
-            return layout
+            wb = excel.Workbooks.Open(str(staged_xlsm), UpdateLinks=0)
+            try:
+                layout: list[dict] = []
+                for name in sheets:
+                    ws = wb.Sheets(name)
+                    print_area = None
+                    area = ws.PageSetup.PrintArea
+                    if area:
+                        print_area = str(area)
+                    page_count = (int(ws.HPageBreaks.Count) + 1) if print_area else 0
+                    paper = int(ws.PageSetup.PaperSize)
+                    orientation = int(ws.PageSetup.Orientation)
+                    layout.append(
+                        {
+                            "name": name,
+                            "print_area": print_area,
+                            "page_count": page_count,
+                            "paper": paper,
+                            "orientation": orientation,
+                            "blank": _sheet_blank(ws),
+                        }
+                    )
+                return layout
+            finally:
+                wb.Close(SaveChanges=False)
         finally:
-            wb.Close(SaveChanges=False)
-    finally:
-        excel.Quit()
+            excel.Quit()
+    except pywintypes.com_error as e:
+        raise RuntimeError(f"Excel COM failure during inspect_print_layout: {e}") from e
 
 
 def _sheet_blank(ws) -> bool:
@@ -150,24 +157,27 @@ def export_pdf(
         raise OSError(f"pdf path already exists: {pdf_path}")
     print_sheets = list(print_sheets or [])
 
-    excel = win32com.client.DispatchEx("Excel.Application")
-    excel.Visible = False
-    excel.DisplayAlerts = False
     try:
-        wb = excel.Workbooks.Open(str(staged_xlsm), UpdateLinks=0)
+        excel = win32com.client.DispatchEx("Excel.Application")
+        excel.Visible = False
+        excel.DisplayAlerts = False
         try:
-            orig_visible = {s.Name: int(s.Visible) for s in wb.Sheets}
-            for s in wb.Sheets:
-                if s.Name not in print_sheets:
-                    s.Visible = 0  # xlSheetHidden: only the print set is exported
-            for name in reversed(print_sheets):
-                wb.Sheets(name).Move(Before=wb.Sheets(1))
-            wb.Sheets(print_sheets[0]).Activate()
-            wb.Sheets(print_sheets).Select()  # export exactly this group, in tab order
-            wb.SaveAs(str(pdf_path), FileFormat=57)  # xlTypePDF; honors print areas
-            for name, visible in orig_visible.items():
-                wb.Sheets(name).Visible = visible
+            wb = excel.Workbooks.Open(str(staged_xlsm), UpdateLinks=0)
+            try:
+                orig_visible = {s.Name: int(s.Visible) for s in wb.Sheets}
+                for s in wb.Sheets:
+                    if s.Name not in print_sheets:
+                        s.Visible = 0  # xlSheetHidden: only the print set is exported
+                for name in reversed(print_sheets):
+                    wb.Sheets(name).Move(Before=wb.Sheets(1))
+                wb.Sheets(print_sheets[0]).Activate()
+                wb.Sheets(print_sheets).Select()  # export exactly this group, in tab order
+                wb.SaveAs(str(pdf_path), FileFormat=57)  # xlTypePDF; honors print areas
+                for name, visible in orig_visible.items():
+                    wb.Sheets(name).Visible = visible
+            finally:
+                wb.Close(SaveChanges=False)
         finally:
-            wb.Close(SaveChanges=False)
-    finally:
-        excel.Quit()
+            excel.Quit()
+    except pywintypes.com_error as e:
+        raise RuntimeError(f"Excel COM failure during export_pdf: {e}") from e
