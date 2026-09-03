@@ -197,20 +197,21 @@ def _build_synthetic_workbook(tmp_path):
     ml["D2"] = "Km30+087"
     ihs = wb.create_sheet("In HS")
     ihs["B2"] = "Km30+087"
-    pyc = wb.create_sheet("PYC")
-    pyc["O3"] = "KCS"
-
-    kl = wb.create_sheet("KL")
-    kl["F13"] = "=SUM(A1:A2)"
-    kl["E14"] = "=B1-B2"
-    kl["I14"] = "=C1*C2"
+    # PYC and KL already exist as print-set sheets; set their cells in place
+    wb["PYC"]["O3"] = "KCS"
+    wb["KL"]["F13"] = "=SUM(A1:A2)"
+    wb["KL"]["E14"] = "=B1-B2"
+    wb["KL"]["I14"] = "=C1*C2"
     dt = wb.create_sheet("dtich")
     dt["G60"] = "=SUM(D1:D2)"
     dt["G77"] = "=SUM(E1:E2)"
 
     wb.defined_names.add(DefinedName("lytrinh1", attr_text="Lýtrinh!$N$4"))
 
-    path = tmp_path / "synthetic_k95.xlsx"
+    # a "Dap nen K95" parent folder so classify_template resolves the class
+    folder = tmp_path / "02 Dap nen K95"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "synthetic_k95.xlsx"
     wb.save(path)
     return path
 
@@ -277,34 +278,39 @@ def test_fingerprint_live_regression(tmp_path, monkeypatch):
         return orig_load(*a, **k)
 
     monkeypatch.setattr(openpyxl, "load_workbook", counting_load)
-    fp = tm.fingerprint(path)
-    assert len(calls) == 1
 
-    # every in-bounds non-formula mapped cell is live, including the EMPTY N5
-    live_w = {(wi["sheet"], wi["ref"]) for wi in fp.writable_inputs}
-    for wi in expected["writable_inputs"]:
-        assert (wi["sheet"], wi["ref"]) in live_w
-    assert ("Lýtrinh", "N5") in live_w
+    # the synthetic map drives fingerprint (load_cell_map is the map source,
+    # not the live inspection path — fingerprint/validate_fingerprint are real)
+    with monkeypatch.context() as m:
+        m.setattr(tm, "load_cell_map", lambda k: expected)
+        fp = tm.fingerprint(path)
+        assert len(calls) == 1
 
-    # every mapped formula cell is live in the right role
-    for role, cells in expected["derived_formulas"].items():
-        live = {(c["sheet"], c["ref"]) for c in fp.derived_formulas[role]}
-        for cell in cells:
-            assert (cell["sheet"], cell["ref"]) in live
+        # every in-bounds non-formula mapped cell is live, incl. the EMPTY N5
+        live_w = {(wi["sheet"], wi["ref"]) for wi in fp.writable_inputs}
+        for wi in expected["writable_inputs"]:
+            assert (wi["sheet"], wi["ref"]) in live_w
+        assert ("Lýtrinh", "N5") in live_w
 
-    # clean fingerprint validates with no errors
-    assert tm.validate_fingerprint(fp, expected) == []
+        # every mapped formula cell is live in the right role
+        for role, cells in expected["derived_formulas"].items():
+            live = {(c["sheet"], c["ref"]) for c in fp.derived_formulas[role]}
+            for cell in cells:
+                assert (cell["sheet"], cell["ref"]) in live
 
-    # an out-of-bounds mapped ref is dropped from the live set and reported as
-    # a missing writable input (fail-closed direction kept)
-    oob_expected = {
-        **expected,
-        "writable_inputs": expected["writable_inputs"]
-        + [{"sheet": "Lýtrinh", "ref": "N99", "role": "station_input"}],
-    }
-    assert ("Lýtrinh", "N99") not in live_w
-    oob_errors = tm.validate_fingerprint(fp, oob_expected)
-    assert any("Lýtrinh!N99" in e for e in oob_errors)
+        # clean fingerprint validates with no errors
+        assert tm.validate_fingerprint(fp, expected) == []
+
+        # an out-of-bounds mapped ref is dropped from the live set and reported
+        # as a missing writable input (fail-closed direction kept)
+        oob_expected = {
+            **expected,
+            "writable_inputs": expected["writable_inputs"]
+            + [{"sheet": "Lýtrinh", "ref": "N99", "role": "station_input"}],
+        }
+        assert ("Lýtrinh", "N99") not in live_w
+        oob_errors = tm.validate_fingerprint(fp, oob_expected)
+        assert any("Lýtrinh!N99" in e for e in oob_errors)
 
     # real-samples arm: golden K95 (skips when the templates tree is absent)
     repo_root = Path(__file__).resolve().parents[2]

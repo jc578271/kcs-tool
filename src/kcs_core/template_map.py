@@ -25,6 +25,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import openpyxl
+from openpyxl.utils import coordinate_to_tuple
 
 from kcs_core.golden import GoldenProfile
 from kcs_core.station import Station, parse_station
@@ -200,19 +201,43 @@ def _range_matches(path: Path, start: str, end: str) -> bool:
     return _metres(file_s) == start_m and _metres(file_e) == end_m
 
 
-def print_set_from_macro(template: Path) -> list[str]:
+def _print_set_from_workbook(wb) -> list[str]:
     """Ordered print set from the ``code in`` sheet's A1 VBA ``Sub lnloc()``.
 
     D-10 / DOC-01: the template's own print list is authoritative, not the
     worksheet tab order and not a guessed universal K95/K98 list. Read-only;
-    never save. An empty result is a later mismatch (DOC-02), never a fallback."""
+    never save. An empty result is a later mismatch (DOC-02), never a fallback.
+    Operates on an already-open workbook so fingerprint() can reuse its single
+    load (review I5)."""
+    code = wb["code in"] if "code in" in wb.sheetnames else None
+    text = code["A1"].value or "" if code else ""
+    return list(_PRINT_OUT.findall(str(text)))
+
+
+def print_set_from_macro(template: Path) -> list[str]:
+    """Ordered print set from the ``code in`` sheet's A1 VBA ``Sub lnloc()``.
+
+    Thin open-load-call-close wrapper around _print_set_from_workbook; public
+    behavior unchanged (test_template_selection pins it)."""
     wb = openpyxl.load_workbook(template, keep_vba=True, data_only=False)
     try:
-        code = wb["code in"] if "code in" in wb.sheetnames else None
-        text = code["A1"].value or "" if code else ""
-        return list(_PRINT_OUT.findall(str(text)))
+        return _print_set_from_workbook(wb)
     finally:
         wb.close()
+
+
+def _in_bounds(ws, ref: str) -> bool:
+    """True when a single-cell ref lies within the worksheet's used bounds.
+
+    openpyxl Worksheet has no ``__contains__``, so ``ref in ws`` iterates row
+    tuples and is always False — the old membership gate made every live set
+    structurally empty (gap 1, DOC-01). A row/column bounds test sees live
+    cells; an out-of-bounds ref is dropped (fail-closed)."""
+    try:
+        row, col = coordinate_to_tuple(ref)
+    except Exception:
+        return False
+    return row <= ws.max_row and col <= ws.max_column
 
 
 def _station_capacity(wb, sheets: list[str], expected: dict) -> tuple[int, int]:
@@ -267,7 +292,7 @@ def fingerprint(template: Path) -> Fingerprint:
         k_class = classify_template(template) or ""
         expected = load_cell_map(k_class) if k_class else {}
 
-        print_set = print_set_from_macro(template)
+        print_set = _print_set_from_workbook(wb)
         print_areas: dict[str, str | None] = {}
         for name in print_set:
             ws = wb[name] if name in sheets else None
@@ -285,7 +310,7 @@ def fingerprint(template: Path) -> Fingerprint:
         for wi in expected.get("writable_inputs", []):
             sheet, ref = wi.get("sheet"), wi.get("ref")
             ws = wb[sheet] if sheet in sheets else None
-            if ws is None or ref not in ws:
+            if ws is None or not _in_bounds(ws, ref):
                 continue
             val = ws[ref].value
             if isinstance(val, str) and val.startswith("="):
@@ -302,7 +327,7 @@ def fingerprint(template: Path) -> Fingerprint:
             for cell in cells:
                 sheet, ref = cell.get("sheet"), cell.get("ref")
                 ws = wb[sheet] if sheet in sheets else None
-                if ws is None or ref not in ws:
+                if ws is None or not _in_bounds(ws, ref):
                     continue
                 val = ws[ref].value
                 if isinstance(val, str) and val.startswith("="):
