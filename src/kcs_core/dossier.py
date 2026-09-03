@@ -787,7 +787,15 @@ def export_dossier_pdf(
     run_dir = Path(run_dir)
     assert_dossier_writable(run_dir, range_id)
 
-    diff = _load_json(run_dir / "dossier" / "cell_diff.json") or {}
+    diff_path = run_dir / "dossier" / "cell_diff.json"
+    if not diff_path.exists():
+        raise DossierError(
+            [
+                "no cell_diff.json; run kcs dossier --fill first to produce a "
+                "clean cell diff before exporting a PDF (D-05)"
+            ]
+        )
+    diff = _load_json(diff_path)
     if diff.get("diffs"):
         raise DossierError(
             [
@@ -805,10 +813,18 @@ def export_dossier_pdf(
             ["stale or missing print_manifest approval; approve the manifest first (D-11)"]
         )
 
+    order = manifest.get("order")
+    if not order:
+        raise DossierError(
+            [
+                "print_manifest.json has no non-empty order; refusing to export "
+                "an arbitrary page sequence (DOC-02)"
+            ]
+        )
+
     staging_dir = run_dir / "dossier" / "staging"
     staging_dir.mkdir(parents=True, exist_ok=True)
     pdf = _unique_staging_pdf(staging_dir)
-    order = manifest["order"]
     office.export_pdf(Path(staged_xlsm), pdf, order)
 
     count = _pdf_page_count(pdf)
@@ -821,7 +837,11 @@ def export_dossier_pdf(
             ]
         )
 
-    preview = {"page_count": count, "order": order}
+    preview = {
+        "page_count": count,
+        "order": order,
+        "staged_xlsm_sha256": hashlib.sha256(Path(staged_xlsm).read_bytes()).hexdigest(),
+    }
     (run_dir / "dossier" / "print_preview.json").write_text(
         json.dumps(preview, ensure_ascii=False, indent=2), encoding="utf-8"
     )

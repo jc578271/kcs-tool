@@ -357,7 +357,7 @@ def _cmd_dossier(args: argparse.Namespace) -> int:
             if not staged:
                 print("no staged .xlsm; run kcs dossier --fill first", file=sys.stderr)
                 return 1
-            pdf = export_dossier_pdf(run_dir, args.range_id, staged, reviewer=args.reviewer)
+            pdf = export_dossier_pdf(run_dir, args.range_id, staged)
             print(str(pdf))
             return 0
         if args.approve_pdf:
@@ -458,7 +458,7 @@ def _cmd_dossier(args: argparse.Namespace) -> int:
         for err in e.errors:
             print(err, file=sys.stderr)
         return 1
-    except (OSError, RuntimeError) as e:
+    except (OSError, RuntimeError, ValueError, KeyError) as e:
         print(str(e), file=sys.stderr)
         return 1
 

@@ -547,6 +547,13 @@ def test_pdf_gates(tmp_path, monkeypatch):
     manifest = d.build_manifest(run_dir, staged, template)
     assert manifest["warnings"] == []
 
+    # a clean cell_diff.json must exist before the export gates are reachable
+    # (gap 6: a missing diff refuses, so seed one to exercise the later gates)
+    (run_dir / "dossier" / "cell_diff.json").write_text(
+        json.dumps({"first": None, "count": 0, "diffs": []}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
     # GATE: no print_manifest approval token yet refuses export (D-11)
     with pytest.raises(d.DossierError) as ei:
         d.export_dossier_pdf(run_dir, "rid-1", staged)
@@ -610,6 +617,85 @@ def test_pdf_gates(tmp_path, monkeypatch):
     xlsm2, pdf2 = d.promote_pair(run_dir, staged, pdf, template, "Km30+087", "Km30+800")
     assert xlsm2.name == f"{xlsm_out.stem}-2.xlsm"
     assert pdf2.name == f"{pdf_out.stem}-2.pdf"
+
+
+def test_com_error_wrapped(tmp_path, monkeypatch):
+    """Gap 7 (review W2): a pywintypes.com_error from Excel COM surfaces as one
+    named RuntimeError from each of the three office entry points — never the
+    raw com_error type escaping to the CLI's except arms."""
+    import pywintypes
+    import win32com.client
+
+    import kcs_core.office as office
+
+    template = tmp_path / "t.xlsm"
+    template.write_bytes(b"PK template")
+    staging = tmp_path / "s.xlsm"
+
+    def boom(*a, **k):
+        raise pywintypes.com_error(-2147467259, "test", None, None)
+
+    monkeypatch.setattr(win32com.client, "DispatchEx", boom)
+
+    with pytest.raises(RuntimeError) as ei:
+        office.fill_and_recalc(template, staging)
+    assert "fill_and_recalc" in str(ei.value)
+
+    with pytest.raises(RuntimeError) as ei:
+        office.inspect_print_layout(staging, ["BIA1"])
+    assert "inspect_print_layout" in str(ei.value)
+
+    with pytest.raises(RuntimeError) as ei:
+        office.export_pdf(staging, tmp_path / "o.pdf", ["BIA1"])
+    assert "export_pdf" in str(ei.value)
+
+
+def test_pdf_export_requires_cell_diff(tmp_path, monkeypatch):
+    """Gap 6: export_dossier_pdf on a run whose dossier/cell_diff.json is absent
+    raises DossierError naming cell_diff.json and the --fill step — a missing
+    diff is never read as a clean diff."""
+    import kcs_core.dossier as d
+
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    monkeypatch.setattr(d, "assert_dossier_writable", lambda *a, **k: None)
+    staged = tmp_path / "staged.xlsm"
+    staged.write_bytes(b"PK staged")
+
+    with pytest.raises(d.DossierError) as ei:
+        d.export_dossier_pdf(run_dir, "rid-1", staged)
+    message = str(ei.value)
+    assert "cell_diff.json" in message
+    assert "--fill" in message
+
+
+def test_pdf_export_requires_order(tmp_path, monkeypatch):
+    """DOC-02 ordering edge: a manifest missing the order key, or carrying an
+    empty order list, refuses with a DossierError naming the manifest — never a
+    KeyError and never an arbitrary-sequence export."""
+    import kcs_core.dossier as d
+
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    monkeypatch.setattr(d, "assert_dossier_writable", lambda *a, **k: None)
+    staged = tmp_path / "staged.xlsm"
+    staged.write_bytes(b"PK staged")
+    (run_dir / "dossier").mkdir(parents=True, exist_ok=True)
+    (run_dir / "dossier" / "cell_diff.json").write_text(
+        json.dumps({"first": None, "count": 0, "diffs": []}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+    for manifest in ({"sheets": []}, {"order": [], "sheets": []}):
+        (run_dir / "dossier" / "print_manifest.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        d.write_dossier_approvals(run_dir, d.manifest_token(manifest))
+        with pytest.raises(d.DossierError) as ei:
+            d.export_dossier_pdf(run_dir, "rid-1", staged)
+        assert "print_manifest.json" in str(ei.value)
 
 
 def test_checking_workbook(tmp_path):
