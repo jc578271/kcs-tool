@@ -41,7 +41,6 @@ class TemplateMapError(Exception):
 
 _PRINT_OUT = re.compile(r'Sheets\("([^"]+)"\)\.PrintOut')
 _KM_TOKEN = re.compile(r"Km\s*\d+\+\d+(?:[.,]\d+)?|Km\s*\d{5,6}(?:[.,]\d+)?", re.I)
-_STATION_TABLE = re.compile(r"([^ ]+) ([A-Z]+\d+):", re.I)
 
 
 @dataclass
@@ -240,25 +239,30 @@ def _in_bounds(ws, ref: str) -> bool:
     return row <= ws.max_row and col <= ws.max_column
 
 
-def _station_capacity(wb, sheets: list[str], expected: dict) -> tuple[int, int]:
-    """capacity_rows = non-empty Lýtrinh station-input rows from the table's
-    start row (the L column) downward; capacity_lifts = distinct lift rows."""
-    table = expected.get("station_table", "")
-    m = _STATION_TABLE.match(table)
-    rows = 0
-    lifts = 0
-    if m and m.group(1) in sheets:
-        ws = wb[m.group(1)]
-        ref = m.group(2)
-        col = 0
-        for ch in ref.rstrip("0123456789"):
-            col = col * 26 + (ord(ch.upper()) - 64)
-        start_row = int(re.sub(r"[^0-9]", "", ref))
-        for r in range(start_row, ws.max_row + 1):
-            v = ws.cell(row=r, column=col).value
-            if v not in (None, ""):
-                rows += 1
-    return rows, lifts
+def _station_capacity(writable_inputs: list[dict]) -> tuple[int, int]:
+    """capacity_rows = distinct rows among live-present writable cells whose
+    role is station_input or station_area; capacity_lifts = distinct rows among
+    live-present lift_input cells (gap 2).
+
+    The old L-column heuristic counted non-empty sample-data rows and matched no
+    real template (the committed K95 value 82 matched none of the six samples,
+    which all carry 29 station rows). Counting distinct mapped rows from the
+    live-filtered writable set fingerprint() already builds makes capacity a
+    property of the mapped band, so data rows compare against mapped cells
+    (review C3)."""
+    station_rows: set[int] = set()
+    lift_rows: set[int] = set()
+    for wi in writable_inputs:
+        role = wi.get("role")
+        try:
+            row, _ = coordinate_to_tuple(wi.get("ref", ""))
+        except Exception:
+            continue
+        if role in ("station_input", "station_area"):
+            station_rows.add(row)
+        elif role == "lift_input":
+            lift_rows.add(row)
+    return len(station_rows), len(lift_rows)
 
 
 def fingerprint(template: Path) -> Fingerprint:
@@ -334,7 +338,7 @@ def fingerprint(template: Path) -> Fingerprint:
                     out.append({"sheet": sheet, "ref": ref})
             derived_formulas[role] = out
 
-        capacity_rows, capacity_lifts = _station_capacity(wb, sheets, expected)
+        capacity_rows, capacity_lifts = _station_capacity(writable_inputs)
     finally:
         wb.close()
 
