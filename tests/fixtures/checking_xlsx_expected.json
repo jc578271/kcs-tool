@@ -1,0 +1,43 @@
+{
+  "sheets": [
+    "Theo lý trình",
+    "Khoảng AEA",
+    "Lớp K"
+  ],
+  "theo_headers": [
+    "STT",
+    "Lý trình",
+    "canonical_id",
+    "area",
+    "status",
+    "warnings"
+  ],
+  "aea_headers": [
+    "Từ",
+    "Đến",
+    "L",
+    "A1",
+    "A2",
+    "V_core",
+    "V_check",
+    "delta"
+  ],
+  "lop_k_headers": [
+    "component_id",
+    "section_id",
+    "k_class",
+    "lift_index",
+    "side",
+    "configured_thickness",
+    "actual_thickness",
+    "width_target",
+    "width_achieved",
+    "area",
+    "partial",
+    "clipped",
+    "warnings",
+    "preview_hash"
+  ],
+  "draft_title": "Theo lý trình (DRAFT)",
+  "draft_banner": "DRAFT"
+}

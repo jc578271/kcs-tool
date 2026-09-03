@@ -1,0 +1,112 @@
+{
+  "k_class": "K95",
+  "sheet_count": 19,
+  "sheets": [
+    "DATA",
+    "Tong hop",
+    "Lýtrinh",
+    "dtich",
+    "In HS",
+    "Muc luc",
+    "Danh mục In",
+    "BIA1",
+    "PYC1",
+    "DM",
+    "PYC",
+    "NT",
+    "KT",
+    "KL",
+    "2",
+    "ĐO CHAT",
+    "code in",
+    "TĐ",
+    "Sheet3"
+  ],
+  "print_set": [
+    "BIA1",
+    "DM",
+    "PYC",
+    "NT",
+    "KT",
+    "KL"
+  ],
+  "print_areas": {
+    "dtich": "'dtich'!$A$1:$J$161",
+    "BIA1": "'BIA1'!$B$2:$M$41",
+    "PYC1": "'PYC1'!$A$1:$J$29",
+    "DM": "'DM'!$A$1:$F$10",
+    "PYC": "'PYC'!$A$1:$K$36",
+    "NT": "'NT'!$A$1:$S$51",
+    "KT": "'KT'!$F$1:$P$332",
+    "KL": "'KL'!$C$1:$L$58",
+    "2": "'2'!$A$1:$S$47",
+    "ĐO CHAT": "'ĐO CHAT'!$C$1:$L$58"
+  },
+  "has_vba": false,
+  "package_parts": {
+    "ctrlProps": 74,
+    "ole": 1,
+    "externalLinks": 18,
+    "printerSettings": 19
+  },
+  "identity": {
+    "DATA": "A2:B5",
+    "Muc luc": "D2:E2",
+    "In HS": "B2:E2",
+    "PYC": [
+      "O3",
+      "O4",
+      "M9"
+    ]
+  },
+  "station_table": "Lýtrinh L4:P191",
+  "required_sheets": [
+    "BIA1",
+    "DM",
+    "PYC",
+    "NT",
+    "KT",
+    "KL",
+    "code in",
+    "In HS",
+    "DATA",
+    "Lýtrinh",
+    "dtich",
+    "Muc luc"
+  ],
+  "writable_inputs": [
+    {"sheet": "DATA", "ref": "B2", "role": "identity"},
+    {"sheet": "DATA", "ref": "B3", "role": "identity"},
+    {"sheet": "DATA", "ref": "B4", "role": "identity"},
+    {"sheet": "DATA", "ref": "B5", "role": "identity"},
+    {"sheet": "Muc luc", "ref": "D2", "role": "identity"},
+    {"sheet": "Muc luc", "ref": "E2", "role": "identity"},
+    {"sheet": "In HS", "ref": "B2", "role": "identity"},
+    {"sheet": "In HS", "ref": "D2", "role": "identity"},
+    {"sheet": "In HS", "ref": "E2", "role": "identity"},
+    {"sheet": "PYC", "ref": "O3", "role": "identity"},
+    {"sheet": "PYC", "ref": "O4", "role": "identity"},
+    {"sheet": "PYC", "ref": "M9", "role": "identity"},
+    {"sheet": "Lýtrinh", "ref": "N4", "role": "station_input"}
+  ],
+  "derived_formulas": {
+    "per_station_area": [
+      {"sheet": "KL", "ref": "F13"}
+    ],
+    "interval_length": [
+      {"sheet": "KL", "ref": "E14"}
+    ],
+    "interval_volume": [
+      {"sheet": "KL", "ref": "I14"},
+      {"sheet": "dtich", "ref": "G60"}
+    ],
+    "printed_total": [
+      {"sheet": "dtich", "ref": "G77"}
+    ]
+  },
+  "defined_names": [
+    "lytrinh1"
+  ],
+  "capacity_rows": 82,
+  "capacity_lifts": 0
+}
