@@ -382,7 +382,7 @@ def _cmd_dossier(args: argparse.Namespace) -> int:
             meta["pdf_sha256"] = hashlib.sha256(pdf.read_bytes()).hexdigest()
             write_dossier_approvals(run_dir, pdf_token(meta, args.reviewer))
             xlsm_out, pdf_out = promote_pair(
-                run_dir, staged, pdf, args.template, args.start, args.end
+                run_dir, args.range_id, staged, pdf, args.template, args.start, args.end
             )
             print(str(xlsm_out))
             print(str(pdf_out))

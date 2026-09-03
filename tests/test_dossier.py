@@ -521,6 +521,7 @@ def test_pdf_gates(tmp_path, monkeypatch):
     run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
     _seed_remaining(run_dir, [("Km30+087", "100.00", "ok"), ("Km30+200", "200.00", "ok")])
     _seed_volume(run_dir, [(100.0, 30.0), (100.0, 40.0)])
+    real_assert_dossier_writable = d.assert_dossier_writable
     monkeypatch.setattr(d, "assert_dossier_writable", lambda *a, **k: None)
 
     staging_dir = run_dir / "dossier" / "staging"
@@ -591,20 +592,30 @@ def test_pdf_gates(tmp_path, monkeypatch):
         encoding="utf-8",
     )
 
-    # clean export -> staged .pdf + compact print_preview.json
+    # clean export -> staged .pdf + compact print_preview.json carrying the
+    # staged XLSM sha (gap 8: promotion re-verifies against it)
     pdf = d.export_dossier_pdf(run_dir, "rid-1", staged)
     assert pdf.suffix == ".pdf"
     assert pdf.is_relative_to(run_dir / "dossier" / "staging")
     preview = _load(run_dir / "dossier" / "print_preview.json")
     assert preview["page_count"] == 6 and preview["order"] == order
+    assert preview["staged_xlsm_sha256"] == hashlib.sha256(staged.read_bytes()).hexdigest()
 
     # pdf approval then promote_pair -> unique template-style stem (D-09/D-13)
     meta = dict(preview)
     meta["pdf_sha256"] = hashlib.sha256(pdf.read_bytes()).hexdigest()
     d.write_dossier_approvals(run_dir, d.pdf_token(meta, reviewer="human"))
 
+    # tamper: a staged XLSM changed after export refuses promotion (gap 8)
+    orig_staged = staged.read_bytes()
+    staged.write_bytes(orig_staged[:-1] + b"\x00")
+    with pytest.raises(d.DossierError) as ei:
+        d.promote_pair(run_dir, "rid-1", staged, pdf, template, "Km30+087", "Km30+800")
+    assert "sha256" in str(ei.value)
+    staged.write_bytes(orig_staged)
+
     xlsm_out, pdf_out = d.promote_pair(
-        run_dir, staged, pdf, template, "Km30+087", "Km30+800"
+        run_dir, "rid-1", staged, pdf, template, "Km30+087", "Km30+800"
     )
     assert xlsm_out.exists() and pdf_out.exists()
     assert xlsm_out.is_relative_to(run_dir / "dossier")
@@ -612,11 +623,46 @@ def test_pdf_gates(tmp_path, monkeypatch):
     assert "Km30+087-Km30+800" in xlsm_out.name
     assert xlsm_out.stem == pdf_out.stem
     assert template.read_bytes() == b"PK template"  # source untouched
+    # gap 8 acceptance: the promoted pair is byte-identical to the staged pair
+    assert hashlib.sha256(xlsm_out.read_bytes()).hexdigest() == hashlib.sha256(staged.read_bytes()).hexdigest()
+    assert hashlib.sha256(pdf_out.read_bytes()).hexdigest() == hashlib.sha256(pdf.read_bytes()).hexdigest()
 
     # promote again: same stem, -2 suffix, never overwrites (D-09)
-    xlsm2, pdf2 = d.promote_pair(run_dir, staged, pdf, template, "Km30+087", "Km30+800")
+    xlsm2, pdf2 = d.promote_pair(run_dir, "rid-1", staged, pdf, template, "Km30+087", "Km30+800")
     assert xlsm2.name == f"{xlsm_out.stem}-2.xlsm"
     assert pdf2.name == f"{pdf_out.stem}-2.pdf"
+
+    # locked-run: promotion refuses via the write gate (gap 8, review W4)
+    locked = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    locked_manifest = _load(locked / "run.json")
+    locked_manifest["status"] = "locked"
+    (locked / "run.json").write_text(
+        json.dumps(locked_manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    locked_staging = locked / "dossier" / "staging"
+    locked_staging.mkdir(parents=True, exist_ok=True)
+    locked_xlsm = locked_staging / "DIAGNOSTIC-1.xlsm"
+    locked_xlsm.write_bytes(b"PK locked xlsm")
+    locked_pdf = locked_staging / "DIAGNOSTIC-1.pdf"
+    locked_pdf.write_bytes(b"%PDF locked")
+    locked_preview = {
+        "page_count": 1,
+        "order": order,
+        "staged_xlsm_sha256": hashlib.sha256(locked_xlsm.read_bytes()).hexdigest(),
+    }
+    (locked / "dossier" / "print_preview.json").write_text(
+        json.dumps(locked_preview, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    locked_meta = dict(locked_preview)
+    locked_meta["pdf_sha256"] = hashlib.sha256(locked_pdf.read_bytes()).hexdigest()
+    d.write_dossier_approvals(locked, d.pdf_token(locked_meta, reviewer="human"))
+    with monkeypatch.context() as m:
+        m.setattr(d, "assert_dossier_writable", real_assert_dossier_writable)
+        with pytest.raises(d.DossierError) as ei:
+            d.promote_pair(
+                locked, "rid-1", locked_xlsm, locked_pdf, template, "Km30+087", "Km30+800"
+            )
+        assert "locked" in str(ei.value)
 
 
 def test_com_error_wrapped(tmp_path, monkeypatch):

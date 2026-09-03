@@ -773,7 +773,6 @@ def export_dossier_pdf(
     run_dir: Path,
     range_id: str,
     staged_xlsm: Path,
-    reviewer: str = "human",
 ) -> Path:
     """Export the staged printing PDF gated on approvals and a clean cell diff.
 
@@ -861,6 +860,7 @@ def pdf_token(meta: dict, reviewer: str = "human") -> dict:
 
 def promote_pair(
     run_dir: Path,
+    range_id: str,
     staged_xlsm: Path,
     staged_pdf: Path,
     template: Path,
@@ -871,10 +871,15 @@ def promote_pair(
     run_dir/dossier/ without overwriting anything (D-09, T-05-01).
 
     Requires a pdf approval that is valid against the current print_preview.json
-    plus the staged pdf's sha256 (D-13). Both official files share one stem
-    (template name with its Km range replaced by requested originals) and are
-    byte-copied from staging only; existing paths get -2, -3, ... Suffixes.
-    Source templates and existing accepted paths are never written."""
+    plus the staged pdf's sha256 (D-13). Before any copy the staged XLSM is
+    re-verified against the staged_xlsm_sha256 recorded at export (gap 8: a
+    staging edit between fill and promote refuses), the staged PDF must exist
+    and be non-empty (DOC-02 empty edge), and assert_dossier_writable binds the
+    same content-bound range token to the promoted destination (T-05-08-02).
+    Both official files share one stem (template name with its Km range replaced
+    by requested originals) and are byte-copied from staging only; existing
+    paths get -2, -3, ... Suffixes. Source templates and existing accepted paths
+    are never written."""
     run_dir = Path(run_dir)
 
     preview = _load_json(run_dir / "dossier" / "print_preview.json")
@@ -882,7 +887,28 @@ def promote_pair(
         raise DossierError(
             ["no print_preview.json; run export_dossier_pdf and approve first (D-13)"]
         )
+    recorded_sha = preview.get("staged_xlsm_sha256")
+    if not recorded_sha:
+        raise DossierError(
+            [
+                "print_preview.json lacks staged_xlsm_sha256; re-run "
+                "export_dossier_pdf before promoting (D-13)"
+            ]
+        )
+    xlsm_path = Path(staged_xlsm)
+    current_sha = hashlib.sha256(xlsm_path.read_bytes()).hexdigest()
+    if current_sha != recorded_sha:
+        raise DossierError(
+            [
+                f"staged XLSM sha256 changed since export (recorded {recorded_sha}, "
+                f"current {current_sha}); refusing to promote (D-13)"
+            ]
+        )
     pdf_path = Path(staged_pdf)
+    if not pdf_path.exists() or pdf_path.stat().st_size == 0:
+        raise DossierError(
+            [f"staged PDF missing or empty: {pdf_path}; refusing to promote (DOC-02)"]
+        )
     meta = dict(preview)
     meta["pdf_sha256"] = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
     tok = _last_dossier_token(run_dir, "pdf")
@@ -893,7 +919,18 @@ def promote_pair(
 
     stem = _promotion_stem(Path(template), start_original, end_original)
     out_dir = run_dir / "dossier"
-    xlsm_path, pdf_out = _unique_stem_paths(out_dir, stem)
-    shutil.copy2(Path(staged_xlsm), xlsm_path)
+    xlsm_out, pdf_out = _unique_stem_paths(out_dir, stem)
+    assert_dossier_writable(run_dir, range_id, output_path=xlsm_out)
+    shutil.copy2(xlsm_path, xlsm_out)
     shutil.copy2(pdf_path, pdf_out)
-    return xlsm_path, pdf_out
+    # record both promoted shas in the approval ledger (T-05-08-02)
+    write_dossier_approvals(
+        run_dir,
+        {
+            "gate": "promote",
+            "approved": True,
+            "xlsm_sha256": hashlib.sha256(xlsm_out.read_bytes()).hexdigest(),
+            "pdf_sha256": hashlib.sha256(pdf_out.read_bytes()).hexdigest(),
+        },
+    )
+    return xlsm_out, pdf_out
