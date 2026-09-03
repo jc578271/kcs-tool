@@ -317,32 +317,37 @@ def _station_original(label) -> str:
     return res.original if isinstance(res, Station) else str(label)
 
 
+def _station_metres(label) -> Decimal | None:
+    """Canonical metres of a station label; None when it does not parse (D-12)."""
+    res = parse_station(str(label))
+    return res.metres if isinstance(res, Station) else None
+
+
 def _identity_values(cell_map: dict, run_dir: Path, start: str, end: str, station_count: int) -> dict:
-    """Identity writable cells (D-02/D-04) mapped from run.json/start-end/layer count."""
-    run = _load_json(run_dir / "run.json") or {}
-    label = run.get("label") or "KCS"
-    start_orig = _station_original(start)
-    end_orig = _station_original(end)
+    """Identity writable cells grounded in the real workbook (review C2).
+
+    In HS B2 / Muc luc D2 receive numeric start metres; In HS D2 / Muc luc E2
+    receive numeric end metres. No run label is ever written into an identity
+    cell, and a mapped identity cell with no grounded value raises (fail-closed)
+    instead of inventing a fallback — DATA B2:B5 and PYC O3/O4/M9 hold project
+    constants and VLOOKUP keys, never run data."""
+    start_m = _station_metres(start)
+    end_m = _station_metres(end)
     lookup = {
-        ("In HS", "B2"): start_orig,
-        ("In HS", "D2"): end_orig,
-        ("In HS", "E2"): str(station_count),
-        ("DATA", "B2"): label,
-        ("DATA", "B3"): start_orig,
-        ("DATA", "B4"): end_orig,
-        ("DATA", "B5"): f"{start_orig} - {end_orig}",
-        ("Muc luc", "D2"): start_orig,
-        ("Muc luc", "E2"): end_orig,
-        ("PYC", "O3"): label,
-        ("PYC", "O4"): label,
-        ("PYC", "M9"): label,
+        ("In HS", "B2"): _num(start_m),
+        ("Muc luc", "D2"): _num(start_m),
+        ("In HS", "D2"): _num(end_m),
+        ("Muc luc", "E2"): _num(end_m),
     }
     out: dict[str, dict] = {}
     for wi in cell_map.get("writable_inputs", []):
         if wi.get("role") == "identity":
-            out.setdefault(wi["sheet"], {})[wi["ref"]] = lookup.get(
-                (wi["sheet"], wi["ref"]), label
-            )
+            key = (wi["sheet"], wi["ref"])
+            if key not in lookup:
+                raise DossierError(
+                    [f"identity cell {wi['sheet']}!{wi['ref']} has no grounded value (D-02)"]
+                )
+            out.setdefault(wi["sheet"], {})[wi["ref"]] = lookup[key]
     return out
 
 
@@ -360,14 +365,31 @@ def _remaining_intervals(rv: dict | None) -> list[dict]:
 
 
 def _fill_station_inputs(cell_map: dict, rem_rows: list[dict]) -> dict[str, dict]:
-    """Station_input writable cells: row i (ascending) takes station row i;
-    refs beyond the remaining.json list are cleared to None (D-04)."""
+    """Station_input writable cells: row i (ascending) takes station row i's
+    numeric metres (canonical_id through _num — Lýtrinh!N is the numeric VLOOKUP
+    key column; a label string breaks C4/E4/KL!D13 and cascades #VALUE! through
+    the mapped derived chain, review C1); refs beyond the remaining.json list are
+    cleared to None (D-04)."""
     cells = [wi for wi in cell_map.get("writable_inputs", []) if wi.get("role") == "station_input"]
     out: dict[str, dict] = {}
     for i, wi in enumerate(sorted(cells, key=_cell_key)):
         value = None
         if i < len(rem_rows):
-            value = (rem_rows[i].get("station") or {}).get("original")
+            value = _num((rem_rows[i].get("station") or {}).get("canonical_id"))
+        out.setdefault(wi["sheet"], {})[wi["ref"]] = value
+    return out
+
+
+def _fill_station_areas(cell_map: dict, rem_rows: list[dict]) -> dict[str, dict]:
+    """Station_area writable cells: row i (ascending) takes station row i's
+    remaining area through _num (numbers cross COM, never Decimal strings,
+    review W6); refs beyond the data are cleared to None (D-04)."""
+    cells = [wi for wi in cell_map.get("writable_inputs", []) if wi.get("role") == "station_area"]
+    out: dict[str, dict] = {}
+    for i, wi in enumerate(sorted(cells, key=_cell_key)):
+        value = None
+        if i < len(rem_rows):
+            value = _num(rem_rows[i].get("remaining_after_current"))
         out.setdefault(wi["sheet"], {})[wi["ref"]] = value
     return out
 
@@ -388,13 +410,14 @@ def lift_components(run_dir: Path, k_class: str) -> list[dict]:
 
 
 def _fill_lift_inputs(cell_map: dict, lift_comps: list[dict]) -> dict[str, dict]:
-    """lift_input writable cells: row i takes component i; excess cleared (D-04)."""
+    """lift_input writable cells: row i takes component i's area through _num
+    (numbers cross COM, never Decimal strings — review W6); excess cleared (D-04)."""
     cells = [wi for wi in cell_map.get("writable_inputs", []) if wi.get("role") == "lift_input"]
     out: dict[str, dict] = {}
     for i, wi in enumerate(sorted(cells, key=_cell_key)):
         value = None
         if i < len(lift_comps):
-            value = lift_comps[i].get("area")
+            value = _num(lift_comps[i].get("area"))
         out.setdefault(wi["sheet"], {})[wi["ref"]] = value
     return out
 
@@ -452,6 +475,7 @@ def mapped_projection(run_dir: Path, k_class: str, start: str, end: str) -> tupl
     for part in (
         _identity_values(cell_map, run_dir, start, end, len(rem_rows)),
         _fill_station_inputs(cell_map, rem_rows),
+        _fill_station_areas(cell_map, rem_rows),
         _fill_lift_inputs(cell_map, lift_components(run_dir, k_class)),
     ):
         for sheet, refs in part.items():
@@ -522,6 +546,30 @@ def fill_dossier(
     rem_rows = (_load_json(run_dir / "remaining.json") or {}).get("rows", []) or []
     station_count = len(rem_rows)
     lift_count = len(lift_components(run_dir, k_class))
+    intervals = _remaining_intervals(_load_json(run_dir / "remaining_volume.json"))
+
+    # shortfall guards (review C3, gap 4): data beyond the mapped band must
+    # never reach COM — stale sample rows cannot survive toward promotion.
+    mapped_station_rows = {
+        _ref_row(wi["ref"])
+        for wi in cell_map.get("writable_inputs", [])
+        if wi.get("role") == "station_input"
+    }
+    if len(rem_rows) > len(mapped_station_rows):
+        raise DossierError(
+            [
+                f"requested {len(rem_rows)} stations exceed mapped station rows "
+                f"{len(mapped_station_rows)} (D-04)"
+            ]
+        )
+    mapped_interval_refs = cell_map.get("derived_formulas", {}).get("interval_length", [])
+    if len(intervals) > len(mapped_interval_refs):
+        raise DossierError(
+            [
+                f"requested {len(intervals)} intervals exceed mapped interval refs "
+                f"{len(mapped_interval_refs)} (D-04)"
+            ]
+        )
 
     template = template_map.select_template(
         templates_root, k_class, start, end,
@@ -540,8 +588,19 @@ def fill_dossier(
     derived_refs: dict[str, list[str]] = {
         sheet: sorted(refs) for sheet, refs in derived_expected.items()
     }
+    # read-back diff (review C2): every written writable cell is read back and
+    # compared in the same cell_diff as the derived expectations, so an
+    # incorrect or unwritten cell cannot pass a clean diff (D-03).
+    for sheet, refs in writes.items():
+        derived_refs.setdefault(sheet, []).extend(refs)
     results = office.fill_and_recalc(template, staging, writes, derived_refs)
-    report = template_map.cell_diff(derived_expected, results)
+    # per-sheet union of derived expectations and written values (a flat
+    # {**derived_expected, **writes} would let a writes sheet dict overwrite the
+    # derived sheet dict and drop derived refs from the comparison)
+    merged: dict[str, dict] = {}
+    for sheet in set(derived_expected) | set(writes):
+        merged[sheet] = {**derived_expected.get(sheet, {}), **writes.get(sheet, {})}
+    report = template_map.cell_diff(merged, results)
     _write_cell_diff(run_dir, report)
 
     if report.diffs:

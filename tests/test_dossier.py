@@ -774,7 +774,14 @@ def _fake_fill_chain(monkeypatch, run_dir, k_class, start, end, cell_map, templa
         _, expected = d.mapped_projection(run_dir, k_class, start, end)
         results = {}
         for sheet, refs in (derived_refs or {}).items():
-            results[sheet] = {r: (expected.get(sheet) or {}).get(r) for r in refs}
+            results[sheet] = {}
+            for r in refs:
+                # written cells read back their written value (a clean fill);
+                # derived cells read back the expected value
+                if sheet in writes and r in writes[sheet]:
+                    results[sheet][r] = writes[sheet][r]
+                else:
+                    results[sheet][r] = (expected.get(sheet) or {}).get(r)
         for sheet, ref, val in override:
             results.setdefault(sheet, {})[ref] = val
         staging.parent.mkdir(parents=True, exist_ok=True)
@@ -875,7 +882,7 @@ def test_clear_stale_mapped_inputs(tmp_path, monkeypatch):
     custom = {
         **_load(K95_FP),
         "writable_inputs": [
-            {"sheet": "DATA", "ref": "B2", "role": "identity"},
+            {"sheet": "In HS", "ref": "B2", "role": "identity"},
             {"sheet": "Lýtrinh", "ref": "N4", "role": "station_input"},
             {"sheet": "Lýtrinh", "ref": "N5", "role": "station_input"},
             {"sheet": "Lýtrinh", "ref": "N6", "role": "station_input"},
@@ -896,11 +903,12 @@ def test_clear_stale_mapped_inputs(tmp_path, monkeypatch):
     monkeypatch.setattr(tm, "load_cell_map", lambda k: custom)
     writes, expected = d.mapped_projection(run_dir, "K95", "Km30+087", "Km30+800")
 
-    # in-range station/lift inputs are filled row-by-row; extra rows are None
-    assert writes["Lýtrinh"]["N4"] == "Km30+087"
+    # in-range station/lift inputs are filled row-by-row as numbers (metres via
+    # canonical_id, areas via _num); extra rows are None (D-04)
+    assert writes["Lýtrinh"]["N4"] == 30100.0
     assert writes["Lýtrinh"]["N5"] is None
     assert writes["Lýtrinh"]["N6"] is None
-    assert writes["KL"]["I4"] == "12.50"
+    assert writes["KL"]["I4"] == 12.5
     assert writes["KL"]["I5"] is None
 
     # a derived_formulas ref never appears as a writable input key (D-04)
@@ -924,6 +932,106 @@ def test_clear_stale_mapped_inputs(tmp_path, monkeypatch):
     assert "F14" in str(ei.value)
     diff = _load(run_dir / "dossier" / "cell_diff.json")
     assert diff["first"]["ref"] == "F14"
+
+
+def test_fill_projection_metres(tmp_path):
+    """Gap 3 (review C1/C2): mapped_projection writes numeric metres into
+    station_input cells (never a station label string), numeric remaining areas
+    into station_area cells, numeric start/end metres into the identity metres
+    cells, and no DATA/PYC keys (project constants and VLOOKUP keys are never
+    run data)."""
+    import kcs_core.dossier as d
+
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok"), ("Km30+200", "200.00", "ok")])
+    _seed_volume(run_dir, [(100.0, 30.0), (100.0, 40.0)])
+    writes, _ = d.mapped_projection(run_dir, "K95", "Km30+087", "Km30+800")
+
+    # station_input cells carry numeric metres from canonical_id, never labels
+    assert writes["Lýtrinh"]["N4"] == 30100.0
+    assert writes["Lýtrinh"]["N5"] == 30200.0
+    # station_area cells carry numeric remaining areas
+    assert writes["Lýtrinh"]["O4"] == 100.0
+    assert writes["Lýtrinh"]["O5"] == 200.0
+    # identity metres cells carry numeric start/end metres
+    assert writes["In HS"]["B2"] == 30087.0
+    assert writes["In HS"]["D2"] == 30800.0
+    assert writes["Muc luc"]["D2"] == 30087.0
+    assert writes["Muc luc"]["E2"] == 30800.0
+    # no DATA or PYC sheet is ever written (project constants / VLOOKUP keys)
+    assert "DATA" not in writes
+    assert "PYC" not in writes
+
+
+def test_fill_identity_unmapped_raises(tmp_path, monkeypatch):
+    """Gap 3 (review C2): a writable identity cell absent from the grounded
+    lookup raises DossierError naming sheet and ref — no invented fallback value
+    is ever written into a project-constant or VLOOKUP-key cell."""
+    import kcs_core.dossier as d
+    import kcs_core.template_map as tm
+
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok")])
+    _seed_volume(run_dir, [(100.0, 30.0)])
+    custom = {
+        **_load(K95_FP),
+        "writable_inputs": [
+            {"sheet": "DATA", "ref": "B2", "role": "identity"},
+            {"sheet": "Lýtrinh", "ref": "N4", "role": "station_input"},
+        ],
+    }
+    monkeypatch.setattr(tm, "load_cell_map", lambda k: custom)
+    with pytest.raises(d.DossierError) as ei:
+        d.mapped_projection(run_dir, "K95", "Km30+087", "Km30+800")
+    assert "DATA" in str(ei.value) and "B2" in str(ei.value)
+
+
+def test_data_beyond_mapped_refuses(tmp_path, monkeypatch):
+    """Gap 4 (review C3): a run with more stations than mapped station rows, or
+    more intervals than mapped interval_length refs, refuses before any COM call
+    with a DossierError naming both counts."""
+    import kcs_core.dossier as d
+    import kcs_core.template_map as tm
+
+    from kcs_core.run import start_run
+
+    # a map with only 2 mapped station rows and 1 interval ref
+    custom = {
+        **_load(K95_FP),
+        "writable_inputs": [
+            {"sheet": "In HS", "ref": "B2", "role": "identity"},
+            {"sheet": "Lýtrinh", "ref": "N4", "role": "station_input"},
+            {"sheet": "Lýtrinh", "ref": "N5", "role": "station_input"},
+        ],
+        "derived_formulas": {
+            **_load(K95_FP)["derived_formulas"],
+            "interval_length": [{"sheet": "dtich", "ref": "C27"}],
+        },
+    }
+    monkeypatch.setattr(tm, "load_cell_map", lambda k: custom)
+
+    # 3 stations > 2 mapped station rows -> refuse naming both counts
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(
+        run_dir,
+        [("Km30+087", "100.00", "ok"), ("Km30+200", "200.00", "ok"), ("Km30+300", "300.00", "ok")],
+    )
+    _seed_volume(run_dir, [(100.0, 30.0)])
+    with pytest.raises(d.DossierError) as ei:
+        d.fill_dossier(run_dir, "rid-1", "K95", "Km30+087", "Km30+800", templates_root=tmp_path)
+    assert "3 stations" in str(ei.value) and "2" in str(ei.value)
+
+    # 2 intervals > 1 mapped interval ref -> refuse naming both counts
+    run_dir2 = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir2, [("Km30+087", "100.00", "ok")])
+    _seed_volume(run_dir2, [(100.0, 30.0), (100.0, 40.0)])
+    with pytest.raises(d.DossierError) as ei:
+        d.fill_dossier(run_dir2, "rid-1", "K95", "Km30+087", "Km30+800", templates_root=tmp_path)
+    assert "2 intervals" in str(ei.value) and "1" in str(ei.value)
 
 
 def test_write_gate_dossier(tmp_path, monkeypatch):
