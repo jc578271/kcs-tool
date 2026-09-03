@@ -72,13 +72,30 @@ def test_template_selection(tmp_path, monkeypatch):
     # unique exact auto-selects (monkeypatched gate passes)
     assert tm.select_template(root, "K95", "Km30+087", "Km30+800") == exact
 
-    # station/lift capacity overruns raise (D-07)
+    # station capacity overrun raises (D-07)
     with pytest.raises(tm.TemplateMapError) as ei:
         tm.select_template(root, "K95", "Km30+087", "Km30+800", station_count=11)
     assert "capacity_rows" in str(ei.value)
+
+    # lift capacity is a property of lift-bearing maps only (review W5): a map
+    # that declares lift_input cells still raises on over-capacity (D-07)...
+    lift_bearing = {
+        **_load(K95_FP),
+        "writable_inputs": _load(K95_FP)["writable_inputs"]
+        + [{"sheet": "KL", "ref": "I4", "role": "lift_input"}],
+        "capacity_lifts": 2,
+    }
     with pytest.raises(tm.TemplateMapError) as ei:
-        tm.select_template(root, "K95", "Km30+087", "Km30+800", lift_count=7)
+        tm.select_template(
+            root, "K95", "Km30+087", "Km30+800", lift_count=7, expected=lift_bearing
+        )
     assert "capacity_lifts" in str(ei.value)
+    # ...while a station-grain map (committed fixture, no lift_input cells)
+    # never demands lift capacity, so the same lift_count selects fine.
+    assert (
+        tm.select_template(root, "K95", "Km30+087", "Km30+800", lift_count=7)
+        == exact
+    )
 
     # an explicit same-class different-range path is returned after the gate (D-07)
     assert (
@@ -160,7 +177,7 @@ def test_fingerprint_fail_closed():
     check(rep(station_table=""), "station table")
 
 
-def _build_synthetic_workbook(tmp_path):
+def _build_synthetic_workbook(tmp_path, filename="synthetic_k95.xlsx"):
     """A synthetic-but-valid K95-shaped workbook for the live fingerprint
     regression (gap 1, DOC-01). Saved as .xlsx so package_parts are all zero
     and has_vba is False; the print set, print areas, writable cells (one left
@@ -211,7 +228,7 @@ def _build_synthetic_workbook(tmp_path):
     # a "Dap nen K95" parent folder so classify_template resolves the class
     folder = tmp_path / "02 Dap nen K95"
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / "synthetic_k95.xlsx"
+    path = folder / filename
     wb.save(path)
     return path
 
@@ -999,6 +1016,86 @@ def test_cli_select(tmp_path, capsys, monkeypatch):
     )
     assert rc == 1
     assert "no remaining.json" in capsys.readouterr().err
+
+
+def test_select_template_live_map(tmp_path):
+    """Gap 1 (DOC-01): select_template auto-selects a unique exact match
+    end-to-end against a synthetic .xlsm with the REAL fingerprint running (no
+    monkeypatch of fingerprint/validate_fingerprint), via the expected param.
+    A zero-exact-match range still demands an explicit path (D-06)."""
+    import kcs_core.template_map as tm
+
+    xlsx = _build_synthetic_workbook(
+        tmp_path, filename="04-1 KCS K95 Km30+087 - Km30+800 dot 13 ok.xlsx"
+    )
+    xlsm = xlsx.with_suffix(".xlsm")
+    xlsx.rename(xlsm)
+    expected = _synthetic_expected()
+
+    selected = tm.select_template(
+        tmp_path, "K95", "Km30+087", "Km30+800",
+        station_count=2, expected=expected,
+    )
+    assert selected == xlsm
+
+    # zero exact match: nearest range refused, explicit demanded (D-06)
+    with pytest.raises(tm.TemplateMapError) as ei:
+        tm.select_template(
+            tmp_path, "K95", "Km30+000", "Km30+620",
+            station_count=2, expected=expected,
+        )
+    assert "explicit" in str(ei.value).lower()
+
+
+def test_cli_select_no_templates_root(tmp_path, capsys, monkeypatch):
+    """Gap 13 I7 (DOC-01): kcs dossier --select with no templates root exits 1
+    with a message naming the missing root, never a TypeError traceback."""
+    from kcs_cli.main import main
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok")])
+    monkeypatch.setattr("kcs_cli.main._repo_templates_root", lambda: None)
+    rc = main(
+        [
+            "dossier", "--select",
+            "--run", str(run_dir),
+            "--start", "Km30+087",
+            "--end", "Km30+800",
+            "--k-class", "K95",
+        ]
+    )
+    assert rc == 1
+    assert "templates" in capsys.readouterr().err
+
+
+def test_dossier_counts_agreement(tmp_path):
+    """Gap 5 (DOC-01): _dossier_counts(run_dir, k_class) counts only matching
+    k_class components, agreeing with dossier.lift_components."""
+    from kcs_cli.main import _dossier_counts
+    from kcs_core.dossier import lift_components
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok"), ("Km30+200", "200.00", "ok")])
+    previews = run_dir / "previews"
+    previews.mkdir(parents=True, exist_ok=True)
+    (previews / "sec-30087.json").write_text(
+        json.dumps(
+            {
+                "components": [
+                    {"k_class": "K95", "area": "12.50"},
+                    {"k_class": "K98", "area": "9.00"},
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    station_count, lift_count = _dossier_counts(run_dir, "K95")
+    assert station_count == 2
+    assert lift_count == 1
+    assert lift_count == len(lift_components(run_dir, "K95"))
 
 
 def test_cli_manifest(tmp_path, capsys, monkeypatch):
