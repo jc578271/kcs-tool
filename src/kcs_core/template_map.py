@@ -25,6 +25,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import openpyxl
+from openpyxl.utils import coordinate_to_tuple
 
 from kcs_core.golden import GoldenProfile
 from kcs_core.station import Station, parse_station
@@ -200,19 +201,43 @@ def _range_matches(path: Path, start: str, end: str) -> bool:
     return _metres(file_s) == start_m and _metres(file_e) == end_m
 
 
-def print_set_from_macro(template: Path) -> list[str]:
+def _print_set_from_workbook(wb) -> list[str]:
     """Ordered print set from the ``code in`` sheet's A1 VBA ``Sub lnloc()``.
 
     D-10 / DOC-01: the template's own print list is authoritative, not the
     worksheet tab order and not a guessed universal K95/K98 list. Read-only;
-    never save. An empty result is a later mismatch (DOC-02), never a fallback."""
+    never save. An empty result is a later mismatch (DOC-02), never a fallback.
+    Operates on an already-open workbook so fingerprint() can reuse its single
+    load (review I5)."""
+    code = wb["code in"] if "code in" in wb.sheetnames else None
+    text = code["A1"].value or "" if code else ""
+    return list(_PRINT_OUT.findall(str(text)))
+
+
+def print_set_from_macro(template: Path) -> list[str]:
+    """Ordered print set from the ``code in`` sheet's A1 VBA ``Sub lnloc()``.
+
+    Thin open-load-call-close wrapper around _print_set_from_workbook; public
+    behavior unchanged (test_template_selection pins it)."""
     wb = openpyxl.load_workbook(template, keep_vba=True, data_only=False)
     try:
-        code = wb["code in"] if "code in" in wb.sheetnames else None
-        text = code["A1"].value or "" if code else ""
-        return list(_PRINT_OUT.findall(str(text)))
+        return _print_set_from_workbook(wb)
     finally:
         wb.close()
+
+
+def _in_bounds(ws, ref: str) -> bool:
+    """True when a single-cell ref lies within the worksheet's used bounds.
+
+    openpyxl Worksheet has no ``__contains__``, so ``ref in ws`` iterates row
+    tuples and is always False — the old membership gate made every live set
+    structurally empty (gap 1, DOC-01). A row/column bounds test sees live
+    cells; an out-of-bounds ref is dropped (fail-closed)."""
+    try:
+        row, col = coordinate_to_tuple(ref)
+    except Exception:
+        return False
+    return row <= ws.max_row and col <= ws.max_column
 
 
 def _station_capacity(wb, sheets: list[str], expected: dict) -> tuple[int, int]:
@@ -267,7 +292,7 @@ def fingerprint(template: Path) -> Fingerprint:
         k_class = classify_template(template) or ""
         expected = load_cell_map(k_class) if k_class else {}
 
-        print_set = print_set_from_macro(template)
+        print_set = _print_set_from_workbook(wb)
         print_areas: dict[str, str | None] = {}
         for name in print_set:
             ws = wb[name] if name in sheets else None
@@ -285,7 +310,7 @@ def fingerprint(template: Path) -> Fingerprint:
         for wi in expected.get("writable_inputs", []):
             sheet, ref = wi.get("sheet"), wi.get("ref")
             ws = wb[sheet] if sheet in sheets else None
-            if ws is None or ref not in ws:
+            if ws is None or not _in_bounds(ws, ref):
                 continue
             val = ws[ref].value
             if isinstance(val, str) and val.startswith("="):
@@ -302,7 +327,7 @@ def fingerprint(template: Path) -> Fingerprint:
             for cell in cells:
                 sheet, ref = cell.get("sheet"), cell.get("ref")
                 ws = wb[sheet] if sheet in sheets else None
-                if ws is None or ref not in ws:
+                if ws is None or not _in_bounds(ws, ref):
                     continue
                 val = ws[ref].value
                 if isinstance(val, str) and val.startswith("="):
@@ -415,7 +440,12 @@ def _fingerprint_gate(
     path: Path, k_class: str, expected: dict, station_count: int, lift_count: int
 ) -> None:
     """Fingerprint + capacity gate (D-08, D-07). Raises TemplateMapError listing
-    every structural mismatch or any capacity shortfall; there is no override."""
+    every structural mismatch or any capacity shortfall; there is no override.
+
+    D-07 lift capacity is a property of lift-bearing maps only (review W5): a
+    station-grain map that maps no lift_input cells never demands lift capacity,
+    so lift_count is not a template demand for it. The station_count gate is
+    unchanged."""
     if classify_template(path) != k_class:
         raise TemplateMapError([f"template {path} is not a {k_class} template (D-08)"])
     fp = fingerprint(path)
@@ -425,7 +455,10 @@ def _fingerprint_gate(
             f"requested station_count {station_count} exceeds capacity_rows "
             f"{fp.capacity_rows} (D-07)"
         )
-    if lift_count > fp.capacity_lifts:
+    has_lift_inputs = any(
+        wi.get("role") == "lift_input" for wi in expected.get("writable_inputs", [])
+    )
+    if has_lift_inputs and lift_count > fp.capacity_lifts:
         errors.append(
             f"requested lift_count {lift_count} exceeds capacity_lifts "
             f"{fp.capacity_lifts} (D-07)"
@@ -442,6 +475,7 @@ def select_template(
     explicit: Path | None = None,
     station_count: int = 0,
     lift_count: int = 0,
+    expected: dict | None = None,
 ) -> Path:
     """Fail-closed template selection (D-06, D-07, D-08, D-10).
 
@@ -453,10 +487,13 @@ def select_template(
       raises requiring an explicit path.
     - Multiple exact matches raises listing them.
     An empty candidate list raises TemplateMapError, never an auto-picked
-    neighbour (D-06)."""
+    neighbour (D-06).
+
+    `expected` overrides the committed cell map (load_cell_map already accepts
+    the override); it selects which map validates, never bypassing the gate."""
     k_class = k_class.upper()
     templates_root = Path(templates_root)
-    expected = load_cell_map(k_class)
+    expected = load_cell_map(k_class, expected)
 
     if explicit is not None:
         path = Path(explicit)
