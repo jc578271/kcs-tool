@@ -440,7 +440,12 @@ def _fingerprint_gate(
     path: Path, k_class: str, expected: dict, station_count: int, lift_count: int
 ) -> None:
     """Fingerprint + capacity gate (D-08, D-07). Raises TemplateMapError listing
-    every structural mismatch or any capacity shortfall; there is no override."""
+    every structural mismatch or any capacity shortfall; there is no override.
+
+    D-07 lift capacity is a property of lift-bearing maps only (review W5): a
+    station-grain map that maps no lift_input cells never demands lift capacity,
+    so lift_count is not a template demand for it. The station_count gate is
+    unchanged."""
     if classify_template(path) != k_class:
         raise TemplateMapError([f"template {path} is not a {k_class} template (D-08)"])
     fp = fingerprint(path)
@@ -450,7 +455,10 @@ def _fingerprint_gate(
             f"requested station_count {station_count} exceeds capacity_rows "
             f"{fp.capacity_rows} (D-07)"
         )
-    if lift_count > fp.capacity_lifts:
+    has_lift_inputs = any(
+        wi.get("role") == "lift_input" for wi in expected.get("writable_inputs", [])
+    )
+    if has_lift_inputs and lift_count > fp.capacity_lifts:
         errors.append(
             f"requested lift_count {lift_count} exceeds capacity_lifts "
             f"{fp.capacity_lifts} (D-07)"
@@ -467,6 +475,7 @@ def select_template(
     explicit: Path | None = None,
     station_count: int = 0,
     lift_count: int = 0,
+    expected: dict | None = None,
 ) -> Path:
     """Fail-closed template selection (D-06, D-07, D-08, D-10).
 
@@ -478,10 +487,13 @@ def select_template(
       raises requiring an explicit path.
     - Multiple exact matches raises listing them.
     An empty candidate list raises TemplateMapError, never an auto-picked
-    neighbour (D-06)."""
+    neighbour (D-06).
+
+    `expected` overrides the committed cell map (load_cell_map already accepts
+    the override); it selects which map validates, never bypassing the gate."""
     k_class = k_class.upper()
     templates_root = Path(templates_root)
-    expected = load_cell_map(k_class)
+    expected = load_cell_map(k_class, expected)
 
     if explicit is not None:
         path = Path(explicit)

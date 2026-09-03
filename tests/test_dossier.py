@@ -996,6 +996,7 @@ def test_cli_select(tmp_path, capsys, monkeypatch):
             "--start", "Km30+087",
             "--end", "Km30+800",
             "--k-class", "K95",
+            "--templates", str(tmp_path),
         ]
     )
     assert rc == 0
@@ -1012,17 +1013,20 @@ def test_cli_select(tmp_path, capsys, monkeypatch):
             "--start", "Km30+087",
             "--end", "Km30+800",
             "--k-class", "K95",
+            "--templates", str(tmp_path),
         ]
     )
     assert rc == 1
     assert "no remaining.json" in capsys.readouterr().err
 
 
-def test_select_template_live_map(tmp_path):
+def test_select_template_live_map(tmp_path, monkeypatch):
     """Gap 1 (DOC-01): select_template auto-selects a unique exact match
     end-to-end against a synthetic .xlsm with the REAL fingerprint running (no
     monkeypatch of fingerprint/validate_fingerprint), via the expected param.
-    A zero-exact-match range still demands an explicit path (D-06)."""
+    load_cell_map is the map source (not the live inspection path) and is
+    pointed at the synthetic map so fingerprint and the gate agree. A
+    zero-exact-match range still demands an explicit path (D-06)."""
     import kcs_core.template_map as tm
 
     xlsx = _build_synthetic_workbook(
@@ -1031,6 +1035,7 @@ def test_select_template_live_map(tmp_path):
     xlsm = xlsx.with_suffix(".xlsm")
     xlsx.rename(xlsm)
     expected = _synthetic_expected()
+    monkeypatch.setattr(tm, "load_cell_map", lambda k, expected=None: expected or _synthetic_expected())
 
     selected = tm.select_template(
         tmp_path, "K95", "Km30+087", "Km30+800",

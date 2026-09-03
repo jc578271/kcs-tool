@@ -21,6 +21,7 @@ from kcs_core.dossier import (
     build_manifest,
     export_dossier_pdf,
     fill_dossier,
+    lift_components,
     manifest_token,
     pdf_token,
     promote_pair,
@@ -293,21 +294,16 @@ def _repo_templates_root() -> Path:
     return root if root.is_dir() else None
 
 
-def _dossier_counts(run_dir: Path) -> tuple[int, int]:
+def _dossier_counts(run_dir: Path, k_class: str) -> tuple[int, int]:
     """station_count = len(remaining.json rows); lift_count = matching preview
-    components (0 when none). Missing remaining.json is a TemplateMapError so
-    the --select CLI surfaces it (D-06)."""
+    components counted via dossier.lift_components so --select and --fill agree
+    (0 when none). Missing remaining.json is a TemplateMapError so the --select
+    CLI surfaces it (D-06)."""
     rem = run_dir / "remaining.json"
     if not rem.exists():
         raise template_map.TemplateMapError(["no remaining.json; run kcs remaining first"])
     rows = json.loads(rem.read_text(encoding="utf-8")).get("rows", []) or []
-    lift_count = 0
-    previews_dir = run_dir / "previews"
-    if previews_dir.is_dir():
-        for p in previews_dir.glob("*.json"):
-            lift_count += len(
-                (json.loads(p.read_text(encoding="utf-8")) or {}).get("components", []) or []
-            )
+    lift_count = len(lift_components(run_dir, k_class))
     return len(rows), lift_count
 
 
@@ -414,9 +410,17 @@ def _cmd_dossier(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
                 return 1
-            station_count, lift_count = _dossier_counts(run_dir)
+            root = args.templates or _repo_templates_root()
+            if root is None:
+                print(
+                    "no templates root found; pass --templates <dir> "
+                    "(default repo templates/)",
+                    file=sys.stderr,
+                )
+                return 1
+            station_count, lift_count = _dossier_counts(run_dir, args.k_class)
             path = template_map.select_template(
-                args.templates or _repo_templates_root(),
+                root,
                 args.k_class,
                 args.start,
                 args.end,
