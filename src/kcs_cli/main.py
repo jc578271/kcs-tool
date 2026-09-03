@@ -14,7 +14,8 @@ from shapely.geometry import Polygon
 from kcs_core.area import AreaError, compute_areas
 from kcs_core.cad import CadError, parse_dxf, require_working_dxf
 from kcs_core.calc import VolumeError, compute_aea
-from kcs_core.dossier import DossierError, write_checking
+from kcs_core import template_map
+from kcs_core.dossier import DossierError, fill_dossier, write_checking
 from kcs_core.geometry import (
     GeometryError,
     Region,
@@ -275,6 +276,30 @@ def _cmd_remaining(args: argparse.Namespace) -> int:
     return 0
 
 
+def _repo_templates_root() -> Path:
+    """Default templates root = the repo templates/ directory, if present."""
+    root = Path(__file__).resolve().parents[2] / "templates"
+    return root if root.is_dir() else None
+
+
+def _dossier_counts(run_dir: Path) -> tuple[int, int]:
+    """station_count = len(remaining.json rows); lift_count = matching preview
+    components (0 when none). Missing remaining.json is a TemplateMapError so
+    the --select CLI surfaces it (D-06)."""
+    rem = run_dir / "remaining.json"
+    if not rem.exists():
+        raise template_map.TemplateMapError(["no remaining.json; run kcs remaining first"])
+    rows = json.loads(rem.read_text(encoding="utf-8")).get("rows", []) or []
+    lift_count = 0
+    previews_dir = run_dir / "previews"
+    if previews_dir.is_dir():
+        for p in previews_dir.glob("*.json"):
+            lift_count += len(
+                (json.loads(p.read_text(encoding="utf-8")) or {}).get("components", []) or []
+            )
+    return len(rows), lift_count
+
+
 def _cmd_dossier(args: argparse.Namespace) -> int:
     run_dir = _resolve_run(args.run)
     try:
@@ -294,11 +319,51 @@ def _cmd_dossier(args: argparse.Namespace) -> int:
             )
             print(str(path))
             return 0
-        print("one of --checking/--fill/--pdf is required", file=sys.stderr)
+        if args.select:
+            if not (args.start and args.end and args.k_class):
+                print(
+                    "--start, --end and --k-class are required with --select",
+                    file=sys.stderr,
+                )
+                return 1
+            station_count, lift_count = _dossier_counts(run_dir)
+            path = template_map.select_template(
+                args.templates or _repo_templates_root(),
+                args.k_class,
+                args.start,
+                args.end,
+                explicit=args.template,
+                station_count=station_count,
+                lift_count=lift_count,
+            )
+            print(str(path))
+            return 0
+        if args.fill:
+            if not args.range_id or not (args.start and args.end and args.k_class):
+                print(
+                    "--range-id, --start, --end and --k-class are required with --fill",
+                    file=sys.stderr,
+                )
+                return 1
+            path = fill_dossier(
+                run_dir,
+                args.range_id,
+                args.k_class,
+                args.start,
+                args.end,
+                templates_root=args.templates,
+                explicit=args.template,
+            )
+            print(str(path))
+            return 0
+        print("one of --checking/--select/--fill is required", file=sys.stderr)
         return 1
-    except DossierError as e:
+    except (DossierError, template_map.TemplateMapError) as e:
         for err in e.errors:
             print(err, file=sys.stderr)
+        return 1
+    except (OSError, RuntimeError) as e:
+        print(str(e), file=sys.stderr)
         return 1
 
 
@@ -591,9 +656,22 @@ def build_parser() -> argparse.ArgumentParser:
     dossier_action.add_argument(
         "--checking", action="store_true", help="write the per-station checking workbook (xlsx)"
     )
-    p_dossier.add_argument("--start", help="chainage range start (checking)")
-    p_dossier.add_argument("--end", help="chainage range end (checking)")
-    p_dossier.add_argument("--k-class", choices=["K95", "K98"], help="K class (checking)")
+    dossier_action.add_argument(
+        "--select", action="store_true", help="select the matching K95/K98 template (fingerprint-gated)"
+    )
+    dossier_action.add_argument(
+        "--fill", action="store_true", help="clone+fill the matching template into dossier/staging (cell-diff gated)"
+    )
+    p_dossier.add_argument("--start", help="chainage range start")
+    p_dossier.add_argument("--end", help="chainage range end")
+    p_dossier.add_argument("--k-class", choices=["K95", "K98"], help="K class")
+    p_dossier.add_argument("--range-id", help="range id; required with --fill")
+    p_dossier.add_argument(
+        "--templates", type=Path, help="templates root (default repo templates/)"
+    )
+    p_dossier.add_argument(
+        "--template", type=Path, help="explicit template path (--select/--fill)"
+    )
     p_dossier.add_argument(
         "--draft",
         action="store_true",

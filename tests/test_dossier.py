@@ -570,3 +570,57 @@ def test_write_gate_dossier(tmp_path, monkeypatch):
         d.assert_dossier_writable(bare, "rid-1", output_path=str(bare / "ok.txt"))
     assert "xlsm" in ei.value.errors[0]
     assert d.assert_dossier_writable(bare, "rid-1", output_path=str(bare / "ok.xlsm")) is None
+
+
+def test_cli_select(tmp_path, capsys, monkeypatch):
+    """kcs dossier --select reads remaining.json/previews for station/lift
+    counts, fingerprints the matching template (monkeypatched), prints the
+    selected path and exits 0; a missing remaining.json surfaces as
+    TemplateMapError and returns 1 (D-06)."""
+    import kcs_core.template_map as tm
+
+    from kcs_cli.main import main
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok"), ("Km30+200", "200.00", "ok")])
+    selected = tmp_path / "selected.xlsm"
+    selected.write_bytes(b"dummy")
+
+    captures = {"station_count": None, "lift_count": None}
+
+    def fake_select(templates_root, k_class, start, end, explicit=None, station_count=0, lift_count=0):
+        captures["station_count"] = station_count
+        captures["lift_count"] = lift_count
+        assert k_class == "K95"
+        assert start == "Km30+087"
+        return selected
+
+    monkeypatch.setattr(tm, "select_template", fake_select)
+    rc = main(
+        [
+            "dossier", "--select",
+            "--run", str(run_dir),
+            "--start", "Km30+087",
+            "--end", "Km30+800",
+            "--k-class", "K95",
+        ]
+    )
+    assert rc == 0
+    assert capsys.readouterr().out.strip() == str(selected)
+    assert captures["station_count"] == 2
+    assert captures["lift_count"] == 0
+
+    # a run with no remaining.json reports TemplateMapError and exits 1 (D-06)
+    empty = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    rc = main(
+        [
+            "dossier", "--select",
+            "--run", str(empty),
+            "--start", "Km30+087",
+            "--end", "Km30+800",
+            "--k-class", "K95",
+        ]
+    )
+    assert rc == 1
+    assert "no remaining.json" in capsys.readouterr().err
