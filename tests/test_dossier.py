@@ -744,6 +744,34 @@ def test_pdf_export_requires_order(tmp_path, monkeypatch):
         assert "print_manifest.json" in str(ei.value)
 
 
+def test_pdf_page_count_spellings(tmp_path):
+    """Gap 10 (DOC-02): _pdf_page_count counts both the spaced and no-space
+    page-object spellings (the old single-spelling count returned 0 for the
+    no-space form), subtracts the /Type /Pages tree node, and returns 0 for an
+    empty file."""
+    import kcs_core.dossier as d
+
+    # no-space spelling counts (the old single-spelling count returned 0)
+    no_space = tmp_path / "nospace.pdf"
+    no_space.write_bytes(b"%PDF-1.4\n/Type/Page\n/Type/Page\n/Type/Pages\n")
+    assert d._pdf_page_count(no_space) == 2
+
+    # spaced spelling counts too
+    spaced = tmp_path / "spaced.pdf"
+    spaced.write_bytes(b"%PDF-1.4\n/Type /Page\n/Type /Page\n/Type /Pages\n")
+    assert d._pdf_page_count(spaced) == 2
+
+    # the tree node /Type /Pages is excluded (not counted as a page)
+    tree_only = tmp_path / "tree.pdf"
+    tree_only.write_bytes(b"%PDF-1.4\n/Type/Pages\n")
+    assert d._pdf_page_count(tree_only) == 0
+
+    # empty file returns 0
+    empty = tmp_path / "empty.pdf"
+    empty.write_bytes(b"")
+    assert d._pdf_page_count(empty) == 0
+
+
 def test_checking_workbook(tmp_path):
     """write_checking emits the three tidy sheets Theo lý trình / Khoảng AEA /
     Lớp K with the exact header contracts in checking_xlsx_expected.json;

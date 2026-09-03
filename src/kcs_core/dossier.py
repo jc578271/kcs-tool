@@ -725,11 +725,17 @@ def _pdf_page_count(path: Path) -> int:
     """Number of page objects in a PDF via a stdlib byte scan (T-05-SC).
 
     Counts /Type /Page minus /Type /Pages so the catalog node is not counted as
-    a page. Zero bytes -> 0 (empty)."""
+    a page, tolerating both the spaced and no-space byte spellings of the type
+    token (gap 10). The page token is matched as a substring (no word boundary)
+    so the /Type /Pages tree node is counted once in the page total and then
+    subtracted — the same prefix-subtraction the original single-spelling count
+    performed. Zero bytes -> 0 (empty)."""
     data = Path(path).read_bytes()
     if not data:
         return 0
-    return data.count(b"/Type /Page") - data.count(b"/Type /Pages")
+    page = len(re.findall(rb"/Type\s*/Page", data))
+    pages = len(re.findall(rb"/Type\s*/Pages", data))
+    return page - pages
 
 
 def _unique_staging_pdf(staging_dir: Path) -> Path:
