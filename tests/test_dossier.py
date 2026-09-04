@@ -716,6 +716,28 @@ def test_pdf_export_requires_cell_diff(tmp_path, monkeypatch):
     assert "--fill" in message
 
 
+def test_null_cell_diff_refuses(tmp_path, monkeypatch):
+    """WR-02: a dossier/cell_diff.json holding JSON null makes
+    export_dossier_pdf raise DossierError naming cell_diff.json (never
+    AttributeError), before any .get or COM call."""
+    import kcs_core.dossier as d
+
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    monkeypatch.setattr(d, "assert_dossier_writable", lambda *a, **k: None)
+    staged = tmp_path / "staged.xlsm"
+    staged.write_bytes(b"PK staged")
+    (run_dir / "dossier").mkdir(parents=True, exist_ok=True)
+    (run_dir / "dossier" / "cell_diff.json").write_text("null", encoding="utf-8")
+
+    with pytest.raises(d.DossierError) as ei:
+        d.export_dossier_pdf(run_dir, "rid-1", staged)
+    message = str(ei.value)
+    assert "cell_diff.json" in message
+    assert "--fill" in message
+
+
 def test_pdf_export_requires_order(tmp_path, monkeypatch):
     """DOC-02 ordering edge: a manifest missing the order key, or carrying an
     empty order list, refuses with a DossierError naming the manifest — never a
@@ -918,6 +940,38 @@ def test_unclassified_kind_blocks(tmp_path):
     assert d.checking_blocked(run_dir3) == []
     path3 = d.write_checking(run_dir3)
     assert path3.name == "checking.xlsx"
+
+
+def test_null_station_checking_blocked(tmp_path):
+    """WR-02: a remaining.json row whose station is JSON null never raises
+    AttributeError from checking_blocked; the row is reported as a reason and
+    write_checking still produces a DRAFT workbook."""
+    import kcs_core.dossier as d
+
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_volume(run_dir, [(100.0, 30.0)])
+    (run_dir / "remaining.json").write_text(
+        json.dumps(
+            {
+                "rows": [
+                    {"station": None, "remaining_after_current": "100.00",
+                     "status": "mismatch"}
+                ]
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    reasons = d.checking_blocked(run_dir)
+    assert isinstance(reasons, list)
+    assert any("mismatch" in r for r in reasons)
+    path = d.write_checking(run_dir)
+    assert path.name == "checking-DRAFT.xlsx"
+    assert path.exists()
 
 
 def test_aea_numbers_and_alias_refusal(tmp_path):

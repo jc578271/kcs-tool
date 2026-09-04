@@ -143,7 +143,7 @@ def checking_blocked(run_dir: Path) -> list[str]:
     run = _load_json(run_dir / "run.json") or {}
     wanted = [s.get("canonical_id") for s in run.get("stations", [])]
     if wanted:
-        have = {r.get("station", {}).get("canonical_id") for r in rem_rows}
+        have = {(r.get("station") or {}).get("canonical_id") for r in rem_rows}
         for cid in wanted:
             if cid not in have:
                 reasons.append(f"{cid}: requested station has no remaining row")
@@ -912,6 +912,13 @@ def export_dossier_pdf(
             ]
         )
     diff = _load_json(diff_path)
+    if not isinstance(diff, dict):
+        raise DossierError(
+            [
+                "cell_diff.json is null or not a diff report; re-run "
+                "kcs dossier --fill to produce a clean cell diff (D-05)"
+            ]
+        )
     if diff.get("diffs"):
         raise DossierError(
             [
