@@ -14,6 +14,7 @@ import hashlib
 import json
 import shutil
 import zipfile
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -283,6 +284,26 @@ def _seed_golden_run(tmp_path, fixture, range_id: str):
         }
         for st in fixture["stations"]
     ]
+
+    # CR-01 live shape: remaining.json is the whole ingested table, not the
+    # range-clipped slice — reconcile_run clips volumes only. One row below
+    # the requested range and one above, so a fill without the closed-interval
+    # clip would write an out-of-range station into Lýtrinh N4.
+    def _extra_station(metres: str) -> dict:
+        return {
+            "station": {
+                "original": _station_original(metres),
+                "metres": metres,
+                "canonical_id": metres,
+            },
+            "remaining_after_current": "0",
+            "status": "ok",
+        }
+
+    below = str(int(Decimal(fixture["stations"][0]["metres"])) - 100)
+    above = str(int(Decimal(fixture["stations"][-1]["metres"])) + 100)
+    rows.insert(0, _extra_station(below))
+    rows.append(_extra_station(above))
     (run_dir / "remaining.json").write_text(
         json.dumps({"rows": rows}, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -362,6 +383,9 @@ def test_fill_dossier_golden(tmp_path):
         try:
             for sheet in order:
                 assert wb[sheet].print_area, f"{sheet} print area missing"
+            # CR-01: the staged band starts at the requested range start, not
+            # the prepended out-of-range station (K95 30620, K98 30087)
+            assert wb["Lýtrinh"]["N4"].value == int(fixture["stations"][0]["metres"])
         finally:
             wb.close()
 
