@@ -17,7 +17,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2: Golden AEA Quantities** - Tabulated areas in, AEA volumes out, matching golden cells after rounding (completed 2026-08-30)
 - [x] **Phase 3: Confirmed DWG Geometry** - DWG copy ingest, mapping, line/topology confirmation, honest per-station areas (completed 2026-09-01)
 - [x] **Phase 4: Remaining Quantities and Lift Cut** - This-period nền remaining plus approved K95/K98 lift-cut DWG copy (completed 2026-09-02)
-- [ ] **Phase 5: KCS Dossier Export** - Cloned XLSM, print-set PDF, and per-station quantity workbook
+- [x] **Phase 5: KCS Dossier Export** - Cloned XLSM, print-set PDF, and per-station quantity workbook (completed 2026-09-04)
 - [ ] **Phase 6: Audit Pack and One Core** - Reconstructable audit, golden fail-closed, same numbers from CLI/MCP/Antigravity
 - [ ] **Phase 7: Confirmed PDF/Image Ingest** - PDF/image sections only after scale, tim, elevation, and line confirmation
 
@@ -163,7 +163,7 @@ Plans:
   2. User can export a PDF of the KCS print set with print areas honored
   3. User can export a working quantity workbook (xlsx) at per-station grain for checking before opening the XLSM
 
-**Plans:** 10/10 plans executed (9 executed, 1 gap closure pending)
+**Plans:** 10/10 plans complete
 
 Plans:
 **Wave 1**
@@ -246,6 +246,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 2. Golden AEA Quantities | 5/5 | Complete    | 2026-08-30 |
 | 3. Confirmed DWG Geometry | 8/8 | Complete    | 2026-09-01 |
 | 4. Remaining Quantities and Lift Cut | 5/5 | Complete    | 2026-09-02 |
-| 5. KCS Dossier Export | 10/10 | In Progress|  |
+| 5. KCS Dossier Export | 10/10 | Complete    | 2026-09-04 |
 | 6. Audit Pack and One Core | 0/? | Not started | - |
 | 7. Confirmed PDF/Image Ingest | 0/? | Not started | - |

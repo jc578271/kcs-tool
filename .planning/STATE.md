@@ -1,44 +1,44 @@
 ---
 gsd_state_version: 1.0
-current_phase: 05
-current_phase_name: KCS Dossier Export
-status: executing
-stopped_at: Completed 05-10-PLAN.md
-last_updated: "2026-09-04T05:45:26.702Z"
+current_phase: 6
+current_phase_name: Audit Pack and One Core
+status: planning
+stopped_at: Phase 05 complete, ready to plan Phase 6
+last_updated: "2026-09-04T07:37:01.223Z"
 last_activity: 2026-09-04
-last_activity_desc: Phase 05 execution started
-state_head: 14d98996d1cf106a61b9eec61bcc178c399b1515
+last_activity_desc: Phase 05 complete, transitioned to Phase 6
+state_head: 268783326add22be86859ab55dd4fc40fab1587d
 progress:
   total_phases: 7
-  completed_phases: 4
+  completed_phases: 5
   total_plans: 30
   completed_plans: 30
-  percent: 57
+  percent: 71
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-09-02)
+See: .planning/PROJECT.md (updated 2026-09-04)
 
 **Core value:** Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm chứng, khớp hồ sơ mẫu đã duyệt sau cùng quy tắc làm tròn.
-**Current focus:** Phase 05 — KCS Dossier Export
+**Current focus:** Phase 6 — Audit Pack and One Core
 
 ## Current Position
 
-Phase: 05 (KCS Dossier Export) — EXECUTING
-Plan: 2 of 10
-Status: Ready to execute
-Last activity: 2026-09-04 — Phase 05 execution started
+Phase: 6 — Audit Pack and One Core
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-09-04 — Phase 05 complete, transitioned to Phase 6
 
-Progress: [██████░░░░] 57%
+Progress: [█████████░░] 71%
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 20
+- Total plans completed: 30
 - Average duration: —
 - Total execution time: 0 hours
 
@@ -50,6 +50,7 @@ Progress: [██████░░░░] 57%
 | 02 | 5 | - | - |
 | 03 | 8 | - | - |
 | 04 | 5 | - | - |
+| 05 | 10 | - | - |
 
 **Recent Trend:**
 
@@ -130,7 +131,7 @@ None yet.
 
 ### Blockers/Concerns
 
-- [Phase 5] Planning must lock fill-volumes-from-core vs leave XLSM AEA formulas, plus VBA print-set membership
+- ⚠️ [Phase 5, deferred] 05-REVIEW warnings: failed `--pdf` leaves staged PDF and `--approve-pdf` picks newest by mtime (WR-04); D-07 `--template` explicit path keeps donor data in unmapped regions (WR-03); non-numeric remaining fields raise raw exceptions. Documented as accepted risks in 05-SECURITY.md.
 
 ## Deferred Items
 
@@ -142,6 +143,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-04T05:45:26.390Z
-Stopped at: Completed 05-10-PLAN.md
+Last session: 2026-09-04T07:37:01.223Z
+Stopped at: Phase 05 complete (UAT 4/4, security verified), ready to plan Phase 6
 Resume file: None

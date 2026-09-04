@@ -20,12 +20,12 @@ Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm c
 - ✓ Công cụ nhận diện hoặc cho phép xác nhận đường đen/hiện trạng, đường thiết kế, đường hoàn công và ranh giới từng lớp K trên mỗi mặt cắt — Phase 3 (MappingProfile persist + propose-not-approve; confirm_section per-section; region-bounded discover; repair propose/accept/reject; profile.json survives rediscover)
 - ✓ Người dùng có thể chọn một khoảng lý trình bất kỳ và nhận diện tích, khối lượng giữa đen–thiết kế, đen–hoàn công, thiết kế–hoàn công và riêng từng lớp K — Phase 3 (compute_section_areas per-station areas from confirmed role pairs; invalid geometry on named exception list, never in approved totals; units_confirmed gate; areas.json unit provenance)
 - ✓ Công cụ sinh ranh giới K95/K98 từ đường chuẩn và quy tắc chiều dày/phạm vi cấu hình được, hiển thị preview và chỉ ghi vào bản sao DWG sau khi người dùng duyệt — Phase 4 (LiftProfile count/thickness/extents; generate_lifts K98 2×0.15 + K95 0.25 + one partial; preview DXF/JSON overlay; approve-section/range tokens; one commit.json; AutoCAD MCP host copy per LIFT_HOST_SEQUENCE; source DWG immutable)
+- ✓ Công cụ xuất bảng Excel khối lượng, DWG đã cắt lớp/gắn nhãn, JSON kiểm toán, và bản sao hồ sơ KCS `.xlsm` giữ nguyên macro/định dạng rồi xuất PDF — Phase 4/5 (DOC-01..03: fill_dossier clone+fill qua Excel COM với cell_diff sạch; promote_pair cặp XLSM/PDF cùng stem sau token duyệt; checking.xlsx 3 sheet + DRAFT khi bị chặn; DWG cắt lớp qua AutoCAD host Phase 4; hồ sơ nguồn sha256 bất biến, UAT tự động 70/70 mục kiểm tra)
 
 ### Active
 
 - [ ] Người dùng có thể yêu cầu và duyệt từng bước xử lý từ Antigravity; Antigravity gọi cùng một lõi nghiệp vụ qua CLI và MCP.
 - [ ] Với PDF/ảnh, công cụ nhận dạng vector/OCR khi có thể và bắt buộc người dùng xác nhận tỷ lệ, tim, cao độ và các đường hình học trước khi tính.
-- [ ] Công cụ xuất bảng Excel khối lượng, DWG đã cắt lớp/gắn nhãn, JSON kiểm toán, và bản sao hồ sơ KCS `.xlsm` giữ nguyên macro/định dạng rồi xuất PDF.
 - [ ] Khi dữ liệu thiếu, đường giao nhau không hợp lệ hoặc nhận dạng có độ tin cậy thấp, công cụ dừng tại checkpoint và nêu rõ nội dung cần người dùng xác nhận thay vì tự đoán.
 
 ### Out of Scope
@@ -93,6 +93,7 @@ Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm c
 | Chỉ leftover ngắn hơn k95_lift_thickness là partial bottom lift duy nhất | Không trải đều phần dư; full K95 band dùng chiều dày cấu hình (D-06, A2) | — Phase 4 (locked) |
 | Preview overlay DXF là identity D-14 (envelope + upper reference); component_id là xdata appid-KCS + trong JSON hash | Nhãn D-15 (class/index/side/thickness); token gắn preview_canonical hash (D-15) | — Phase 4 (locked) |
 | Range gate là license commit duy nhất, gắn {section_id: preview_hash}; commit.json một output_path .dwg | Sequential preview không cross-invalidate; core không bao giờ mở/ghi DWG; host AutoCAD vẽ bản sao (D-16, T-04-01) | — Phase 4 (locked) |
+| Dossier chain clip→fill→cell_diff→manifest→PDF→promote; mọi bản sao là DIAGNOSTIC trước duyệt | Official XLSM/PDF chỉ được promote sau token nội dung (summary_hash + sha256); cell_diff bẩn từ chối export; template nguồn byte-identical (CR-01, D-05, D-09, D-13) | — Phase 5 (locked) |
 
 ## Evolution
 
@@ -112,4 +113,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-09-02 after Phase 4*
+*Last updated: 2026-09-04 after Phase 5*
