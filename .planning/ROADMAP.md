@@ -163,7 +163,7 @@ Plans:
   2. User can export a PDF of the KCS print set with print areas honored
   3. User can export a working quantity workbook (xlsx) at per-station grain for checking before opening the XLSM
 
-**Plans:** 9/9 plans executed (5 executed, 4 gap closure from verification gaps)
+**Plans:** 10 plans (9 executed, 1 gap closure pending)
 
 Plans:
 **Wave 1**
@@ -201,6 +201,10 @@ Plans:
 **Wave 9** *(gap closure; blocked on Wave 8)*
 
 - [x] 05-09-PLAN.md — Checking vocabulary, page-count agreement, crash-safe dossier writes
+
+**Wave 10** *(gap closure; blocked on Wave 9)*
+
+- [ ] 05-10-PLAN.md — Range-clip official fill so the XLSM station band equals --start/--end (CR-01)
 
 ### Phase 6: Audit Pack and One Core
 
