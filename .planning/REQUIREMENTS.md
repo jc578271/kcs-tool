@@ -39,8 +39,8 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Dossier and audit
 
-- [ ] **DOC-01**: User can clone the matching K95 or K98 `.xlsm` template for a chainage range, fill mapped cells, and keep VBA, formulas, named ranges, and print areas
-- [ ] **DOC-02**: User can export a PDF of the KCS print set with print areas honored
+- [x] **DOC-01**: User can clone the matching K95 or K98 `.xlsm` template for a chainage range, fill mapped cells, and keep VBA, formulas, named ranges, and print areas
+- [x] **DOC-02**: User can export a PDF of the KCS print set with print areas honored
 - [ ] **DOC-03**: User can export a working quantity workbook (xlsx) at per-station grain for checking before opening the XLSM
 - [ ] **AUD-01**: User can inspect an audit JSON that records source hashes, mapping version, chosen entity ids, polygons, areas, lengths, AEA formula, rounding stage, and approval decisions
 - [ ] **AUD-02**: User can fail a run when golden K95 `Km30+620–Km30+800` or K98 `Km30+087–Km30+220` differs after documented rounding, with station/lift/cell coordinates
@@ -110,8 +110,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | QTY-04 | Phase 4 | Complete |
 | LAY-01 | Phase 4 | Complete |
 | LAY-02 | Phase 4 | Complete |
-| DOC-01 | Phase 5 | Pending |
-| DOC-02 | Phase 5 | Pending |
+| DOC-01 | Phase 5 | Complete |
+| DOC-02 | Phase 5 | Complete |
 | DOC-03 | Phase 5 | Pending |
 | AUD-01 | Phase 6 | Pending |
 | AUD-02 | Phase 6 | Pending |

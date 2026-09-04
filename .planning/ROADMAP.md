@@ -163,7 +163,7 @@ Plans:
   2. User can export a PDF of the KCS print set with print areas honored
   3. User can export a working quantity workbook (xlsx) at per-station grain for checking before opening the XLSM
 
-**Plans:** 10 plans (9 executed, 1 gap closure pending)
+**Plans:** 10/10 plans executed (9 executed, 1 gap closure pending)
 
 Plans:
 **Wave 1**
@@ -204,7 +204,7 @@ Plans:
 
 **Wave 10** *(gap closure; blocked on Wave 9)*
 
-- [ ] 05-10-PLAN.md — Range-clip official fill so the XLSM station band equals --start/--end (CR-01)
+- [x] 05-10-PLAN.md — Range-clip official fill so the XLSM station band equals --start/--end (CR-01)
 
 ### Phase 6: Audit Pack and One Core
 
@@ -246,6 +246,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 2. Golden AEA Quantities | 5/5 | Complete    | 2026-08-30 |
 | 3. Confirmed DWG Geometry | 8/8 | Complete    | 2026-09-01 |
 | 4. Remaining Quantities and Lift Cut | 5/5 | Complete    | 2026-09-02 |
-| 5. KCS Dossier Export | 9/9 | In Progress|  |
+| 5. KCS Dossier Export | 10/10 | In Progress|  |
 | 6. Audit Pack and One Core | 0/? | Not started | - |
 | 7. Confirmed PDF/Image Ingest | 0/? | Not started | - |
