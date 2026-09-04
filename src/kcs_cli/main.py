@@ -18,6 +18,7 @@ from kcs_core.calc import VolumeError, compute_aea
 from kcs_core import template_map
 from kcs_core.dossier import (
     DossierError,
+    _official_station_rows,
     build_manifest,
     export_dossier_pdf,
     fill_dossier,
@@ -294,17 +295,19 @@ def _repo_templates_root() -> Path:
     return root if root.is_dir() else None
 
 
-def _dossier_counts(run_dir: Path, k_class: str) -> tuple[int, int]:
-    """station_count = len(remaining.json rows); lift_count = matching preview
-    components counted via dossier.lift_components so --select and --fill agree
-    (0 when none). Missing remaining.json is a TemplateMapError so the --select
-    CLI surfaces it (D-06)."""
+def _dossier_counts(run_dir: Path, k_class: str, start: str, end: str) -> tuple[int, int]:
+    """station_count = official (range-clipped) remaining rows via
+    dossier._official_station_rows, the same count fill_dossier passes to
+    select_template, so --select and --fill agree after the clip (D-06);
+    lift_count = matching preview components (0 when none). Missing
+    remaining.json is a TemplateMapError so the --select CLI surfaces it."""
     rem = run_dir / "remaining.json"
     if not rem.exists():
         raise template_map.TemplateMapError(["no remaining.json; run kcs remaining first"])
     rows = json.loads(rem.read_text(encoding="utf-8")).get("rows", []) or []
+    station_count = len(_official_station_rows(rows, start, end))
     lift_count = len(lift_components(run_dir, k_class))
-    return len(rows), lift_count
+    return station_count, lift_count
 
 
 def _latest_staging(run_dir: Path, suffix: str) -> Path | None:
@@ -409,7 +412,9 @@ def _cmd_dossier(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
                 return 1
-            station_count, lift_count = _dossier_counts(run_dir, args.k_class)
+            station_count, lift_count = _dossier_counts(
+                run_dir, args.k_class, args.start, args.end
+            )
             path = template_map.select_template(
                 root,
                 args.k_class,

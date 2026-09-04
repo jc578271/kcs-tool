@@ -399,6 +399,71 @@ def _remaining_intervals(rv: dict | None) -> list[dict]:
     return intervals["remaining_after_current"] or []
 
 
+def _official_station_rows(rem_rows: list[dict], start: str, end: str) -> list[dict]:
+    """Remaining rows of the OFFICIAL station band: the closed [start, end].
+
+    CR-01/D-04: remaining.json is the whole ingested table (reconcile_run's
+    producer shape is unchanged); fill is the clip/validate consumer. In order:
+    1. unparseable start/end labels refuse (WR-01) — before any projection, so
+       the explicit --template path can never ClearContents identity cells;
+    2. a row whose metres cannot be read refuses — a skipped endpoint would
+       empty or shift the band, so nothing is silently dropped;
+    3. rows are clipped to start_m <= metres <= end_m (closed interval, DOC-01
+       adjacency) and sorted by metres, so positional mapping is chainage
+       order, never ingested order;
+    4. an empty filtered set refuses (no cover over an empty or wrong band);
+    5. first/last kept metres must equal the requested start/end metres — the
+       cover identity and the mapped band must describe one station set (D-03).
+    Rows outside [start, end] are the real producer shape: clipped, never
+    written, and never by themselves a refusal (K95 subrange of a lot-wide
+    table)."""
+    start_m = _station_metres(start)
+    end_m = _station_metres(end)
+    unparseable = [
+        label for label, m in ((start, start_m), (end, end_m)) if m is None
+    ]
+    if unparseable:
+        raise DossierError(
+            [
+                f"unparseable station label {label!r}; cannot resolve the "
+                f"requested chainage range (WR-01)"
+                for label in unparseable
+            ]
+        )
+
+    kept: list[tuple[Decimal, dict]] = []
+    for i, row in enumerate(rem_rows):
+        station = row.get("station") or {}
+        raw = station.get("metres") or station.get("canonical_id")
+        label = station.get("original") or f"row {i}"
+        try:
+            metres = Decimal(str(raw))
+        except (ArithmeticError, ValueError):
+            raise DossierError(
+                [f"remaining row {label}: cannot read station metres (CR-01)"]
+            ) from None
+        if start_m <= metres <= end_m:
+            kept.append((metres, row))
+    kept.sort(key=lambda pair: pair[0])
+    if not kept:
+        raise DossierError(
+            [
+                f"no remaining.json station inside [{start_m}..{end_m}]; "
+                f"requested {start} - {end} (CR-01)"
+            ]
+        )
+    first_m, last_m = kept[0][0], kept[-1][0]
+    if first_m != start_m or last_m != end_m:
+        raise DossierError(
+            [
+                f"official band {first_m}..{last_m} does not span the requested "
+                f"{start_m}..{end_m}; the cover identity and the station band "
+                f"must describe one range (D-03)"
+            ]
+        )
+    return [row for _, row in kept]
+
+
 def _fill_station_inputs(cell_map: dict, rem_rows: list[dict]) -> dict[str, dict]:
     """Station_input writable cells: row i (ascending) takes station row i's
     numeric metres (canonical_id through _num — Lýtrinh!N is the numeric VLOOKUP
@@ -503,20 +568,24 @@ def mapped_projection(run_dir: Path, k_class: str, start: str, end: str) -> tupl
     cell_map = template_map.load_cell_map(k_class)
     remaining = _load_json(run_dir / "remaining.json") or {}
     rem_rows = remaining.get("rows", []) or []
+    # CR-01: the official band is the closed [start, end] clip of the whole
+    # ingested table — validated (empty/endpoint/unparseable refuse) before any
+    # projection, so identity cells can never be written from an unverified set.
+    official = _official_station_rows(rem_rows, start, end)
     rv = _load_json(run_dir / "remaining_volume.json")
     intervals = _remaining_intervals(rv)
 
     writes: dict[str, dict] = {}
     for part in (
-        _identity_values(cell_map, run_dir, start, end, len(rem_rows)),
-        _fill_station_inputs(cell_map, rem_rows),
-        _fill_station_areas(cell_map, rem_rows),
+        _identity_values(cell_map, run_dir, start, end, len(official)),
+        _fill_station_inputs(cell_map, official),
+        _fill_station_areas(cell_map, official),
         _fill_lift_inputs(cell_map, lift_components(run_dir, k_class)),
     ):
         for sheet, refs in part.items():
             writes.setdefault(sheet, {}).update(refs)
 
-    return writes, _derived_expected(cell_map, rem_rows, intervals)
+    return writes, _derived_expected(cell_map, official, intervals)
 
 
 def _unique_staging(staging_dir: Path) -> Path:
@@ -577,7 +646,11 @@ def fill_dossier(
     writes, derived_expected = mapped_projection(run_dir, k_class, start, end)
 
     rem_rows = (_load_json(run_dir / "remaining.json") or {}).get("rows", []) or []
-    station_count = len(rem_rows)
+    # CR-01: guards walk the same official (range-clipped) rows the projection
+    # wrote — a lot-wide remaining.json must not block a subrange that fits,
+    # and the counts below are the filtered band, never the raw table.
+    official = _official_station_rows(rem_rows, start, end)
+    station_count = len(official)
     lift_count = len(lift_components(run_dir, k_class))
     intervals = _remaining_intervals(_load_json(run_dir / "remaining_volume.json"))
 
@@ -588,11 +661,23 @@ def fill_dossier(
         for wi in cell_map.get("writable_inputs", [])
         if wi.get("role") == "station_input"
     }
-    if len(rem_rows) > len(mapped_station_rows):
+    if len(official) > len(mapped_station_rows):
         raise DossierError(
             [
-                f"requested {len(rem_rows)} stations exceed mapped station rows "
+                f"requested {len(official)} stations exceed mapped station rows "
                 f"{len(mapped_station_rows)} (D-04)"
+            ]
+        )
+    # derived-band gate (CR-01 asymmetry): stations beyond the committed
+    # derived per_station_area cells could be written without a derived check,
+    # so refuse instead of inventing extra dtich cells (K95: 11 derived vs 29
+    # writable rows; K98: 9 vs 106).
+    derived_cells = cell_map.get("derived_formulas", {}).get("per_station_area", [])
+    if len(official) > len(derived_cells):
+        raise DossierError(
+            [
+                f"requested {len(official)} stations exceed derived "
+                f"per_station_area cells {len(derived_cells)} (D-04)"
             ]
         )
     mapped_interval_refs = cell_map.get("derived_formulas", {}).get("interval_length", [])

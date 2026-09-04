@@ -1052,15 +1052,22 @@ def test_atomic_ledger(tmp_path, monkeypatch):
 
 
 def _seed_remaining(run_dir, specs):
-    """specs: list of (original_label, remaining_after, status)."""
+    """specs: list of (original_label, remaining_after, status). Metres and
+    canonical_id come from parse_station of the original label (the real
+    producer shape), never a fabricated grid — fill requests must describe the
+    seeded stations honestly (CR-01)."""
+    from kcs_core.station import Station, parse_station
+
     rows = []
-    for sid, (orig, area, status) in enumerate(specs, start=1):
+    for orig, area, status in specs:
+        st = parse_station(orig)
+        assert isinstance(st, Station), f"seed label does not parse: {orig}"
         rows.append(
             {
                 "station": {
-                    "original": orig,
-                    "metres": str(30000 + sid * 100),
-                    "canonical_id": str(30000 + sid * 100),
+                    "original": st.original,
+                    "metres": str(st.metres),
+                    "canonical_id": st.canonical_id,
                 },
                 "remaining_after_current": area,
                 "status": status,
@@ -1143,7 +1150,7 @@ def test_fill_blocks_on_diff(tmp_path, monkeypatch):
     from kcs_core.run import start_run
 
     run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
-    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok"), ("Km30+200", "200.00", "ok")])
+    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok"), ("Km30+800", "200.00", "ok")])
     _seed_volume(run_dir, [(100.0, 30.0), (100.0, 40.0)])
     template = tmp_path / "template.xlsm"
     template.write_bytes(b"dummy")
@@ -1177,7 +1184,7 @@ def test_fill_clean_diff(tmp_path, monkeypatch):
     from kcs_core.run import start_run
 
     run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
-    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok"), ("Km30+200", "200.00", "ok")])
+    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok"), ("Km30+800", "200.00", "ok")])
     _seed_volume(run_dir, [(100.0, 30.0), (100.0, 40.0)])
     template = tmp_path / "template.xlsm"
     template.write_bytes(b"dummy")
@@ -1243,11 +1250,11 @@ def test_clear_stale_mapped_inputs(tmp_path, monkeypatch):
         },
     }
     monkeypatch.setattr(tm, "load_cell_map", lambda k: custom)
-    writes, expected = d.mapped_projection(run_dir, "K95", "Km30+087", "Km30+800")
+    writes, expected = d.mapped_projection(run_dir, "K95", "Km30+087", "Km30+087")
 
     # in-range station/lift inputs are filled row-by-row as numbers (metres via
     # canonical_id, areas via _num); extra rows are None (D-04)
-    assert writes["Lýtrinh"]["N4"] == 30100.0
+    assert writes["Lýtrinh"]["N4"] == 30087.0
     assert writes["Lýtrinh"]["N5"] is None
     assert writes["Lýtrinh"]["N6"] is None
     assert writes["KL"]["I4"] == 12.5
@@ -1266,11 +1273,11 @@ def test_clear_stale_mapped_inputs(tmp_path, monkeypatch):
     template = tmp_path / "template.xlsm"
     template.write_bytes(b"dummy")
     _fake_fill_chain(
-        monkeypatch, run_dir, "K95", "Km30+087", "Km30+800",
+        monkeypatch, run_dir, "K95", "Km30+087", "Km30+087",
         custom, template, override=[("KL", "F14", "99.00")],
     )
     with pytest.raises(d.DossierError) as ei:
-        d.fill_dossier(run_dir, "rid-1", "K95", "Km30+087", "Km30+800", templates_root=tmp_path)
+        d.fill_dossier(run_dir, "rid-1", "K95", "Km30+087", "Km30+087", templates_root=tmp_path)
     assert "F14" in str(ei.value)
     diff = _load(run_dir / "dossier" / "cell_diff.json")
     assert diff["first"]["ref"] == "F14"
@@ -1287,13 +1294,13 @@ def test_fill_projection_metres(tmp_path):
     from kcs_core.run import start_run
 
     run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
-    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok"), ("Km30+200", "200.00", "ok")])
+    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok"), ("Km30+800", "200.00", "ok")])
     _seed_volume(run_dir, [(100.0, 30.0), (100.0, 40.0)])
     writes, _ = d.mapped_projection(run_dir, "K95", "Km30+087", "Km30+800")
 
     # station_input cells carry numeric metres from canonical_id, never labels
-    assert writes["Lýtrinh"]["N4"] == 30100.0
-    assert writes["Lýtrinh"]["N5"] == 30200.0
+    assert writes["Lýtrinh"]["N4"] == 30087.0
+    assert writes["Lýtrinh"]["N5"] == 30800.0
     # station_area cells carry numeric remaining areas
     assert writes["Lýtrinh"]["O4"] == 100.0
     assert writes["Lýtrinh"]["O5"] == 200.0
@@ -1328,7 +1335,7 @@ def test_fill_identity_unmapped_raises(tmp_path, monkeypatch):
     }
     monkeypatch.setattr(tm, "load_cell_map", lambda k: custom)
     with pytest.raises(d.DossierError) as ei:
-        d.mapped_projection(run_dir, "K95", "Km30+087", "Km30+800")
+        d.mapped_projection(run_dir, "K95", "Km30+087", "Km30+087")
     assert "DATA" in str(ei.value) and "B2" in str(ei.value)
 
 
@@ -1356,11 +1363,12 @@ def test_data_beyond_mapped_refuses(tmp_path, monkeypatch):
     }
     monkeypatch.setattr(tm, "load_cell_map", lambda k: custom)
 
-    # 3 stations > 2 mapped station rows -> refuse naming both counts
+    # 3 FILTERED stations (endpoints matching the request) > 2 mapped station
+    # rows -> refuse naming both counts
     run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
     _seed_remaining(
         run_dir,
-        [("Km30+087", "100.00", "ok"), ("Km30+200", "200.00", "ok"), ("Km30+300", "300.00", "ok")],
+        [("Km30+087", "100.00", "ok"), ("Km30+400", "200.00", "ok"), ("Km30+800", "300.00", "ok")],
     )
     _seed_volume(run_dir, [(100.0, 30.0)])
     with pytest.raises(d.DossierError) as ei:
@@ -1369,11 +1377,205 @@ def test_data_beyond_mapped_refuses(tmp_path, monkeypatch):
 
     # 2 intervals > 1 mapped interval ref -> refuse naming both counts
     run_dir2 = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
-    _seed_remaining(run_dir2, [("Km30+087", "100.00", "ok")])
+    _seed_remaining(
+        run_dir2, [("Km30+087", "100.00", "ok"), ("Km30+800", "300.00", "ok")]
+    )
     _seed_volume(run_dir2, [(100.0, 30.0), (100.0, 40.0)])
     with pytest.raises(d.DossierError) as ei:
         d.fill_dossier(run_dir2, "rid-1", "K95", "Km30+087", "Km30+800", templates_root=tmp_path)
     assert "2 intervals" in str(ei.value) and "1" in str(ei.value)
+
+
+def test_official_band_clips_wider_table(tmp_path, monkeypatch):
+    """CR-01/D-04: a remaining.json wider than the requested range (the real
+    reconcile_run producer shape) fills only the closed [start, end] band:
+    out-of-range stations never reach writes["Lýtrinh"], the identity cells
+    claim exactly the requested metres, extra mapped refs are cleared to None,
+    and fill_dossier stays clean because the shortfall/derived guards and
+    select_template station_count walk the FILTERED rows."""
+    import kcs_core.dossier as d
+    import kcs_core.template_map as tm
+
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(
+        run_dir,
+        [
+            ("Km30+500", "10.00", "ok"),   # below the requested range
+            ("Km30+620", "100.00", "ok"),  # first official station == start
+            ("Km30+700", "150.00", "ok"),
+            ("Km30+800", "200.00", "ok"),  # last official station == end
+            ("Km31+000", "300.00", "ok"),  # above the requested range
+        ],
+    )
+    _seed_volume(run_dir, [(100.0, 30.0), (100.0, 40.0)])
+    writes, expected = d.mapped_projection(run_dir, "K95", "Km30+620", "Km30+800")
+
+    # only the in-range stations are written, in chainage order
+    assert writes["Lýtrinh"]["N4"] == 30620.0
+    assert writes["Lýtrinh"]["N5"] == 30700.0
+    assert writes["Lýtrinh"]["N6"] == 30800.0
+    assert writes["Lýtrinh"]["O4"] == 100.0
+    assert writes["Lýtrinh"]["O5"] == 150.0
+    assert writes["Lýtrinh"]["O6"] == 200.0
+    # no out-of-range canonical_id appears anywhere in the mapped band
+    assert 30500.0 not in writes["Lýtrinh"].values()
+    assert 31000.0 not in writes["Lýtrinh"].values()
+    # extra mapped N/O refs beyond the filtered count are cleared to None (D-04)
+    assert writes["Lýtrinh"]["N7"] is None
+    assert writes["Lýtrinh"]["O7"] is None
+    # identity cells carry the requested start/end metres via _num
+    assert writes["In HS"]["B2"] == 30620.0
+    assert writes["In HS"]["D2"] == 30800.0
+    assert writes["Muc luc"]["D2"] == 30620.0
+    assert writes["Muc luc"]["E2"] == 30800.0
+    # derived expectations walk the same filtered rows (cell_diff can see it)
+    assert expected["dtich"]["D26"] == "100.00"
+    assert expected["dtich"]["D27"] == "150.00"
+    assert expected["dtich"]["D28"] == "200.00"
+    assert expected["dtich"]["D29"] is None
+
+    # fill_dossier on the wider table: station_count is the filtered length,
+    # so no 5-vs-29 style refusal and the fill stays clean
+    template = tmp_path / "template.xlsm"
+    template.write_bytes(b"dummy")
+    _fake_fill_chain(
+        monkeypatch, run_dir, "K95", "Km30+620", "Km30+800", _load(K95_FP), template
+    )
+    captured: dict = {}
+
+    def capturing_select(*args, **kwargs):
+        captured["station_count"] = kwargs.get("station_count")
+        return template
+
+    monkeypatch.setattr(tm, "select_template", capturing_select)
+    staging = d.fill_dossier(
+        run_dir, "rid-1", "K95", "Km30+620", "Km30+800", templates_root=tmp_path
+    )
+    assert staging.suffix == ".xlsm"
+    assert captured["station_count"] == 3
+    diff = _load(run_dir / "dossier" / "cell_diff.json")
+    assert diff["count"] == 0
+
+
+def test_closed_interval_includes_bounds(tmp_path):
+    """DOC-01 adjacency: a remaining row whose metres equal start and one whose
+    metres equal end both appear in the official writes (closed interval)."""
+    import kcs_core.dossier as d
+
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir, [("Km30+620", "100.00", "ok"), ("Km30+800", "200.00", "ok")])
+    writes, _ = d.mapped_projection(run_dir, "K95", "Km30+620", "Km30+800")
+    assert writes["Lýtrinh"]["N4"] == 30620.0
+    assert writes["Lýtrinh"]["N5"] == 30800.0
+    assert writes["Lýtrinh"]["O4"] == 100.0
+    assert writes["Lýtrinh"]["O5"] == 200.0
+
+
+def test_empty_filtered_range_refuses(tmp_path, monkeypatch):
+    """CR-01 empty: remaining.json rows all sit outside [start, end];
+    mapped_projection and fill_dossier raise DossierError and no DIAGNOSTIC
+    xlsm is staged over an empty band."""
+    import kcs_core.dossier as d
+
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir, [("Km30+500", "10.00", "ok"), ("Km31+000", "300.00", "ok")])
+    _seed_volume(run_dir, [(100.0, 30.0)])
+    with pytest.raises(d.DossierError) as ei:
+        d.mapped_projection(run_dir, "K95", "Km30+620", "Km30+800")
+    assert "no remaining" in str(ei.value)
+
+    template = tmp_path / "template.xlsm"
+    template.write_bytes(b"dummy")
+    _fake_fill_chain(
+        monkeypatch, run_dir, "K95", "Km30+620", "Km30+800", _load(K95_FP), template
+    )
+    with pytest.raises(d.DossierError):
+        d.fill_dossier(run_dir, "rid-1", "K95", "Km30+620", "Km30+800", templates_root=tmp_path)
+    assert not list((run_dir / "dossier" / "staging").glob("DIAGNOSTIC*.xlsm"))
+
+
+def test_range_endpoint_mismatch_refuses(tmp_path):
+    """CR-01/D-03: in-range rows exist but the first or last filtered metres
+    differ from the requested start/end metres (the 13-row / last-station-740
+    shape) — the projection refuses instead of writing a band the cover does
+    not span."""
+    import kcs_core.dossier as d
+
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir, [("Km30+620", "100.00", "ok"), ("Km30+740", "150.00", "ok")])
+    with pytest.raises(d.DossierError) as ei:
+        d.mapped_projection(run_dir, "K95", "Km30+620", "Km30+800")
+    assert "does not span" in str(ei.value)
+
+
+def test_unparseable_range_labels_refuse(tmp_path):
+    """WR-01/D-02: unparseable --start/--end raise DossierError naming the
+    labels from mapped_projection — identity cells are never written None."""
+    import kcs_core.dossier as d
+
+    from kcs_core.run import start_run
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(run_dir, [("Km30+620", "100.00", "ok")])
+    with pytest.raises(d.DossierError) as ei:
+        d.mapped_projection(run_dir, "K95", "abc", "def")
+    message = str(ei.value)
+    assert "abc" in message and "def" in message
+
+
+def test_derived_band_shortfall_refuses(tmp_path, monkeypatch):
+    """CR-01 band asymmetry: filtered stations above the derived
+    per_station_area cell count refuse with both counts named, before any COM
+    — stations beyond the derived band can never be written unchecked."""
+    import kcs_core.dossier as d
+    import kcs_core.template_map as tm
+
+    from kcs_core.run import start_run
+
+    custom = {
+        **_load(K95_FP),
+        "writable_inputs": [
+            {"sheet": "In HS", "ref": "B2", "role": "identity"},
+            {"sheet": "Lýtrinh", "ref": "N4", "role": "station_input"},
+            {"sheet": "Lýtrinh", "ref": "N5", "role": "station_input"},
+            {"sheet": "Lýtrinh", "ref": "N6", "role": "station_input"},
+        ],
+        "derived_formulas": {
+            **_load(K95_FP)["derived_formulas"],
+            "per_station_area": [
+                {"sheet": "dtich", "ref": "D26"},
+                {"sheet": "dtich", "ref": "D27"},
+            ],
+        },
+    }
+    monkeypatch.setattr(tm, "load_cell_map", lambda k: custom)
+
+    run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
+    _seed_remaining(
+        run_dir,
+        [("Km30+620", "100.00", "ok"), ("Km30+700", "150.00", "ok"), ("Km30+800", "200.00", "ok")],
+    )
+    _seed_volume(run_dir, [(100.0, 30.0), (100.0, 40.0)])
+    template = tmp_path / "template.xlsm"
+    template.write_bytes(b"dummy")
+    _fake_fill_chain(
+        monkeypatch, run_dir, "K95", "Km30+620", "Km30+800", custom, template
+    )
+
+    with pytest.raises(d.DossierError) as ei:
+        d.fill_dossier(run_dir, "rid-1", "K95", "Km30+620", "Km30+800", templates_root=tmp_path)
+    message = str(ei.value)
+    assert "3 stations" in message and "2" in message
+    assert "per_station_area" in message
+    assert not list((run_dir / "dossier" / "staging").glob("DIAGNOSTIC*.xlsm"))
 
 
 def test_write_gate_dossier(tmp_path, monkeypatch):
@@ -1437,7 +1639,17 @@ def test_cli_select(tmp_path, capsys, monkeypatch):
     from kcs_core.run import start_run
 
     run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
-    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok"), ("Km30+200", "200.00", "ok")])
+    # a wider remaining.json (real reconcile_run shape) whose endpoints match
+    # the request: --select must count the FILTERED rows, not the raw table
+    _seed_remaining(
+        run_dir,
+        [
+            ("Km30+087", "100.00", "ok"),
+            ("Km30+500", "300.00", "ok"),
+            ("Km30+800", "500.00", "ok"),
+            ("Km31+000", "700.00", "ok"),
+        ],
+    )
     selected = tmp_path / "selected.xlsm"
     selected.write_bytes(b"dummy")
 
@@ -1463,7 +1675,7 @@ def test_cli_select(tmp_path, capsys, monkeypatch):
     )
     assert rc == 0
     assert capsys.readouterr().out.strip() == str(selected)
-    assert captures["station_count"] == 2
+    assert captures["station_count"] == 3
     assert captures["lift_count"] == 0
 
     # a run with no remaining.json reports TemplateMapError and exits 1 (D-06)
@@ -1537,14 +1749,23 @@ def test_cli_select_no_templates_root(tmp_path, capsys, monkeypatch):
 
 
 def test_dossier_counts_agreement(tmp_path):
-    """Gap 5 (DOC-01): _dossier_counts(run_dir, k_class) counts only matching
-    k_class components, agreeing with dossier.lift_components."""
+    """Gap 5 (DOC-01): _dossier_counts(run_dir, k_class, start, end) counts the
+    official (range-clipped) remaining rows and only matching k_class
+    components, agreeing with dossier.lift_components and the fill's
+    select_template station_count even on a wider remaining.json."""
     from kcs_cli.main import _dossier_counts
     from kcs_core.dossier import lift_components
     from kcs_core.run import start_run
 
     run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
-    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok"), ("Km30+200", "200.00", "ok")])
+    _seed_remaining(
+        run_dir,
+        [
+            ("Km30+087", "100.00", "ok"),
+            ("Km30+800", "500.00", "ok"),
+            ("Km31+000", "700.00", "ok"),
+        ],
+    )
     previews = run_dir / "previews"
     previews.mkdir(parents=True, exist_ok=True)
     (previews / "sec-30087.json").write_text(
@@ -1559,7 +1780,7 @@ def test_dossier_counts_agreement(tmp_path):
         ),
         encoding="utf-8",
     )
-    station_count, lift_count = _dossier_counts(run_dir, "K95")
+    station_count, lift_count = _dossier_counts(run_dir, "K95", "Km30+087", "Km30+800")
     assert station_count == 2
     assert lift_count == 1
     assert lift_count == len(lift_components(run_dir, "K95"))
