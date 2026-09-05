@@ -65,6 +65,12 @@ def build_tracer_summary(model, section_id="sec-30620"):
 
 
 @pytest.fixture
+def anyio_backend():
+    """anyio pytest plugin backend for in-process MCP client tests (A1)."""
+    return "asyncio"
+
+
+@pytest.fixture
 def tracer_model():
     return parse_dxf(TRACER)
 
