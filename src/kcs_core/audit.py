@@ -235,25 +235,228 @@ def _golden_rows(run_dir: Path) -> list[dict]:
     return list(rows or [])
 
 
-def _checkpoints(run_dir: Path) -> list[str]:
-    """Missing or unresolved gates that keep the pack a draft (D-03)."""
+def _current_fingerprint() -> str:
+    """Recompute the golden gate fingerprint over the committed fixtures so a
+    stale passing golden_state row cannot license acceptance (D-08)."""
+    from kcs_core.golden_gate import FIXTURE_NAMES, fingerprint, fixtures_dir
+    from kcs_core.run import sha256_file
+
+    return fingerprint(
+        [{"name": n, "sha256": sha256_file(fixtures_dir() / n)} for n in FIXTURE_NAMES]
+    )
+
+
+def _lift_range_blockers(run_dir: Path) -> list[str]:
+    """A commit.json needs an approved lift range token still valid against the
+    current preview hashes (D-16)."""
+    from kcs_core.lift import LiftError, _target_section_ids, range_canonical
+    from kcs_core.profile import token_valid
+
+    try:
+        canonical = range_canonical(run_dir, _target_section_ids(run_dir))
+    except LiftError as e:
+        return list(e.errors)
+    tokens = _load(run_dir / "lift_approvals.json") or []
+    if not any(
+        t.get("approved") is True and t.get("gate") == "range" and token_valid(t, canonical)
+        for t in tokens
+    ):
+        return ["lift: commit.json exists without a valid approved range token (D-16)"]
+    return []
+
+
+def _dossier_blockers(run_dir: Path) -> list[str]:
+    """A promoted dossier pair needs an approved promote record matching both
+    file hashes (D-03)."""
+    from kcs_core.run import sha256_file
+
+    dossier = run_dir / "dossier"
+    if not dossier.is_dir():
+        return []
+    rows = [
+        t
+        for t in (_load(run_dir / "dossier_approvals.json") or [])
+        if t.get("gate") == "promote"
+    ]
+    recorded = {
+        (r.get("xlsm_sha256"), r.get("pdf_sha256")) for r in rows if r.get("approved") is True
+    }
     reasons: list[str] = []
-    state = _load(run_dir / "golden_state.json")
-    rows = state.get("rows") if isinstance(state, dict) else state
-    if not rows or rows[-1].get("result") != "pass":
-        reasons.append("golden: no passing both-fixture verify (run kcs verify)")
-    areas = _load(run_dir / "areas.json")
-    if areas is None:
-        reasons.append("areas: not computed (no areas.json)")
-    elif areas.get("run_status") != "complete":
-        reasons.append(f"areas: run_status {areas.get('run_status')}")
+    for xlsm in sorted(dossier.glob("*.xlsm")):
+        pdf = xlsm.with_suffix(".pdf")
+        if not pdf.exists():
+            reasons.append(f"dossier: promoted pair incomplete (no pdf beside {xlsm.name}) (D-03)")
+            continue
+        pair = (sha256_file(xlsm), sha256_file(pdf))
+        if pair not in recorded:
+            reasons.append(
+                f"dossier: promoted pair {xlsm.name} lacks an approved promote record (D-03)"
+            )
     return reasons
 
 
+def _accepted_blockers(run_dir: Path) -> list[str]:
+    """Unresolved D-03 conditions that keep the pack a draft. Every gate reads
+    persisted JSON only: the recorded run status (never re-hashing sources —
+    the builder must not mutate run.json), areas run_status when areas.json
+    exists, a fresh both-fixture golden pass with the current fingerprint, the
+    lift range token when a commit.json exists, and the dossier promote record
+    when a promoted pair exists (D-03, T-06-04)."""
+    reasons: list[str] = []
+    run = _load(run_dir / "run.json") or {}
+    if run.get("status") != "active":
+        reasons.append(f"sources: run status {run.get('status')}")
+    areas = _load(run_dir / "areas.json")
+    if areas is not None and areas.get("run_status") != "complete":
+        reasons.append(f"areas: run_status {areas.get('run_status')}")
+
+    state = _load(run_dir / "golden_state.json")
+    rows = state.get("rows") if isinstance(state, dict) else state
+    if not rows:
+        reasons.append("golden: no passing both-fixture verify (run kcs verify)")
+    else:
+        last = rows[-1]
+        if last.get("result") != "pass":
+            reasons.append("golden: latest verify failed (run kcs verify)")
+        elif last.get("fingerprint") != _current_fingerprint():
+            reasons.append("golden: passing fingerprint is stale (re-run kcs verify)")
+
+    if (run_dir / "commit.json").exists():
+        reasons.extend(_lift_range_blockers(run_dir))
+    reasons.extend(_dossier_blockers(run_dir))
+    return reasons
+
+
+def _row_gate_action(ledger: str, row: dict) -> tuple[str, str]:
+    """Gate/action for classification. Rows that already carry the D-14 fields
+    keep them; legacy rows are matched on the vocabulary of their ledger for
+    current-content lookup only — the fields are never written back (D-14)."""
+    default_gate, default_action = {
+        "approvals": ("areas", "confirm"),
+        "remaining_approvals": ("remaining", "approve"),
+        "lift_approvals": ("lift", "range"),
+        "dossier_approvals": ("dossier", "approve"),
+    }[ledger]
+    gate = row.get("gate") or default_gate
+    action = row.get("action") or default_action
+    if ledger == "dossier_approvals" and "action" not in row:
+        action = gate  # real dossier rows name their gate: print_manifest/pdf/promote
+    if ledger == "lift_approvals" and "action" not in row:
+        action = "range" if row.get("range") else "approve"
+    return gate, action
+
+
+def _decision_key(ledger: str, row: dict) -> str:
+    """Content key a row must match against current_hashes: gate:action[:sid]."""
+    gate, action = _row_gate_action(ledger, row)
+    sid = row.get("section_id") or row.get("section")
+    return f"{gate}:{action}" + (f":{sid}" if sid else "")
+
+
+def _current_hashes(run_dir: Path) -> dict[str, str]:
+    """Hash of the content each approval gate must match now (D-15), from
+    persisted artifacts only."""
+    from kcs_core.profile import summary_hash
+
+    current: dict[str, str] = {}
+    summaries = run_dir / "summaries"
+    if summaries.is_dir():
+        for f in sorted(summaries.glob("*.json")):
+            data = _load(f)
+            sid = (data or {}).get("section_id") or f.stem
+            current[f"areas:confirm:{sid}"] = summary_hash(data)
+    remaining = _load(run_dir / "remaining.json")
+    if remaining and remaining.get("remaining_payload_hash"):
+        current["remaining:approve"] = remaining["remaining_payload_hash"]
+    previews = run_dir / "previews"
+    if previews.is_dir():
+        for f in sorted(previews.glob("*.json")):
+            data = _load(f)
+            sid = (data or {}).get("section_id") or f.stem
+            current[f"lift:approve:{sid}"] = summary_hash(data)
+    if (run_dir / "sections.json").exists():
+        try:
+            from kcs_core.lift import LiftError, _target_section_ids, range_canonical
+
+            current["lift:range"] = summary_hash(
+                range_canonical(run_dir, _target_section_ids(run_dir))
+            )
+        except LiftError:
+            pass
+    manifest = _load(run_dir / "dossier" / "print_manifest.json")
+    if manifest:
+        current["dossier:print_manifest"] = summary_hash(manifest)
+    return current
+
+
+def classify_decisions(ledgers: dict, current_hashes: dict) -> list[dict]:
+    """Flatten the four approval ledgers in stable order (approvals,
+    remaining_approvals, lift_approvals, dossier_approvals) and annotate every
+    row with decision + reason (D-15). Legacy rows missing D-14/D-16 provenance
+    fields get provenance legacy and a missing list; no field is ever invented
+    (D-14). Output rows keep the flattened order."""
+    flat: list[tuple[str, dict]] = []
+    for ledger in LEDGERS:
+        for raw in ledgers.get(ledger) or []:
+            flat.append((ledger, dict(raw)))
+
+    keyed = [(row, _decision_key(ledger, row)) for ledger, row in flat]
+    groups: dict[str, list[int]] = {}
+    for i, (_, key) in enumerate(keyed):
+        groups.setdefault(key, []).append(i)
+
+    rows: list[dict] = []
+    for i, (row, key) in enumerate(keyed):
+        out = dict(row)
+        idxs = groups[key]
+        later_approved = [
+            j for j in idxs if j > i and keyed[j][0].get("approved") is True
+        ]
+        if row.get("approved") is not True:
+            decision, reason = "rejected", "approved is false"
+        elif later_approved and keyed[later_approved[0]][0].get("summary_hash") != row.get(
+            "summary_hash"
+        ):
+            decision = "superseded"
+            reason = "replaced by a later approved row for the same gate"
+            out["replacing_hash"] = keyed[later_approved[0]][0].get("summary_hash")
+        else:
+            # Last approved row for the gate, or a later row re-approved the
+            # identical content: the row still stands if it matches the
+            # current content hash (D-15).
+            cur = current_hashes.get(key)
+            if cur is not None and row.get("summary_hash") == cur:
+                decision, reason = "effective", "summary hash matches current content"
+            elif cur is None:
+                decision, reason = "stale", "no current content hash available for this gate"
+            else:
+                decision, reason = "stale", "summary hash differs from current content"
+                out["current_hash"] = cur
+        out["decision"] = decision
+        out["reason"] = reason
+        missing = [f for f in PROVENANCE_FIELDS if f not in row]
+        out["provenance"] = "legacy" if missing else "current"
+        if missing:
+            out["missing"] = missing
+        rows.append(out)
+    return rows
+
+
+def write_audit(run_dir: Path) -> Path:
+    """Build the audit pack and return the written path: audit-DRAFT.json
+    (overwriteable) while any D-03 condition fails, else the immutable
+    audit.json."""
+    payload = build_audit(run_dir)
+    name = "audit-DRAFT.json" if payload["kind"] == "draft" else "audit.json"
+    return Path(run_dir) / name
+
+
 def build_audit(run_dir: Path) -> dict:
-    """Assemble the audit payload from persisted artifacts and write
-    audit-DRAFT.json (atomic, overwriteable). Reads run.json, the mapping
-    snapshot, summaries/*.json, areas.json, volume.json, remaining.json,
+    """Assemble the audit payload from persisted artifacts and write it: the
+    overwriteable audit-DRAFT.json while any D-03 condition fails, otherwise
+    the immutable audit.json (an existing accepted audit.json is never
+    overwritten — AuditError). Reads run.json, the mapping snapshot,
+    summaries/*.json, areas.json, volume.json, remaining.json,
     remaining_volume.json, previews/*.json, commit.json, dossier sidecars,
     golden_state.json and the approval ledgers only — never a source file,
     never compute_aea/compute_areas (D-01, T-06-04)."""
@@ -261,9 +464,20 @@ def build_audit(run_dir: Path) -> dict:
 
     run_dir = Path(run_dir)
     run = _load(run_dir / "run.json") or {}
+    checkpoints = _accepted_blockers(run_dir)
+    ledgers = {name: _load(run_dir / f"{name}.json") or [] for name in LEDGERS}
+    history = classify_decisions(ledgers, _current_hashes(run_dir))
+    effective: dict[str, dict] = {}
+    i = 0
+    for ledger in LEDGERS:
+        for raw in ledgers[ledger]:
+            row = history[i]
+            i += 1
+            if row["decision"] == "effective":
+                effective[_decision_key(ledger, raw)] = row
     payload = {
         "schema_version": SCHEMA_VERSION,
-        "kind": "draft",
+        "kind": "draft" if checkpoints else "accepted",
         "run_id": run.get("run_id"),
         "sources": [
             {
@@ -285,7 +499,16 @@ def build_audit(run_dir: Path) -> dict:
         },
         "outputs": _outputs(run_dir),
         "golden": _golden_rows(run_dir),
-        "checkpoints": _checkpoints(run_dir),
+        "approvals": {"history": history, "effective": effective},
+        "checkpoints": checkpoints,
     }
-    _write_json_atomic(run_dir / "audit-DRAFT.json", payload)
+    if checkpoints:
+        _write_json_atomic(run_dir / "audit-DRAFT.json", payload)
+    else:
+        accepted = run_dir / "audit.json"
+        if accepted.exists():
+            raise AuditError(
+                [f"audit.json already exists: {accepted}; an accepted audit is immutable (D-03)"]
+            )
+        _write_json_atomic(accepted, payload)
     return payload
