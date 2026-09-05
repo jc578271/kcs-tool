@@ -327,30 +327,26 @@ def _accepted_blockers(run_dir: Path) -> list[str]:
     return reasons
 
 
-def _row_gate_action(ledger: str, row: dict) -> tuple[str, str]:
-    """Gate/action for classification. Rows that already carry the D-14 fields
-    keep them; legacy rows are matched on the vocabulary of their ledger for
-    current-content lookup only — the fields are never written back (D-14)."""
-    default_gate, default_action = {
-        "approvals": ("areas", "confirm"),
-        "remaining_approvals": ("remaining", "approve"),
-        "lift_approvals": ("lift", "range"),
-        "dossier_approvals": ("dossier", "approve"),
-    }[ledger]
-    gate = row.get("gate") or default_gate
-    action = row.get("action") or default_action
-    if ledger == "dossier_approvals" and "action" not in row:
-        action = gate  # real dossier rows name their gate: print_manifest/pdf/promote
-    if ledger == "lift_approvals" and "action" not in row:
-        action = "range" if row.get("range") else "approve"
-    return gate, action
-
-
 def _decision_key(ledger: str, row: dict) -> str:
-    """Content key a row must match against current_hashes: gate:action[:sid]."""
-    gate, action = _row_gate_action(ledger, row)
+    """Content key a row must match against _current_hashes (D-15).
+
+    Derived from the ledger's vocabulary, not from the row's own gate/action
+    fields: real D-14 tokens name the approving action verbatim (a lift range
+    token carries gate/action range/range, a manifest token
+    print_manifest/print_manifest, an overrun token gate=overrun), so keying on
+    those fields never matched the current-content lookup and every production
+    token classified stale. Matching only — gate/action are never written back
+    or invented (D-14)."""
     sid = row.get("section_id") or row.get("section")
-    return f"{gate}:{action}" + (f":{sid}" if sid else "")
+    if ledger == "approvals":
+        return f"areas:confirm:{sid}" if sid else "areas:confirm"
+    if ledger == "remaining_approvals":
+        return "remaining:approve"
+    if ledger == "lift_approvals":
+        if row.get("gate") == "range" or row.get("range") or row.get("action") == "range":
+            return "lift:range"
+        return f"lift:approve:{sid}" if sid else "lift:approve"
+    return f"dossier:{row.get('gate') or 'approve'}"
 
 
 def _current_hashes(run_dir: Path) -> dict[str, str]:

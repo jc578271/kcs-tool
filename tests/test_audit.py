@@ -346,3 +346,53 @@ def test_legacy_provenance_uninvented():
     without_reviewer = next(r for r in rows if r.get("section_id") == "sec-2")
     assert "reviewer" in without_reviewer["missing"]
     assert without_reviewer.get("reviewer") is None
+
+
+def test_real_tokens_classify_effective(tmp_path):
+    """Real D-14 tokens — a lift range token (gate/action range/range), a
+    dossier manifest token (gate=action print_manifest) and a remaining overrun
+    token (gate=overrun) — match _current_hashes and classify effective (D-15).
+
+    Regression for CR-01: the decision key must ride the ledger's vocabulary
+    (lift:range / dossier:print_manifest / remaining:approve), never the
+    verbatim gate:action the token happens to carry."""
+    from kcs_core.audit import LEDGERS, _current_hashes, classify_decisions
+    from kcs_core.dossier import manifest_token, write_dossier_approvals
+    from kcs_core.lift import range_approval_token
+    from kcs_core.profile import summary_hash
+    from kcs_core.result import write_lift_approvals, write_remaining_approvals
+
+    run_dir = _run_dir(tmp_path)
+    _write_json(
+        run_dir / "sections.json",
+        {"sections": [{"section_id": "sec-30620"}]},
+    )
+    _write_json(run_dir / "previews" / "sec-30620.json", {"section_id": "sec-30620"})
+
+    write_lift_approvals(run_dir, range_approval_token(run_dir, "30620-30800"))
+
+    manifest = {"order": ["BIA1", "DM"], "sheets": [{"sheet": "BIA1"}]}
+    _write_json(run_dir / "dossier" / "print_manifest.json", manifest)
+    write_dossier_approvals(run_dir, manifest_token(manifest))
+
+    rows_payload = [{"station": {"metres": "30620"}, "remaining_after_current": "0"}]
+    payload_hash = summary_hash({"rows": rows_payload})
+    _write_json(
+        run_dir / "remaining.json",
+        {"rows": rows_payload, "remaining_payload_hash": payload_hash},
+    )
+    write_remaining_approvals(
+        run_dir, {"gate": "overrun", "approved": True, "summary_hash": payload_hash}
+    )
+
+    ledgers = {
+        name: json.loads((run_dir / f"{name}.json").read_text(encoding="utf-8"))
+        if (run_dir / f"{name}.json").exists()
+        else []
+        for name in LEDGERS
+    }
+    rows = classify_decisions(ledgers, _current_hashes(run_dir))
+    by_gate = {r["gate"]: r["decision"] for r in rows}
+    assert by_gate["range"] == "effective"  # lift range token
+    assert by_gate["print_manifest"] == "effective"  # manifest token
+    assert by_gate["overrun"] == "effective"  # overrun token
