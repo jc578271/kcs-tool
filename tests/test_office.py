@@ -234,7 +234,7 @@ def _seed_golden_run(tmp_path, fixture, range_id: str):
     from kcs_core.calc import compute_aea
     from kcs_core.lift import range_approval_token
     from kcs_core.profile import confirm_section
-    from kcs_core.result import write_lift_approvals
+    from kcs_core.result import write_lift_approvals, write_tabular
     from kcs_core.run import start_run
     from tests.test_golden import _table_from_fixture
 
@@ -308,9 +308,18 @@ def _seed_golden_run(tmp_path, fixture, range_id: str):
         json.dumps({"rows": rows}, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
-    result = compute_aea(
-        _table_from_fixture(fixture), fixture["range_start"], fixture["range_end"]
+    # D-05: official writes require ingested tabular data, and the write gate
+    # verifies BOTH golden fixtures against the run's tabular — so the seeded
+    # tabular must cover both golden domains (as a real full-CSV run does).
+    combined = json.loads(K95_GOLDEN.read_text(encoding="utf-8"))
+    k98_fixture = json.loads(K98_GOLDEN.read_text(encoding="utf-8"))
+    combined["stations"] = sorted(
+        combined["stations"] + k98_fixture["stations"],
+        key=lambda s: Decimal(s["metres"]),
     )
+    table = _table_from_fixture(combined)
+    write_tabular(run_dir, table)
+    result = compute_aea(table, fixture["range_start"], fixture["range_end"])
     intervals = [
         {
             "from_m": str(i.from_m),
