@@ -405,21 +405,14 @@ K95 fixture: `displayed_total "73484.24"`, 11 stations, 10 `displayed_intervals`
 | A2 | `mcp[cli]>=1.17,<2` resolves cleanly under Python 3.12 on this machine (1.27.2 proven in sibling venvs on the same box, but not yet in *this* venv) | Standard Stack | Install failure → pick the exact locally-proven pin `mcp[cli]==1.27.2` |
 | A3 | Pydantic-free envelopes/audit (plain dicts) are acceptable despite CLAUDE.md listing pydantic as a supporting library | Standard Stack (Alternatives) | If the user wants pydantic models, add one dependency and swap dict construction — contained to ops.py/audit.py |
 | A4 | Tool naming scheme (`lift_preview`, `lift_approve_section`, `dossier_approve_manifest`, `verify_golden`, `audit_export`, …) is within D-09 discretion ("Exact tool names may follow the corresponding CLI vocabulary") | Architecture Patterns P2 | Renames later require Antigravity config update (D-09 flags this as costly — confirm names at discuss/plan time) |
-| A5 | Golden gate scope = AEA comparison from the two committed fixtures; lift/workbook locators are schema-complete now but exercised on AEA data only (fixtures contain no lift/cell authority) | Pattern 3, Open Questions | If the user expects cell-level goldens against sample XLSMs in Phase 6, scope grows (see Open Questions 2) |
+| A5 | Golden gate scope = AEA comparison from the two committed fixtures; lift/workbook locators are schema-complete now but exercised on AEA data only (fixtures contain no lift/cell authority) | Pattern 3, Open Questions (RESOLVED) Q2 | RESOLVED: gate content is both AEA fixtures; locators schema-complete for lift/workbook; audit copies lift locators and cell_diff sheet/ref when those sidecars exist (D-04, 06-03) |
 | A6 | audit-DRAFT.json may be silently overwritten (it is explicitly non-final); only accepted `audit.json` is immutable | Pattern 5 | If the user wants draft history, add timestamped draft files |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Pydantic for envelope/audit or plain dicts?**
-   - What we know: CLAUDE.md recommends pydantic for result/audit models; the codebase has never used it; `result.py` is the de-facto serializer.
-   - What's unclear: whether adding pydantic (transitive anyway via mcp) as a *direct* dep for audit models is wanted.
-   - Recommendation: plain dicts (fewest moving parts, one serialization path). Confirm at planning.
-2. **Does AUD-02's "station/lift/cell coordinates" require comparing lift components or dossier cells against sample workbooks in Phase 6?**
-   - What we know: the committed golden fixtures define AEA authority only; D-07 defines the locator taxonomy for all three domains; Phase 5's fingerprint/cell-map fixtures exist.
-   - What's unclear: whether the gate must also validate a run's lift components and dossier cells against template-derived identities, or only carry locators capable of it.
-   - Recommendation: implement the locator schema fully; gate content = both AEA fixtures (matches D-05's "committed golden cases"). Extend lift/cell checks later without changing the report contract.
-3. **Reviewer identity UX on CLI for official gates** — prompt interactively, or error demanding `--reviewer <name>`?
-   - Recommendation: require the flag (error when missing or literal `"human"`); no interactive prompt (keeps CLI scriptable and MCP symmetric).
+1. **Pydantic for envelope/audit or plain dicts?** — **RESOLVED:** plain dicts, not pydantic as a direct dependency. One serialization path via `result.py::_to_dict` (plans 06-02..06-05). CLAUDE.md listing pydantic is not a locked Phase 6 decision.
+2. **Does AUD-02's "station/lift/cell coordinates" require comparing lift components or dossier cells against sample workbooks in Phase 6?** — **RESOLVED:** golden gate content is AEA-only from both committed fixtures (D-05). Locator schema is complete for lift and workbook domains (D-07). The audit pack copies lift locators and `dossier/cell_diff.json` sheet/ref (plus remaining diffs) when those sidecars exist (D-04, 06-03).
+3. **Reviewer identity UX on CLI for official gates** — **RESOLVED:** require an explicit `--reviewer` flag; no interactive prompt; reject the generic default `human` (06-04, D-14, GP-4). MCP is symmetric: official tools take `reviewer: str` with no default.
 
 ## Environment Availability
 
