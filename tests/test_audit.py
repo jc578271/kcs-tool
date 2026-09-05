@@ -1,0 +1,347 @@
+"""Wave 0 audit-pack tests (AUD-01, D-01..D-04, D-13..D-16).
+
+The modules under test (kcs_core.audit) are created in 06-02/06-03; imports
+live inside the test functions so collection succeeds and the tests fail at
+runtime until those plans land. No production code is implemented here.
+"""
+
+import json
+from decimal import Decimal
+from pathlib import Path
+
+from kcs_core.calc import compute_aea
+from kcs_core.result import write_tabular, write_volume
+from kcs_core.station import Station
+from kcs_core.tabular import SeriesMapping, TabularMapping, TableRow, TabularTable
+
+GOLDEN = Path(__file__).parent / "golden"
+K95_FIXTURE = GOLDEN / "k95_km30620_km30800.json"
+K98_FIXTURE = GOLDEN / "k98_km30087_km30220.json"
+
+
+def _load(name):
+    return json.loads((GOLDEN / name).read_text(encoding="utf-8"))
+
+
+def _write_json(path, obj):
+    path.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _table_from_fixture(fixture):
+    series = fixture["series"]
+    rows = [
+        TableRow(
+            Station(entry["metres"], Decimal(entry["metres"]), entry["metres"]),
+            {series: Decimal(entry["area"])},
+            {},
+        )
+        for entry in fixture["stations"]
+    ]
+    mapping = TabularMapping(
+        sheet=None, station_col="station", areas=[SeriesMapping(series, series)]
+    )
+    return TabularTable(mapping=mapping, rows=rows)
+
+
+def _combined_table():
+    """One TabularTable covering both fixture ranges (K95 + K98 stations)."""
+    rows = []
+    seen = set()
+    for name in (K95_FIXTURE.name, K98_FIXTURE.name):
+        for entry in _load(name)["stations"]:
+            metres = entry["metres"]
+            if metres in seen:
+                continue
+            seen.add(metres)
+            rows.append(
+                TableRow(
+                    Station(metres, Decimal(metres), metres),
+                    {"design": Decimal(entry["area"])},
+                    {},
+                )
+            )
+    mapping = TabularMapping(
+        sheet=None, station_col="station", areas=[SeriesMapping("design", "design")]
+    )
+    return TabularTable(mapping=mapping, rows=rows)
+
+
+def _source_record():
+    """Identity-only source record: path, size, sha256 — never bytes (D-01)."""
+    return {
+        "path": "templates/13 Nghiem thu dot 13/K95.xlsm",
+        "size": 12345,
+        "sha256": "a" * 64,
+        "file_type": "xlsm",
+        "role": "template",
+    }
+
+
+def _run_dir(tmp_path, paused=False):
+    """Minimal run dir: identity records, combined tabular, mapping snapshot."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    _write_json(run_dir / "run.json", {"status": "active", "sources": [_source_record()]})
+    _write_json(run_dir / "profile_snapshot.json", {"mapping_version": "v2"})
+    if paused:
+        _write_json(run_dir / "areas.json", {"run_status": "paused"})
+    write_tabular(run_dir, _combined_table())
+    return run_dir
+
+
+def test_draft_while_unresolved(tmp_path):
+    """A paused run yields audit-DRAFT.json, never audit.json, and the draft
+    checkpoints list what is missing rather than an accepted pack (D-03)."""
+    from kcs_core.audit import build_audit
+
+    run_dir = _run_dir(tmp_path, paused=True)
+    audit = build_audit(run_dir)
+    assert (run_dir / "audit-DRAFT.json").is_file()
+    assert not (run_dir / "audit.json").exists()
+    assert audit["kind"] == "draft"
+    assert audit["checkpoints"]
+
+
+def test_accepted_refuses_overwrite(tmp_path):
+    """When all gates pass, the first write creates immutable audit.json and a
+    second write raises AuditError naming the existing file (D-03)."""
+    import pytest
+
+    from kcs_core.audit import AuditError, write_audit
+    from kcs_core.golden_gate import verify_golden
+
+    run_dir = _run_dir(tmp_path)
+    verify_golden(run_dir)  # fresh both-fixture pass on the committed table
+    first = write_audit(run_dir)
+    assert first.name == "audit.json"
+    accepted = json.loads(first.read_text(encoding="utf-8"))
+    assert accepted["kind"] == "accepted"
+    with pytest.raises(AuditError) as ei:
+        write_audit(run_dir)
+    assert "already exists" in " ".join(ei.value.errors)
+
+
+def test_embeds_source_hashes_and_mapping_version(tmp_path):
+    """Audit JSON carries source path/size/sha256 and the mapping version; no
+    source file bytes are embedded (D-01)."""
+    from kcs_core.audit import build_audit
+
+    run_dir = _run_dir(tmp_path)
+    audit = build_audit(run_dir)
+    assert audit["sources"]
+    for src in audit["sources"]:
+        assert {"path", "size", "sha256"} <= set(src)
+    assert audit["mapping"]["version"] == "v2"
+    text = json.dumps(audit)
+    assert "vbaProject" not in text  # no embedded source payload
+
+
+def test_effective_geometry_chain(tmp_path):
+    """Only the selected (role-assigned) entity ids and their ordered
+    coordinates appear; unused discovered entities are omitted (D-02)."""
+    from kcs_core.audit import build_audit
+
+    run_dir = _run_dir(tmp_path)
+    summaries = run_dir / "summaries"
+    summaries.mkdir()
+    _write_json(
+        summaries / "sec-30620.json",
+        {
+            "section_id": "sec-30620",
+            "roles": {"existing": ["A1"], "design": ["B2"], "as-built": [], "k-boundary": []},
+            "closures": [],
+            "entities": {
+                "A1": {
+                    "handle": "A1",
+                    "dxftype": "LWPOLYLINE",
+                    "points": [{"x": "0", "y": "0"}, {"x": "10", "y": "0"}],
+                },
+                "B2": {
+                    "handle": "B2",
+                    "dxftype": "LWPOLYLINE",
+                    "points": [{"x": "0", "y": "2"}, {"x": "10", "y": "2"}],
+                },
+                "ZZ": {  # discovered but never selected into a role
+                    "handle": "ZZ",
+                    "dxftype": "LINE",
+                    "points": [{"x": "99", "y": "99"}, {"x": "100", "y": "100"}],
+                },
+            },
+        },
+    )
+    audit = build_audit(run_dir)
+    section = next(s for s in audit["geometry"] if s["section_id"] == "sec-30620")
+    handles = [e["handle"] for e in section["entities"]]
+    assert handles == ["A1", "B2"]  # roles order; ZZ omitted
+    assert section["entities"][0]["points"] == [{"x": "0", "y": "0"}, {"x": "10", "y": "0"}]
+
+
+def test_aea_step_trace(tmp_path):
+    """Every AEA interval keeps L, A1, A2, full-precision V, the formula,
+    profile_version, policy and its displayed value (D-04)."""
+    from kcs_core.audit import build_audit
+    from kcs_core.golden import GoldenProfile
+
+    run_dir = _run_dir(tmp_path)
+    fixture = _load(K95_FIXTURE.name)
+    result = compute_aea(
+        _table_from_fixture(fixture), fixture["range_start"], fixture["range_end"]
+    )
+    write_volume(run_dir, result)
+    audit = build_audit(run_dir)
+    steps = audit["quantities"]["aea"]
+    assert len(steps) == len(result.intervals["design"])
+    for step in steps:
+        for key in ("L", "A1", "A2", "V", "formula", "profile_version", "displayed", "policy"):
+            assert key in step
+        v = Decimal(step["V"])
+        assert v == Decimal(step["L"]) * (Decimal(step["A1"]) + Decimal(step["A2"])) / 2
+        assert str(GoldenProfile().round_report(v)) == step["displayed"]
+        assert "ROUND_HALF_UP" in step["policy"]
+        assert "(A1 + A2) / 2" in step["formula"]
+        assert step["profile_version"] == "v1"
+
+
+def test_workbook_step_identities(tmp_path):
+    """When dossier/cell_diff.json exists the audit workbook steps copy the
+    first sheet/ref and every diffs[] sheet/ref plus the remaining core/excel
+    values; a missing sidecar invents no cells (D-04)."""
+    from kcs_core.audit import build_audit
+
+    run_dir = _run_dir(tmp_path)
+    audit = build_audit(run_dir)
+    assert audit["quantities"]["workbook"] == []
+
+    diffs = [
+        {"sheet": "KL", "ref": "F13", "core": "734.55", "excel": "734.55"},
+        {"sheet": "dtich", "ref": "G60", "core": "12907.6", "excel": "12907.60"},
+        {"sheet": "dtich", "ref": "G77", "core": "73484.23815", "excel": "73484.23815000006"},
+    ]
+    _write_json(
+        run_dir / "dossier" / "cell_diff.json",
+        {"first": {"sheet": "KL", "ref": "F13"}, "diffs": diffs},
+    )
+    audit = build_audit(run_dir)
+    steps = audit["quantities"]["workbook"]
+    assert [(s["sheet"], s["ref"]) for s in steps] == [
+        ("KL", "F13"),
+        ("dtich", "G60"),
+        ("dtich", "G77"),
+    ]
+    assert steps[1]["core"] == "12907.6"
+    assert steps[2]["excel"] == "73484.23815000006"
+
+
+def test_lift_step_identities(tmp_path):
+    """When previews/*.json exist, audit lift steps retain section_id,
+    lift_index, side and component_id (D-04)."""
+    from kcs_core.audit import build_audit
+
+    run_dir = _run_dir(tmp_path)
+    _write_json(
+        run_dir / "previews" / "sec-30620.json",
+        {
+            "section_id": "sec-30620",
+            "lifts": [
+                {"lift_index": 1, "side": "left", "component_id": "left-1"},
+                {"lift_index": 1, "side": "right", "component_id": "right-1"},
+            ],
+        },
+    )
+    audit = build_audit(run_dir)
+    steps = audit["quantities"]["lift"]
+    assert [(s["section_id"], s["lift_index"], s["side"], s["component_id"]) for s in steps] == [
+        ("sec-30620", 1, "left", "left-1"),
+        ("sec-30620", 1, "right", "right-1"),
+    ]
+
+
+def test_approval_classification():
+    """Every ledger row is effective, superseded, rejected or stale with a
+    reason; stale/superseded keep the approved hash plus the replacing/current
+    hash (D-13, D-15)."""
+    from kcs_core.audit import classify_decisions
+
+    ledgers = {
+        "approvals": [
+            {
+                "gate": "areas",
+                "action": "confirm",
+                "section_id": "sec-1",
+                "summary_hash": "h1",
+                "approved": True,
+            },
+            {
+                "gate": "areas",
+                "action": "confirm",
+                "section_id": "sec-1",
+                "summary_hash": "h2",
+                "approved": True,
+            },
+        ],
+        "remaining_approvals": [
+            {"gate": "remaining", "action": "approve", "summary_hash": "h7", "approved": True},
+        ],
+        "lift_approvals": [],
+        "dossier_approvals": [
+            {
+                "gate": "dossier",
+                "action": "approve_manifest",
+                "summary_hash": "h3",
+                "approved": False,
+            },
+        ],
+    }
+    current_hashes = {
+        "areas:confirm:sec-1": "h2",
+        "remaining:approve": "h9",
+        "dossier:approve_manifest": "h3",
+    }
+    rows = classify_decisions(ledgers, current_hashes)
+    assert len(rows) == 4
+    assert all(r["decision"] in ("effective", "superseded", "rejected", "stale") for r in rows)
+    assert all(r.get("reason") for r in rows)
+    areas_rows = [r for r in rows if r["gate"] == "areas"]
+    assert [r["decision"] for r in areas_rows] == ["superseded", "effective"]
+    # superseded keeps the approved hash and the replacing hash (D-15)
+    assert areas_rows[0]["summary_hash"] == "h1"
+    assert areas_rows[0]["replacing_hash"] == "h2"
+    # stale keeps the approved hash and the current hash (D-15)
+    stale = next(r for r in rows if r["decision"] == "stale")
+    assert stale["summary_hash"] == "h7"
+    assert stale["current_hash"] == "h9"
+    rejected = next(r for r in rows if r["decision"] == "rejected")
+    assert rejected["approved"] is False
+
+
+def test_legacy_provenance_uninvented():
+    """A legacy row missing timestamp/driver gets provenance legacy with a
+    missing list; no field is ever invented (D-14, D-16)."""
+    from kcs_core.audit import classify_decisions
+
+    ledgers = {
+        "approvals": [
+            {
+                "section_id": "sec-1",
+                "summary_hash": "h1",
+                "approved": True,
+                "reviewer": "Nguyen Van A",
+            },
+            {"section_id": "sec-2", "summary_hash": "h2", "approved": True},
+        ],
+        "remaining_approvals": [],
+        "lift_approvals": [],
+        "dossier_approvals": [],
+    }
+    current_hashes = {"areas:confirm:sec-1": "h1", "areas:confirm:sec-2": "h2"}
+    rows = classify_decisions(ledgers, current_hashes)
+    for row in rows:
+        assert row["provenance"] == "legacy"
+        for field in ("timestamp", "driver", "core_version", "gate", "action"):
+            assert field in row["missing"]
+    # reviewer kept when present, never invented when absent
+    with_reviewer = next(r for r in rows if r.get("reviewer") == "Nguyen Van A")
+    assert "reviewer" not in with_reviewer["missing"]
+    without_reviewer = next(r for r in rows if r.get("section_id") == "sec-2")
+    assert "reviewer" in without_reviewer["missing"]
+    assert without_reviewer.get("reviewer") is None
