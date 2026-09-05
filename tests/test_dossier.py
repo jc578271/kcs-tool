@@ -1665,8 +1665,16 @@ def test_write_gate_dossier(tmp_path, monkeypatch):
         d.assert_dossier_writable(bare, "rid-1")
     assert ei.value.errors
 
-    # output-path guard (approval gate neutralised to reach it)
-    monkeypatch.setattr(d, "assert_writable", lambda run_dir, range_id=None: None)
+    # output-path guard (approval + golden gates neutralised to reach it; the
+    # shared assert_official_writable resolves both in kcs_core.golden_gate)
+    monkeypatch.setattr(
+        "kcs_core.golden_gate.assert_writable", lambda run_dir, range_id=None: None
+    )
+    monkeypatch.setattr(
+        "kcs_core.golden_gate.verify_golden",
+        lambda run_dir: {"passed": True, "mismatch_count": 0, "mismatches": [],
+                          "fingerprint": "test"},
+    )
     with pytest.raises(d.DossierError) as ei:
         d.assert_dossier_writable(
             bare, "rid-1", output_path=str(FIXTURE / "dummy_source.dwg")
@@ -1807,8 +1815,8 @@ def test_dossier_counts_agreement(tmp_path):
     official (range-clipped) remaining rows and only matching k_class
     components, agreeing with dossier.lift_components and the fill's
     select_template station_count even on a wider remaining.json."""
-    from kcs_cli.main import _dossier_counts
     from kcs_core.dossier import lift_components
+    from kcs_core.ops import _dossier_counts
     from kcs_core.run import start_run
 
     run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])

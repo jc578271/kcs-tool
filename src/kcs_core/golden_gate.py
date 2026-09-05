@@ -210,7 +210,16 @@ def verify_golden(run_dir: Path) -> dict:
     from kcs_core.dossier import _write_json_atomic  # lazy: avoids the gate<->dossier cycle
 
     run_dir = Path(run_dir)
-    table = load_tabular(run_dir)
+    try:
+        table = load_tabular(run_dir)
+    except FileNotFoundError as e:
+        # Fail closed: a run with no ingested tabular data can never pass the
+        # gate, and the raw FileNotFoundError must not leak past the domain
+        # error mapping in assert_official_writable's callers (D-05).
+        raise GoldenGateError(
+            [f"no tabular.json in {run_dir}; ingest tabular data before the "
+             f"golden gate can verify (D-05)"]
+        ) from e
     # AEA math needs ascending chainage; the ingested tabular is already sorted,
     # but a hand-built tabular.json may not be — never let row order flip the
     # covered domain (K95 block before K98 block would read 30620..30220).

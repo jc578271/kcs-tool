@@ -275,6 +275,38 @@ def test_override_invalidates_approval():
     assert not token_valid(token, overridden_canonical)
 
 
+def _seed_golden_tabular(run_dir):
+    """Seed tabular.json with the combined K95+K98 fixture areas so the fresh
+    both-fixture golden gate (assert_official_writable, 06-02) passes on these
+    minimal gate-test runs."""
+    from decimal import Decimal
+
+    from kcs_core.result import write_tabular
+    from kcs_core.station import Station
+    from kcs_core.tabular import SeriesMapping, TabularMapping, TableRow, TabularTable
+
+    golden = Path(__file__).parent / "golden"
+    rows = []
+    seen = set()
+    for name in ("k95_km30620_km30800.json", "k98_km30087_km30220.json"):
+        fixture = json.loads((golden / name).read_text(encoding="utf-8"))
+        for entry in fixture["stations"]:
+            if entry["metres"] in seen:
+                continue
+            seen.add(entry["metres"])
+            rows.append(
+                TableRow(
+                    Station(entry["metres"], Decimal(entry["metres"]), entry["metres"]),
+                    {"design": Decimal(entry["area"])},
+                    {},
+                )
+            )
+    mapping = TabularMapping(
+        sheet=None, station_col="station", areas=[SeriesMapping("design", "design")]
+    )
+    write_tabular(run_dir, TabularTable(mapping=mapping, rows=rows))
+
+
 def _make_run_with_sections(tmp_path, section_ids):
     """A run with discovered (Phase 3 confirmed) sections so assert_writable and
     the range gate reach their target checks (D-16, MAP-04)."""
@@ -283,6 +315,7 @@ def _make_run_with_sections(tmp_path, section_ids):
     src = tmp_path / "dummy_source.dwg"
     src.write_bytes(DUMMY.read_bytes())
     run_dir = start_run(tmp_path, [src])
+    _seed_golden_tabular(run_dir)
     sections = []
     for sid in section_ids:
         metres = sid.split("-")[1]

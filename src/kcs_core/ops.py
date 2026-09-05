@@ -8,14 +8,31 @@ the single home — no handler logic is duplicated in kcs_mcp."""
 
 import json
 import shutil
+import hashlib
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
+from shapely.geometry import Polygon
+
+from kcs_core import template_map
 from kcs_core.audit import AuditError, build_audit
 from kcs_core.area import AreaError, compute_areas
 from kcs_core.cad import CadError, parse_dxf, require_working_dxf
 from kcs_core.calc import VolumeError, compute_aea
+from kcs_core.dossier import (
+    DossierError,
+    _official_station_rows,
+    build_manifest,
+    export_dossier_pdf,
+    fill_dossier,
+    lift_components,
+    manifest_token,
+    pdf_token,
+    promote_pair,
+    write_checking,
+    write_dossier_approvals,
+)
 from kcs_core.geometry import (
     GeometryError,
     Region,
@@ -25,6 +42,19 @@ from kcs_core.geometry import (
     reject_repair,
 )
 from kcs_core.golden_gate import verify_golden
+from kcs_core.lift import (
+    LiftError,
+    LiftProfile,
+    apply_section_override,
+    build_commit_instructions,
+    confirmed_section_envelope,
+    generate_lifts,
+    overlay_identity,
+    preview_canonical,
+    range_approval_token,
+    section_approval_token,
+    write_preview_dxf,
+)
 from kcs_core.profile import (
     MappingProfile,
     ProfileError,
@@ -33,10 +63,15 @@ from kcs_core.profile import (
     effective_gap_tolerance,
     load_profile,
 )
+from kcs_core.reconcile import ReconcileError, ReconcileMapping, reconcile_run
 from kcs_core.result import (
     _to_dict,
     load_tabular,
     write_areas,
+    write_commit,
+    write_lift_approvals,
+    write_lift_profile,
+    write_preview,
     write_profile,
     write_sections,
     write_volume,
@@ -117,6 +152,34 @@ def _parse_region(text: str) -> Region:
     if len(parts) != 4:
         raise GeometryError(["region must be xmin,ymin,xmax,ymax"])
     return Region(*(Decimal(p.strip()) for p in parts))
+
+
+def _latest_staging(run_dir: Path, suffix: str) -> Path | None:
+    """Most recently staged dossier artifact by suffix (.xlsm/.pdf), or None."""
+    staging_dir = run_dir / "dossier" / "staging"
+    if not staging_dir.is_dir():
+        return None
+    files = sorted(
+        staging_dir.glob(f"*{suffix}"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    return files[0] if files else None
+
+
+def _dossier_counts(run_dir: Path, k_class: str, start: str, end: str) -> tuple[int, int]:
+    """station_count = official (range-clipped) remaining rows via
+    dossier._official_station_rows, the same count fill_dossier passes to
+    select_template, so --select and --fill agree after the clip (D-06);
+    lift_count = matching preview components (0 when none). Missing
+    remaining.json is a TemplateMapError so the --select CLI surfaces it."""
+    rem = run_dir / "remaining.json"
+    if not rem.exists():
+        raise template_map.TemplateMapError(["no remaining.json; run kcs remaining first"])
+    rows = json.loads(rem.read_text(encoding="utf-8")).get("rows", []) or []
+    station_count = len(_official_station_rows(rows, start, end))
+    lift_count = len(lift_components(run_dir, k_class))
+    return station_count, lift_count
 
 
 # ---------------------------------------------------------------------------
@@ -316,6 +379,385 @@ def op_repair_reject(
     except GeometryError as e:
         return _error_envelope(e)
     return envelope("ok", artifacts=[str(run_dir)])
+
+
+def op_remaining(
+    run: str,
+    map_path,
+    k_region,
+    k_areas=None,
+    start: str | None = None,
+    end: str | None = None,
+    finalize: bool = False,
+) -> dict:
+    """Reconstruct nền-only remaining quantities (lifted from _cmd_remaining).
+    Mismatch/overrun rows keep status paused (exit 2) with one checkpoint per
+    bad status — they are the unresolved gate items (QTY-04)."""
+    run_dir = resolve_run(run)
+    try:
+        mp = json.loads(Path(map_path).read_text(encoding="utf-8"))
+        mapping = ReconcileMapping(
+            bvtc=mp["bvtc"],
+            prior_nen=list(mp.get("prior_nen", [])),
+            current_nen=mp.get("current_nen"),
+            tong_nt=mp.get("tong_nt"),
+            con_lai=mp.get("con_lai"),
+            le=list(mp.get("le", [])),
+        )
+        kareas = None
+        if k_areas:
+            kareas = json.loads(Path(k_areas).read_text(encoding="utf-8"))
+        rows = reconcile_run(
+            run_dir,
+            mapping,
+            list(k_region or []),
+            k_region_areas=kareas,
+            start=start,
+            end=end,
+            finalize=finalize,
+        )
+    except ReconcileError as e:
+        return _error_envelope(e)
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    data = {"rows": [_to_dict(r) for r in rows]}
+    artifacts = [str(run_dir / "remaining.json")]
+    bad = sorted({r.status for r in rows if r.status in ("mismatch", "overrun")})
+    if bad:
+        return envelope("paused", data=data, artifacts=artifacts, checkpoints=bad)
+    return envelope("ok", data=data, artifacts=artifacts)
+
+
+# ---------------------------------------------------------------------------
+# lift ops (D-11: preview / approve / commit are separate functions)
+# ---------------------------------------------------------------------------
+
+
+def _ring_from_json(path) -> list[tuple[float, float]]:
+    """[x, y] ring pairs from a JSON file (the explicit --envelope-json form)."""
+    ring = json.loads(Path(path).read_text(encoding="utf-8"))
+    return [(float(Decimal(str(p[0]))), float(Decimal(str(p[1])))) for p in ring]
+
+
+def op_lift_preview(
+    run: str,
+    section_id: str | None = None,
+    envelope_json=None,
+    upper_ref=None,
+    centerline=None,
+    override=None,
+    reference_confirmed: bool = False,
+    centerline_confirmed: bool = False,
+) -> dict:
+    """Write one section's lift preview (lifted from _cmd_lift --preview).
+    A proposal op: never appends lift_approvals.json (D-11). With no explicit
+    ring the confirmed summary derives the envelope/upper-reference/centerline
+    (D-14); preview warnings ride the envelope errors, never stdout."""
+    run_dir = resolve_run(run)
+    if not section_id:
+        return envelope("error", errors=["--section is required with --preview"])
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise LiftError([f"run is {status}; refusing to preview lifts"])
+        if envelope_json is not None:
+            ring = _ring_from_json(envelope_json)
+            if upper_ref is None or centerline is None:
+                raise LiftError(
+                    ["--upper-ref and --centerline are required with --envelope-json"]
+                )
+            ref_y, cl_x = Decimal(str(upper_ref)), Decimal(str(centerline))
+            ref_conf, cl_conf = bool(reference_confirmed), bool(centerline_confirmed)
+        else:
+            summary = _load_json(run_dir / "summaries" / f"{section_id}.json")
+            if not summary:
+                raise LiftError(
+                    [f"no confirmed summary for section {section_id}; "
+                     f"run kcs confirm first (D-14)"]
+                )
+            ring, ref_y, cl_x = confirmed_section_envelope(summary)
+            ref_conf = cl_conf = True  # the confirm checkpoint licensed this (D-14)
+        polygon = Polygon(ring)
+        profile = LiftProfile(
+            k98_lift_count=2,
+            k98_lift_thickness=Decimal("0.15"),
+            k95_lift_thickness=Decimal("0.25"),
+            left_extent=Decimal("8.5"),
+            right_extent=Decimal("8.5"),
+        )
+        if override:
+            profile = apply_section_override(
+                profile, json.loads(Path(override).read_text(encoding="utf-8"))
+            )
+        section = generate_lifts(
+            polygon,
+            profile,
+            upper_ref_y=ref_y,
+            centerline_x=cl_x,
+            reference_confirmed=ref_conf,
+            centerline_confirmed=cl_conf,
+            section_id=section_id,
+        )
+        canonical = preview_canonical(section)
+        write_preview(run_dir, section_id, canonical)
+        ref_line, tim_line = overlay_identity(section, polygon)
+        write_preview_dxf(run_dir, section, polygon, ref_line, tim_line)
+        write_lift_profile(run_dir, profile)
+    except (LiftError, AreaError) as e:
+        return _error_envelope(e)
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok",
+        data=canonical,
+        artifacts=[str(run_dir / "previews" / f"{section_id}.json")],
+        errors=list(section.warnings),
+        checkpoints=[
+            {"gate": "lift", "action": "approve_section", "section_id": section_id}
+        ],
+    )
+
+
+def op_lift_approve_section(run: str, section_id: str | None = None, reviewer=None) -> dict:
+    """Approve one section's persisted lift preview (lifted from _cmd_lift
+    --approve-section). Never generates a preview (D-11)."""
+    run_dir = resolve_run(run)
+    if not section_id:
+        return envelope("error", errors=["--section is required with --approve-section"])
+    try:
+        write_lift_approvals(
+            run_dir, section_approval_token(run_dir, section_id, reviewer or "human")
+        )
+    except LiftError as e:
+        return _error_envelope(e)
+    return envelope("ok", artifacts=[str(run_dir / "lift_approvals.json")])
+
+
+def op_lift_approve_range(
+    run: str, range_id: str | None = None, section_ids=None, reviewer=None
+) -> dict:
+    """Approve the whole range gate (lifted from _cmd_lift --approve-range).
+    The only token that licenses the DWG write (D-16)."""
+    run_dir = resolve_run(run)
+    if not range_id:
+        return envelope("error", errors=["--range-id is required with --approve-range"])
+    try:
+        write_lift_approvals(
+            run_dir,
+            range_approval_token(
+                run_dir, range_id, section_ids=section_ids, reviewer=reviewer or "human"
+            ),
+        )
+    except LiftError as e:
+        return _error_envelope(e)
+    return envelope("ok", artifacts=[str(run_dir / "lift_approvals.json")])
+
+
+def op_lift_commit(
+    run: str, section_ids=None, range_id: str | None = None, output=None
+) -> dict:
+    """Write commit.json after all gates pass (lifted from _cmd_lift --commit);
+    build_commit_instructions runs assert_lift_writable (now the shared
+    assert_official_writable gate). Core never writes a DWG (D-16)."""
+    run_dir = resolve_run(run)
+    if not range_id or not output:
+        return envelope("error", errors=["--range-id and --output are required with --commit"])
+    try:
+        payload = build_commit_instructions(run_dir, section_ids, range_id, output)
+        write_commit(run_dir, payload)
+    except (LiftError, AreaError, OSError, ValueError) as e:
+        return _error_envelope(e)
+    return envelope("ok", artifacts=[str(run_dir / "commit.json")])
+
+
+# ---------------------------------------------------------------------------
+# dossier ops (D-11: staging vs approval are separate functions)
+# ---------------------------------------------------------------------------
+
+
+def op_dossier_checking(run: str, draft: bool | None = None) -> dict:
+    """Write the per-station checking workbook (lifted from _cmd_dossier
+    --checking); a paused run yields the DRAFT workbook (D-17)."""
+    run_dir = resolve_run(run)
+    try:
+        path = write_checking(run_dir, draft=draft)
+    except DossierError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", artifacts=[str(path)])
+
+
+def op_dossier_select(
+    run: str,
+    start: str | None = None,
+    end: str | None = None,
+    k_class: str | None = None,
+    templates_root=None,
+    template=None,
+) -> dict:
+    """Fingerprint-gated template selection (lifted from _cmd_dossier --select)."""
+    run_dir = resolve_run(run)
+    if not (start and end and k_class):
+        return envelope(
+            "error", errors=["--start, --end and --k-class are required with --select"]
+        )
+    if templates_root is None:
+        return envelope(
+            "error",
+            errors=[
+                "no templates root found; pass --templates <dir> (default repo templates/)"
+            ],
+        )
+    try:
+        station_count, lift_count = _dossier_counts(run_dir, k_class, start, end)
+        path = template_map.select_template(
+            templates_root,
+            k_class,
+            start,
+            end,
+            explicit=template,
+            station_count=station_count,
+            lift_count=lift_count,
+        )
+    except template_map.TemplateMapError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, KeyError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", artifacts=[str(path)])
+
+
+def op_dossier_fill(
+    run: str,
+    range_id: str | None = None,
+    k_class: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    templates_root=None,
+    template=None,
+) -> dict:
+    """Clone+fill the matching template into dossier/staging (lifted from
+    _cmd_dossier --fill); cell-diff gated, staging only (D-05)."""
+    run_dir = resolve_run(run)
+    if not range_id or not (start and end and k_class):
+        return envelope(
+            "error",
+            errors=["--range-id, --start, --end and --k-class are required with --fill"],
+        )
+    try:
+        path = fill_dossier(
+            run_dir,
+            range_id,
+            k_class,
+            start,
+            end,
+            templates_root=templates_root,
+            explicit=template,
+        )
+    except (DossierError, template_map.TemplateMapError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, KeyError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", artifacts=[str(path)])
+
+
+def op_dossier_manifest(run: str, template=None, staged=None) -> dict:
+    """Build the ordered print manifest (lifted from _cmd_dossier --manifest).
+    A proposal op: never writes a dossier approval (D-11)."""
+    run_dir = resolve_run(run)
+    if not template:
+        return envelope("error", errors=["--template is required with --manifest"])
+    staged = Path(staged) if staged else _latest_staging(run_dir, ".xlsm")
+    if not staged:
+        return envelope("error", errors=["no staged .xlsm; run kcs dossier --fill first"])
+    try:
+        manifest = build_manifest(run_dir, staged, Path(template))
+    except (DossierError, template_map.TemplateMapError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, KeyError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok",
+        data=manifest,
+        artifacts=[str(run_dir / "dossier" / "print_manifest.json")],
+        checkpoints=[{"gate": "dossier", "action": "approve_manifest"}],
+    )
+
+
+def op_dossier_approve_manifest(run: str, reviewer=None) -> dict:
+    """Approve the current print_manifest.json content-bound (lifted from
+    _cmd_dossier --approve-manifest). Never rebuilds the manifest (D-11)."""
+    run_dir = resolve_run(run)
+    manifest = _load_json(run_dir / "dossier" / "print_manifest.json")
+    if not manifest:
+        return envelope(
+            "error", errors=["no print_manifest.json; run kcs dossier --manifest first"]
+        )
+    try:
+        write_dossier_approvals(run_dir, manifest_token(manifest, reviewer or "human"))
+    except (OSError, RuntimeError, ValueError, KeyError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", artifacts=[str(run_dir / "dossier_approvals.json")])
+
+
+def op_dossier_pdf(run: str, range_id: str | None = None, staged=None) -> dict:
+    """Export the staged combined print-set PDF (lifted from _cmd_dossier --pdf);
+    gated on a valid print_manifest approval and a clean cell diff."""
+    run_dir = resolve_run(run)
+    if not range_id:
+        return envelope("error", errors=["--range-id is required with --pdf"])
+    staged = Path(staged) if staged else _latest_staging(run_dir, ".xlsm")
+    if not staged:
+        return envelope("error", errors=["no staged .xlsm; run kcs dossier --fill first"])
+    try:
+        pdf = export_dossier_pdf(run_dir, range_id, staged)
+    except DossierError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, KeyError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", artifacts=[str(pdf)])
+
+
+def op_dossier_approve_pdf(
+    run: str,
+    range_id: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    template=None,
+    staged=None,
+    pdf_path=None,
+    reviewer=None,
+) -> dict:
+    """Approve the staged PDF then promote the XLSM/PDF pair (lifted from
+    _cmd_dossier --approve-pdf). Approval (pdf_token) and promotion
+    (promote_pair) are the two official writes of this op (D-13)."""
+    run_dir = resolve_run(run)
+    if not range_id or not (start and end) or not template:
+        return envelope(
+            "error",
+            errors=[
+                "--range-id, --start, --end and --template are required with --approve-pdf"
+            ],
+        )
+    staged = Path(staged) if staged else _latest_staging(run_dir, ".xlsm")
+    pdf = Path(pdf_path) if pdf_path else _latest_staging(run_dir, ".pdf")
+    if not staged or not pdf:
+        return envelope("error", errors=["no staged .xlsm/.pdf; run kcs dossier --pdf first"])
+    preview = _load_json(run_dir / "dossier" / "print_preview.json")
+    if not preview:
+        return envelope("error", errors=["no print_preview.json; run kcs dossier --pdf first"])
+    try:
+        meta = dict(preview)
+        meta["pdf_sha256"] = hashlib.sha256(pdf.read_bytes()).hexdigest()
+        write_dossier_approvals(run_dir, pdf_token(meta, reviewer or "human"))
+        xlsm_out, pdf_out = promote_pair(
+            run_dir, range_id, staged, pdf, Path(template), start, end
+        )
+    except DossierError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, KeyError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", artifacts=[str(xlsm_out), str(pdf_out)])
 
 
 # ---------------------------------------------------------------------------

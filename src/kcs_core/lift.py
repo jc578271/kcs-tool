@@ -351,6 +351,67 @@ def _geom_rings(geometry) -> list:
     return out
 
 
+def _chain_ring(polylines) -> list[tuple[Decimal, Decimal]]:
+    """Chain polylines sharing endpoints into one ordered closed ring; refuses
+    when the confirmed handles never close (fail closed, D-14)."""
+    segs = [list(pts) for pts in polylines]
+    ring = segs.pop(0)
+    if ring[0] == ring[-1]:
+        return ring
+    while segs:
+        end = ring[-1]
+        for i, seg in enumerate(segs):
+            if seg[0] == end:
+                ring.extend(seg[1:])
+                break
+            if seg[-1] == end:
+                ring.extend(list(reversed(seg[:-1])))
+                break
+        else:
+            raise LiftError(
+                ["confirmed section entities do not chain into a closed envelope ring (D-14)"]
+            )
+        segs.pop(i)
+    if ring[-1] != ring[0]:
+        raise LiftError(
+            ["confirmed section entities do not form a closed envelope ring (D-14)"]
+        )
+    return ring
+
+
+def confirmed_section_envelope(summary) -> tuple[list[tuple[Decimal, Decimal]], Decimal, Decimal]:
+    """Derive (ring, upper_ref_y, centerline_x) from a confirmed section summary
+    for the driver-supplied preview path (no explicit ring given): the
+    existing/design/k-boundary/closure polylines chain into one closed ring,
+    upper_ref_y is the ring top and centerline_x the ring mid-x. The confirm
+    checkpoint is the human license for this derivation (D-14). Bulged segments
+    flatten to chords here — the explicit --envelope-json path is authoritative
+    when arc shape matters."""
+    ents = summary.get("entities") or {}
+    roles = summary.get("roles") or {}
+    handles: list[str] = []
+    for role in ("existing", "design", "k-boundary", "as-built"):
+        handles.extend(h for h in (roles.get(role) or []) if h in ents)
+    handles.extend(summary.get("closures") or [])
+    polylines: list[list[tuple[Decimal, Decimal]]] = []
+    for h in handles:
+        pts = [
+            (Decimal(str(p["x"])), Decimal(str(p["y"])))
+            for p in ((ents.get(h) or {}).get("points") or [])
+        ]
+        if len(pts) >= 2:
+            polylines.append(pts)
+    if not polylines:
+        raise LiftError(
+            [f"section {summary.get('section_id')}: no confirmed polylines to derive "
+             f"the envelope from (D-14)"]
+        )
+    ring = _chain_ring(polylines)
+    xs = [p[0] for p in ring]
+    ys = [p[1] for p in ring]
+    return ring, max(ys), (min(xs) + max(xs)) / 2
+
+
 def preview_canonical(section) -> dict:
     """Canonical, hashable preview payload with Decimals serialized as strings
     and every D-14 table field (D-08, D-13). Accepts a LiftSection or an

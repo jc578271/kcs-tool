@@ -9,6 +9,7 @@ ops in 06-04.
 import io
 import json
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 from kcs_cli import main as cli_main
@@ -64,6 +65,103 @@ def _fixture_run(tmp_path, monkeypatch):
         == 0
     )
     return run_dir
+
+
+def _tracer_summary(model, section_id="sec-30620"):
+    """Mirror conftest.build_tracer_summary (importlib mode cannot import it)."""
+    by_layer = {}
+    for e in model.entities:
+        by_layer.setdefault(e.layer, []).append(e)
+    existing = by_layer["HT"][0]
+    design = by_layer["TK"][0]
+    closures = by_layer["CLOSE"]
+    return {
+        "section_id": section_id,
+        "station": {
+            "original": "Km30+620",
+            "metres": "30620",
+            "canonical_id": "30620",
+        },
+        "roles": {
+            "existing": [existing.handle],
+            "design": [design.handle],
+            "as-built": [],
+            "k-boundary": [],
+        },
+        "closures": [c.handle for c in closures],
+        "not_applicable": {
+            "as-built": "no as-built line in section",
+            "k-boundary": "no K boundary in section",
+        },
+        "units": "metres",
+        "units_confirmed": True,
+        "lobes": [],
+        "repairs": [],
+        "assignment": {},
+        "blocked": False,
+        "entities": {
+            e.handle: {
+                "dxftype": e.dxftype,
+                "layer": e.layer,
+                "aci": e.aci,
+                "linetype": e.linetype,
+                "closed": e.closed,
+                "points": [
+                    {"x": str(p.x), "y": str(p.y), "bulge": str(p.bulge)}
+                    for p in e.points
+                ],
+                "text": e.text,
+                "insert": [str(e.insert[0]), str(e.insert[1])] if e.insert else None,
+            }
+            for e in model.entities
+        },
+    }
+
+
+def _proposal_run(tmp_path, monkeypatch):
+    """A run ready for all three proposal ops: one confirmed tracer section
+    (lift preview derivation), the tracer DXF + discovered sections + profile
+    (repair propose), and a staged xlsm + fake template (dossier manifest)."""
+    from kcs_core.cad import parse_dxf
+    from kcs_core.geometry import Region, discover
+    from kcs_core.ops import _default_profile
+    from kcs_core.profile import confirm_section
+    from kcs_core.result import write_profile, write_sections
+    from kcs_core.run import start_run
+
+    fixture = Path(__file__).parent / "fixtures"
+    src = tmp_path / "dummy_source.dwg"
+    src.write_bytes((fixture / "dummy_source.dwg").read_bytes())
+    run_dir = start_run(tmp_path, [src])
+
+    work = run_dir / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    dxf = work / "tracer_section.dxf"
+    dxf.write_bytes((fixture / "tracer_section.dxf").read_bytes())
+    profile = _default_profile()
+    write_profile(run_dir, profile)
+    model = parse_dxf(dxf)
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
+    proposals = discover(run_dir, model, region, profile)
+    write_sections(run_dir, proposals)
+    confirm_section(run_dir, _tracer_summary(model))
+
+    staging = run_dir / "dossier" / "staging"
+    staging.mkdir(parents=True, exist_ok=True)
+    (staging / "DIAGNOSTIC.xlsm").write_bytes(b"PK staged")
+    template = tmp_path / "04-1 KCS K95 Km30+620 - Km30+800 dot 13 ok.xlsm"
+    template.write_bytes(b"PK template")
+    order = ["In HS", "Muc luc", "DATA", "Lytrinh", "dtich", "KL", "PYC", "NT", "KT"]
+    layout = [
+        {"name": n, "print_area": "A1:E9", "page_count": 1, "paper": 9,
+         "orientation": 1, "blank": False}
+        for n in order
+    ]
+    import kcs_core.dossier as d
+
+    monkeypatch.setattr(d.template_map, "print_set_from_macro", lambda t: order)
+    monkeypatch.setattr(d.office, "inspect_print_layout", lambda staged, sheets: layout)
+    return run_dir, template
 
 
 def _tamper_tabular(run_dir):
@@ -158,7 +256,7 @@ def test_proposal_returns_summary_payload_hash(tmp_path, monkeypatch):
     fail if any of the three keys is missing from both (D-11)."""
     from kcs_core.ops import op_dossier_manifest, op_lift_preview, op_repair_propose
 
-    run_dir = _fixture_run(tmp_path, monkeypatch)
+    run_dir, _template = _proposal_run(tmp_path, monkeypatch)
     section_id = "sec-30620"
     envelopes = [
         op_lift_preview(str(run_dir), section_id),

@@ -2,67 +2,39 @@
 functions are wrapped by the MCP driver in Phase 6."""
 
 import argparse
-import hashlib
-import json
 import sys
-from decimal import Decimal
 from pathlib import Path
 
-from shapely.geometry import Polygon
-
-from kcs_core.area import AreaError
-from kcs_core import template_map
-from kcs_core.dossier import (
-    DossierError,
-    _official_station_rows,
-    build_manifest,
-    export_dossier_pdf,
-    fill_dossier,
-    lift_components,
-    manifest_token,
-    pdf_token,
-    promote_pair,
-    write_checking,
-    write_dossier_approvals,
-)
-from kcs_core.lift import (
-    LiftError,
-    LiftProfile,
-    apply_section_override,
-    build_commit_instructions,
-    generate_lifts,
-    overlay_identity,
-    preview_canonical,
-    range_approval_token,
-    section_approval_token,
-    write_preview_dxf,
-)
-from kcs_core.reconcile import ReconcileError, ReconcileMapping, reconcile_run
-from kcs_core.result import (
-    write_commit,
-    write_lift_approvals,
-    write_lift_profile,
-    write_preview,
-)
 from kcs_core.ops import (
     exit_code as _envelope_exit_code,
 )
 from kcs_core.ops import (
+    _repo_templates_root,
     op_areas,
     op_audit_export,
     op_check,
     op_confirm,
     op_discover,
+    op_dossier_approve_manifest,
+    op_dossier_approve_pdf,
+    op_dossier_checking,
+    op_dossier_fill,
+    op_dossier_manifest,
+    op_dossier_pdf,
+    op_dossier_select,
     op_ingest,
+    op_lift_approve_range,
+    op_lift_approve_section,
+    op_lift_commit,
+    op_lift_preview,
+    op_remaining,
     op_repair_accept,
     op_repair_propose,
     op_repair_reject,
     op_start,
     op_verify_golden,
     op_volume,
-    resolve_run as _resolve_run,
 )
-from kcs_core.run import verify_sources
 from kcs_core.station import Ambiguous, NamedPeg, Station, parse_station
 
 
@@ -149,294 +121,92 @@ def _cmd_volume(args: argparse.Namespace) -> int:
 
 
 def _cmd_lift(args: argparse.Namespace) -> int:
-    run_dir = _resolve_run(args.run)
     section_id = args.section[0] if args.section else None
-    try:
-        if args.preview:
-            if not section_id:
-                raise LiftError(["--section is required with --preview"])
-            status = verify_sources(run_dir)
-            if status != "active":
-                raise LiftError([f"run is {status}; refusing to preview lifts"])
-            ring = json.loads(Path(args.envelope_json).read_text(encoding="utf-8"))
-            pts = [(float(Decimal(str(p[0]))), float(Decimal(str(p[1])))) for p in ring]
-            envelope = Polygon(pts)
-            profile = LiftProfile(
-                k98_lift_count=2,
-                k98_lift_thickness=Decimal("0.15"),
-                k95_lift_thickness=Decimal("0.25"),
-                left_extent=Decimal("8.5"),
-                right_extent=Decimal("8.5"),
+    if args.preview:
+        return render_envelope(
+            op_lift_preview(
+                args.run,
+                section_id,
+                envelope_json=args.envelope_json,
+                upper_ref=args.upper_ref,
+                centerline=args.centerline,
+                override=args.override,
+                reference_confirmed=args.reference_confirmed,
+                centerline_confirmed=args.centerline_confirmed,
             )
-            if args.override:
-                profile = apply_section_override(
-                    profile, json.loads(Path(args.override).read_text(encoding="utf-8"))
-                )
-            section = generate_lifts(
-                envelope,
-                profile,
-                upper_ref_y=Decimal(args.upper_ref),
-                centerline_x=Decimal(args.centerline),
-                reference_confirmed=bool(args.reference_confirmed),
-                centerline_confirmed=bool(args.centerline_confirmed),
-                section_id=section_id,
-            )
-            write_preview(run_dir, section_id, preview_canonical(section))
-            ref_line, tim_line = overlay_identity(section, envelope)
-            write_preview_dxf(run_dir, section, envelope, ref_line, tim_line)
-            write_lift_profile(run_dir, profile)
-            print(str(run_dir / "previews" / f"{section_id}.json"))
-            _print_preview_errors(section)
-            return 0
-        if args.approve_section:
-            if not section_id:
-                raise LiftError(["--section is required with --approve-section"])
-            write_lift_approvals(
-                run_dir, section_approval_token(run_dir, section_id, args.reviewer)
-            )
-            print(str(run_dir / "lift_approvals.json"))
-            return 0
-        if args.approve_range:
-            if not args.range_id:
-                raise LiftError(["--range-id is required with --approve-range"])
-            write_lift_approvals(
-                run_dir, range_approval_token(run_dir, args.range_id, reviewer=args.reviewer)
-            )
-            print(str(run_dir / "lift_approvals.json"))
-            return 0
-        if args.commit:
-            if not args.range_id or not args.output:
-                raise LiftError(["--range-id and --output are required with --commit"])
-            payload = build_commit_instructions(run_dir, args.section, args.range_id, args.output)
-            write_commit(run_dir, payload)
-            print(str(run_dir / "commit.json"))
-            return 0
-        print("one of --preview/--approve-section/--approve-range/--commit is required",
-              file=sys.stderr)
-        return 1
-    except (LiftError, AreaError, OSError, ValueError) as e:
-        if isinstance(e, (LiftError, AreaError)):
-            for err in e.errors:
-                print(err, file=sys.stderr)
-        else:
-            print(str(e), file=sys.stderr)
-        return 1
-
-
-def _print_preview_errors(section) -> None:
-    """Echo the section's preview warnings/shortfalls to stderr so the CLI user
-    sees them before approving (D-14)."""
-    for w in section.warnings:
-        print(w, file=sys.stderr)
+        )
+    if args.approve_section:
+        return render_envelope(op_lift_approve_section(args.run, section_id, args.reviewer))
+    if args.approve_range:
+        return render_envelope(op_lift_approve_range(args.run, args.range_id, reviewer=args.reviewer))
+    return render_envelope(
+        op_lift_commit(args.run, section_ids=args.section, range_id=args.range_id,
+                       output=args.output)
+    )
 
 
 def _cmd_remaining(args: argparse.Namespace) -> int:
-    run_dir = _resolve_run(args.run)
-    try:
-        mp = json.loads(Path(args.map).read_text(encoding="utf-8"))
-        mapping = ReconcileMapping(
-            bvtc=mp["bvtc"],
-            prior_nen=list(mp.get("prior_nen", [])),
-            current_nen=mp.get("current_nen"),
-            tong_nt=mp.get("tong_nt"),
-            con_lai=mp.get("con_lai"),
-            le=list(mp.get("le", [])),
-        )
-        kareas = None
-        if args.k_areas:
-            kareas = json.loads(Path(args.k_areas).read_text(encoding="utf-8"))
-        rows = reconcile_run(
-            run_dir,
-            mapping,
+    return render_envelope(
+        op_remaining(
+            args.run,
+            args.map,
             args.k_region,
-            k_region_areas=kareas,
+            k_areas=args.k_areas,
             start=args.start,
             end=args.end,
             finalize=args.finalize,
         )
-    except (ReconcileError, OSError, ValueError) as e:
-        if isinstance(e, ReconcileError):
-            for err in e.errors:
-                print(err, file=sys.stderr)
-        else:
-            print(str(e), file=sys.stderr)
-        return 1
-    print(str(run_dir / "remaining.json"))
-    bad = sorted({r.status for r in rows if r.status in ("mismatch", "overrun")})
-    if bad:
-        print(", ".join(bad))
-        return 2
-    return 0
-
-
-def _repo_templates_root() -> Path:
-    """Default templates root = the repo templates/ directory, if present."""
-    root = Path(__file__).resolve().parents[2] / "templates"
-    return root if root.is_dir() else None
-
-
-def _dossier_counts(run_dir: Path, k_class: str, start: str, end: str) -> tuple[int, int]:
-    """station_count = official (range-clipped) remaining rows via
-    dossier._official_station_rows, the same count fill_dossier passes to
-    select_template, so --select and --fill agree after the clip (D-06);
-    lift_count = matching preview components (0 when none). Missing
-    remaining.json is a TemplateMapError so the --select CLI surfaces it."""
-    rem = run_dir / "remaining.json"
-    if not rem.exists():
-        raise template_map.TemplateMapError(["no remaining.json; run kcs remaining first"])
-    rows = json.loads(rem.read_text(encoding="utf-8")).get("rows", []) or []
-    station_count = len(_official_station_rows(rows, start, end))
-    lift_count = len(lift_components(run_dir, k_class))
-    return station_count, lift_count
-
-
-def _latest_staging(run_dir: Path, suffix: str) -> Path | None:
-    """Most recently staged dossier artifact by suffix (.xlsm/.pdf), or None."""
-    staging_dir = run_dir / "dossier" / "staging"
-    if not staging_dir.is_dir():
-        return None
-    files = sorted(
-        staging_dir.glob(f"*{suffix}"),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
     )
-    return files[0] if files else None
-
-
-def _load_json(path: Path) -> dict | None:
-    if not path.exists():
-        return None
-    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _cmd_dossier(args: argparse.Namespace) -> int:
-    run_dir = _resolve_run(args.run)
-    try:
-        if args.manifest:
-            if not args.template:
-                print("--template is required with --manifest", file=sys.stderr)
-                return 1
-            staged = args.staged or _latest_staging(run_dir, ".xlsm")
-            if not staged:
-                print("no staged .xlsm; run kcs dossier --fill first", file=sys.stderr)
-                return 1
-            build_manifest(run_dir, staged, args.template)
-            print(str(run_dir / "dossier" / "print_manifest.json"))
-            return 0
-        if args.approve_manifest:
-            manifest = _load_json(run_dir / "dossier" / "print_manifest.json")
-            if not manifest:
-                print("no print_manifest.json; run kcs dossier --manifest first",
-                      file=sys.stderr)
-                return 1
-            write_dossier_approvals(run_dir, manifest_token(manifest, args.reviewer))
-            print(str(run_dir / "dossier_approvals.json"))
-            return 0
-        if args.pdf:
-            if not args.range_id:
-                print("--range-id is required with --pdf", file=sys.stderr)
-                return 1
-            staged = args.staged or _latest_staging(run_dir, ".xlsm")
-            if not staged:
-                print("no staged .xlsm; run kcs dossier --fill first", file=sys.stderr)
-                return 1
-            pdf = export_dossier_pdf(run_dir, args.range_id, staged)
-            print(str(pdf))
-            return 0
-        if args.approve_pdf:
-            if not args.range_id or not (args.start and args.end) or not args.template:
-                print(
-                    "--range-id, --start, --end and --template are required with "
-                    "--approve-pdf",
-                    file=sys.stderr,
-                )
-                return 1
-            staged = args.staged or _latest_staging(run_dir, ".xlsm")
-            pdf = args.pdf_path or _latest_staging(run_dir, ".pdf")
-            if not staged or not pdf:
-                print("no staged .xlsm/.pdf; run kcs dossier --pdf first", file=sys.stderr)
-                return 1
-            preview = _load_json(run_dir / "dossier" / "print_preview.json")
-            if not preview:
-                print("no print_preview.json; run kcs dossier --pdf first",
-                      file=sys.stderr)
-                return 1
-            meta = dict(preview)
-            meta["pdf_sha256"] = hashlib.sha256(pdf.read_bytes()).hexdigest()
-            write_dossier_approvals(run_dir, pdf_token(meta, args.reviewer))
-            xlsm_out, pdf_out = promote_pair(
-                run_dir, args.range_id, staged, pdf, args.template, args.start, args.end
-            )
-            print(str(xlsm_out))
-            print(str(pdf_out))
-            return 0
-        if args.checking:
-            path = write_checking(
-                run_dir,
-                draft=True if args.draft else None,
-            )
-            print(str(path))
-            return 0
-        if args.select:
-            if not (args.start and args.end and args.k_class):
-                print(
-                    "--start, --end and --k-class are required with --select",
-                    file=sys.stderr,
-                )
-                return 1
-            root = args.templates or _repo_templates_root()
-            if root is None:
-                print(
-                    "no templates root found; pass --templates <dir> "
-                    "(default repo templates/)",
-                    file=sys.stderr,
-                )
-                return 1
-            station_count, lift_count = _dossier_counts(
-                run_dir, args.k_class, args.start, args.end
-            )
-            path = template_map.select_template(
-                root,
-                args.k_class,
+    if args.checking:
+        return render_envelope(
+            op_dossier_checking(args.run, draft=True if args.draft else None)
+        )
+    if args.select:
+        return render_envelope(
+            op_dossier_select(
+                args.run,
                 args.start,
                 args.end,
-                explicit=args.template,
-                station_count=station_count,
-                lift_count=lift_count,
+                args.k_class,
+                templates_root=args.templates or _repo_templates_root(),
+                template=args.template,
             )
-            print(str(path))
-            return 0
-        if args.fill:
-            if not args.range_id or not (args.start and args.end and args.k_class):
-                print(
-                    "--range-id, --start, --end and --k-class are required with --fill",
-                    file=sys.stderr,
-                )
-                return 1
-            path = fill_dossier(
-                run_dir,
+        )
+    if args.fill:
+        return render_envelope(
+            op_dossier_fill(
+                args.run,
                 args.range_id,
                 args.k_class,
                 args.start,
                 args.end,
                 templates_root=args.templates,
-                explicit=args.template,
+                template=args.template,
             )
-            print(str(path))
-            return 0
-        print(
-            "one of --checking/--select/--fill/--manifest/--approve-manifest/"
-            "--pdf/--approve-pdf is required",
-            file=sys.stderr,
         )
-        return 1
-    except (DossierError, template_map.TemplateMapError) as e:
-        for err in e.errors:
-            print(err, file=sys.stderr)
-        return 1
-    except (OSError, RuntimeError, ValueError, KeyError) as e:
-        print(str(e), file=sys.stderr)
-        return 1
+    if args.manifest:
+        return render_envelope(
+            op_dossier_manifest(args.run, template=args.template, staged=args.staged)
+        )
+    if args.approve_manifest:
+        return render_envelope(op_dossier_approve_manifest(args.run, args.reviewer))
+    if args.pdf:
+        return render_envelope(op_dossier_pdf(args.run, args.range_id, staged=args.staged))
+    return render_envelope(
+        op_dossier_approve_pdf(
+            args.run,
+            args.range_id,
+            args.start,
+            args.end,
+            args.template,
+            staged=args.staged,
+            pdf_path=args.pdf_path,
+            reviewer=args.reviewer,
+        )
+    )
 
 
 def _cmd_discover(args: argparse.Namespace) -> int:
