@@ -31,8 +31,9 @@ from pathlib import Path
 from openpyxl import Workbook
 
 from kcs_core import office, template_map
-from kcs_core.area import AreaError, assert_writable
+from kcs_core.area import AreaError
 from kcs_core.golden import GoldenProfile
+from kcs_core.golden_gate import GoldenGateError, assert_official_writable
 from kcs_core.profile import summary_hash, token_valid
 from kcs_core.run import verify_sources
 from kcs_core.station import Station, parse_station
@@ -312,8 +313,8 @@ def assert_dossier_writable(
     if blocked:
         raise DossierError([f"official XLSM write blocked: {reason} (D-17)" for reason in blocked])
     try:
-        assert_writable(run_dir, range_id=range_id)
-    except AreaError as e:
+        assert_official_writable(run_dir, range_id=range_id)
+    except (AreaError, GoldenGateError) as e:
         raise DossierError(list(e.errors)) from e
 
     if output_path is not None:

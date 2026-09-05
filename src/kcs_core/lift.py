@@ -18,7 +18,8 @@ import shutil
 from shapely import is_valid, is_valid_reason
 from shapely.geometry import Polygon
 
-from kcs_core.area import AreaError, assert_writable
+from kcs_core.area import AreaError
+from kcs_core.golden_gate import GoldenGateError, assert_official_writable
 from kcs_core.profile import summary_hash, token_valid
 from kcs_core.run import verify_sources
 
@@ -460,11 +461,12 @@ def assert_lift_writable(
         if not any(token_valid(t, canonical) for t in section_tokens):
             raise LiftError([f"section {sid} approval does not match its preview (D-13)"])
 
-    # Phase 3 confirm tokens plus the lift range gate (when range_id is given)
-    # still gate CAD writes (MAP-04, D-16).
+    # Phase 3 confirm tokens, the lift range gate (when range_id is given) and
+    # the fresh both-fixture golden gate still gate CAD writes (MAP-04, D-16,
+    # D-05). AreaError is re-raised by assert_official_writable itself.
     try:
-        assert_writable(run_dir, range_id=range_id)
-    except AreaError as e:
+        assert_official_writable(run_dir, range_id=range_id)
+    except (AreaError, GoldenGateError) as e:
         raise LiftError(list(e.errors)) from e
 
     if output_path is not None:

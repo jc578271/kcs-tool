@@ -18,6 +18,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from kcs_core.area import assert_writable
 from kcs_core.calc import compute_aea
 from kcs_core.golden import GoldenProfile
 from kcs_core.result import load_tabular
@@ -250,3 +251,26 @@ def verify_golden(run_dir: Path) -> dict:
         "fingerprint": fp,
         "report_path": str(report_path),
     }
+
+
+def assert_official_writable(run_dir: Path, range_id: str | None = None) -> None:
+    """Refuse an official DWG/XLSM write until the Phase 3 checkpoint gates pass
+    and a FRESH both-fixture golden verify passes inline (D-05, T-06-02) — never
+    a cached pass flag (D-08). assert_writable failures propagate as AreaError
+    (the caller maps them); a golden fail raises GoldenGateError naming the
+    first mismatch, the mismatch count and the report. Never touches
+    run.json.status (GP-3)."""
+    run_dir = Path(run_dir)
+    assert_writable(run_dir, range_id=range_id)
+    report = verify_golden(run_dir)
+    if report["passed"]:
+        return None
+    first = report["mismatches"][0]
+    raise GoldenGateError(
+        [
+            f"official write blocked: golden gate failed with "
+            f"{report['mismatch_count']} mismatch(es); first: {first['location']} "
+            f"expected {first['expected_display']} got {first['actual_display']}; "
+            f"see golden_report.json (D-05)"
+        ]
+    )
