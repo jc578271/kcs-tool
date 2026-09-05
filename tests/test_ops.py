@@ -251,6 +251,23 @@ def test_cli_audit_draft(tmp_path, monkeypatch):
     assert not (run_dir / "audit.json").exists()
 
 
+def test_cli_audit_accepted_names_audit_json(tmp_path, monkeypatch):
+    """After a passing both-fixture golden verify, op_audit_export accepts and
+    the envelope names the written audit.json — never the draft path (CR-02,
+    D-03)."""
+    from kcs_core.golden_gate import verify_golden
+    from kcs_core.ops import op_audit_export
+
+    run_dir = _fixture_run(tmp_path, monkeypatch)
+    report = verify_golden(run_dir)
+    assert report["passed"], report["mismatches"][:2]
+    env = op_audit_export(str(run_dir))
+    assert env["status"] == "ok", env.get("errors")
+    assert env["artifacts"][0].endswith("audit.json")
+    assert (run_dir / "audit.json").is_file()
+    assert not (run_dir / "audit-DRAFT.json").exists()
+
+
 def test_proposal_returns_summary_payload_hash(tmp_path, monkeypatch):
     """op_lift_preview, op_dossier_manifest and op_repair_propose each return
     summary + canonical_payload + payload_hash on data or a checkpoints item;

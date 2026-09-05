@@ -876,9 +876,10 @@ def op_audit_export(run: str) -> dict:
         payload = build_audit(run_dir)
     except AuditError as e:
         return _error_envelope(e)
+    name = "audit-DRAFT.json" if payload["kind"] == "draft" else "audit.json"
     return envelope(
         "paused" if payload["kind"] == "draft" else "ok",
         data=payload,
-        artifacts=[str(run_dir / "audit-DRAFT.json")],
+        artifacts=[str(run_dir / name)],
         checkpoints=list(payload.get("checkpoints", [])),
     )
