@@ -41,7 +41,7 @@ from kcs_core.geometry import (
     propose_repairs,
     reject_repair,
 )
-from kcs_core.golden_gate import verify_golden
+from kcs_core.golden_gate import GoldenGateError, verify_golden
 from kcs_core.lift import (
     LiftError,
     LiftProfile,
@@ -840,7 +840,9 @@ def op_verify_golden(run: str) -> dict:
     run_dir = resolve_run(run)
     try:
         report = verify_golden(run_dir)
-    except (VolumeError, FileNotFoundError) as e:
+    except (VolumeError, GoldenGateError) as e:
+        # GoldenGateError covers the fail-closed no-tabular.json case (D-05) —
+        # a run without ingested data gets an error envelope, never a traceback.
         return _error_envelope(e)
     report_path = str(run_dir / "golden_report.json")
     data = {

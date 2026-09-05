@@ -223,3 +223,14 @@ def test_both_fixtures_always_run(tmp_path):
     text = json.dumps(persisted)
     assert "k95_km30620_km30800.json" in text
     assert "k98_km30087_km30220.json" in text
+
+def test_uncovered_domain_fails_closed(tmp_path):
+    """A K95-only ingest cannot evaluate the K98 fixture: verify_golden raises
+    GoldenGateError naming the fixture — never a raw VolumeError, so lift and
+    dossier callers map it to an error envelope (WR: fail-closed D-05)."""
+    from kcs_core.golden_gate import GoldenGateError, verify_golden
+
+    run_dir = _run_dir(tmp_path, _table_from_fixture(_load(K95_FIXTURE.name)))
+    with pytest.raises(GoldenGateError) as ei:
+        verify_golden(run_dir)
+    assert "k98_km30087_km30220.json" in " ".join(ei.value.errors)

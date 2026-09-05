@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 from kcs_core.area import assert_writable
-from kcs_core.calc import compute_aea
+from kcs_core.calc import VolumeError, compute_aea
 from kcs_core.golden import GoldenProfile
 from kcs_core.result import load_tabular
 from kcs_core.run import sha256_file
@@ -231,9 +231,18 @@ def verify_golden(run_dir: Path) -> dict:
     for name in FIXTURE_NAMES:
         path = fixtures_dir() / name
         fixture = json.loads(path.read_text(encoding="utf-8"))
-        result = compute_aea(
-            table, fixture["range_start"], fixture["range_end"], series=[fixture["series"]]
-        )
+        try:
+            result = compute_aea(
+                table, fixture["range_start"], fixture["range_end"], series=[fixture["series"]]
+            )
+        except VolumeError as e:
+            # A run whose ingested domain cannot cover a fixture (e.g. K95-only
+            # data against the K98 fixture) fails closed as a gate error, so
+            # lift/dossier callers map it to an error envelope instead of a
+            # raw VolumeError traceback (WR: assert_official_writable leaks).
+            raise GoldenGateError(
+                [f"fixture {name} cannot be evaluated: {e}"]
+            ) from e
         identities.append({"name": name, "sha256": sha256_file(path)})
         mismatches.extend(collect_fixture_mismatches(result, fixture, source=name))
 
