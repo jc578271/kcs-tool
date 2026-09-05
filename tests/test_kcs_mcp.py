@@ -376,6 +376,7 @@ async def test_parity_verify_golden(tmp_path):
     op_n = normalize_payload(op_env, base=run_dir)
     mcp_n = normalize_payload(mcp_env, base=run_dir)
     assert op_n["status"] == mcp_n["status"]
+    assert op_n["data"]["passed"] == mcp_n["data"]["passed"]
     assert op_n["data"]["mismatch_count"] == mcp_n["data"]["mismatch_count"]
     assert op_n["data"]["mismatches"] == mcp_n["data"]["mismatches"]
 
