@@ -62,6 +62,7 @@ from kcs_core.profile import (
     confirm_section,
     effective_gap_tolerance,
     load_profile,
+    summary_hash,
 )
 from kcs_core.reconcile import ReconcileError, ReconcileMapping, reconcile_run
 from kcs_core.result import (
@@ -117,6 +118,32 @@ def resolve_run(run: str) -> Path:
 def _error_envelope(e: Exception) -> dict:
     errors = list(getattr(e, "errors", None) or [str(e)])
     return envelope("error", errors=errors)
+
+
+def _official_reviewer_error(reviewer) -> list[str] | None:
+    """Official approvals need an explicit, non-generic reviewer (RUN-01, D-14,
+    T-06-11): missing, empty or the confirm_section hardcoded identity 'human'
+    is refused before anything is written."""
+    name = (reviewer or "").strip() if isinstance(reviewer, str) else ""
+    if not name:
+        return ["--reviewer is required for official approvals (D-14)"]
+    if name == "human":
+        return [
+            "--reviewer must name the actual reviewer; the generic identity "
+            "'human' (confirm_section's hardcoded identity) is refused on "
+            "official gates (D-14, GP-4)"
+        ]
+    return None
+
+
+def _proposal_triple(canonical: dict, summary_text: str) -> dict:
+    """D-11 proposal triple: human summary, the exact dict hashed by
+    summary_hash, and that hash."""
+    return {
+        "summary": summary_text,
+        "canonical_payload": canonical,
+        "payload_hash": summary_hash(canonical),
+    }
 
 
 def _load_json(path: Path) -> dict | None:
@@ -346,10 +373,17 @@ def op_repair_propose(run: str, section: str | None = None) -> dict:
         return _error_envelope(e)
     except (OSError, ValueError) as e:
         return envelope("error", errors=[str(e)])
+    persisted = _load_json(run_dir / "repairs.json") or []
+    triple = _proposal_triple(
+        persisted, f"{len(proposals)} repair proposal(s) for section {section}"
+    )
     return envelope(
         "ok",
+        data=triple,
         artifacts=[str(run_dir / "repairs.json")],
-        checkpoints=[{"gate": "repair", "action": "accept", "section_id": section}],
+        checkpoints=[
+            {"gate": "repair", "action": "accept", "section_id": section, **triple}
+        ],
     )
 
 
@@ -507,26 +541,39 @@ def op_lift_preview(
         return _error_envelope(e)
     except (OSError, ValueError) as e:
         return envelope("error", errors=[str(e)])
+    triple = _proposal_triple(
+        canonical, f"lift preview for section {section_id} ({len(canonical.get('components', []))} components)"
+    )
     return envelope(
         "ok",
-        data=canonical,
+        data=triple,
         artifacts=[str(run_dir / "previews" / f"{section_id}.json")],
         errors=list(section.warnings),
         checkpoints=[
-            {"gate": "lift", "action": "approve_section", "section_id": section_id}
+            {
+                "gate": "lift",
+                "action": "approve_section",
+                "section_id": section_id,
+                **triple,
+            }
         ],
     )
 
 
-def op_lift_approve_section(run: str, section_id: str | None = None, reviewer=None) -> dict:
+def op_lift_approve_section(
+    run: str, section_id: str | None = None, reviewer=None, driver: str = "cli"
+) -> dict:
     """Approve one section's persisted lift preview (lifted from _cmd_lift
-    --approve-section). Never generates a preview (D-11)."""
+    --approve-section). Never generates a preview (D-11); requires an explicit
+    non-generic reviewer (D-14)."""
     run_dir = resolve_run(run)
     if not section_id:
         return envelope("error", errors=["--section is required with --approve-section"])
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
     try:
         write_lift_approvals(
-            run_dir, section_approval_token(run_dir, section_id, reviewer or "human")
+            run_dir, section_approval_token(run_dir, section_id, reviewer, driver=driver)
         )
     except LiftError as e:
         return _error_envelope(e)
@@ -534,18 +581,24 @@ def op_lift_approve_section(run: str, section_id: str | None = None, reviewer=No
 
 
 def op_lift_approve_range(
-    run: str, range_id: str | None = None, section_ids=None, reviewer=None
+    run: str,
+    range_id: str | None = None,
+    section_ids=None,
+    reviewer=None,
+    driver: str = "cli",
 ) -> dict:
     """Approve the whole range gate (lifted from _cmd_lift --approve-range).
-    The only token that licenses the DWG write (D-16)."""
+    The only token that licenses the DWG write (D-16); explicit reviewer (D-14)."""
     run_dir = resolve_run(run)
     if not range_id:
         return envelope("error", errors=["--range-id is required with --approve-range"])
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
     try:
         write_lift_approvals(
             run_dir,
             range_approval_token(
-                run_dir, range_id, section_ids=section_ids, reviewer=reviewer or "human"
+                run_dir, range_id, section_ids=section_ids, reviewer=reviewer, driver=driver
             ),
         )
     except LiftError as e:
@@ -554,16 +607,18 @@ def op_lift_approve_range(
 
 
 def op_lift_commit(
-    run: str, section_ids=None, range_id: str | None = None, output=None
+    run: str, section_ids=None, range_id: str | None = None, output=None, driver: str = "cli"
 ) -> dict:
     """Write commit.json after all gates pass (lifted from _cmd_lift --commit);
     build_commit_instructions runs assert_lift_writable (now the shared
-    assert_official_writable gate). Core never writes a DWG (D-16)."""
+    assert_official_writable gate). Core never writes a DWG (D-16). The driver
+    is persisted on the official commit record (D-14)."""
     run_dir = resolve_run(run)
     if not range_id or not output:
         return envelope("error", errors=["--range-id and --output are required with --commit"])
     try:
         payload = build_commit_instructions(run_dir, section_ids, range_id, output)
+        payload["driver"] = driver
         write_commit(run_dir, payload)
     except (LiftError, AreaError, OSError, ValueError) as e:
         return _error_envelope(e)
@@ -676,25 +731,33 @@ def op_dossier_manifest(run: str, template=None, staged=None) -> dict:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError, KeyError) as e:
         return envelope("error", errors=[str(e)])
+    triple = _proposal_triple(
+        manifest, f"print manifest with {len(manifest.get('order', []))} sheets"
+    )
     return envelope(
         "ok",
-        data=manifest,
+        data=triple,
         artifacts=[str(run_dir / "dossier" / "print_manifest.json")],
-        checkpoints=[{"gate": "dossier", "action": "approve_manifest"}],
+        checkpoints=[{"gate": "dossier", "action": "approve_manifest", **triple}],
     )
 
 
-def op_dossier_approve_manifest(run: str, reviewer=None) -> dict:
+def op_dossier_approve_manifest(run: str, reviewer=None, driver: str = "cli") -> dict:
     """Approve the current print_manifest.json content-bound (lifted from
-    _cmd_dossier --approve-manifest). Never rebuilds the manifest (D-11)."""
+    _cmd_dossier --approve-manifest). Never rebuilds the manifest (D-11);
+    requires an explicit non-generic reviewer (D-14)."""
     run_dir = resolve_run(run)
     manifest = _load_json(run_dir / "dossier" / "print_manifest.json")
     if not manifest:
         return envelope(
             "error", errors=["no print_manifest.json; run kcs dossier --manifest first"]
         )
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
     try:
-        write_dossier_approvals(run_dir, manifest_token(manifest, reviewer or "human"))
+        write_dossier_approvals(
+            run_dir, manifest_token(manifest, reviewer, driver=driver)
+        )
     except (OSError, RuntimeError, ValueError, KeyError) as e:
         return envelope("error", errors=[str(e)])
     return envelope("ok", artifacts=[str(run_dir / "dossier_approvals.json")])
@@ -727,10 +790,12 @@ def op_dossier_approve_pdf(
     staged=None,
     pdf_path=None,
     reviewer=None,
+    driver: str = "cli",
 ) -> dict:
     """Approve the staged PDF then promote the XLSM/PDF pair (lifted from
     _cmd_dossier --approve-pdf). Approval (pdf_token) and promotion
-    (promote_pair) are the two official writes of this op (D-13)."""
+    (promote_pair) are the two official writes of this op (D-13); explicit
+    reviewer (D-14)."""
     run_dir = resolve_run(run)
     if not range_id or not (start and end) or not template:
         return envelope(
@@ -739,6 +804,8 @@ def op_dossier_approve_pdf(
                 "--range-id, --start, --end and --template are required with --approve-pdf"
             ],
         )
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
     staged = Path(staged) if staged else _latest_staging(run_dir, ".xlsm")
     pdf = Path(pdf_path) if pdf_path else _latest_staging(run_dir, ".pdf")
     if not staged or not pdf:
@@ -749,9 +816,10 @@ def op_dossier_approve_pdf(
     try:
         meta = dict(preview)
         meta["pdf_sha256"] = hashlib.sha256(pdf.read_bytes()).hexdigest()
-        write_dossier_approvals(run_dir, pdf_token(meta, reviewer or "human"))
+        write_dossier_approvals(run_dir, pdf_token(meta, reviewer, driver=driver))
         xlsm_out, pdf_out = promote_pair(
-            run_dir, range_id, staged, pdf, Path(template), start, end
+            run_dir, range_id, staged, pdf, Path(template), start, end,
+            reviewer=reviewer, driver=driver,
         )
     except DossierError as e:
         return _error_envelope(e)

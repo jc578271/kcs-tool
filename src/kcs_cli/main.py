@@ -336,7 +336,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_lift.add_argument("--range-id", help="range id; required with --approve-range/--commit")
     p_lift.add_argument("--output", type=Path, help="output DWG path (under the run, .dwg); --commit")
     p_lift.add_argument("--override", type=Path, help="JSON section override merged before preview")
-    p_lift.add_argument("--reviewer", default="human", help="reviewer name for approval tokens")
+    p_lift.add_argument(
+        "--reviewer", default=None, help="reviewer name for approval tokens (required)"
+    )
     p_lift.add_argument("--envelope-json", type=Path, help="JSON list of [x,y] rings (--preview only)")
     p_lift.add_argument("--upper-ref", help="upper reference elevation (Decimal string)")
     p_lift.add_argument("--centerline", help="centerline x (Decimal string)")
@@ -431,7 +433,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--pdf-path", type=Path, help="staged .pdf path (--approve-pdf; default latest)"
     )
     p_dossier.add_argument(
-        "--reviewer", default="human", help="reviewer name for approval tokens"
+        "--reviewer", default=None, help="reviewer name for approval tokens (required)"
     )
     p_dossier.set_defaults(func=_cmd_dossier)
 

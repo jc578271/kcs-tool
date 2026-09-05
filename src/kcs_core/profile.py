@@ -5,6 +5,7 @@ approval token bound to its content hash (D-05, D-07)."""
 import hashlib
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -87,6 +88,31 @@ def summary_hash(summary: dict) -> str:
     return hashlib.sha256(
         json.dumps(summary, sort_keys=True, ensure_ascii=False).encode("utf-8")
     ).hexdigest()
+
+
+def official_provenance(
+    gate: str,
+    action: str,
+    summary_text: str,
+    canonical_payload: dict,
+    reviewer: str,
+    driver: str = "cli",
+) -> dict:
+    """D-14 provenance block every official approval token carries. The
+    reviewer and driver come from the caller — never the OS account (T-06-11);
+    core_version imports lazily (golden_gate -> area -> profile cycle)."""
+    from kcs_core.golden_gate import CORE_VERSION
+
+    return {
+        "timestamp": datetime.now().astimezone().isoformat(),
+        "driver": driver,
+        "core_version": CORE_VERSION,
+        "gate": gate,
+        "action": action,
+        "summary_text": summary_text,
+        "canonical_payload": canonical_payload,
+        "reviewer": reviewer,
+    }
 
 
 def token_valid(token, summary: dict) -> bool:

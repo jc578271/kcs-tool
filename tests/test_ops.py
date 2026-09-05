@@ -9,6 +9,7 @@ ops in 06-04.
 import io
 import json
 import sys
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -256,13 +257,99 @@ def test_proposal_returns_summary_payload_hash(tmp_path, monkeypatch):
     fail if any of the three keys is missing from both (D-11)."""
     from kcs_core.ops import op_dossier_manifest, op_lift_preview, op_repair_propose
 
-    run_dir, _template = _proposal_run(tmp_path, monkeypatch)
+    run_dir, template = _proposal_run(tmp_path, monkeypatch)
     section_id = "sec-30620"
     envelopes = [
         op_lift_preview(str(run_dir), section_id),
-        op_dossier_manifest(str(run_dir)),
-        op_repair_propose(str(run_dir)),
+        op_dossier_manifest(str(run_dir), str(template)),
+        op_repair_propose(str(run_dir), section_id),
     ]
     for env in envelopes:
         assert env["status"] == "ok"
         assert _has_triple(env)
+
+
+def test_official_approvals_refuse_missing_or_human_reviewer(tmp_path, monkeypatch):
+    """The four approve ops refuse a missing reviewer AND the confirm_section
+    hardcoded identity 'human' with status error, before writing anything
+    (D-14, GP-4, T-06-11)."""
+    from kcs_core.ops import (
+        op_dossier_approve_manifest,
+        op_dossier_approve_pdf,
+        op_lift_approve_range,
+        op_lift_approve_section,
+    )
+
+    run_dir, _template = _proposal_run(tmp_path, monkeypatch)
+    for reviewer in (None, "human"):
+        refusals = [
+            op_lift_approve_section(str(run_dir), "sec-30620", reviewer=reviewer),
+            op_lift_approve_range(str(run_dir), "Km30+620-Km30+800", reviewer=reviewer),
+            op_dossier_approve_manifest(str(run_dir), reviewer=reviewer),
+            op_dossier_approve_pdf(
+                str(run_dir),
+                "Km30+620-Km30+800",
+                start="Km30+620",
+                end="Km30+800",
+                template="t.xlsm",
+                reviewer=reviewer,
+            ),
+        ]
+        for env in refusals:
+            assert env["status"] == "error", reviewer
+            assert not (run_dir / "lift_approvals.json").exists()
+            assert not (run_dir / "dossier_approvals.json").exists()
+
+
+def test_proposal_then_approval_split(tmp_path, monkeypatch):
+    """op_lift_preview never touches the approval ledger; a separate approve op
+    with an explicit reviewer does (D-11, T-06-09)."""
+    from kcs_core.ops import op_lift_approve_section, op_lift_preview
+
+    run_dir, _template = _proposal_run(tmp_path, monkeypatch)
+    env = op_lift_preview(str(run_dir), "sec-30620")
+    assert env["status"] == "ok"
+    assert not (run_dir / "lift_approvals.json").exists()
+
+    env = op_lift_approve_section(str(run_dir), "sec-30620", reviewer="QC1")
+    assert env["status"] == "ok"
+    ledger = json.loads((run_dir / "lift_approvals.json").read_text(encoding="utf-8"))
+    assert any(t["section"] == "sec-30620" and t["approved"] for t in ledger)
+
+
+def test_official_token_provenance(tmp_path, monkeypatch):
+    """A new lift approval row persists the D-14 block: timezone-aware
+    timestamp, the driver argument, core_version, gate/action, reviewer,
+    summary_text and the canonical payload whose hash is summary_hash."""
+    from kcs_core.ops import op_lift_approve_range, op_lift_preview
+    from kcs_core.profile import summary_hash
+
+    run_dir, _template = _proposal_run(tmp_path, monkeypatch)
+    assert op_lift_preview(str(run_dir), "sec-30620")["status"] == "ok"
+    env = op_lift_approve_range(
+        str(run_dir), "Km30+620-Km30+800", reviewer="QC1", driver="mcp"
+    )
+    assert env["status"] == "ok"
+    ledger = json.loads((run_dir / "lift_approvals.json").read_text(encoding="utf-8"))
+    tok = next(t for t in ledger if t["gate"] == "range")
+    assert tok["driver"] == "mcp"
+    assert tok["reviewer"] == "QC1"
+    assert tok["core_version"] == "0.1.0"
+    assert tok["action"] == "range"
+    assert tok["summary_text"]
+    assert datetime.fromisoformat(tok["timestamp"]).tzinfo is not None
+    assert tok["canonical_payload"] and tok["summary_hash"] == summary_hash(
+        tok["canonical_payload"]
+    )
+
+
+def test_cli_lift_approve_section_requires_reviewer(tmp_path, monkeypatch):
+    """kcs lift --approve-section without --reviewer exits 1 with an error
+    envelope (D-14)."""
+    run_dir, _template = _proposal_run(tmp_path, monkeypatch)
+    rc, _out, err = _capture_main(
+        monkeypatch,
+        ["lift", "--approve-section", "--run", str(run_dir), "--section", "sec-30620"],
+    )
+    assert rc == 1
+    assert "--reviewer" in err

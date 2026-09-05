@@ -477,10 +477,12 @@ def test_cli_lift_commit_ok(tmp_path, monkeypatch):
     _write_preview_for(run_dir, "sec-30620")
     for sid in ("sec-30087", "sec-30620"):
         assert main([
-            "lift", "--approve-section", "--run", str(run_dir), "--section", sid
+            "lift", "--approve-section", "--run", str(run_dir), "--section", sid,
+            "--reviewer", "QC1",
         ]) == 0
     assert main([
-        "lift", "--approve-range", "--run", str(run_dir), "--range-id", "R1"
+        "lift", "--approve-range", "--run", str(run_dir), "--range-id", "R1",
+        "--reviewer", "QC1",
     ]) == 0
     monkeypatch.chdir(tmp_path)
     assert main([

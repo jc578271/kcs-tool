@@ -20,7 +20,7 @@ from shapely.geometry import Polygon
 
 from kcs_core.area import AreaError
 from kcs_core.golden_gate import GoldenGateError, assert_official_writable
-from kcs_core.profile import summary_hash, token_valid
+from kcs_core.profile import official_provenance, summary_hash, token_valid
 from kcs_core.run import verify_sources
 
 # Antigravity host steps that consume commit.json to produce one new DWG at the
@@ -571,8 +571,12 @@ def range_canonical(run_dir: Path, section_ids) -> dict:
     return canonical
 
 
-def section_approval_token(run_dir: Path, section_id: str, reviewer: str = "human") -> dict:
-    """A lift section token bound to its preview content hash (D-13, T-04-05)."""
+def section_approval_token(
+    run_dir: Path, section_id: str, reviewer: str = "human", driver: str = "cli"
+) -> dict:
+    """A lift section token bound to its preview content hash (D-13, T-04-05),
+    carrying the D-14 provenance fields (gate/action match the audit classifier
+    key lift:approve:{sid})."""
     preview_file = run_dir / "previews" / f"{section_id}.json"
     if not preview_file.exists():
         raise LiftError([f"no persisted preview for section {section_id} (D-16)"])
@@ -581,15 +585,27 @@ def section_approval_token(run_dir: Path, section_id: str, reviewer: str = "huma
         "section": section_id,
         "summary_hash": summary_hash(canonical),
         "approved": True,
-        "reviewer": reviewer,
+        **official_provenance(
+            gate="lift",
+            action="approve",
+            summary_text=f"lift preview for section {section_id} approved for DWG commit",
+            canonical_payload=canonical,
+            reviewer=reviewer,
+            driver=driver,
+        ),
     }
 
 
 def range_approval_token(
-    run_dir: Path, range_id: str, section_ids=None, reviewer: str = "human"
+    run_dir: Path,
+    range_id: str,
+    section_ids=None,
+    reviewer: str = "human",
+    driver: str = "cli",
 ) -> dict:
     """A range token bound to the canonical {section_id: preview hash} for the
-    requested range; the only token that licenses the DWG write (D-13, D-16)."""
+    requested range; the only token that licenses the DWG write (D-13, D-16).
+    gate/action stay range/range to match the audit classifier key lift:range."""
     section_ids = list(section_ids) if section_ids else _target_section_ids(run_dir)
     canonical = range_canonical(run_dir, section_ids)
     return {
@@ -597,7 +613,17 @@ def range_approval_token(
         "range": range_id,
         "summary_hash": summary_hash(canonical),
         "approved": True,
-        "reviewer": reviewer,
+        **official_provenance(
+            gate="range",
+            action="range",
+            summary_text=(
+                f"lift range {range_id} approved for DWG commit "
+                f"({len(section_ids)} sections)"
+            ),
+            canonical_payload=canonical,
+            reviewer=reviewer,
+            driver=driver,
+        ),
     }
 
 

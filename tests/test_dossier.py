@@ -1879,7 +1879,9 @@ def test_cli_manifest(tmp_path, capsys, monkeypatch):
     assert rc == 0
     assert capsys.readouterr().out.strip().endswith("print_manifest.json")
 
-    rc = main(["dossier", "--approve-manifest", "--run", str(run_dir)])
+    rc = main(
+        ["dossier", "--approve-manifest", "--run", str(run_dir), "--reviewer", "QC1"]
+    )
     assert rc == 0
     assert capsys.readouterr().out.strip().endswith("dossier_approvals.json")
     ledger = _load(run_dir / "dossier_approvals.json")

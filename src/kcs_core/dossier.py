@@ -34,7 +34,7 @@ from kcs_core import office, template_map
 from kcs_core.area import AreaError
 from kcs_core.golden import GoldenProfile
 from kcs_core.golden_gate import GoldenGateError, assert_official_writable
-from kcs_core.profile import summary_hash, token_valid
+from kcs_core.profile import official_provenance, summary_hash, token_valid
 from kcs_core.run import verify_sources
 from kcs_core.station import Station, parse_station
 
@@ -782,13 +782,21 @@ def build_manifest(run_dir: Path, staged_xlsm: Path, template: Path) -> dict:
     return manifest
 
 
-def manifest_token(manifest: dict, reviewer: str = "human") -> dict:
-    """Content-bound print_manifest approval token (D-11)."""
+def manifest_token(manifest: dict, reviewer: str = "human", driver: str = "cli") -> dict:
+    """Content-bound print_manifest approval token (D-11) with D-14 provenance;
+    action mirrors the legacy classifier rule (gate as action) so the row keeps
+    matching current_hashes key dossier:print_manifest."""
     return {
-        "gate": "print_manifest",
         "summary_hash": summary_hash(manifest),
         "approved": True,
-        "reviewer": reviewer,
+        **official_provenance(
+            gate="print_manifest",
+            action="print_manifest",
+            summary_text="print manifest approved for the staged XLSM fill",
+            canonical_payload=manifest,
+            reviewer=reviewer,
+            driver=driver,
+        ),
     }
 
 
@@ -970,14 +978,23 @@ def export_dossier_pdf(
     return pdf
 
 
-def pdf_token(meta: dict, reviewer: str = "human") -> dict:
-    """Content-bound final PDF approval token (D-13). meta carries order,
-    page_count and pdf_sha256."""
+def pdf_token(meta: dict, reviewer: str = "human", driver: str = "cli") -> dict:
+    """Content-bound final PDF approval token (D-13) with D-14 provenance. meta
+    carries order, page_count and pdf_sha256."""
     return {
-        "gate": "pdf",
         "summary_hash": summary_hash(meta),
         "approved": True,
-        "reviewer": reviewer,
+        **official_provenance(
+            gate="pdf",
+            action="pdf",
+            summary_text=(
+                f"final PDF approved ({meta.get('page_count')} pages, "
+                f"sha256 {str(meta.get('pdf_sha256'))[:12]})"
+            ),
+            canonical_payload=meta,
+            reviewer=reviewer,
+            driver=driver,
+        ),
     }
 
 
@@ -989,6 +1006,8 @@ def promote_pair(
     template: Path,
     start_original: str,
     end_original: str,
+    reviewer: str = "human",
+    driver: str = "cli",
 ) -> tuple[Path, Path]:
     """Promote the staged XLSM/PDF to a unique template-style stem in
     run_dir/dossier/ without overwriting anything (D-09, T-05-01).
@@ -1046,14 +1065,24 @@ def promote_pair(
     assert_dossier_writable(run_dir, range_id, output_path=xlsm_out)
     shutil.copy2(xlsm_path, xlsm_out)
     shutil.copy2(pdf_path, pdf_out)
-    # record both promoted shas in the approval ledger (T-05-08-02)
+    # record both promoted shas in the approval ledger (T-05-08-02) with the
+    # D-14 provenance block (action mirrors the legacy gate-as-action rule)
+    xlsm_sha = hashlib.sha256(xlsm_out.read_bytes()).hexdigest()
+    pdf_sha = hashlib.sha256(pdf_out.read_bytes()).hexdigest()
     write_dossier_approvals(
         run_dir,
         {
-            "gate": "promote",
             "approved": True,
-            "xlsm_sha256": hashlib.sha256(xlsm_out.read_bytes()).hexdigest(),
-            "pdf_sha256": hashlib.sha256(pdf_out.read_bytes()).hexdigest(),
+            "xlsm_sha256": xlsm_sha,
+            "pdf_sha256": pdf_sha,
+            **official_provenance(
+                gate="promote",
+                action="promote",
+                summary_text=f"dossier pair promoted to {xlsm_out.stem}",
+                canonical_payload={"xlsm_sha256": xlsm_sha, "pdf_sha256": pdf_sha},
+                reviewer=reviewer,
+                driver=driver,
+            ),
         },
     )
     return xlsm_out, pdf_out
