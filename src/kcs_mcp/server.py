@@ -1,9 +1,12 @@
 """KCS MCP server (RUN-01, D-09, D-10): typed FastMCP tools over kcs_core.ops.
 
-One @mcp.tool per business op — no generic operation dispatcher (D-09), no
-nested AutoCAD/Excel MCP. Tools return json.dumps(envelope, ensure_ascii=False)
-so Decimal strings survive (GP-5); all logging goes to stderr because stdout is
-the JSON-RPC session (T-06-05)."""
+One @mcp.tool per INTEGRATE capability in COVERAGE.md — no generic operation
+dispatcher (D-09), no nested AutoCAD/Excel MCP (T-06-12). Every tool wraps one
+kcs_core.ops.op_* and returns json.dumps(envelope, ensure_ascii=False) so
+Decimal strings survive (GP-5); all logging goes to stderr because stdout is
+the JSON-RPC session (T-06-05). Proposal tools return the D-11 triple already
+on their op envelope; official approval tools require an explicit reviewer and
+pass driver="mcp" (D-14)."""
 
 import json
 import logging
@@ -18,6 +21,302 @@ mcp = FastMCP("kcs")
 
 def _dumps(envelope: dict) -> str:
     return json.dumps(envelope, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------------------
+# run lifecycle
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def start(
+    sources: list[str],
+    label: str | None = None,
+    stations: list[str] | None = None,
+    resolve_station: dict[str, str] | None = None,
+    role: str | None = None,
+    root: str | None = None,
+) -> str:
+    """Start a new immutable run; returns the standard envelope."""
+    return _dumps(
+        ops.op_start(
+            sources,
+            label=label,
+            stations=stations,
+            resolve_station=resolve_station,
+            role=role,
+            root=root,
+        )
+    )
+
+
+@mcp.tool()
+def check(run: str) -> str:
+    """Verify recorded sources are unchanged (paused on the tamper lock)."""
+    return _dumps(ops.op_check(run))
+
+
+@mcp.tool()
+def ingest(
+    run: str,
+    source: str,
+    station_col: str,
+    sheet: str | None = None,
+    area_pairs: list[str] | None = None,
+) -> str:
+    """Ingest a tidy tabular source (area_pairs items are ALIAS=COL strings)."""
+    return _dumps(
+        ops.op_ingest(run, source, sheet=sheet, station_col=station_col, area_pairs=area_pairs)
+    )
+
+
+@mcp.tool()
+def volume(run: str, start: str, end: str, series: list[str] | None = None) -> str:
+    """Compute AEA volumes for a chainage range and persist volume.json."""
+    return _dumps(ops.op_volume(run, start, end, series=series))
+
+
+# ---------------------------------------------------------------------------
+# CAD sections
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def discover(run: str, dxf: str, region: str, assign: str | None = None) -> str:
+    """Propose sections in a CAD region ("xmin,ymin,xmax,ymax"); region is a
+    run-relative assignment JSON when given."""
+    return _dumps(ops.op_discover(run, dxf, region, assign=assign))
+
+
+@mcp.tool()
+def confirm(run: str, summary_path: str) -> str:
+    """Confirm one complete section summary JSON (the human checkpoint)."""
+    return _dumps(ops.op_confirm(run, summary_path))
+
+
+@mcp.tool()
+def repair_propose(run: str, section: str | None = None) -> str:
+    """Persist repair proposals for one section (D-11 proposal; returns the
+    summary/canonical_payload/payload_hash triple)."""
+    return _dumps(ops.op_repair_propose(run, section))
+
+
+@mcp.tool()
+def repair_accept(run: str, proposal_id: str | None = None) -> str:
+    """Apply one persisted repair proposal."""
+    return _dumps(ops.op_repair_accept(run, proposal_id))
+
+
+@mcp.tool()
+def repair_reject(
+    run: str, proposal_id: str | None = None, path: str = "exclude", reason: str | None = None
+) -> str:
+    """Reject one persisted repair proposal (path: exclude|repick)."""
+    return _dumps(ops.op_repair_reject(run, proposal_id, path=path, reason=reason))
+
+
+@mcp.tool()
+def areas(run: str, section: str | None = None) -> str:
+    """Compute per-section per-kind areas (all confirmed sections by default)."""
+    return _dumps(ops.op_areas(run, section))
+
+
+# ---------------------------------------------------------------------------
+# quantities
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def remaining(
+    run: str,
+    map_path: str,
+    k_region: list[str],
+    k_areas: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    finalize: bool = False,
+) -> str:
+    """Reconstruct nền-only remaining quantities over approved k_region ids."""
+    return _dumps(
+        ops.op_remaining(
+            run,
+            map_path,
+            k_region,
+            k_areas=k_areas,
+            start=start,
+            end=end,
+            finalize=finalize,
+        )
+    )
+
+
+# ---------------------------------------------------------------------------
+# lift (D-11: preview / approve / commit are separate tools)
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def lift_preview(
+    run: str,
+    section_id: str | None = None,
+    envelope_json: str | None = None,
+    upper_ref: str | None = None,
+    centerline: str | None = None,
+    override: str | None = None,
+    reference_confirmed: bool = False,
+    centerline_confirmed: bool = False,
+) -> str:
+    """Write one section's lift preview (D-11 proposal; returns the
+    summary/canonical_payload/payload_hash triple)."""
+    return _dumps(
+        ops.op_lift_preview(
+            run,
+            section_id,
+            envelope_json=envelope_json,
+            upper_ref=upper_ref,
+            centerline=centerline,
+            override=override,
+            reference_confirmed=reference_confirmed,
+            centerline_confirmed=centerline_confirmed,
+        )
+    )
+
+
+@mcp.tool()
+def lift_approve_section(run: str, reviewer: str, section_id: str | None = None) -> str:
+    """Approve one section's persisted lift preview (official; explicit
+    reviewer required, driver=mcp, D-14)."""
+    return _dumps(ops.op_lift_approve_section(run, section_id, reviewer, driver="mcp"))
+
+
+@mcp.tool()
+def lift_approve_range(
+    run: str, reviewer: str, range_id: str | None = None, section_ids: list[str] | None = None
+) -> str:
+    """Approve the whole lift range gate (official; explicit reviewer required,
+    driver=mcp, D-14)."""
+    return _dumps(
+        ops.op_lift_approve_range(
+            run, range_id, section_ids=section_ids, reviewer=reviewer, driver="mcp"
+        )
+    )
+
+
+@mcp.tool()
+def lift_commit(
+    run: str,
+    range_id: str | None = None,
+    section_ids: list[str] | None = None,
+    output: str | None = None,
+) -> str:
+    """Write commit.json after all gates pass (official; driver=mcp). Core
+    never draws the DWG (D-16) — the host draws on a save-copy."""
+    return _dumps(ops.op_lift_commit(run, section_ids, range_id, output=output, driver="mcp"))
+
+
+# ---------------------------------------------------------------------------
+# dossier (D-11: staging vs approval are separate tools)
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def dossier_checking(run: str, draft: bool | None = None) -> str:
+    """Write the per-station checking workbook (DRAFT-marked when draft)."""
+    return _dumps(ops.op_dossier_checking(run, draft=draft))
+
+
+@mcp.tool()
+def dossier_select(
+    run: str,
+    start: str | None = None,
+    end: str | None = None,
+    k_class: str | None = None,
+    templates_root: str | None = None,
+    template: str | None = None,
+) -> str:
+    """Fingerprint-gated K95/K98 template selection."""
+    return _dumps(
+        ops.op_dossier_select(
+            run, start, end, k_class, templates_root=templates_root, template=template
+        )
+    )
+
+
+@mcp.tool()
+def dossier_fill(
+    run: str,
+    range_id: str | None = None,
+    k_class: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    templates_root: str | None = None,
+    template: str | None = None,
+) -> str:
+    """Clone+fill the matching template into dossier/staging (staging only)."""
+    return _dumps(
+        ops.op_dossier_fill(
+            run,
+            range_id,
+            k_class,
+            start,
+            end,
+            templates_root=templates_root,
+            template=template,
+        )
+    )
+
+
+@mcp.tool()
+def dossier_manifest(run: str, template: str | None = None, staged: str | None = None) -> str:
+    """Build the ordered print manifest (D-11 proposal; returns the
+    summary/canonical_payload/payload_hash triple)."""
+    return _dumps(ops.op_dossier_manifest(run, template=template, staged=staged))
+
+
+@mcp.tool()
+def dossier_approve_manifest(run: str, reviewer: str) -> str:
+    """Approve the current print_manifest.json content-bound (official;
+    explicit reviewer required, driver=mcp, D-14)."""
+    return _dumps(ops.op_dossier_approve_manifest(run, reviewer, driver="mcp"))
+
+
+@mcp.tool()
+def dossier_pdf(run: str, range_id: str | None = None, staged: str | None = None) -> str:
+    """Export the staged combined print-set PDF (staging; gated on approvals)."""
+    return _dumps(ops.op_dossier_pdf(run, range_id, staged=staged))
+
+
+@mcp.tool()
+def dossier_approve_pdf(
+    run: str,
+    reviewer: str,
+    range_id: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    template: str | None = None,
+    staged: str | None = None,
+    pdf_path: str | None = None,
+) -> str:
+    """Approve the staged PDF then promote the XLSM/PDF pair (official;
+    explicit reviewer required, driver=mcp, D-14)."""
+    return _dumps(
+        ops.op_dossier_approve_pdf(
+            run,
+            range_id,
+            start,
+            end,
+            template,
+            staged=staged,
+            pdf_path=pdf_path,
+            reviewer=reviewer,
+            driver="mcp",
+        )
+    )
+
+
+# ---------------------------------------------------------------------------
+# golden gate + audit
+# ---------------------------------------------------------------------------
 
 
 @mcp.tool()

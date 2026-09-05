@@ -94,124 +94,121 @@ def _fixture_run(tmp_path, monkeypatch=None):
     return run_dir
 
 
-def _section_run(tmp_path):
-    """Run with one confirmed section (rect summary, test_lift pattern) so the
-    proposal tools have a section to preview."""
-    from kcs_core.profile import confirm_section
-
-    src = tmp_path / "dummy_source.dwg"
-    src.write_bytes((Path(__file__).parent / "fixtures" / "dummy_source.dwg").read_bytes())
-    run_dir = start_run(tmp_path, [src])
-    metres = "30620"
-    eh, dh, c1, c2 = "E-1", "D-1", "C1-1", "C2-1"
-    entities = {
-        eh: {
-            "dxftype": "LWPOLYLINE",
-            "layer": "HT",
-            "aci": 0,
-            "linetype": "",
-            "closed": False,
-            "points": [
-                {"x": "0", "y": "0", "bulge": "0"},
-                {"x": "10", "y": "0", "bulge": "0"},
-            ],
+def _tracer_summary(model, section_id="sec-30620"):
+    """Mirror conftest.build_tracer_summary (importlib mode cannot import it)."""
+    by_layer = {}
+    for e in model.entities:
+        by_layer.setdefault(e.layer, []).append(e)
+    existing = by_layer["HT"][0]
+    design = by_layer["TK"][0]
+    closures = by_layer["CLOSE"]
+    return {
+        "section_id": section_id,
+        "station": {"original": "Km30+620", "metres": "30620", "canonical_id": "30620"},
+        "roles": {
+            "existing": [existing.handle],
+            "design": [design.handle],
+            "as-built": [],
+            "k-boundary": [],
         },
-        dh: {
-            "dxftype": "LWPOLYLINE",
-            "layer": "TK",
-            "aci": 0,
-            "linetype": "",
-            "closed": False,
-            "points": [
-                {"x": "0", "y": "2", "bulge": "0"},
-                {"x": "10", "y": "2", "bulge": "0"},
-            ],
+        "closures": [c.handle for c in closures],
+        "not_applicable": {
+            "as-built": "no as-built line in section",
+            "k-boundary": "no K boundary in section",
         },
-        c1: {
-            "dxftype": "LWPOLYLINE",
-            "layer": "CLOSE",
-            "aci": 0,
-            "linetype": "",
-            "closed": False,
-            "points": [
-                {"x": "0", "y": "0", "bulge": "0"},
-                {"x": "0", "y": "2", "bulge": "0"},
-            ],
-        },
-        c2: {
-            "dxftype": "LWPOLYLINE",
-            "layer": "CLOSE",
-            "aci": 0,
-            "linetype": "",
-            "closed": False,
-            "points": [
-                {"x": "10", "y": "0", "bulge": "0"},
-                {"x": "10", "y": "2", "bulge": "0"},
-            ],
+        "units": "metres",
+        "units_confirmed": True,
+        "lobes": [],
+        "repairs": [],
+        "assignment": {},
+        "blocked": False,
+        "entities": {
+            e.handle: {
+                "dxftype": e.dxftype,
+                "layer": e.layer,
+                "aci": e.aci,
+                "linetype": e.linetype,
+                "closed": e.closed,
+                "points": [{"x": str(p.x), "y": str(p.y), "bulge": str(p.bulge)} for p in e.points],
+                "text": e.text,
+                "insert": [str(e.insert[0]), str(e.insert[1])] if e.insert else None,
+            }
+            for e in model.entities
         },
     }
-    _write_json(
-        run_dir / "sections.json",
+
+
+def _proposal_run(tmp_path, monkeypatch):
+    """A run ready for the three MCP proposal tools (same setup as
+    test_ops._proposal_run): confirmed tracer section (lift preview), work DXF
+    + profile + discovered sections (repair propose), staged xlsm + fake
+    template with the macro/print-inspection monkeypatched (dossier manifest)."""
+    from kcs_core.cad import parse_dxf
+    from kcs_core.geometry import Region, discover
+    from kcs_core.ops import _default_profile
+    from kcs_core.profile import confirm_section
+    from kcs_core.result import write_profile, write_sections
+
+    fixture = Path(__file__).parent / "fixtures"
+    src = tmp_path / "dummy_source.dwg"
+    src.write_bytes((fixture / "dummy_source.dwg").read_bytes())
+    run_dir = start_run(tmp_path, [src])
+
+    work = run_dir / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    dxf = work / "tracer_section.dxf"
+    dxf.write_bytes((fixture / "tracer_section.dxf").read_bytes())
+    profile = _default_profile()
+    write_profile(run_dir, profile)
+    model = parse_dxf(dxf)
+    region = Region(Decimal("-1"), Decimal("-1"), Decimal("11"), Decimal("4"))
+    write_sections(run_dir, discover(run_dir, model, region, profile))
+    confirm_section(run_dir, _tracer_summary(model))
+
+    staging = run_dir / "dossier" / "staging"
+    staging.mkdir(parents=True, exist_ok=True)
+    (staging / "DIAGNOSTIC.xlsm").write_bytes(b"PK staged")
+    template = tmp_path / "04-1 KCS K95 Km30+620 - Km30+800 dot 13 ok.xlsm"
+    template.write_bytes(b"PK template")
+    order = ["In HS", "Muc luc", "DATA", "Lytrinh", "dtich", "KL", "PYC", "NT", "KT"]
+    layout = [
         {
-            "sections": [
-                {
-                    "section_id": "sec-30620",
-                    "station": {
-                        "original": f"Km30+{metres}",
-                        "metres": metres,
-                        "canonical_id": metres,
-                    },
-                    "confidence": "unique",
-                    "entities": [],
-                    "blocked": False,
-                    "block_reason": "",
-                    "evidence": {},
-                }
-            ]
-        },
-    )
-    confirm_section(
-        run_dir,
-        {
-            "section_id": "sec-30620",
-            "station": {"original": f"Km30+{metres}", "metres": metres, "canonical_id": metres},
-            "roles": {"existing": [eh], "design": [dh], "as-built": [], "k-boundary": []},
-            "closures": [c1, c2],
-            "not_applicable": {"as-built": "no-hc", "k-boundary": "no K"},
-            "units": "metres",
-            "units_confirmed": True,
-            "lobes": [],
-            "repairs": [],
-            "assignment": {},
-            "blocked": False,
-            "entities": entities,
-        },
-    )
-    return run_dir
+            "name": n,
+            "print_area": "A1:E9",
+            "page_count": 1,
+            "paper": 9,
+            "orientation": 1,
+            "blank": False,
+        }
+        for n in order
+    ]
+    import kcs_core.dossier as d
+
+    monkeypatch.setattr(d.template_map, "print_set_from_macro", lambda t: order)
+    monkeypatch.setattr(d.office, "inspect_print_layout", lambda staged, sheets: layout)
+    return run_dir, template
 
 
 def normalize_payload(obj, base=None):
     """D-12 exclusions: drop driver/timestamp keys and rewrite absolute paths
     under the run dir to run-relative so the three drivers compare equal."""
     if isinstance(obj, dict):
-        return {
-            k: normalize_payload(v, base)
-            for k, v in obj.items()
-            if k not in TRANSPORT_KEYS
-        }
+        return {k: normalize_payload(v, base) for k, v in obj.items() if k not in TRANSPORT_KEYS}
     if isinstance(obj, list):
         return [normalize_payload(v, base) for v in obj]
     if isinstance(obj, str) and base is not None:
         prefix = str(base)
         if obj.startswith(prefix):
-            rest = obj[len(prefix):]
+            rest = obj[len(prefix) :]
             return rest[1:] if rest.startswith("\\") or rest.startswith("/") else rest or "."
     return obj
 
 
 def _has_triple(env):
     def has(obj):
-        return isinstance(obj, dict) and {"summary", "canonical_payload", "payload_hash"} <= set(obj)
+        return isinstance(obj, dict) and {"summary", "canonical_payload", "payload_hash"} <= set(
+            obj
+        )
 
     if has(env.get("data")):
         return True
@@ -251,53 +248,94 @@ async def test_mcp_audit_export(tmp_path):
     assert envelope["data"]["kind"] == "draft"
 
 
-@pytest.mark.anyio
-async def test_typed_tools_not_dispatcher(tmp_path):
-    """Tool names are the typed per-op set; no generic operation dispatcher
-    exists (D-09)."""
+INTEGRATE_TOOLS = {
+    "start",
+    "check",
+    "ingest",
+    "volume",
+    "discover",
+    "confirm",
+    "repair_propose",
+    "repair_accept",
+    "repair_reject",
+    "areas",
+    "remaining",
+    "lift_preview",
+    "lift_approve_section",
+    "lift_approve_range",
+    "lift_commit",
+    "dossier_checking",
+    "dossier_select",
+    "dossier_fill",
+    "dossier_manifest",
+    "dossier_approve_manifest",
+    "dossier_pdf",
+    "dossier_approve_pdf",
+    "verify_golden",
+    "audit_export",
+}
+
+PROPOSAL_APPROVE_NAMES = (
+    "lift_preview",
+    "lift_approve_section",
+    "lift_approve_range",
+    "lift_commit",
+    "dossier_manifest",
+    "dossier_approve_manifest",
+    "dossier_pdf",
+    "dossier_approve_pdf",
+    "repair_propose",
+    "repair_accept",
+    "repair_reject",
+)
+
+
+async def _tool_names():
     from kcs_mcp.server import mcp as kcs_server
     from mcp.shared.memory import create_connected_server_and_client_session
 
     async with create_connected_server_and_client_session(kcs_server) as session:
         listing = await session.list_tools()
-    names = {tool.name for tool in listing.tools}
+    return [tool.name for tool in listing.tools]
+
+
+@pytest.mark.anyio
+async def test_typed_tools_not_dispatcher(tmp_path):
+    """Tool names are exactly the typed per-op INTEGRATE set (COVERAGE.md); no
+    generic operation dispatcher exists (D-09)."""
+    names = set(await _tool_names())
     assert not names & {"operation", "dispatch", "run_operation"}
-    assert {"verify_golden", "audit_export"} <= names
+    assert names == INTEGRATE_TOOLS
 
 
 @pytest.mark.anyio
 async def test_proposal_approve_not_combined(tmp_path):
-    """lift_preview and lift_approve_section are distinct tools; no tool both
-    proposes and approves (D-11)."""
-    from kcs_mcp.server import mcp as kcs_server
-    from mcp.shared.memory import create_connected_server_and_client_session
-
-    async with create_connected_server_and_client_session(kcs_server) as session:
-        listing = await session.list_tools()
-    names = [tool.name for tool in listing.tools]
-    assert "lift_preview" in names
-    assert "lift_approve_section" in names
+    """Every proposal tool and its approval counterpart are distinct tool
+    names; no tool both proposes and approves (D-11)."""
+    names = await _tool_names()
+    assert set(PROPOSAL_APPROVE_NAMES) <= set(names)
+    assert len(names) == len(set(names))
 
 
 @pytest.mark.anyio
-async def test_proposal_returns_summary_payload_hash(tmp_path):
+async def test_proposal_returns_summary_payload_hash(tmp_path, monkeypatch):
     """MCP tools lift_preview, dossier_manifest and repair_propose return the
     D-11 triple on envelope data or checkpoints; fail if any key is missing."""
+    run_dir, template = _proposal_run(tmp_path, monkeypatch)
+    calls = [
+        ("lift_preview", {"run": str(run_dir), "section_id": "sec-30620"}),
+        ("dossier_manifest", {"run": str(run_dir), "template": str(template)}),
+        ("repair_propose", {"run": str(run_dir), "section": "sec-30620"}),
+    ]
     from kcs_mcp.server import mcp as kcs_server
     from mcp.shared.memory import create_connected_server_and_client_session
 
-    run_dir = _section_run(tmp_path)
-    calls = [
-        ("lift_preview", {"run": str(run_dir), "section_id": "sec-30620"}),
-        ("dossier_manifest", {"run": str(run_dir)}),
-        ("repair_propose", {"run": str(run_dir)}),
-    ]
     async with create_connected_server_and_client_session(kcs_server) as session:
         for name, args in calls:
             result = await session.call_tool(name, args)
             envelope = json.loads(result.content[0].text)
-            assert envelope["status"] == "ok"
-            assert _has_triple(envelope)
+            assert envelope["status"] == "ok", (name, envelope)
+            assert _has_triple(envelope), name
 
 
 @pytest.mark.anyio
@@ -352,9 +390,7 @@ async def test_parity_volume(tmp_path):
 
     run_dir = _fixture_run(tmp_path)
     assert (
-        cli_main.main(
-            ["volume", "--run", str(run_dir), "--start", "Km30+620", "--end", "Km30+800"]
-        )
+        cli_main.main(["volume", "--run", str(run_dir), "--start", "Km30+620", "--end", "Km30+800"])
         == 0
     )
     cli_volume_bytes = (run_dir / "volume.json").read_bytes()
