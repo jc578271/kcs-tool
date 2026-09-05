@@ -4,17 +4,13 @@ functions are wrapped by the MCP driver in Phase 6."""
 import argparse
 import hashlib
 import json
-import shutil
 import sys
 from decimal import Decimal
 from pathlib import Path
-from types import SimpleNamespace
 
 from shapely.geometry import Polygon
 
-from kcs_core.area import AreaError, compute_areas
-from kcs_core.cad import CadError, parse_dxf, require_working_dxf
-from kcs_core.calc import VolumeError, compute_aea
+from kcs_core.area import AreaError
 from kcs_core import template_map
 from kcs_core.dossier import (
     DossierError,
@@ -29,14 +25,6 @@ from kcs_core.dossier import (
     write_checking,
     write_dossier_approvals,
 )
-from kcs_core.geometry import (
-    GeometryError,
-    Region,
-    apply_repair,
-    discover,
-    propose_repairs,
-    reject_repair,
-)
 from kcs_core.lift import (
     LiftError,
     LiftProfile,
@@ -49,37 +37,33 @@ from kcs_core.lift import (
     section_approval_token,
     write_preview_dxf,
 )
-from kcs_core.profile import (
-    MappingProfile,
-    ProfileError,
-    RoleRule,
-    confirm_section,
-    effective_gap_tolerance,
-    load_profile,
-)
 from kcs_core.reconcile import ReconcileError, ReconcileMapping, reconcile_run
 from kcs_core.result import (
-    load_tabular,
-    write_areas,
     write_commit,
     write_lift_approvals,
     write_lift_profile,
     write_preview,
-    write_profile,
-    write_sections,
-    write_volume,
 )
 from kcs_core.ops import (
     exit_code as _envelope_exit_code,
 )
 from kcs_core.ops import (
+    op_areas,
     op_audit_export,
+    op_check,
+    op_confirm,
+    op_discover,
+    op_ingest,
+    op_repair_accept,
+    op_repair_propose,
+    op_repair_reject,
+    op_start,
     op_verify_golden,
+    op_volume,
     resolve_run as _resolve_run,
 )
-from kcs_core.run import StartRunError, start_run, verify_sources
+from kcs_core.run import verify_sources
 from kcs_core.station import Ambiguous, NamedPeg, Station, parse_station
-from kcs_core.tabular import IngestError, SeriesMapping, TabularMapping, ingest_tabular
 
 
 def _cmd_start(args: argparse.Namespace) -> int:
@@ -90,21 +74,10 @@ def _cmd_start(args: argparse.Namespace) -> int:
             print(f"invalid --resolve-station (expected ORIG=METRES): {item}", file=sys.stderr)
             return 1
         resolve[orig.strip()] = metres.strip()
-    try:
-        run_dir = start_run(
-            Path.cwd(),
-            args.source,
-            label=args.label,
-            stations=args.station,
-            resolve_station=resolve,
-            role=args.role,
-        )
-    except StartRunError as e:
-        for err in e.errors:
-            print(err, file=sys.stderr)
-        return 1
-    print(str(run_dir))
-    return 0
+    return render_envelope(
+        op_start(args.source, label=args.label, stations=args.station,
+                 resolve_station=resolve, role=args.role)
+    )
 
 
 def _cmd_parse_station(args: argparse.Namespace) -> int:
@@ -124,82 +97,55 @@ def _cmd_parse_station(args: argparse.Namespace) -> int:
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
-    target = _resolve_run(args.run)
-    try:
-        status = verify_sources(target)
-    except FileNotFoundError:
-        print(f"no such run: {target}", file=sys.stderr)
-        return 1
-    print(status)
-    return 0 if status == "active" else 2
+    return render_envelope(op_check(args.run))
 
 
-def _print_envelope(env: dict) -> None:
+def render_envelope(env: dict) -> int:
     """Shared ops-envelope render (D-06/D-10): artifact paths on stdout, errors
-    on stderr. Never dumps the full mismatches list to stdout."""
+    on stderr. Never dumps the full mismatches list to stdout. Blocked prints
+    the first mismatch, the mismatch count and the report path; paused prints
+    'paused' plus one unresolved line per checkpoint. Returns the exit code."""
+    data = env.get("data") or {}
     for artifact in env["artifacts"]:
         print(artifact)
+    if isinstance(data, str):
+        print(data)  # scalar payloads (kcs check status) render as one line
     for err in env["errors"]:
         print(err, file=sys.stderr)
+    if env["status"] == "blocked":
+        first = data.get("first_mismatch")
+        if first:
+            print(
+                f"first mismatch: {first['location']} expected "
+                f"{first['expected_display']} got {first['actual_display']}"
+            )
+        print(f"mismatch_count: {data.get('mismatch_count', 0)}")
+    elif env["status"] == "paused":
+        print("paused")
+        for cp in env["checkpoints"]:
+            print(f"unresolved: {cp}")
+    return _envelope_exit_code(env["status"])
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
     """kcs verify --run DIR: the same op_verify_golden the MCP tool calls."""
-    env = op_verify_golden(args.run)
-    _print_envelope(env)
-    data = env.get("data") or {}
-    first = data.get("first_mismatch")
-    if first:
-        print(
-            f"first mismatch: {first['location']} expected "
-            f"{first['expected_display']} got {first['actual_display']}"
-        )
-    if env["status"] != "ok":
-        print(f"mismatch_count: {data.get('mismatch_count', 0)}")
-    return _envelope_exit_code(env["status"])
+    return render_envelope(op_verify_golden(args.run))
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
     """kcs audit --run DIR: build the audit pack from persisted artifacts."""
-    env = op_audit_export(args.run)
-    _print_envelope(env)
-    for cp in env["checkpoints"]:
-        print(f"unresolved: {cp}")
-    return _envelope_exit_code(env["status"])
+    return render_envelope(op_audit_export(args.run))
 
 
 def _cmd_ingest(args: argparse.Namespace) -> int:
-    run_dir = _resolve_run(args.run)
-    areas: list[SeriesMapping] = []
-    for item in args.area:
-        alias, eq, col = item.partition("=")
-        if not eq:
-            print(f"invalid --area (expected ALIAS=COL): {item}", file=sys.stderr)
-            return 1
-        areas.append(SeriesMapping(alias.strip(), col.strip()))
-    mapping = TabularMapping(sheet=args.sheet, station_col=args.station_col, areas=areas)
-    try:
-        ingest_tabular(run_dir, args.source, mapping)
-    except IngestError as e:
-        for err in e.errors:
-            print(err, file=sys.stderr)
-        return 1
-    print(str(run_dir / "tabular.json"))
-    return 0
+    return render_envelope(
+        op_ingest(args.run, args.source, sheet=args.sheet, station_col=args.station_col,
+                  area_pairs=args.area)
+    )
 
 
 def _cmd_volume(args: argparse.Namespace) -> int:
-    run_dir = _resolve_run(args.run)
-    try:
-        table = load_tabular(run_dir)
-        result = compute_aea(table, args.start, args.end, series=args.series)
-        write_volume(run_dir, result)
-    except (IngestError, VolumeError) as e:
-        for err in e.errors:
-            print(err, file=sys.stderr)
-        return 1
-    print(str(run_dir / "volume.json"))
-    return 0
+    return render_envelope(op_volume(args.run, args.start, args.end, series=args.series))
 
 
 def _cmd_lift(args: argparse.Namespace) -> int:
@@ -493,145 +439,26 @@ def _cmd_dossier(args: argparse.Namespace) -> int:
         return 1
 
 
-def _default_profile() -> MappingProfile:
-    """Tracer mapping profile (existing=HT, design=TK, closure=CLOSE)."""
-    return MappingProfile(
-        schema_version=1,
-        version="1",
-        units="metres",
-        gap_tolerance=Decimal("0.010"),
-        rules=[
-            RoleRule("existing", ["HT"], [], []),
-            RoleRule("design", ["TK"], [], []),
-            RoleRule("closure", ["CLOSE"], [], []),
-        ],
-    )
-
-
-def _parse_region(text: str) -> Region:
-    parts = text.split(",")
-    if len(parts) != 4:
-        raise GeometryError(["region must be xmin,ymin,xmax,ymax"])
-    return Region(*(Decimal(p.strip()) for p in parts))
-
-
 def _cmd_discover(args: argparse.Namespace) -> int:
-    run_dir = _resolve_run(args.run)
-    try:
-        work = run_dir / "work"
-        work.mkdir(parents=True, exist_ok=True)
-        src = Path(args.dxf).resolve()
-        target = work / src.name
-        if src != target.resolve():
-            shutil.copy2(src, target)
-        require_working_dxf(run_dir, target)
-        model = parse_dxf(target)
-        region = _parse_region(args.region)
-        # D-06/CR-05: a promoted or edited profile survives rediscover; write the
-        # default only on the first discover when no profile.json exists yet.
-        if (run_dir / "profile.json").exists():
-            profile = load_profile(run_dir)
-        else:
-            profile = _default_profile()
-            write_profile(run_dir, profile)
-        assign = None
-        if args.assign:
-            assign = json.loads(Path(args.assign).read_text(encoding="utf-8"))
-        proposals = discover(run_dir, model, region, profile, assign=assign)
-        write_sections(run_dir, proposals)
-    except (CadError, GeometryError) as e:
-        for err in e.errors:
-            print(err, file=sys.stderr)
-        return 1
-    print(str(run_dir / "sections.json"))
-    return 0
+    return render_envelope(op_discover(args.run, args.dxf, args.region, assign=args.assign))
 
 
 def _cmd_confirm(args: argparse.Namespace) -> int:
-    run_dir = _resolve_run(args.run)
-    try:
-        summary = json.loads(Path(args.summary).read_text(encoding="utf-8"))
-        path = confirm_section(run_dir, summary)
-    except ProfileError as e:
-        for err in e.errors:
-            print(err, file=sys.stderr)
-        return 1
-    print(str(path))
-    return 0
+    return render_envelope(op_confirm(args.run, args.summary))
 
 
 def _cmd_areas(args: argparse.Namespace) -> int:
-    run_dir = _resolve_run(args.run)
-    try:
-        payload = compute_areas(run_dir)
-        write_areas(run_dir, payload)
-    except AreaError as e:
-        for err in e.errors:
-            print(err, file=sys.stderr)
-        return 1
-    print(str(run_dir / "areas.json"))
-    if payload["run_status"] == "paused":
-        print("paused")
-        return 2
-    return 0
+    return render_envelope(op_areas(args.run))
 
 
 def _cmd_repair(args: argparse.Namespace) -> int:
-    run_dir = _resolve_run(args.run)
     if args.propose:
-        return _propose_repair(args, run_dir)
-    if args.reject and not args.reason:
-        print("--reason is required with --reject", file=sys.stderr)
-        return 1
-    if not args.proposal_id:
-        print("--proposal-id is required with --accept or --reject", file=sys.stderr)
-        return 1
-    try:
-        if args.accept:
-            apply_repair(run_dir, args.proposal_id)
-        else:
-            reject_repair(run_dir, args.proposal_id, path=args.path, reason=args.reason)
-    except GeometryError as e:
-        for err in e.errors:
-            print(err, file=sys.stderr)
-        return 1
-    print(str(run_dir))
-    return 0
-
-
-def _propose_repair(args: argparse.Namespace, run_dir: Path) -> int:
-    """Persist repairs.json for one section by calling propose_repairs, so a
-    later kcs repair --accept has a proposal_id to reference (IN-01, MAP-03).
-    Argument wiring only; no business math in the driver."""
-    try:
-        work = run_dir / "work"
-        dxf = next(p for p in work.glob("*.dxf"))
-        require_working_dxf(run_dir, dxf)
-        model = parse_dxf(dxf)
-        profile = load_profile(run_dir)
-        tol, _units = effective_gap_tolerance(run_dir)
-        sections = json.loads(
-            (run_dir / "sections.json").read_text(encoding="utf-8")
-        ).get("sections", [])
-        sec = next((s for s in sections if s["section_id"] == args.section), None)
-        if sec is None:
-            raise GeometryError([f"no discovered section {args.section}"])
-        owned = {e["handle"] for e in sec.get("entities", [])}
-        section = SimpleNamespace(
-            entities=[e for e in model.entities if e.handle in owned]
+        return render_envelope(op_repair_propose(args.run, args.section))
+    if args.reject:
+        return render_envelope(
+            op_repair_reject(args.run, args.proposal_id, path=args.path, reason=args.reason)
         )
-        proposals = propose_repairs(run_dir, model, section, profile, tol)
-        if not proposals:
-            raise GeometryError([f"no repair proposals for section {args.section}"])
-    except (CadError, GeometryError, StopIteration) as e:
-        if isinstance(e, StopIteration):
-            print("no .dxf under run/work; run kcs discover first", file=sys.stderr)
-        else:
-            for err in e.errors:
-                print(err, file=sys.stderr)
-        return 1
-    print(str(run_dir / "repairs.json"))
-    return 0
+    return render_envelope(op_repair_accept(args.run, args.proposal_id))
 
 
 def build_parser() -> argparse.ArgumentParser:
