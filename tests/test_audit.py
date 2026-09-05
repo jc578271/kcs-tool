@@ -24,6 +24,7 @@ def _load(name):
 
 
 def _write_json(path, obj):
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
