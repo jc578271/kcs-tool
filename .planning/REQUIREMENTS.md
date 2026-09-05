@@ -43,7 +43,7 @@ Requirements for initial release. Each maps to roadmap phases.
 - [x] **DOC-02**: User can export a PDF of the KCS print set with print areas honored
 - [x] **DOC-03**: User can export a working quantity workbook (xlsx) at per-station grain for checking before opening the XLSM
 - [ ] **AUD-01**: User can inspect an audit JSON that records source hashes, mapping version, chosen entity ids, polygons, areas, lengths, AEA formula, rounding stage, and approval decisions
-- [ ] **AUD-02**: User can fail a run when golden K95 `Km30+620–Km30+800` or K98 `Km30+087–Km30+220` differs after documented rounding, with station/lift/cell coordinates
+- [x] **AUD-02**: User can fail a run when golden K95 `Km30+620–Km30+800` or K98 `Km30+087–Km30+220` differs after documented rounding, with station/lift/cell coordinates
 - [ ] **RUN-01**: User can drive the same calculation core from Antigravity, CLI, and MCP so chat, tests, and CAD produce the same numbers
 
 ## v2 Requirements
@@ -114,7 +114,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | DOC-02 | Phase 5 | Complete |
 | DOC-03 | Phase 5 | Complete |
 | AUD-01 | Phase 6 | Pending |
-| AUD-02 | Phase 6 | Pending |
+| AUD-02 | Phase 6 | Complete |
 | RUN-01 | Phase 6 | Pending |
 
 **Coverage:**
