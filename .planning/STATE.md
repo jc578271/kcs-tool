@@ -3,16 +3,16 @@ gsd_state_version: 1.0
 current_phase: 06
 current_phase_name: Audit Pack and One Core
 status: executing
-stopped_at: Completed 06-03-PLAN.md
-last_updated: "2026-09-05T09:50:44.164Z"
+stopped_at: Completed 06-04-PLAN.md
+last_updated: "2026-09-05T10:06:41.652Z"
 last_activity: 2026-09-05
 last_activity_desc: Phase 06 execution started
-state_head: dad960437fd6429ffeeed9225a2dc1f62720ba5b
+state_head: 5795a9b869e55409ee550c347ee62a5cde8bfadb
 progress:
   total_phases: 7
   completed_phases: 5
   total_plans: 35
-  completed_plans: 33
+  completed_plans: 34
   percent: 71
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-04)
 ## Current Position
 
 Phase: 06 (Audit Pack and One Core) — EXECUTING
-Plan: 4 of 5
+Plan: 5 of 5
 Status: Ready to execute
 Last activity: 2026-09-05 — Phase 06 execution started
 
@@ -82,6 +82,7 @@ Progress: [███████░░░] 71%
 | Phase 06 P06-01 | 14 | 3 tasks | 8 files |
 | Phase 06 P06-02 | 4 | 2 tasks | 8 files |
 | Phase 06 P06-03 | 2 min | 2 tasks | 2 files |
+| Phase 06 P06-04 | 15m | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -134,6 +135,9 @@ Recent decisions affecting current work:
 - [Phase 06]: 06-03: audit payload embeds effective geometry chain, AEA step traces, lift locators and workbook sheet/cell identities; quantities keys singular per domain per the Wave 0 contract
 - [Phase 06]: 06-03: build_audit writes draft/accepted itself and write_audit wraps it returning the Path; ops.py unchanged
 - [Phase 06]: 06-03: dossier pdf/promote rows classify stale with 'no current content hash available' until 06-04 writes D-14/D-16 provenance fields
+- [Phase 06]: 06-04: token gate/action vocabulary keeps audit classifier keys effective (lift:approve:{sid}, lift:range, dossier:print_manifest); pdf/promote classify stale like legacy
+- [Phase 06]: 06-04: reviewer enforcement in ops (_official_reviewer_error), core token builders keep 'human' default for direct-core compatibility
+- [Phase 06]: 06-04: verify_golden fails closed with GoldenGateError on missing tabular.json (D-05)
 
 ### Pending Todos
 
@@ -153,6 +157,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-05T09:50:34.097Z
-Stopped at: Completed 06-03-PLAN.md
+Last session: 2026-09-05T10:06:41.257Z
+Stopped at: Completed 06-04-PLAN.md
 Resume file: None
