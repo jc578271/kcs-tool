@@ -340,7 +340,9 @@ async def test_proposal_returns_summary_payload_hash(tmp_path, monkeypatch):
 
 @pytest.mark.anyio
 async def test_mcp_lift_commit_refuses_without_tokens(tmp_path):
-    """lift_commit without range/section approval tokens is not status ok
+    """lift_commit with the required range_id/output but without approval
+    tokens is not status ok, and the error names the missing gate — the call
+    reaches assert_lift_writable instead of stopping at the argument check
     (MAP-04, D-05)."""
     from kcs_mcp.server import mcp as kcs_server
     from mcp.shared.memory import create_connected_server_and_client_session
@@ -350,10 +352,15 @@ async def test_mcp_lift_commit_refuses_without_tokens(tmp_path):
     async with create_connected_server_and_client_session(kcs_server) as session:
         result = await session.call_tool(
             "lift_commit",
-            {"run": str(run_dir), "output_path": str(tmp_path / "out.dwg")},
+            {
+                "run": str(run_dir),
+                "range_id": "30620-30800",
+                "output": str(tmp_path / "out.dwg"),
+            },
         )
     envelope = json.loads(result.content[0].text)
     assert envelope["status"] != "ok"
+    assert "required" not in " ".join(envelope.get("errors", []))
 
 
 @pytest.mark.anyio

@@ -658,12 +658,16 @@ def op_dossier_select(
             "error", errors=["--start, --end and --k-class are required with --select"]
         )
     if templates_root is None:
-        return envelope(
-            "error",
-            errors=[
-                "no templates root found; pass --templates <dir> (default repo templates/)"
-            ],
-        )
+        # Same driver parity as CLI --select and op_dossier_fill: fall back to
+        # the repo templates/ root, error only when that is absent too.
+        templates_root = _repo_templates_root()
+        if templates_root is None:
+            return envelope(
+                "error",
+                errors=[
+                    "no templates root found; pass --templates <dir> (default repo templates/)"
+                ],
+            )
     try:
         station_count, lift_count = _dossier_counts(run_dir, k_class, start, end)
         path = template_map.select_template(

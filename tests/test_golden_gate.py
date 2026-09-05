@@ -234,3 +234,19 @@ def test_uncovered_domain_fails_closed(tmp_path):
     with pytest.raises(GoldenGateError) as ei:
         verify_golden(run_dir)
     assert "k98_km30087_km30220.json" in " ".join(ei.value.errors)
+
+
+def test_interval_count_mismatch_is_its_own_row(tmp_path):
+    """A fixture whose displayed-interval count differs from the computed
+    interval count gets an explicit count-mismatch row — zip() must not
+    silently truncate the walk (WR-03, D-06)."""
+    from kcs_core.golden_gate import collect_fixture_mismatches
+
+    fixture = _load(K95_FIXTURE.name)
+    table = _table_from_fixture(fixture)
+    result = compute_aea(table, fixture["range_start"], fixture["range_end"])
+    bad = dict(fixture)
+    bad["displayed_intervals"] = fixture["displayed_intervals"][:-1]  # one short
+    mismatches = collect_fixture_mismatches(result, bad, source=K95_FIXTURE.name)
+    locations = " | ".join(str(m["location"]) for m in mismatches)
+    assert "interval count" in locations

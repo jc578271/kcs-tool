@@ -104,6 +104,21 @@ def collect_fixture_mismatches(result, fixture, source: str = "fixture") -> list
 
     displayed = fixture.get("displayed_intervals")
     if displayed is not None:
+        if len(displayed) != len(intervals):
+            # zip() alone stops at the shorter list, silently dropping extra or
+            # missing intervals (WR-03); the count divergence is its own row.
+            rows.append(
+                _row(
+                    source,
+                    f"interval count (fixture {len(displayed)} vs computed {len(intervals)})",
+                    f"{len(displayed)} intervals",
+                    f"{len(intervals)} intervals",
+                    {},
+                    result.formula,
+                    result.profile_version,
+                    _locators(series, None, None, None),
+                )
+            )
         for i, (interval, expected) in enumerate(zip(intervals, displayed)):
             actual = str(profile.round_report(interval.volume))
             if actual != expected:
@@ -127,6 +142,19 @@ def collect_fixture_mismatches(result, fixture, source: str = "fixture") -> list
 
     lengths = fixture.get("lengths")
     if lengths is not None:
+        if len(lengths) != len(intervals):
+            rows.append(
+                _row(
+                    source,
+                    f"length count (fixture {len(lengths)} vs computed {len(intervals)})",
+                    f"{len(lengths)} lengths",
+                    f"{len(intervals)} lengths",
+                    {},
+                    result.formula,
+                    result.profile_version,
+                    _locators(series, None, None, None),
+                )
+            )
         for i, (interval, expected) in enumerate(zip(intervals, lengths)):
             actual = str(interval.length)
             if actual != str(expected):
@@ -177,9 +205,10 @@ def fingerprint(fixture_identities: list[dict]) -> str:
 
 def _append_state(run_dir: Path, fp: str, result: str, at: datetime, report_path: Path) -> Path:
     """Append one golden_state.json row on a result transition. Rows are never
-    erased (D-08); a consecutive identical result with the same fingerprint
-    updates only the report, so the ledger records state changes rather than
-    polls — the last row is always the current gate state."""
+    erased (D-08); a consecutive identical result with the same fingerprint is
+    a no-op (the report file was already replaced in place), so the ledger
+    records state changes rather than polls — the last row is always the
+    current gate state."""
     from kcs_core.dossier import _write_json_atomic  # lazy: avoids the gate<->dossier cycle
 
     path = run_dir / "golden_state.json"

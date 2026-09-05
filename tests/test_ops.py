@@ -385,3 +385,18 @@ def test_cli_lift_approve_section_requires_reviewer(tmp_path, monkeypatch):
     )
     assert rc == 1
     assert "--reviewer" in err
+
+def test_dossier_select_templates_root_default(tmp_path, monkeypatch):
+    """op_dossier_select falls back to the repo templates root like the CLI;
+    only when that is absent too does it error 'no templates root found'
+    (WR-05, D-12 driver parity)."""
+    import kcs_core.ops as ops_mod
+    from kcs_core.ops import op_dossier_select
+
+    run_dir = _fixture_run(tmp_path, monkeypatch)
+    # no templates root anywhere: the default path still runs and errors on
+    # the missing root, not on a dead parameter
+    monkeypatch.setattr(ops_mod, "_repo_templates_root", lambda: None)
+    env = op_dossier_select(str(run_dir), "30620", "30800", "K95")
+    assert env["status"] == "error"
+    assert "no templates root found" in " ".join(env.get("errors", []))

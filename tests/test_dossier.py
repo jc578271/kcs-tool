@@ -1796,7 +1796,10 @@ def test_cli_select_no_templates_root(tmp_path, capsys, monkeypatch):
 
     run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
     _seed_remaining(run_dir, [("Km30+087", "100.00", "ok")])
+    # CR: op_dossier_select now falls back to the repo root for CLI/MCP
+    # parity, so both resolvers must be absent to exercise the no-root path.
     monkeypatch.setattr("kcs_cli.main._repo_templates_root", lambda: None)
+    monkeypatch.setattr("kcs_core.ops._repo_templates_root", lambda: None)
     rc = main(
         [
             "dossier", "--select",

@@ -83,8 +83,8 @@ def volume(run: str, start: str, end: str, series: list[str] | None = None) -> s
 
 @mcp.tool()
 def discover(run: str, dxf: str, region: str, assign: str | None = None) -> str:
-    """Propose sections in a CAD region ("xmin,ymin,xmax,ymax"); region is a
-    run-relative assignment JSON when given."""
+    """Propose sections in a CAD region ("xmin,ymin,xmax,ymax"); assign is the
+    run-relative role-assignment JSON when given."""
     return _dumps(ops.op_discover(run, dxf, region, assign=assign))
 
 
