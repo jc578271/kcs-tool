@@ -69,6 +69,14 @@ from kcs_core.result import (
     write_sections,
     write_volume,
 )
+from kcs_core.ops import (
+    exit_code as _envelope_exit_code,
+)
+from kcs_core.ops import (
+    op_audit_export,
+    op_verify_golden,
+    resolve_run as _resolve_run,
+)
 from kcs_core.run import StartRunError, start_run, verify_sources
 from kcs_core.station import Ambiguous, NamedPeg, Station, parse_station
 from kcs_core.tabular import IngestError, SeriesMapping, TabularMapping, ingest_tabular
@@ -126,12 +134,38 @@ def _cmd_check(args: argparse.Namespace) -> int:
     return 0 if status == "active" else 2
 
 
-def _resolve_run(run: str) -> Path:
-    target = Path(run)
-    if not target.exists():
-        # treat the argument as a run_id under cwd/runs/ (D-13)
-        target = Path.cwd() / "runs" / run
-    return target
+def _print_envelope(env: dict) -> None:
+    """Shared ops-envelope render (D-06/D-10): artifact paths on stdout, errors
+    on stderr. Never dumps the full mismatches list to stdout."""
+    for artifact in env["artifacts"]:
+        print(artifact)
+    for err in env["errors"]:
+        print(err, file=sys.stderr)
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    """kcs verify --run DIR: the same op_verify_golden the MCP tool calls."""
+    env = op_verify_golden(args.run)
+    _print_envelope(env)
+    data = env.get("data") or {}
+    first = data.get("first_mismatch")
+    if first:
+        print(
+            f"first mismatch: {first['location']} expected "
+            f"{first['expected_display']} got {first['actual_display']}"
+        )
+    if env["status"] != "ok":
+        print(f"mismatch_count: {data.get('mismatch_count', 0)}")
+    return _envelope_exit_code(env["status"])
+
+
+def _cmd_audit(args: argparse.Namespace) -> int:
+    """kcs audit --run DIR: build the audit pack from persisted artifacts."""
+    env = op_audit_export(args.run)
+    _print_envelope(env)
+    for cp in env["checkpoints"]:
+        print(f"unresolved: {cp}")
+    return _envelope_exit_code(env["status"])
 
 
 def _cmd_ingest(args: argparse.Namespace) -> int:
@@ -624,6 +658,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_check = sub.add_parser("check", help="verify recorded sources are unchanged")
     p_check.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
     p_check.set_defaults(func=_cmd_check)
+
+    p_verify = sub.add_parser(
+        "verify", help="verify the run against both committed golden fixtures"
+    )
+    p_verify.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_verify.set_defaults(func=_cmd_verify)
+
+    p_audit = sub.add_parser(
+        "audit", help="build the audit pack from persisted run artifacts"
+    )
+    p_audit.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_audit.set_defaults(func=_cmd_audit)
 
     p_ingest = sub.add_parser("ingest", help="ingest a tidy tabular source into the run")
     p_ingest.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
