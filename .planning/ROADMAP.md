@@ -219,12 +219,12 @@ Plans:
   3. User can drive the same calculation core from Antigravity, CLI, and MCP so chat, tests, and CAD produce the same numbers
   4. User sees CLI and MCP refuse commit without the same checkpoint approval tokens
 
-**Plans:** 5 plans
+**Plans:** 1/5 plans executed
 
 Plans:
 **Wave 1**
 
-- [ ] 06-01-PLAN.md — Wave 0 tests, mcp 1.x pin, package-legitimacy checkpoint
+- [x] 06-01-PLAN.md — Wave 0 tests, mcp 1.x pin, package-legitimacy checkpoint
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -265,5 +265,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 3. Confirmed DWG Geometry | 8/8 | Complete    | 2026-09-01 |
 | 4. Remaining Quantities and Lift Cut | 5/5 | Complete    | 2026-09-02 |
 | 5. KCS Dossier Export | 10/10 | Complete    | 2026-09-04 |
-| 6. Audit Pack and One Core | 0/5 | Not started | - |
+| 6. Audit Pack and One Core | 1/5 | In Progress|  |
 | 7. Confirmed PDF/Image Ingest | 0/? | Not started | - |

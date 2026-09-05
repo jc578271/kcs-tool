@@ -3,16 +3,16 @@ gsd_state_version: 1.0
 current_phase: 06
 current_phase_name: Audit Pack and One Core
 status: executing
-stopped_at: Phase 6 context gathered
-last_updated: "2026-09-05T08:01:02.172Z"
-last_activity: 2026-09-04
-last_activity_desc: Phase 05 complete, transitioned to Phase 6
-state_head: 434c3892855f38adfcd540c103fea16cb43096db
+stopped_at: Completed 06-01-PLAN.md
+last_updated: "2026-09-05T09:38:08.627Z"
+last_activity: 2026-09-05
+last_activity_desc: Phase 06 execution started
+state_head: f74d1f9bae58017e0766091264731b0b6b1598c6
 progress:
   total_phases: 7
   completed_phases: 5
   total_plans: 35
-  completed_plans: 30
+  completed_plans: 31
   percent: 71
 ---
 
@@ -23,16 +23,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-04)
 
 **Core value:** Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm chứng, khớp hồ sơ mẫu đã duyệt sau cùng quy tắc làm tròn.
-**Current focus:** Phase 6 — Audit Pack and One Core
+**Current focus:** Phase 06 — Audit Pack and One Core
 
 ## Current Position
 
-Phase: 06 (Audit Pack and One Core) — READY TO EXECUTE
-Plan: Not started
+Phase: 06 (Audit Pack and One Core) — EXECUTING
+Plan: 2 of 5
 Status: Ready to execute
-Last activity: 2026-09-04 — Phase 05 complete, transitioned to Phase 6
+Last activity: 2026-09-05 — Phase 06 execution started
 
-Progress: [█████████░░] 71%
+Progress: [███████░░░] 71%
 
 ## Performance Metrics
 
@@ -79,6 +79,7 @@ Progress: [█████████░░] 71%
 | Phase 04-remaining-quantities-and-lift-cut P05 | 130 | 2 tasks | 5 files |
 | Phase 05-kcs-dossier-export P01 | 4 min | 2 tasks | 8 files |
 | Phase 05 P10 | 6 | 3 tasks | 4 files |
+| Phase 06 P06-01 | 14 | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -124,6 +125,8 @@ Recent decisions affecting current work:
 - [Phase 04]: Preview overlay DXF is the D-14 source/reference identity (envelope + upper reference); component_id stored as appid-KCS xdata and in the hashed preview JSON (D-15)
 - [Phase 04]: Range gate is the only commit license, bound to the canonical {section_id: preview_hash}; sequential --preview never cross-invalidates; commit.json is one output_path .dwg, core never writes a DWG (D-16, T-04-01)
 - [Phase 05-kcs-dossier-export]: Fingerprint fixtures (template_fingerprint_k95/k98.json) extracted from the live sample XLSMs read-only (zipfile + openpyxl, never Workbook.save) so package_parts counts, sheets, print areas and capacity are real; mitigates T-05-01/T-05-02. — Wave 0 seed only: derived_formulas holds the five live D-03 refs (KL!F13, KL!E14, KL!I14, dtich!G60, dtich!G77); the full station/interval/total address list is deferred to 05-03 per RESEARCH A2 and the plan's "do not invent a guessed full list". capacity_lifts 0 for both classes (station-grain data band only); defined_names limited to lytrinh1 (intersects mapped refs), excluding the ~599-name junk dump.
+- [Phase 06]: Pin mcp[cli]>=1.17,<2 (resolved 1.29.1) after human package-legitimacy approval; never 2.x — PyPI author is the Linux Foundation MCP project (github.com/modelcontextprotocol/python-sdk); 59 releases in the 1.x line; 1.27.2 already runs in autocad-mcp and excel-mcp-server venvs; read-only uv pip compile resolves 1.29.1; user approved the blocking-human checkpoint
+- [Phase 06]: Wave 0 tests fix the 06-02..06-05 API contracts (collect_fixture_mismatches, verify_golden(run_dir), assert_official_writable, build_audit/write_audit/classify_decisions, op_* envelopes, typed FastMCP tools) — Nyquist seeding: named tests exist before implementation; production imports live inside test bodies so pytest collection succeeds while modules are RED
 
 ### Pending Todos
 
@@ -143,6 +146,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-05T06:58:28.155Z
-Stopped at: Phase 6 context gathered
-Resume file: .planning/phases/06-audit-pack-and-one-core/06-CONTEXT.md
+Last session: 2026-09-05T09:37:58.606Z
+Stopped at: Completed 06-01-PLAN.md
+Resume file: None
