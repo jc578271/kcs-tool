@@ -205,6 +205,13 @@ No new surface: the builder ingests persisted JSON only, never reads source bina
 - 06-04 can add remaining op_* handlers beside op_verify_golden/op_audit_export/op_volume and write D-14 provenance fields (timestamp, driver, core_version, gate, action, summary_text, canonical_payload) on new approval rows — classify_decisions already keeps rows carrying those fields as provenance "current"
 - 06-05 parity/MCP work can consume the audit payload keys and the classify output as-is
 
+## Self-Check: PASSED
+
+- key-files.modified exist on disk (src/kcs_core/audit.py, tests/test_audit.py, 06-03-SUMMARY.md)
+- `git log --oneline --all --grep="06-03"` returns the plan's 4 commits (8c18ac1, aeb238e, dad9604, 32c8cef)
+- All task acceptance criteria re-run: PASS (tests/test_audit.py 9/9; plan verification 33 passed, 1 deselected by the plan's own -k filter)
+- requirements gate: `requirements.ready-ids` reports AUD-01 not ready (shared with remaining 06-04/06-05 scope) — mark-complete intentionally skipped per the shared-ID gate
+
 ---
 *Phase: 06-audit-pack-and-one-core*
 *Completed: 2026-09-05*
