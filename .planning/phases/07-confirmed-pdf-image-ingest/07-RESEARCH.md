@@ -404,14 +404,17 @@ doc.save(path)  # then assert extraction + calibration + area on known coordinat
 | A4 | `pymupdf.open` image-doc 96-dpi page-space conversion is stable across 1.28.x | Pitfall 1 | Verified empirically on 1.28.2 only; the calibration evidence records the factor so a future change is visible, not silently absorbed |
 | A5 | The D-16 paired reference geometry can be reused from an existing Phase 3-confirmed run's summaries | Validation Architecture | If no suitable confirmed run exists in `runs/`, the exercise needs a fresh confirm pass on the work copy first |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Which sample sections and anchors for the D-16 exercise?**
+1. **RESOLVED: Which sample sections and anchors for the D-16 exercise?**
    - What we know: `templates/` contains **no cross-section PDF or image** (only a payment-summary PDF) — the paired sources must be *generated* from a work copy of `BVHC dao dap dot 13.dwg` `[VERIFIED: templates tree listing this session]`. D-16 explicitly defers section/anchor selection.
-   - Recommendation: during planning, add a small UAT task: AutoCAD MCP host opens a work copy, plots one section page to PDF (recorded host sequence like `HOST_SEQUENCE` in cad.py), PyMuPDF renders the raster twin from that same PDF, and the user marks the real anchors. No fixture numbers are invented.
-2. **Accepted-audit treatment for PDF/image-only runs** (Pitfall 11). Recommendation: keep the golden gate untouched; document that PDF-only runs remain `audit-DRAFT.json` unless the planner adds an explicitly-named phase-7 parity acceptance condition. Fail-closed default.
-3. **Calibration anchor projection detail:** Euclidean pair distance vs projection onto the confirmed tim axis. Recommendation: Euclidean pair distance (simplest, exact for axis-aligned marks), with anchors required inside the region; planner may refine under Claude's discretion.
-4. **Mixed-source ranges** (a PDF station between DWG stations in one AEA range). The kernel supports it (any station series works); the D-04 primary-source rule keeps identity clean. Recommendation: allow it; the parity exercise uses single-source ranges.
+   - Plan-locked answer: D-16 is end-of-phase human UAT in 07-04, not a unit fixture. AutoCAD MCP opens a work copy, plots or exports one or two confirmed pages to a new PDF under the run, pymupdf writes a PNG raster twin as a new file, and the user marks the real anchors on that plot. Do not invent fixture measurements or sample-DWG numbers (D-16).
+2. **RESOLVED: Accepted-audit treatment for PDF/image-only runs** (Pitfall 11).
+   - Plan-locked answer: keep the golden gate untouched. PDF/image-only runs remain `audit-DRAFT.json`. `verify_golden` still requires `tabular.json` and both K95/K98 fixtures (07-04 `test_pdf_only_run_stays_draft`).
+3. **RESOLVED: Calibration anchor projection detail:** Euclidean pair distance vs projection onto the confirmed tim axis.
+   - Plan-locked answer: Euclidean pair distance via the existing `geometry._distance` Decimal helper; anchors must sit inside the region (07-02 `derive_calibration`).
+4. **RESOLVED: Mixed-source ranges** (a PDF station between DWG stations in one AEA range).
+   - Plan-locked answer: mixed-source AEA is allowed under the D-04 primary-source rule (one primary geometry per canonical station). The 07-02 parity tracer uses single-source ranges.
 
 ## Environment Availability
 

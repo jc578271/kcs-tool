@@ -265,6 +265,9 @@ Plans:
 **Wave 3** *(blocked on Wave 2 completion)*
 
 - [ ] 07-03-PLAN.md — Raster drafts, edits, fragments, primary station, external measure
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
 - [ ] 07-04-PLAN.md — Audit projection and D-16 paired UAT
 
 ## Progress
