@@ -3,16 +3,16 @@ gsd_state_version: 1.0
 current_phase: 06
 current_phase_name: Audit Pack and One Core
 status: executing
-stopped_at: Completed 06-02-PLAN.md
-last_updated: "2026-09-05T09:44:03.189Z"
+stopped_at: Completed 06-03-PLAN.md
+last_updated: "2026-09-05T09:50:44.164Z"
 last_activity: 2026-09-05
 last_activity_desc: Phase 06 execution started
-state_head: d55da8d27d1aca669463a5d61bcc135abbf9bade
+state_head: dad960437fd6429ffeeed9225a2dc1f62720ba5b
 progress:
   total_phases: 7
   completed_phases: 5
   total_plans: 35
-  completed_plans: 32
+  completed_plans: 33
   percent: 71
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-04)
 ## Current Position
 
 Phase: 06 (Audit Pack and One Core) — EXECUTING
-Plan: 3 of 5
+Plan: 4 of 5
 Status: Ready to execute
 Last activity: 2026-09-05 — Phase 06 execution started
 
@@ -81,6 +81,7 @@ Progress: [███████░░░] 71%
 | Phase 05 P10 | 6 | 3 tasks | 4 files |
 | Phase 06 P06-01 | 14 | 3 tasks | 8 files |
 | Phase 06 P06-02 | 4 | 2 tasks | 8 files |
+| Phase 06 P06-03 | 2 min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -128,6 +129,11 @@ Recent decisions affecting current work:
 - [Phase 05-kcs-dossier-export]: Fingerprint fixtures (template_fingerprint_k95/k98.json) extracted from the live sample XLSMs read-only (zipfile + openpyxl, never Workbook.save) so package_parts counts, sheets, print areas and capacity are real; mitigates T-05-01/T-05-02. — Wave 0 seed only: derived_formulas holds the five live D-03 refs (KL!F13, KL!E14, KL!I14, dtich!G60, dtich!G77); the full station/interval/total address list is deferred to 05-03 per RESEARCH A2 and the plan's "do not invent a guessed full list". capacity_lifts 0 for both classes (station-grain data band only); defined_names limited to lytrinh1 (intersects mapped refs), excluding the ~599-name junk dump.
 - [Phase 06]: Pin mcp[cli]>=1.17,<2 (resolved 1.29.1) after human package-legitimacy approval; never 2.x — PyPI author is the Linux Foundation MCP project (github.com/modelcontextprotocol/python-sdk); 59 releases in the 1.x line; 1.27.2 already runs in autocad-mcp and excel-mcp-server venvs; read-only uv pip compile resolves 1.29.1; user approved the blocking-human checkpoint
 - [Phase 06]: Wave 0 tests fix the 06-02..06-05 API contracts (collect_fixture_mismatches, verify_golden(run_dir), assert_official_writable, build_audit/write_audit/classify_decisions, op_* envelopes, typed FastMCP tools) — Nyquist seeding: named tests exist before implementation; production imports live inside test bodies so pytest collection succeeds while modules are RED
+- [Phase 06]: 06-03: accepted audit gate reads the recorded run.json status (verify_sources would mutate run.json from the read-only builder) and gates areas/lift/dossier only when their artifacts exist
+- [Phase 06]: 06-03: classify_decisions infers legacy ledger rows' lookup keys from the ledger vocabulary for matching only; gate/action are never written back or invented (D-14)
+- [Phase 06]: 06-03: audit payload embeds effective geometry chain, AEA step traces, lift locators and workbook sheet/cell identities; quantities keys singular per domain per the Wave 0 contract
+- [Phase 06]: 06-03: build_audit writes draft/accepted itself and write_audit wraps it returning the Path; ops.py unchanged
+- [Phase 06]: 06-03: dossier pdf/promote rows classify stale with 'no current content hash available' until 06-04 writes D-14/D-16 provenance fields
 
 ### Pending Todos
 
@@ -147,6 +153,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-05T09:44:02.783Z
-Stopped at: Completed 06-02-PLAN.md
+Last session: 2026-09-05T09:50:34.097Z
+Stopped at: Completed 06-03-PLAN.md
 Resume file: None
