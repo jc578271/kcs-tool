@@ -46,6 +46,20 @@ def _cal_kwargs(**overrides):
     return kwargs
 
 
+# the tracer anchors as a --anchors JSON payload (s_h and s_v stay Decimal 0.1)
+_TRACER_ANCHORS_JSON = json.dumps(
+    {
+        "h": [[100, 500], [200, 500]],
+        "real_distance": "10",
+        "v": [[80, 400], [80, 500]],
+        "real_delta": "10",
+        "tim": [100, 500],
+        "datum": [100, 500],
+        "datum_elev": "100",
+    }
+)
+
+
 def _synthetic_pdf(path: Path, pages: int = 2, texts=("Km30+620", "Km30+640")) -> Path:
     """Two-page vector PDF with known geometry and station words (07-02
     interfaces; no sample-DWG numbers, D-16)."""
@@ -502,17 +516,7 @@ def test_pdf_lobe_candidates_and_lobes_flag(tmp_path):
     before = sha256_file(src)
     sid = "pdf-p0-30620"
 
-    anchors = json.dumps(
-        {
-            "h": [[100, 500], [200, 500]],
-            "real_distance": "10",
-            "v": [[80, 400], [80, 500]],
-            "real_delta": "10",
-            "tim": [100, 500],
-            "datum": [100, 500],
-            "datum_elev": "100",
-        }
-    )
+    anchors = _TRACER_ANCHORS_JSON
     env = ops.op_pdf_calibration_propose(str(run_dir), str(src), 0, sid, RECT, anchors=anchors)
     assert env["status"] == "ok", env
     assert ops.op_pdf_calibration_approve(str(run_dir), section=sid, reviewer=RV)["status"] == "ok"
@@ -576,6 +580,90 @@ def test_pdf_lobe_candidates_and_lobes_flag(tmp_path):
     assert any("lobe" in e for e in bad["errors"])
     assert len(_geo_rows()) == rows_before
     assert sha256_file(src) == before  # source PDF bytes unchanged (D-01)
+
+
+def test_pdf_geometry_cli_lobes(tmp_path, monkeypatch):
+    """kcs pdf --geometry and --approve-geometry accept --lobes (comma-separated
+    lobe ids) and pass them into the same ops (RUN-01, D-13, D-14, G-07-2):
+    --geometry --lobes writes the confirmed ids onto summary lobes while
+    units_confirmed stays False; --approve-geometry --lobes with reviewer RV
+    confirms the lobe and compute_section_areas pays exactly that component."""
+    from kcs_cli.main import main
+
+    from kcs_core import pdfimg
+
+    src = _lobe_pdf(tmp_path / "cli_lobes.pdf")
+    run_dir = start_run(tmp_path, [src])
+    monkeypatch.chdir(tmp_path)
+    sid = "pdf-p0-30620"
+    rect = "70,380,260,520"
+
+    def _cli(*extra):
+        assert main(["pdf", "--run", run_dir.name, *extra]) == 0
+
+    _cli(
+        "--calibrate",
+        "--source",
+        str(src),
+        "--page",
+        "0",
+        "--rect",
+        rect,
+        "--section",
+        sid,
+        "--station",
+        "Km30+620",
+        "--anchors",
+        _TRACER_ANCHORS_JSON,
+    )
+    _cli("--approve-calibration", "--section", sid, "--reviewer", RV)
+
+    picks = _lobe_picks(pdfimg.propose_paths(run_dir, src, 0, RECT))
+    _cli(
+        "--geometry",
+        "--source",
+        str(src),
+        "--page",
+        "0",
+        "--rect",
+        rect,
+        "--section",
+        sid,
+        "--station",
+        "Km30+620",
+        "--picks",
+        picks,
+    )
+    summary = json.loads((run_dir / "summaries" / f"{sid}.json").read_text(encoding="utf-8"))
+    big = max(summary["lobe_candidates"], key=lambda c: Decimal(c["area"]))["id"]
+
+    _cli(
+        "--geometry",
+        "--source",
+        str(src),
+        "--page",
+        "0",
+        "--rect",
+        rect,
+        "--section",
+        sid,
+        "--station",
+        "Km30+620",
+        "--picks",
+        picks,
+        "--lobes",
+        big,
+    )
+    lobed = json.loads((run_dir / "summaries" / f"{sid}.json").read_text(encoding="utf-8"))
+    assert lobed["lobes"] == [big]
+    assert lobed["units_confirmed"] is False  # propose never confirms units (D-14)
+
+    _cli("--approve-geometry", "--section", sid, "--lobes", big, "--reviewer", RV)
+    approved = json.loads((run_dir / "summaries" / f"{sid}.json").read_text(encoding="utf-8"))
+    assert approved["units_confirmed"] is True
+    assert approved["lobes"] == [big]
+    ed = next(a for a in compute_section_areas(run_dir, sid) if a.kind == "existing-design")
+    assert [c["component_id"] for c in ed.components] == [big]
 
 
 def test_raster_draft_geometry_approve_computes(tmp_path):
