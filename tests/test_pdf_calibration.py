@@ -349,6 +349,68 @@ def _ops_anchors() -> str:
     )
 
 
+def _wordless_pdf(path: Path) -> Path:
+    """A vector PDF whose page carries the tracer lines but NO text — words
+    propose no station, so the user must supply one (D-03)."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=842, height=595)
+    shape = page.new_shape()
+    for a, b in (
+        ((100, 500), (200, 500)),  # existing line
+        ((100, 480), (200, 480)),  # design line
+        ((100, 500), (100, 480)),  # closure at x=100
+        ((200, 500), (200, 480)),  # closure at x=200
+        ((80, 400), (80, 500)),  # vertical anchor line
+    ):
+        shape.draw_line(pymupdf.Point(*a), pymupdf.Point(*b))
+        shape.finish(color=(0, 0, 0), width=1)
+        shape.commit()
+    doc.save(path)
+    doc.close()
+    return path
+
+
+def test_calibrate_cli_station_overrides_proposal(tmp_path, monkeypatch):
+    """kcs pdf --calibrate forwards --station into op_pdf_calibration_propose:
+    on a scan-like page with no inside station words the explicit station wins
+    and the calibration lands on the derived id pdf-p0-30620.json (D-03,
+    G-07-4)."""
+    from kcs_cli.main import main
+
+    src = _wordless_pdf(tmp_path / "scan.pdf")
+    run_dir = start_run(tmp_path, [src])
+    monkeypatch.chdir(tmp_path)
+    rc = main(
+        [
+            "pdf",
+            "--calibrate",
+            "--run",
+            run_dir.name,
+            "--source",
+            str(src),
+            "--page",
+            "0",
+            "--rect",
+            "70,380,260,520",
+            "--section",
+            "30620",
+            "--station",
+            "Km30+620",
+            "--anchors",
+            _ops_anchors(),
+        ]
+    )
+    assert rc == 0
+    target = run_dir / "pdf" / "calibration" / "pdf-p0-30620.json"
+    assert target.is_file()
+    stored = json.loads(target.read_text(encoding="utf-8"))
+    assert stored["section"] == "pdf-p0-30620"
+    assert stored["station"] and stored["station"]["original"] == "Km30+620"
+    assert not (run_dir / "pdf" / "calibration" / "30620.json").exists()
+
+
 def test_calibrate_normalizes_bare_section_id(tmp_path):
     """--calibrate --section 30620 (bare canonical) writes the DERIVED id
     pdf-p0-30620.json — never a bare-canonical twin — and the triple summary
