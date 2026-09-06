@@ -392,6 +392,7 @@ dependencies = [
     { name = "ezdxf" },
     { name = "mcp", extra = ["cli"] },
     { name = "openpyxl" },
+    { name = "pymupdf" },
     { name = "pywin32" },
     { name = "shapely" },
 ]
@@ -402,25 +403,18 @@ dev = [
     { name = "ruff" },
 ]
 
-[package.dev-dependencies]
-dev = [
-    { name = "pymupdf" },
-]
-
 [package.metadata]
 requires-dist = [
     { name = "ezdxf", specifier = ">=1.4.4,<2" },
     { name = "mcp", extras = ["cli"], specifier = ">=1.17,<2" },
     { name = "openpyxl", specifier = ">=3.1.5,<4" },
+    { name = "pymupdf", specifier = ">=1.28.2,<2" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8,<10" },
     { name = "pywin32", specifier = ">=312" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.16" },
     { name = "shapely", specifier = "==2.1.2" },
 ]
 provides-extras = ["dev"]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pymupdf", specifier = ">=1.28.2,<2" }]
 
 [[package]]
 name = "markdown-it-py"
