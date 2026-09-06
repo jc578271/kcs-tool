@@ -35,6 +35,7 @@ from kcs_core.ops import (
     op_pdf_pages,
     op_pdf_paths,
     op_pdf_regions,
+    op_pdf_raster_draft,
     op_pdf_volume,
     op_repair_accept,
     op_repair_propose,
@@ -236,6 +237,16 @@ def _cmd_pdf(args: argparse.Namespace) -> int:
     """kcs pdf: route to exactly one PDF/image ingest op (D-01..D-14)."""
     if args.pages:
         return render_envelope(op_pdf_pages(args.run, args.source))
+    if args.draft:
+        return render_envelope(
+            op_pdf_raster_draft(args.run, args.section, args.drafts, args.proposer)
+        )
+    if args.edit:
+        return render_envelope(
+            op_pdf_geometry_propose(
+                args.run, None, 0, None, None, section=args.section, edit=args.edit
+            )
+        )
     if args.region:
         return render_envelope(op_pdf_regions(args.run, args.source, args.page, args.rect))
     if args.calibrate:
@@ -523,6 +534,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--region", action="store_true", help="mark a region rectangle on one page (D-02)"
     )
     pdf_action.add_argument(
+        "--draft",
+        action="store_true",
+        help="register Antigravity raster point drafts, untrusted until geometry "
+        "approval (D-10); needs --section, --drafts, --proposer",
+    )
+    pdf_action.add_argument(
+        "--edit",
+        help="line-point edit payload JSON {role, add, delete, change} on --section; "
+        "stale-dates the geometry approval only (D-11)",
+    )
+    pdf_action.add_argument(
         "--calibrate",
         action="store_true",
         help="derive the section-local calibration proposal (D-05..D-08)",
@@ -560,6 +582,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_pdf.add_argument(
         "--picks", help="path picks JSON: list of {path_id, role, confidence} (D-09)"
     )
+    p_pdf.add_argument(
+        "--drafts", help="raster drafts JSON: list of {line_id, points, confidence} (D-10)"
+    )
+    p_pdf.add_argument("--proposer", default=None, help="who proposed the raster drafts (D-10)")
     p_pdf.add_argument("--start", help="range start (--volume)")
     p_pdf.add_argument("--end", help="range end (--volume)")
     p_pdf.add_argument(

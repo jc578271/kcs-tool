@@ -1001,12 +1001,25 @@ def op_pdf_paths(run: str, source, page: int, rect) -> dict:
 
 
 def op_pdf_geometry_propose(
-    run: str, source, page: int, rect, picks, section: str | None = None, station=None
+    run: str,
+    source,
+    page: int,
+    rect,
+    picks,
+    section: str | None = None,
+    station=None,
+    edit=None,
 ) -> dict:
     """Normalize picked paths into a CAD-shaped summary proposal (D-13). The
     derived section id pdf-p{page}-{canonical} is checked against --section
-    BEFORE any write, so a mismatch leaves no partial artifacts (D-03)."""
+    BEFORE any write, so a mismatch leaves no partial artifacts (D-03). With
+    an edit payload (role plus add/delete/change points) the D-11 edit path
+    runs instead: one line is corrected on the persisted summary, the overlay
+    is regenerated, and a FRESH geometry approval is required — no approval
+    token is written here (D-11)."""
     run_dir = resolve_run(run)
+    if edit is not None:
+        return _pdf_geometry_edit(run_dir, section, edit)
     try:
         proposal = (
             _load_json(run_dir / "pdf" / "calibration" / f"{section}.json") if section else None
@@ -1079,6 +1092,79 @@ def op_pdf_geometry_propose(
             str(run_dir / "sections.json"),
         ],
         checkpoints=[{"gate": "pdf_geometry", "action": "approve", "section_id": sid, **triple}],
+    )
+
+
+def _pdf_geometry_edit(run_dir: Path, section: str | None, edit) -> dict:
+    """D-11 edit path of op_pdf_geometry_propose: resolve the payload (role
+    plus add/delete/change points) against the named line's current page-space
+    points, then hand the final point list to pdfimg.edit_line_points. Indices
+    apply to the current points: change first, then delete (descending), then
+    add (append). This path never calls write_approvals or geometry_token
+    (D-11) — the returned proposal needs a fresh geometry approval."""
+    if not section:
+        return envelope("error", errors=["--section is required with --edit (D-11)"])
+    payload = _json_arg(edit) or {}
+    try:
+        role = payload.get("role")
+        if not role:
+            raise PdfImgError(["edit payload needs a named line/role (D-11)"])
+        summary = _load_json(run_dir / "summaries" / f"{section}.json")
+        if not summary:
+            raise PdfImgError([f"no summary for section {section}; run kcs pdf --geometry first"])
+        target, err = pdfimg.edit_target(summary, role)
+        if err:
+            raise PdfImgError([err])
+        current = next(
+            (
+                r.get("points") or []
+                for r in summary.get("picks") or []
+                if r.get("path_id") == target
+            ),
+            None,
+        )
+        if current is None:
+            raise PdfImgError([f"no pick row for line {target} on section {section}"])
+        pts = [[Decimal(str(p[0])), Decimal(str(p[1]))] for p in current]
+        for ch in payload.get("change") or []:
+            if not (isinstance(ch, list) and len(ch) == 3):
+                raise PdfImgError([f"change entries must be [index, x, y]: {ch!r}"])
+            i = int(ch[0])
+            if not 0 <= i < len(pts):
+                raise PdfImgError([f"change index {i} out of range for line {target}"])
+            pts[i] = [Decimal(str(ch[1])), Decimal(str(ch[2]))]
+        for d in payload.get("delete") or []:
+            i = int(d)
+            if not 0 <= i < len(pts):
+                raise PdfImgError([f"delete index {i} out of range for line {target}"])
+        for i in sorted({int(d) for d in payload.get("delete") or []}, reverse=True):
+            del pts[i]
+        for add in payload.get("add") or []:
+            if not (isinstance(add, list) and len(add) == 2):
+                raise PdfImgError([f"add entries must be [x, y]: {add!r}"])
+            pts.append([Decimal(str(add[0])), Decimal(str(add[1]))])
+        if not pts:
+            raise PdfImgError([f"edit leaves line {target} with no points (D-11)"])
+        new_summary = pdfimg.edit_line_points(run_dir, section, role, [[p[0], p[1]] for p in pts])
+    except PdfImgError as e:
+        return _error_envelope(e)
+    except (OSError, ValueError, TypeError, InvalidOperation) as e:
+        return envelope("error", errors=[str(e)])
+    triple = _proposal_triple(
+        new_summary,
+        f"geometry edit proposal for section {section} (line {target}: {len(pts)} "
+        f"point(s)); fresh geometry approval required (D-11)",
+    )
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=[
+            str(run_dir / "summaries" / f"{section}.json"),
+            str(run_dir / "pdf" / "overlays" / f"page-{new_summary.get('page', 0)}-overlay.png"),
+        ],
+        checkpoints=[
+            {"gate": "pdf_geometry", "action": "approve", "section_id": section, **triple}
+        ],
     )
 
 
@@ -1161,6 +1247,37 @@ def op_pdf_volume(run: str, start: str, end: str, series: list[str] | None = Non
     except (OSError, ValueError) as e:
         return envelope("error", errors=[str(e)])
     return envelope("ok", data=_to_dict(result), artifacts=[str(path)])
+
+
+def op_pdf_raster_draft(run: str, section: str | None, drafts, proposer) -> dict:
+    """Register Antigravity-proposed raster point sequences as UNTRUSTED
+    drafts (D-10, T-07-01). Proposal op: returns the D-11 triple on the draft
+    record and never appends approvals.json — a host proposal cannot authorize
+    compute; the user confirms the points through the geometry propose/approve
+    gates (D-10)."""
+    run_dir = resolve_run(run)
+    if not section:
+        return envelope("error", errors=["--section is required with --draft"])
+    try:
+        record = pdfimg.register_raster_draft(run_dir, section, _json_arg(drafts), proposer)
+    except PdfImgError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    triple = _proposal_triple(
+        record,
+        f"raster draft proposal for section {section} ({len(record['drafts'])} line(s) "
+        f"proposed by {record['proposer']}, trusted=False); confirm through geometry "
+        "propose/approve before any compute (D-10)",
+    )
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=[str(run_dir / "pdf" / "drafts" / f"{section}.json")],
+        checkpoints=[
+            {"gate": "pdf_geometry", "action": "propose", "section_id": section, **triple}
+        ],
+    )
 
 
 # ---------------------------------------------------------------------------

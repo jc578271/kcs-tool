@@ -377,6 +377,14 @@ def pdf_paths(run: str, source: str, page: int, rect: str) -> str:
 
 
 @mcp.tool()
+def pdf_raster_draft(run: str, section: str, drafts: str, proposer: str) -> str:
+    """Register Antigravity raster point drafts (drafts JSON: list of
+    {line_id, points, confidence}) as UNTRUSTED proposals; a host proposal
+    never authorizes compute (D-10)."""
+    return _dumps(ops.op_pdf_raster_draft(run, section, drafts, proposer))
+
+
+@mcp.tool()
 def pdf_geometry_propose(
     run: str,
     source: str,
@@ -385,12 +393,15 @@ def pdf_geometry_propose(
     picks: str,
     section: str | None = None,
     station: str | None = None,
+    edit: str | None = None,
 ) -> str:
     """Normalize picked paths into a summary proposal (picks JSON: list of
-    {path_id, role, confidence}); D-11 triple on data (D-14 step 2 proposal)."""
+    {path_id, role, confidence}); D-11 triple on data (D-14 step 2 proposal).
+    edit is the optional D-11 line-point payload {role, add, delete, change}
+    on section — it requires a fresh geometry approval and writes no token."""
     return _dumps(
         ops.op_pdf_geometry_propose(
-            run, source, page, rect, picks, section=section, station=station
+            run, source, page, rect, picks, section=section, station=station, edit=edit
         )
     )
 

@@ -648,6 +648,13 @@ def normalize_to_engineering(
         },
         "picks": pick_rows,
         "bezier_steps": BEZIER_STEPS,
+        # D-10: keep the untrusted raster-draft provenance on the written
+        # summary so 07-04 can project it into the audit pack
+        **(
+            {"raster_draft": _draft_provenance(d.get("drafts"), d.get("proposer"))}
+            if (d := _load_raster_draft(run_dir, sid))
+            else {}
+        ),
         "status_table": _pdf_status_table(
             sid,
             src,
@@ -768,12 +775,17 @@ def render_overlay(
         if region and picks:
             candidates = {p["id"]: p for p in propose_paths(run_dir, src, page, region)}
             for pick in picks:
-                cand = candidates.get(pick.get("path_id"))
-                if not cand:
-                    continue
+                # edited (D-11) and joined (D-12) lines carry their own page
+                # points; unedited picks resolve against the candidates
+                cand_pts = pick.get("points")
+                if not cand_pts:
+                    cand = candidates.get(pick.get("path_id"))
+                    if not cand:
+                        continue
+                    cand_pts = cand["points"]
                 pts = [
                     pymupdf.Point(float(Decimal(str(x))), float(Decimal(str(y))))
-                    for x, y in cand["points"]
+                    for x, y in cand_pts
                 ]
                 for i in range(1, len(pts)):
                     shape.draw_line(pts[i - 1], pts[i])
@@ -794,6 +806,196 @@ def _draw_mark(shape, anchor, color) -> None:
     shape.finish(color=color, width=0.5)
     shape.draw_line(pymupdf.Point(x, y - 5), pymupdf.Point(x, y + 5))
     shape.finish(color=color, width=0.5)
+
+
+# ---------------------------------------------------------------------------
+# D-10: untrusted raster drafts (host proposals, T-07-01)
+# ---------------------------------------------------------------------------
+
+
+def _draft_provenance(drafts, proposer) -> dict:
+    """Summary-side raster_draft provenance (D-10): who proposed, trusted
+    False, and the draft line ids — later rewrites keep it so 07-04 can
+    project it into the audit pack."""
+    return {
+        "proposer": str(proposer or ""),
+        "trusted": False,  # a host proposal is not a human approval (D-10)
+        "draft_ids": [
+            str((d or {}).get("line_id") or f"draft-{i}") for i, d in enumerate(drafts or [])
+        ],
+    }
+
+
+def _load_raster_draft(run_dir: Path, section_id: str) -> dict | None:
+    path = run_dir / "pdf" / "drafts" / f"{section_id}.json"
+    if not path.exists():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def register_raster_draft(run_dir: Path, section_id: str, drafts, proposer: str) -> dict:
+    """Persist Antigravity-proposed raster point sequences as UNTRUSTED drafts
+    (D-10, T-07-01): pdf/drafts/{section_id}.json keeps the raw declared
+    page-space points and the proposer string; the same provenance is copied
+    onto the section summary (key raster_draft) when one already exists. A
+    draft is a proposal, never an approval: no token is appended and compute
+    stays refused until a geometry token matches the confirmed overlay
+    coordinates. get_drawings is never run on a raster and no OCR/vision
+    library is imported — the host proposes, the user confirms."""
+    run_dir = Path(run_dir)
+    errors: list[str] = []
+    if not section_id:
+        errors.append("section_id is required for a raster draft")
+    name = (proposer or "").strip() if isinstance(proposer, str) else ""
+    if not name:
+        errors.append("proposer is required: a host proposal records who proposed it (D-10)")
+    if not isinstance(drafts, list) or not drafts:
+        errors.append("drafts must be a non-empty list of {line_id, points, confidence}")
+    else:
+        for i, d in enumerate(drafts):
+            if not isinstance(d, dict) or not d.get("points"):
+                errors.append(f"draft {i} must carry a points list in declared page space")
+    if errors:
+        raise PdfImgError(errors)
+
+    record = {
+        "section": section_id,
+        "proposer": name,
+        "trusted": False,
+        "drafts": drafts,  # raw declared page-space points, never metres (D-05)
+    }
+    target = run_dir / "pdf" / "drafts" / f"{section_id}.json"
+    require_run_artifact(run_dir, target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # copy the provenance onto the current summary too (07-04 projection); the
+    # rewrite changes the full hash, so any prior approval token goes stale —
+    # correct: the proposal content just changed (D-10, D-14)
+    summary_path = run_dir / "summaries" / f"{section_id}.json"
+    if summary_path.exists():
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        summary["raster_draft"] = _draft_provenance(drafts, name)
+        write_summary(run_dir, section_id, summary)
+    return record
+
+
+# ---------------------------------------------------------------------------
+# D-11: line-point edits (stale-date geometry only)
+# ---------------------------------------------------------------------------
+
+
+def edit_target(summary: dict, role) -> tuple[str | None, str | None]:
+    """Resolve the ONE named line for a D-11 edit: a role with exactly one
+    picked path, or an explicit path id. A multi-line role needs the explicit
+    id — editing "the role" would be ambiguous."""
+    name = str(role or "").strip()
+    if name in (summary.get("entities") or {}):
+        return name, None
+    ids = (summary.get("roles") or {}).get(name) or []
+    if len(ids) == 1:
+        return ids[0], None
+    if not ids:
+        return None, (
+            f"unknown line {role!r}: not a role or path id on section "
+            f"{summary.get('section_id')} (D-11)"
+        )
+    return None, (
+        f"role {name!r} has {len(ids)} lines ({', '.join(ids)}); name one path id explicitly (D-11)"
+    )
+
+
+def edit_line_points(run_dir: Path, section_id: str, role: str, points) -> dict:
+    """D-11 line-only edit: replace ONE role's page-space points, keep every
+    other role, rewrite the summary (new full hash) and render_overlay again.
+    Calibration is never rewritten — s_h/s_v/tim/datum and calibration_hash
+    are unchanged — and NO geometry token is appended: the previous geometry
+    token remains in the append-only ledger but no longer validates against
+    the rewritten summary, so compute stays paused until a fresh geometry
+    approval (D-11, D-14)."""
+    run_dir = Path(run_dir)
+    errors: list[str] = []
+    path = run_dir / "summaries" / f"{section_id}.json"
+    require_run_artifact(run_dir, path)
+    if not path.exists():
+        raise PdfImgError([f"no summary for section {section_id}; run kcs pdf --geometry first"])
+    summary = json.loads(path.read_text(encoding="utf-8"))
+
+    target, err = edit_target(summary, role)
+    if err:
+        raise PdfImgError([err])
+
+    rect = (summary.get("region") or {}).get("rect")
+    rect_d = [Decimal(str(v)) for v in rect] if rect else None
+    pts: list[tuple[Decimal, Decimal]] = []
+    if not isinstance(points, list) or not points:
+        errors.append("points must be a non-empty list of (x, y) page-space pairs")
+    else:
+        for p in points:
+            pt = _point(p, errors, f"{role} point")
+            if pt is None:
+                break
+            if rect_d and not _inside(pt, rect_d):
+                errors.append(
+                    f"{role} point {str(pt)} lies outside the section region "
+                    f"{[str(v) for v in rect_d]} (D-11)"
+                )
+            pts.append(pt)
+    if errors:
+        raise PdfImgError(errors)
+
+    cal = summary.get("calibration") or {}
+    try:
+        s_h = Decimal(cal["s_h"])
+        s_v = Decimal(cal["s_v"])
+        tim = (Decimal(cal["tim"][0]), Decimal(cal["tim"][1]))
+        datum_y = Decimal(cal["datum"][1])
+        datum_elev = Decimal(cal["datum_elev"])
+    except (KeyError, InvalidOperation, TypeError, IndexError) as e:
+        raise PdfImgError([f"summary calibration is not a derived calibration: {e}"])
+
+    # renormalize the edited line through the UNCHANGED calibration (D-11)
+    summary["entities"][target] = dict(
+        summary["entities"][target],
+        points=[
+            {
+                "x": str(s_h * (x - tim[0])),
+                "y": str(datum_elev + s_v * (datum_y - y)),  # explicit y flip (D-05)
+                "bulge": "0",
+            }
+            for x, y in pts
+        ],
+    )
+    page_pts = [[str(x), str(y)] for x, y in pts]
+    for row in summary.get("picks") or []:
+        if row.get("path_id") == target:
+            row["points"] = page_pts  # keep the pick's page-space evidence in sync
+    summary["status_table"] = _pdf_status_table(
+        section_id,
+        summary.get("source"),
+        summary.get("page", 0),
+        cal,
+        station_original=(summary.get("station") or {}).get("original"),
+        picks=summary.get("picks"),
+        unresolved=summary.get("unresolved"),
+    )
+    # the corrected coordinates are a fresh proposal: confirmation is voided
+    # until the user re-approves geometry (D-11); the calibration token stays
+    # valid because the calibration block is untouched (D-14)
+    summary["units_confirmed"] = False
+    draft = _load_raster_draft(run_dir, section_id)
+    if draft and "raster_draft" not in summary:
+        summary["raster_draft"] = _draft_provenance(draft.get("drafts"), draft.get("proposer"))
+    write_summary(run_dir, section_id, summary)
+    render_overlay(
+        run_dir,
+        Path(summary["source"]),
+        page=int(summary.get("page", 0)),
+        region=rect,
+        calibration=cal,
+        picks=summary.get("picks"),
+    )
+    return summary
 
 
 # ---------------------------------------------------------------------------

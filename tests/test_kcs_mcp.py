@@ -275,6 +275,7 @@ INTEGRATE_TOOLS = {
     "audit_export",
     "pdf_pages",
     "pdf_regions",
+    "pdf_raster_draft",
     "pdf_calibration_propose",
     "pdf_calibration_approve",
     "pdf_paths",
