@@ -82,7 +82,7 @@ from kcs_core.result import (
     write_volume,
 )
 from kcs_core.run import StartRunError, start_run, verify_sources
-from kcs_core.station import Ambiguous, Station, parse_station
+from kcs_core.station import Station, parse_station
 from kcs_core.tabular import IngestError, SeriesMapping, TabularMapping, ingest_tabular
 
 ENVELOPE_KEYS = ("status", "data", "artifacts", "checkpoints", "errors")
@@ -896,12 +896,18 @@ def op_pdf_calibration_propose(
     external=None,
     locator=None,
     kind=None,
+    station=None,
 ) -> dict:
     """Derive the section-local calibration proposal and persist it under
-    run/pdf/calibration (D-05..D-08). With --external (a recorded run source
-    carrying the number), --locator and --kind, the D-08 evidence attaches:
-    the external value is copied into the calibration block beside the STILL
-    mandatory marked anchors, with path/sha256/locator recorded. A proposal
+    run/pdf/calibration as pdf/calibration/{derived_section_id}.json — the
+    derived id pdf-p{page}-{canonical} from pdfimg.normalize_pdf_section_id, so
+    --geometry loads the same file a bare --section wrote (G-07-4, D-14).
+    With --external (a recorded run source carrying the number), --locator and
+    --kind, the D-08 evidence attaches: the external value is copied into the
+    calibration block beside the STILL mandatory marked anchors, with
+    path/sha256/locator recorded. The station original is the explicit
+    --station when given (a D-03 user correction), else the strictly-inside
+    proposal; a title-block range is never the identity (G-07-1). A proposal
     op: never appends approvals.json (D-11); the D-11 triple rides data and
     the checkpoint."""
     run_dir = resolve_run(run)
@@ -927,20 +933,34 @@ def op_pdf_calibration_propose(
         )
         if external is not None:
             cal = pdfimg.attach_external_measure(run_dir, cal, Path(external), locator, kind)
+        proposal = pdfimg.propose_station(run_dir, Path(source), page, {"rect": _pdf_rect(rect)})
+        original = station if isinstance(station, str) else (station or {}).get("original")
+        if not original:
+            original = proposal["original"]
+        sid, warning = pdfimg.normalize_pdf_section_id(page, section, original)
+        station_dict = None
+        if original:
+            res = parse_station(original)
+            if isinstance(res, Station):
+                station_dict = {
+                    "original": res.original,
+                    "metres": str(res.metres),
+                    "canonical_id": res.canonical_id,
+                }
     except PdfImgError as e:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError, TypeError) as e:
         return envelope("error", errors=[str(e)])
-    proposal = pdfimg.propose_station(run_dir, Path(source), page, {"rect": _pdf_rect(rect)})
-    target = run_dir / "pdf" / "calibration" / f"{section}.json"
+    target = run_dir / "pdf" / "calibration" / f"{sid}.json"
+    pdfimg.require_run_artifact(run_dir, target)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(
         json.dumps(
             {
-                "section": section,
+                "section": sid,
                 "source": str(source),
                 "page": page,
-                "station": proposal["station"],
+                "station": station_dict,
                 "calibration": cal,
             },
             ensure_ascii=False,
@@ -948,16 +968,16 @@ def op_pdf_calibration_propose(
         ),
         encoding="utf-8",
     )
-    triple = _proposal_triple(
-        cal,
-        f"calibration proposal for section {section} (s_h={cal['s_h']}, s_v={cal['s_v']})",
-    )
+    summary_text = f"calibration proposal for section {sid} (s_h={cal['s_h']}, s_v={cal['s_v']})"
+    if warning:
+        summary_text += f"; {warning}"
+    triple = _proposal_triple(cal, summary_text)
     return envelope(
         "ok",
         data=triple,
         artifacts=[str(target)],
         checkpoints=[
-            {"gate": "pdf_calibration", "action": "approve", "section_id": section, **triple}
+            {"gate": "pdf_calibration", "action": "approve", "section_id": sid, **triple}
         ],
     )
 
@@ -966,13 +986,20 @@ def op_pdf_calibration_approve(
     run: str, section: str | None = None, reviewer=None, driver: str = "cli"
 ) -> dict:
     """Approve the persisted calibration proposal (D-14 step 1). Never derives
-    a calibration (D-11); requires an explicit non-generic reviewer (D-15)."""
+    a calibration (D-11); requires an explicit non-generic reviewer (D-15).
+    The proposal file resolves through pdfimg.resolve_calibration_path so a
+    bare canonical --section approves the derived pdf-p{page}-{canonical} file,
+    and the token carries the STORED derived section id (G-07-4, D-14)."""
     run_dir = resolve_run(run)
     if not section:
         return envelope("error", errors=["--section is required with --approve-calibration"])
     if (errs := _official_reviewer_error(reviewer)) is not None:
         return envelope("error", errors=errs)
-    proposal = _load_json(run_dir / "pdf" / "calibration" / f"{section}.json")
+    try:
+        path = pdfimg.resolve_calibration_path(run_dir, section)
+        proposal = _load_json(path)
+    except PdfImgError as e:
+        return _error_envelope(e)
     if not proposal:
         return envelope(
             "error",
@@ -980,11 +1007,12 @@ def op_pdf_calibration_approve(
                 f"no calibration proposal for section {section}; run kcs pdf --calibrate first"
             ],
         )
+    stored = str(proposal.get("section") or section)
     try:
         write_approvals(
             run_dir,
             pdfimg.calibration_token(
-                section, proposal["calibration"], reviewer=reviewer, driver=driver
+                stored, proposal["calibration"], reviewer=reviewer, driver=driver
             ),
         )
     except (OSError, ValueError) as e:
@@ -1027,12 +1055,14 @@ def op_pdf_geometry_propose(
     edit=None,
 ) -> dict:
     """Normalize picked paths into a CAD-shaped summary proposal (D-13). The
-    derived section id pdf-p{page}-{canonical} is checked against --section
-    BEFORE any write, so a mismatch leaves no partial artifacts (D-03). With
-    an edit payload (role plus add/delete/change points) the D-11 edit path
-    runs instead: one line is corrected on the persisted summary, the overlay
-    is regenerated, and a FRESH geometry approval is required — no approval
-    token is written here (D-11)."""
+    section id is normalized against --section through
+    pdfimg.normalize_pdf_section_id BEFORE any write — a bare canonical is
+    accepted and rewritten to the derived pdf-p{page}-{canonical} id, a
+    different canonical errors — so a mismatch leaves no partial artifacts
+    (D-03, G-07-4). With an edit payload (role plus add/delete/change points)
+    the D-11 edit path runs instead: one line is corrected on the persisted
+    summary, the overlay is regenerated, and a FRESH geometry approval is
+    required — no approval token is written here (D-11)."""
     run_dir = resolve_run(run)
     if edit is not None:
         return _pdf_geometry_edit(run_dir, section, edit)
@@ -1051,33 +1081,14 @@ def op_pdf_geometry_propose(
                     "(a scan has no words); the user must supply one (D-03)"
                 ],
             )
-        res = parse_station(original)
-        if isinstance(res, Ambiguous):
-            return envelope(
-                "error",
-                errors=[
-                    f"station {original} is ambiguous: "
-                    + ", ".join(str(i.metres) for i in res.interpretations)
-                ],
-            )
-        if not isinstance(res, Station):
-            return envelope("error", errors=[f"unparseable station text: {original!r}"])
-        derived = f"pdf-p{page}-{res.canonical_id}"
-        if section is not None and section != derived:
-            return envelope(
-                "error",
-                errors=[
-                    f"--section {section} does not match the derived section id {derived} "
-                    f"for station {original} (D-03)"
-                ],
-            )
-        if proposal is None:
-            proposal = _load_json(run_dir / "pdf" / "calibration" / f"{derived}.json")
+        sid, _normalized = pdfimg.normalize_pdf_section_id(page, section, original)
+        if proposal is None or section != sid:
+            proposal = _load_json(run_dir / "pdf" / "calibration" / f"{sid}.json")
         if not proposal:
             return envelope(
                 "error",
                 errors=[
-                    f"no calibration proposal for section {derived}; run kcs pdf --calibrate "
+                    f"no calibration proposal for section {sid}; run kcs pdf --calibrate "
                     "first (D-14 step 1)"
                 ],
             )

@@ -72,7 +72,7 @@ def _synthetic_pdf(path: Path, pages: int = 2, texts=("Km30+620", "Km30+640")) -
             shape.draw_line(pymupdf.Point(*a), pymupdf.Point(*b))
             shape.finish(color=(0, 0, 0), width=1)
             shape.commit()
-        page.insert_text((80, 390), texts[n], fontsize=10)
+        page.insert_text((80, 395), texts[n], fontsize=10)
     doc.save(path)
     doc.close()
     return path
@@ -359,7 +359,7 @@ def test_fragments_one_line_no_bridge(tmp_path):
         shape.draw_line(pymupdf.Point(*a), pymupdf.Point(*b))
         shape.finish(color=(0, 0, 0), width=1)
         shape.commit()
-    page.insert_text((80, 390), "Km30+620", fontsize=10)
+    page.insert_text((80, 395), "Km30+620", fontsize=10)
     doc.save(src)
     doc.close()
 
@@ -564,8 +564,8 @@ def test_same_page_regions_distinct_handles_compute(tmp_path):
         shape.draw_line(pymupdf.Point(*a), pymupdf.Point(*b))
         shape.finish(color=(0, 0, 0), width=1)
         shape.commit()
-    page.insert_text((80, 390), "Km30+620", fontsize=10)
-    page.insert_text((320, 390), "Km30+640", fontsize=10)
+    page.insert_text((80, 395), "Km30+620", fontsize=10)
+    page.insert_text((320, 395), "Km30+640", fontsize=10)
     doc.save(src)
     doc.close()
 

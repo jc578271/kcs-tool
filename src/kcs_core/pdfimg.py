@@ -9,6 +9,7 @@ that copy or a raster scan and is never a live MCP client."""
 import csv
 import json
 import os
+import re
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -243,9 +244,15 @@ def mark_region(run_dir: Path, source_path: Path, page: int, rect) -> dict:
 
 
 def propose_station(run_dir: Path, source_path: Path, page: int, region: dict) -> dict:
-    """Words near the region are a station PROPOSAL through parse_station; the
-    original display string is preserved and nothing is approved (D-03). A scan
-    with zero words leaves original None for the user to supply."""
+    """Words STRICTLY INSIDE the region are a station PROPOSAL through
+    parse_station; the original display string is preserved and nothing is
+    approved (D-03). A word is strictly inside when its bbox is contained in
+    the rect with inclusive Decimal edges — border/title-block text is never a
+    candidate (G-07-1). A title-block chainage range (two Station tokens joined
+    by a hyphen-minus, en-dash or em-dash, as separate words or one span) is
+    dropped whole: neither endpoint becomes the proposal (G-07-1, D-03). A scan
+    with zero words — or a region holding only a range — leaves original None
+    for the user to supply."""
     run_dir = Path(run_dir)
     src = Path(source_path)
     errors: list[str] = []
@@ -260,17 +267,17 @@ def propose_station(run_dir: Path, source_path: Path, page: int, region: dict) -
     inside = [
         w
         for w in words
-        if not (
-            Decimal(str(w[2])) < rect[0]
-            or Decimal(str(w[0])) > rect[2]
-            or Decimal(str(w[3])) < rect[1]
-            or Decimal(str(w[1])) > rect[3]
-        )
+        if rect[0] <= Decimal(str(w[0]))
+        and Decimal(str(w[2])) <= rect[2]
+        and rect[1] <= Decimal(str(w[1]))
+        and Decimal(str(w[3])) <= rect[3]
     ]
     texts = [w[4] for w in sorted(inside, key=lambda w: (w[1], w[0]))]
-    candidates = list(texts)
-    for i in range(len(texts) - 1):
-        candidates.append(texts[i] + texts[i + 1])  # split labels: "Km30" "+620"
+    drop = _range_endpoints(texts)
+    kept = [t for i, t in enumerate(texts) if i not in drop]
+    candidates = list(kept)
+    for i in range(len(kept) - 1):
+        candidates.append(kept[i] + kept[i + 1])  # split labels: "Km30" "+620"
     original = None
     st = None
     for text in candidates:
@@ -290,6 +297,126 @@ def propose_station(run_dir: Path, source_path: Path, page: int, region: dict) -
         ),
     }
     return proposal
+
+
+# A title-block range joins two Station tokens with a hyphen-minus, en-dash or
+# em-dash; neither endpoint is the section identity (G-07-1, D-03).
+_RANGE_MARKS = ("-", "–", "—")
+_RANGE_SPLIT = re.compile("[-–—]")
+
+
+def _range_endpoints(texts: list[str]) -> set[int]:
+    """Indexes of title-block range tokens to drop from the identity
+    candidates: one span holding two or more Station parses split on a dash
+    mark, or a Station word whose neighbour strips to a dash mark and whose far
+    neighbour is a Station. Both endpoints and the span are dropped whole
+    (G-07-1, D-03) — parse_station is never asked to bless a range start."""
+    drop: set[int] = set()
+    for i, text in enumerate(texts):
+        parts = [p for p in _RANGE_SPLIT.split(text) if p.strip()]
+        if len(parts) >= 2 and all(isinstance(parse_station(p), Station) for p in parts):
+            drop.add(i)
+            continue
+        if not isinstance(parse_station(text), Station):
+            continue
+        for near, far in ((i - 1, i - 2), (i + 1, i + 2)):
+            if 0 <= far < len(texts) and texts[near].strip() in _RANGE_MARKS:
+                if isinstance(parse_station(texts[far]), Station):
+                    drop.update((i, far))
+    return drop
+
+
+def _valid_section_name(section: str) -> bool:
+    """A section id is also a filename component under pdf/calibration; path
+    separators and traversal are refused before any write or load (T-07-14)."""
+    return (
+        bool(section)
+        and not any(c in section for c in ("/", "\\"))
+        and section not in (".", "..")
+    )
+
+
+def normalize_pdf_section_id(page: int, section: str | None, station) -> tuple[str, str | None]:
+    """The ONE section id shared by calibrate, approve-calibration and geometry
+    (D-03, D-14, G-07-4): pdf-p{page}-{canonical_id} of the parsed station
+    original. A bare --section equal to that canonical id is rewritten to the
+    derived id with a warning string; a section naming a different canonical or
+    a different pdf-p page raises PdfImgError with the mismatch wording geometry
+    has always used. With no station original the section is required: an id
+    already shaped pdf-p<page>- is kept as-is, anything else is prefixed
+    pdf-p{page}- with a warning. Ambiguous and unparseable originals raise with
+    geometry's existing wording (D-03)."""
+    original = station if isinstance(station, str) else (station or {}).get("original")
+    if original:
+        res = parse_station(original)
+        if isinstance(res, Ambiguous):
+            raise PdfImgError(
+                [
+                    f"station {original} is ambiguous: "
+                    + ", ".join(str(i.metres) for i in res.interpretations)
+                ]
+            )
+        if not isinstance(res, Station):
+            raise PdfImgError([f"unparseable station text: {original!r}"])
+        derived = f"pdf-p{page}-{res.canonical_id}"
+        if section is None or section == derived:
+            return derived, None
+        if section == res.canonical_id:
+            return derived, (
+                f"--section {section} normalized to the derived section id {derived} (G-07-4)"
+            )
+        raise PdfImgError(
+            [
+                f"--section {section} does not match the derived section id {derived} "
+                f"for station {original} (D-03)"
+            ]
+        )
+    if not section:
+        raise PdfImgError(
+            [
+                "--section is required: no station text was proposed for this section "
+                "(a scan has no words); the user must supply one (D-03)"
+            ]
+        )
+    if not _valid_section_name(section):
+        raise PdfImgError([f"--section {section!r} is not a usable section id (D-14)"])
+    if re.match(r"pdf-p\d+-", section):
+        return section, None
+    derived = f"pdf-p{page}-{section}"
+    return derived, f"--section {section} prefixed to the derived section id {derived} (G-07-4)"
+
+
+def resolve_calibration_path(run_dir: Path, section: str) -> Path:
+    """The ONE calibration proposal file for a section id (D-14, G-07-4): the
+    exact pdf/calibration/{section}.json when present; otherwise a bare
+    canonical id (no pdf-p prefix) resolves a unique pdf-p*-{section}.json
+    sibling — several matches raise naming them, and none raise the existing
+    missing-proposal error."""
+    run_dir = Path(run_dir)
+    if not _valid_section_name(section):
+        raise PdfImgError([f"--section {section!r} is not a usable section id (D-14)"])
+    cal_dir = run_dir / "pdf" / "calibration"
+    exact = cal_dir / f"{section}.json"
+    if exact.exists():
+        return exact
+    if section.startswith("pdf-p"):
+        raise PdfImgError(
+            [f"no calibration proposal for section {section}; run kcs pdf --calibrate first"]
+        )
+    matches = sorted(cal_dir.glob(f"pdf-p*-{section}.json"))
+    if len(matches) > 1:
+        raise PdfImgError(
+            [
+                f"section {section} matches several calibration proposals: "
+                + ", ".join(m.name for m in matches)
+                + " (D-14)"
+            ]
+        )
+    if not matches:
+        raise PdfImgError(
+            [f"no calibration proposal for section {section}; run kcs pdf --calibrate first"]
+        )
+    return matches[0]
 
 
 # ---------------------------------------------------------------------------

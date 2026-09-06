@@ -468,7 +468,7 @@ def _pdf_bytes(path):
             shape.draw_line(pymupdf.Point(*a), pymupdf.Point(*b))
             shape.finish(color=(0, 0, 0), width=1)
             shape.commit()
-        page.insert_text((80, 390), text, fontsize=10)
+        page.insert_text((80, 395), text, fontsize=10)
     doc.save(path)
     doc.close()
     return path
