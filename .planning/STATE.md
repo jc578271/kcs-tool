@@ -3,16 +3,16 @@ gsd_state_version: 1.0
 current_phase: 07
 current_phase_name: Confirmed PDF/Image Ingest
 status: executing
-stopped_at: Phase 7 context gathered
-last_updated: "2026-09-05T17:11:55.075Z"
-last_activity: 2026-09-05
-last_activity_desc: Phase 06 execution started
-state_head: c4de5829c69e4d4ff3253b9d8dfe51954fef6106
+stopped_at: Completed 07-01-PLAN.md
+last_updated: "2026-09-06T00:51:12.569Z"
+last_activity: 2026-09-06
+last_activity_desc: Phase 07 execution started
+state_head: dec9eeec08cb686d838ccef8743ef37e4dc29ef5
 progress:
   total_phases: 7
   completed_phases: 6
   total_plans: 39
-  completed_plans: 35
+  completed_plans: 36
   percent: 86
 ---
 
@@ -23,16 +23,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-04)
 
 **Core value:** Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm chứng, khớp hồ sơ mẫu đã duyệt sau cùng quy tắc làm tròn.
-**Current focus:** Phase 06 — Audit Pack and One Core
+**Current focus:** Phase 07 — Confirmed PDF/Image Ingest
 
 ## Current Position
 
-Phase: 07 (Confirmed PDF/Image Ingest) — READY TO EXECUTE
-Plan: 5 of 5
+Phase: 07 (Confirmed PDF/Image Ingest) — EXECUTING
+Plan: 2 of 4
 Status: Ready to execute
-Last activity: 2026-09-05 — Phase 06 execution started
+Last activity: 2026-09-06 — Phase 07 execution started
 
-Progress: [███████░░░] 71%
+Progress: [█████████░] 86%
 
 ## Performance Metrics
 
@@ -84,6 +84,7 @@ Progress: [███████░░░] 71%
 | Phase 06 P06-03 | 2 min | 2 tasks | 2 files |
 | Phase 06 P06-04 | 15m | 3 tasks | 9 files |
 | Phase 06 P06-05 | 21 min | 2 tasks | 2 files |
+| Phase 07 P01 | 19 | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -139,6 +140,8 @@ Recent decisions affecting current work:
 - [Phase 06]: 06-04: token gate/action vocabulary keeps audit classifier keys effective (lift:approve:{sid}, lift:range, dossier:print_manifest); pdf/promote classify stale like legacy
 - [Phase 06]: 06-04: reviewer enforcement in ops (_official_reviewer_error), core token builders keep 'human' default for direct-core compatibility
 - [Phase 06]: 06-04: verify_golden fails closed with GoldenGateError on missing tabular.json (D-05)
+- [Phase 07]: Human approved the blocking-human package-legitimacy checkpoint: pymupdf>=1.28.2,<2 promoted from dev group to [project] dependencies, uv.lock still 1.28.2 (T-07-SC, ING-05)
+- [Phase 07]: 07-01 Wave 0 pins the 07-02/07-03 PDF/image API as named tests (normalize_to_engineering/run flow, calibration_token/geometry_token two-step gates, D-04 excluded-row primary rule); tests are RED by design until 07-02/07-03 land
 
 ### Pending Todos
 
@@ -158,6 +161,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-05T15:20:00.992Z
-Stopped at: Phase 7 context gathered
-Resume file: .planning/phases/07-confirmed-pdf-image-ingest/07-CONTEXT.md
+Last session: 2026-09-06T00:51:12.039Z
+Stopped at: Completed 07-01-PLAN.md
+Resume file: None

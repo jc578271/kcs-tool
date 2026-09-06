@@ -251,12 +251,12 @@ Plans:
   2. User sees a PDF/image section stay uncomputed when scale, tim, elevation, or line picks are unconfirmed or low-confidence
   3. User can obtain the same area and volume kinds from a confirmed PDF/image section as from the DWG path; this path is not required for the first DWG golden match
 
-**Plans:** 4 plans
+**Plans:** 1/4 plans executed
 
 Plans:
 **Wave 1**
 
-- [ ] 07-01-PLAN.md — Wave 0 tests and pymupdf runtime pin
+- [x] 07-01-PLAN.md — Wave 0 tests and pymupdf runtime pin
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -283,4 +283,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 4. Remaining Quantities and Lift Cut | 5/5 | Complete    | 2026-09-02 |
 | 5. KCS Dossier Export | 10/10 | Complete    | 2026-09-04 |
 | 6. Audit Pack and One Core | 5/5 | In Progress|  |
-| 7. Confirmed PDF/Image Ingest | 0/4 | Not started | - |
+| 7. Confirmed PDF/Image Ingest | 1/4 | In Progress|  |
