@@ -504,6 +504,48 @@ def _drawing_points(d: dict) -> list[tuple[Decimal, Decimal]]:
 
 
 # ---------------------------------------------------------------------------
+# D-12: fragment joins (no invented vertices, T-07-06)
+# ---------------------------------------------------------------------------
+
+
+def join_path_fragments(path_dicts, ordered_ids) -> dict:
+    """Concatenate the picked fragments in the user's explicit id order as ONE
+    logical line (D-12). Nothing is inserted between fragments — where two
+    fragments do not meet, the gap stays open and is reported in 'gaps'; the
+    bridge belongs to the existing per-location repair propose/accept flow,
+    never to this join (T-07-06)."""
+    by_id = {p["id"]: p for p in path_dicts or []}
+    errors: list[str] = []
+    frags = []
+    for fid in ordered_ids or []:
+        f = by_id.get(fid)
+        if f is None:
+            errors.append(f"fragment {fid!r} is not a candidate path")
+        else:
+            frags.append(f)
+    if errors:
+        raise PdfImgError(errors)
+    if not frags:
+        raise PdfImgError(["no fragment ids given"])
+    points: list[tuple[Decimal, Decimal]] = []
+    for f in frags:
+        points.extend((Decimal(str(x)), Decimal(str(y))) for x, y in f["points"])
+    gaps = []
+    for a, b in zip(frags, frags[1:]):
+        end = (Decimal(str(a["points"][-1][0])), Decimal(str(a["points"][-1][1])))
+        start = (Decimal(str(b["points"][0][0])), Decimal(str(b["points"][0][1])))
+        if end != start:
+            gaps.append(f"{a['id']}->{b['id']}: {str(end)} does not meet {str(start)}")
+    return {
+        "id": "join:" + "+".join(str(i) for i in ordered_ids),
+        "points": [[str(x), str(y)] for x, y in points],
+        "closed": all(bool(f.get("closed")) for f in frags),
+        "fragments": [str(i) for i in ordered_ids],
+        "gaps": gaps,
+    }
+
+
+# ---------------------------------------------------------------------------
 # D-13/D-14: engineering normalization, overlays, tokens
 # ---------------------------------------------------------------------------
 
@@ -565,12 +607,21 @@ def normalize_to_engineering(
     seen_ids: set[str] = set()
     for pick in picks:
         pid = pick.get("path_id")
-        cand = candidates.get(pid)
-        if cand is None:
-            raise PdfImgError([f"picked path {pid!r} is not a candidate on page {page} (D-09)"])
-        if pid in seen_ids:
-            raise PdfImgError([f"picked path {pid} appears twice in the picks"])
-        seen_ids.add(pid)
+        # D-12: several candidate ids may form ONE logical line in the user's
+        # explicit order; the fragments are joined without any inserted vertex
+        frag_ids = [str(i) for i in pid] if isinstance(pid, list) else [pid]
+        frags = []
+        for fid in frag_ids:
+            cand = candidates.get(fid)
+            if cand is None:
+                raise PdfImgError([f"picked path {fid!r} is not a candidate on page {page} (D-09)"])
+            frags.append(cand)
+        cand = frags[0] if len(frags) == 1 else join_path_fragments(frags, frag_ids)
+        line_id = cand["id"]
+        for fid in frag_ids:
+            if fid in seen_ids:
+                raise PdfImgError([f"picked path {fid} appears twice in the picks"])
+            seen_ids.add(fid)
         page_pts = [(Decimal(str(x)), Decimal(str(y))) for x, y in cand["points"]]
         eng = [
             {
@@ -580,7 +631,7 @@ def normalize_to_engineering(
             }
             for x, y in page_pts
         ]
-        entities[pid] = {
+        entities[line_id] = {
             "dxftype": "pdfpath",
             "layer": None,
             "aci": None,
@@ -593,19 +644,23 @@ def normalize_to_engineering(
         role = pick.get("role")
         confidence = pick.get("confidence")
         if role == "closure":
-            closures.append(pid)
+            closures.append(line_id)
         elif role in roles:
-            roles[role].append(pid)
+            roles[role].append(line_id)
         else:
             raise PdfImgError([f"unknown pick role: {role!r}"])
         if confidence != "high":
             blocked = True
             unresolved.append(
-                {"path_id": pid, "role": role, "reason": f"confidence {confidence!r} is not high"}
+                {
+                    "path_id": line_id,
+                    "role": role,
+                    "reason": f"confidence {confidence!r} is not high",
+                }
             )
         pick_rows.append(
             {
-                "path_id": pid,
+                "path_id": line_id,
                 "role": role,
                 "confidence": confidence,
                 "points": cand["points"],
@@ -722,6 +777,47 @@ def _upsert_section_row(run_dir: Path, summary: dict) -> None:
     row = {"section_id": sid, "station": summary["station"], "excluded": competing}
     rows = [r for r in rows if r.get("section_id") != sid] + [row]
     write_sections(run_dir, rows)
+
+
+def select_primary_station(run_dir: Path, canonical_id: str, section_id: str) -> dict:
+    """D-04: the user's explicit primary choice among sections sharing one
+    canonical station. The named section becomes the only non-excluded row;
+    every other row for that canonical id is written excluded True and keeps
+    its summary on disk as a traceable reference. Competing geometry is never
+    merged or averaged (T-07-03) — only the primary contributes to
+    compute_areas."""
+    run_dir = Path(run_dir)
+    path = run_dir / "sections.json"
+    require_run_artifact(run_dir, path)
+    if not path.exists():
+        raise PdfImgError(["no sections.json; confirm a PDF section first (D-04)"])
+    rows = json.loads(path.read_text(encoding="utf-8")).get("sections", [])
+    canonical = str(canonical_id)
+    matching = {
+        r.get("section_id")
+        for r in rows
+        if (r.get("station") or {}).get("canonical_id") == canonical
+    }
+    if section_id not in matching:
+        raise PdfImgError(
+            [
+                f"section {section_id} does not propose canonical station {canonical}; "
+                f"competing candidates: {sorted(m for m in matching if m)} (D-04)"
+            ]
+        )
+    excluded = []
+    for r in rows:
+        if r.get("section_id") == section_id:
+            r["excluded"] = False
+        elif r.get("section_id") in matching:
+            r["excluded"] = True
+            excluded.append(r.get("section_id"))
+    write_sections(run_dir, rows)
+    return {
+        "canonical_id": canonical,
+        "primary": section_id,
+        "excluded": sorted(e for e in excluded if e),
+    }
 
 
 def render_overlay(

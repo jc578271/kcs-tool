@@ -32,10 +32,12 @@ from kcs_core.ops import (
     op_pdf_calibration_propose,
     op_pdf_geometry_approve,
     op_pdf_geometry_propose,
+    op_pdf_join,
     op_pdf_pages,
     op_pdf_paths,
     op_pdf_regions,
     op_pdf_raster_draft,
+    op_pdf_select_primary,
     op_pdf_volume,
     op_repair_accept,
     op_repair_propose,
@@ -249,6 +251,10 @@ def _cmd_pdf(args: argparse.Namespace) -> int:
         )
     if args.region:
         return render_envelope(op_pdf_regions(args.run, args.source, args.page, args.rect))
+    if args.join:
+        return render_envelope(op_pdf_join(args.run, args.source, args.page, args.rect, args.ids))
+    if args.primary:
+        return render_envelope(op_pdf_select_primary(args.run, args.ids, section=args.section))
     if args.calibrate:
         return render_envelope(
             op_pdf_calibration_propose(
@@ -545,6 +551,18 @@ def build_parser() -> argparse.ArgumentParser:
         "stale-dates the geometry approval only (D-11)",
     )
     pdf_action.add_argument(
+        "--join",
+        action="store_true",
+        help="inspect several fragment ids as ONE logical line in --ids order; gaps "
+        "route through the repair flow, no invented vertex (D-12)",
+    )
+    pdf_action.add_argument(
+        "--primary",
+        action="store_true",
+        help="name the primary section for a canonical station; others become excluded "
+        "references (D-04); needs --section and --ids <canonical>",
+    )
+    pdf_action.add_argument(
         "--calibrate",
         action="store_true",
         help="derive the section-local calibration proposal (D-05..D-08)",
@@ -586,6 +604,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--drafts", help="raster drafts JSON: list of {line_id, points, confidence} (D-10)"
     )
     p_pdf.add_argument("--proposer", default=None, help="who proposed the raster drafts (D-10)")
+    p_pdf.add_argument(
+        "--ids",
+        help="comma-separated ids: fragment path ids for --join, canonical station id "
+        "for --primary",
+    )
     p_pdf.add_argument("--start", help="range start (--volume)")
     p_pdf.add_argument("--end", help="range end (--volume)")
     p_pdf.add_argument(

@@ -1280,6 +1280,62 @@ def op_pdf_raster_draft(run: str, section: str | None, drafts, proposer) -> dict
     )
 
 
+def op_pdf_join(run: str, source, page: int, rect, ids) -> dict:
+    """Join several candidate path ids into ONE logical line in the user's
+    explicit order (D-12) — an inspection op over the persisted candidates.
+    Where fragments do not meet, the gap stays open and surfaces as a
+    checkpoint: bridging it is the existing kcs repair propose/accept flow,
+    never an invented vertex here (T-07-06)."""
+    run_dir = resolve_run(run)
+    try:
+        if isinstance(ids, str):
+            ordered = [s.strip() for s in ids.split(",")]
+        else:
+            ordered = [str(i) for i in (ids or [])]
+        ordered = [s for s in ordered if s]
+        if not ordered:
+            return envelope(
+                "error", errors=["--ids (comma-separated path ids) is required with --join"]
+            )
+        paths = pdfimg.propose_paths(run_dir, Path(source), page, _pdf_rect(rect))
+        joined = pdfimg.join_path_fragments(paths, ordered)
+    except PdfImgError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    checkpoints = []
+    if joined.get("gaps"):
+        checkpoints.append(
+            {
+                "gate": "pdf_geometry",
+                "action": "propose",
+                "gaps": joined["gaps"],
+                "note": "fragment gaps stay open; bridge them only through the existing "
+                "kcs repair propose/accept flow — no vertex is invented here (D-12)",
+            }
+        )
+    return envelope("ok", data=joined, checkpoints=checkpoints)
+
+
+def op_pdf_select_primary(run: str, canonical_id: str, section: str | None = None) -> dict:
+    """Record the user's explicit primary choice among sections sharing one
+    canonical station (D-04): the named section computes, the others become
+    excluded traceable references. Competing geometry is never merged or
+    averaged (T-07-03)."""
+    run_dir = resolve_run(run)
+    if not section:
+        return envelope("error", errors=["--section is required with --primary"])
+    if not canonical_id:
+        return envelope("error", errors=["--ids (canonical station id) is required with --primary"])
+    try:
+        result = pdfimg.select_primary_station(run_dir, canonical_id, section)
+    except PdfImgError as e:
+        return _error_envelope(e)
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", data=result, artifacts=[str(run_dir / "sections.json")])
+
+
 # ---------------------------------------------------------------------------
 # golden gate + audit (06-02/06-03)
 # ---------------------------------------------------------------------------

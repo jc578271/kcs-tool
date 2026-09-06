@@ -420,6 +420,21 @@ def pdf_volume(run: str, start: str, end: str, series: list[str] | None = None) 
     return _dumps(ops.op_pdf_volume(run, start, end, series=series))
 
 
+@mcp.tool()
+def pdf_join(run: str, source: str, page: int, rect: str, ids: list[str]) -> str:
+    """Inspect several candidate path ids as ONE logical line in the given
+    order; gaps stay open and route through the repair flow, no invented
+    vertex (D-12)."""
+    return _dumps(ops.op_pdf_join(run, source, page, rect, ids))
+
+
+@mcp.tool()
+def pdf_select_primary(run: str, canonical_id: str, section: str) -> str:
+    """Name the primary section among candidates sharing one canonical station;
+    the others become excluded traceable references (D-04)."""
+    return _dumps(ops.op_pdf_select_primary(run, canonical_id, section))
+
+
 def main() -> None:
     """Run the MCP server on stdio transport (stderr logging only)."""
     logging.basicConfig(

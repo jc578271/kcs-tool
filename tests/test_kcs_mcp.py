@@ -282,6 +282,8 @@ INTEGRATE_TOOLS = {
     "pdf_geometry_propose",
     "pdf_geometry_approve",
     "pdf_volume",
+    "pdf_join",
+    "pdf_select_primary",
 }
 
 PROPOSAL_APPROVE_NAMES = (
