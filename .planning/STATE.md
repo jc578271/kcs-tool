@@ -3,11 +3,11 @@ gsd_state_version: 1.0
 current_phase: 07
 current_phase_name: Confirmed PDF/Image Ingest
 status: executing
-stopped_at: Completed 07-02-PLAN.md
-last_updated: "2026-09-06T01:16:56.099Z"
+stopped_at: Completed 07-03-PLAN.md
+last_updated: "2026-09-06T01:32:39.969Z"
 last_activity: 2026-09-06
 last_activity_desc: Phase 07 execution started
-state_head: 31e7d865080c541f01899297015a0f8f930b4e11
+state_head: 60d4df56c951155ff15eb38c8535d56b0c09a0bc
 progress:
   total_phases: 7
   completed_phases: 6
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-04)
 ## Current Position
 
 Phase: 07 (Confirmed PDF/Image Ingest) — EXECUTING
-Plan: 3 of 4
+Plan: 4 of 4
 Status: Ready to execute
 Last activity: 2026-09-06 — Phase 07 execution started
 
@@ -86,6 +86,7 @@ Progress: [█████████░] 86%
 | Phase 06 P06-05 | 21 min | 2 tasks | 2 files |
 | Phase 07 P01 | 19 | 3 tasks | 7 files |
 | Phase 07 P02 | 12 min | 2 tasks | 7 files |
+| Phase 07 P03 | 10 | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -145,6 +146,9 @@ Recent decisions affecting current work:
 - [Phase 07]: 07-01 Wave 0 pins the 07-02/07-03 PDF/image API as named tests (normalize_to_engineering/run flow, calibration_token/geometry_token two-step gates, D-04 excluded-row primary rule); tests are RED by design until 07-02/07-03 land
 - [Phase 07]: 07-02: PDF/image ops derive calibration proposals only from marked anchors (fail closed, tim/datum required); approve gates refuse empty/'human' reviewers and validate calibration-token hash before units_confirmed (D-14/D-15)
 - [Phase 07]: 07-02: pdfimg blocked flag is sticky (any non-high confidence pick blocks the section); geometry proposal pre-checks derived section id before writing (D-03/D-13)
+- [Phase 07]: Fragment lists ride the existing picks JSON as path_id arrays (one logical line in user order, role/confidence kept per line) - no op signature change (D-12)
+- [Phase 07]: pdf_select_primary is a separate small op/tool (a sections.json operation), the plan's sanctioned alternative to overloading op_pdf_geometry_propose (D-04)
+- [Phase 07]: edit payload applies change then delete (descending) then add (append-only); attach_external_measure v1 parses label/value CSV rows only (D-08/D-11)
 
 ### Pending Todos
 
@@ -164,6 +168,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-06T01:16:55.570Z
-Stopped at: Completed 07-02-PLAN.md
+Last session: 2026-09-06T01:32:31.727Z
+Stopped at: Completed 07-03-PLAN.md
 Resume file: None
