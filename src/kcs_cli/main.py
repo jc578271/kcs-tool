@@ -286,11 +286,14 @@ def _cmd_pdf(args: argparse.Namespace) -> int:
                 args.picks,
                 section=args.section,
                 station=args.station,
+                lobes=args.lobes,
             )
         )
     if args.approve_geometry:
         return render_envelope(
-            op_pdf_geometry_approve(args.run, args.section, reviewer=args.reviewer)
+            op_pdf_geometry_approve(
+                args.run, args.section, reviewer=args.reviewer, lobes=args.lobes
+            )
         )
     return render_envelope(op_pdf_volume(args.run, args.start, args.end, series=args.series))
 
@@ -619,6 +622,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_pdf.add_argument(
         "--picks", help="path picks JSON: list of {path_id, role, confidence} (D-09)"
+    )
+    p_pdf.add_argument(
+        "--lobes",
+        help="comma-separated confirmed lobe ids from the geometry proposal "
+        "(--geometry/--approve-geometry; D-13, G-07-2)",
     )
     p_pdf.add_argument(
         "--drafts", help="raster drafts JSON: list of {line_id, points, confidence} (D-10)"

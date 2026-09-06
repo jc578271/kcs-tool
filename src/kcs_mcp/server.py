@@ -419,23 +419,38 @@ def pdf_geometry_propose(
     section: str | None = None,
     station: str | None = None,
     edit: str | None = None,
+    lobes: str | None = None,
 ) -> str:
     """Normalize picked paths into a summary proposal (picks JSON: list of
     {path_id, role, confidence}); D-11 triple on data (D-14 step 2 proposal).
     edit is the optional D-11 line-point payload {role, add, delete, change}
-    on section — it requires a fresh geometry approval and writes no token."""
+    on section — it requires a fresh geometry approval and writes no token.
+    lobes is the optional comma-separated confirmed lobe ids from the
+    proposal's lobe_candidates (D-13, G-07-2)."""
     return _dumps(
         ops.op_pdf_geometry_propose(
-            run, source, page, rect, picks, section=section, station=station, edit=edit
+            run,
+            source,
+            page,
+            rect,
+            picks,
+            section=section,
+            station=station,
+            edit=edit,
+            lobes=lobes,
         )
     )
 
 
 @mcp.tool()
-def pdf_geometry_approve(run: str, reviewer: str, section: str) -> str:
+def pdf_geometry_approve(run: str, reviewer: str, section: str, lobes: str | None = None) -> str:
     """Approve the geometry proposal and set units_confirmed (official;
-    explicit reviewer required, driver=mcp, D-14)."""
-    return _dumps(ops.op_pdf_geometry_approve(run, section, reviewer, driver="mcp"))
+    explicit reviewer required, driver=mcp, D-14). lobes is the optional
+    comma-separated confirmed lobe ids, validated then written before the
+    geometry token hashes the summary (D-13, D-14, G-07-2)."""
+    return _dumps(
+        ops.op_pdf_geometry_approve(run, section, reviewer, driver="mcp", lobes=lobes)
+    )
 
 
 @mcp.tool()
