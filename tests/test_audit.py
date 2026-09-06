@@ -185,9 +185,7 @@ def test_aea_step_trace(tmp_path):
 
     run_dir = _run_dir(tmp_path)
     fixture = _load(K95_FIXTURE.name)
-    result = compute_aea(
-        _table_from_fixture(fixture), fixture["range_start"], fixture["range_end"]
-    )
+    result = compute_aea(_table_from_fixture(fixture), fixture["range_start"], fixture["range_end"])
     write_volume(run_dir, result)
     audit = build_audit(run_dir)
     steps = audit["quantities"]["aea"]
@@ -396,3 +394,140 @@ def test_real_tokens_classify_effective(tmp_path):
     assert by_gate["range"] == "effective"  # lift range token
     assert by_gate["print_manifest"] == "effective"  # manifest token
     assert by_gate["overrun"] == "effective"  # overrun token
+
+
+def test_pdf_calibration_in_geometry_chain(tmp_path):
+    """After a 07-02-style confirmed PDF summary exists, the audit geometry
+    section for that section_id projects the summary's PDF evidence — source,
+    page, region, calibration anchors, s_h/s_v, tim/datum, calibration_hash,
+    transform and raster_draft — instead of dropping it at projection time;
+    unselected discovered paths stay omitted (ING-05, D-02, D-05, D-13)."""
+    from kcs_core.audit import build_audit
+    from kcs_core.run import start_run
+    from tests.test_pdf_volume import _confirm_pdf_section, _synthetic_pdf
+
+    src = _synthetic_pdf(tmp_path / "sec.pdf")
+    run_dir = start_run(tmp_path, [src])
+    sid, _summary = _confirm_pdf_section(run_dir, src, 0)
+    # D-10: a registered raster draft lands on the summary as provenance
+    from kcs_core import pdfimg
+
+    pdfimg.register_raster_draft(
+        run_dir,
+        sid,
+        [{"line_id": "draft-0", "points": [[100, 500], [200, 500]], "confidence": "high"}],
+        "Antigravity",
+    )
+
+    audit = build_audit(run_dir)
+    section = next(s for s in audit["geometry"] if s["section_id"] == sid)
+    for key in (
+        "source",
+        "page",
+        "region",
+        "calibration",
+        "calibration_hash",
+        "transform",
+        "raster_draft",
+    ):
+        assert key in section, f"audit geometry dropped {key}"
+    assert section["source"] == str(src)
+    assert section["page"] == 0
+    cal = section["calibration"]
+    for anchor_key in ("h_anchors", "v_anchors", "s_h", "s_v", "tim", "datum", "datum_elev"):
+        assert anchor_key in cal, f"calibration evidence lost: {anchor_key}"
+    assert str(Decimal(cal["s_h"])) == cal["s_h"]  # Decimal string, never float (D-05)
+    assert section["calibration_hash"]
+    assert section["transform"]["y_flip"] is True
+    assert section["raster_draft"]["trusted"] is False
+    assert section["raster_draft"]["proposer"] == "Antigravity"
+    # unselected discovered paths stay omitted: only the four picked lines
+    picked = sorted(section["roles"]["existing"] + section["roles"]["design"] + section["closures"])
+    assert [e["handle"] for e in section["entities"]] == picked
+
+
+def test_pdf_decision_keys():
+    """A pdf_calibration row keys as pdf:calibration:{sid} and a pdf_geometry
+    row as pdf:geometry:{sid}; CAD confirm rows without those gates still key
+    as areas:confirm:{sid}; a superseded geometry row keeps its approved hash
+    plus the replacing hash (D-14, D-15)."""
+    from kcs_core.audit import _decision_key, classify_decisions
+
+    sid = "pdf-p0-30620"
+    assert _decision_key("approvals", {"gate": "pdf_calibration", "section_id": sid}) == (
+        f"pdf:calibration:{sid}"
+    )
+    assert _decision_key("approvals", {"gate": "pdf_geometry", "section_id": sid}) == (
+        f"pdf:geometry:{sid}"
+    )
+    assert (
+        _decision_key("approvals", {"gate": "areas", "action": "confirm", "section_id": "sec-1"})
+        == "areas:confirm:sec-1"
+    )
+
+    ledgers = {
+        "approvals": [
+            {
+                "gate": "pdf_calibration",
+                "section_id": sid,
+                "summary_hash": "c1",
+                "approved": True,
+            },
+            # a line edit produced a second geometry approval (D-11/D-14)
+            {"gate": "pdf_geometry", "section_id": sid, "summary_hash": "g1", "approved": True},
+            {"gate": "pdf_geometry", "section_id": sid, "summary_hash": "g2", "approved": True},
+            {
+                "gate": "areas",
+                "action": "confirm",
+                "section_id": "sec-1",
+                "summary_hash": "h1",
+                "approved": True,
+            },
+        ],
+        "remaining_approvals": [],
+        "lift_approvals": [],
+        "dossier_approvals": [],
+    }
+    current_hashes = {
+        f"pdf:calibration:{sid}": "c1",
+        f"pdf:geometry:{sid}": "g2",
+        "areas:confirm:sec-1": "h1",
+    }
+    rows = classify_decisions(ledgers, current_hashes)
+    pdf_cal = next(r for r in rows if r["gate"] == "pdf_calibration")
+    assert pdf_cal["decision"] == "effective"
+    geom = [r for r in rows if r["gate"] == "pdf_geometry"]
+    assert [r["decision"] for r in geom] == ["superseded", "effective"]
+    # the stale (post-edit) row keeps the approved hash plus the replacing hash
+    assert geom[0]["summary_hash"] == "g1"
+    assert geom[0]["replacing_hash"] == "g2"
+    cad = next(r for r in rows if r["gate"] == "areas")
+    assert cad["decision"] == "effective"
+
+
+def test_pdf_only_run_stays_draft(tmp_path):
+    """A run with confirmed PDF areas but no tabular.json writes
+    audit-DRAFT.json and never audit.json; verify_golden still fails closed on
+    the missing tabular data (ING-05, RESEARCH open question 2)."""
+    import pytest
+
+    from kcs_core.audit import build_audit
+    from kcs_core.golden_gate import GoldenGateError, verify_golden
+    from kcs_core.result import write_areas
+    from kcs_core.run import start_run
+    from tests.test_pdf_volume import _confirm_pdf_section, _synthetic_pdf
+
+    src = _synthetic_pdf(tmp_path / "sec.pdf")
+    run_dir = start_run(tmp_path, [src])
+    _confirm_pdf_section(run_dir, src, 0)
+    from kcs_core.area import compute_areas
+
+    write_areas(run_dir, compute_areas(run_dir))
+
+    audit = build_audit(run_dir)
+    assert (run_dir / "audit-DRAFT.json").is_file()
+    assert not (run_dir / "audit.json").exists()
+    assert audit["kind"] == "draft"
+    assert any("golden" in c for c in audit["checkpoints"])
+    with pytest.raises(GoldenGateError):
+        verify_golden(run_dir)
