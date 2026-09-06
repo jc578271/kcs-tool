@@ -531,3 +531,23 @@ def test_pdf_only_run_stays_draft(tmp_path):
     assert any("golden" in c for c in audit["checkpoints"])
     with pytest.raises(GoldenGateError):
         verify_golden(run_dir)
+
+
+def test_pdf_host_sequence_documents_work_copy():
+    """HOST_SEQUENCE documents the D-16 work-copy host contract: a non-empty
+    tuple of strings that plots/PDF-exports into a run/work path and never
+    instructs saving over the recorded source DWG (D-16, T-07-03). The D-16
+    paired exercise on the sample DWG is a human UAT item — no fixture
+    measurements are invented here."""
+    from kcs_core.pdfimg import HOST_SEQUENCE
+
+    assert isinstance(HOST_SEQUENCE, tuple)
+    assert HOST_SEQUENCE
+    assert all(isinstance(s, str) and s.strip() for s in HOST_SEQUENCE)
+    text = " ".join(HOST_SEQUENCE).lower()
+    assert "pdf" in text or "plot" in text  # a plot/PDF export is documented
+    assert "work" in text or "run" in text  # into a run/work path
+    # the recorded source is never saved: no drawing/save instruction on it
+    assert "drawing/save" not in text
+    assert "qsave" not in text
+    assert "read-only" in text  # the source open step states read-only
