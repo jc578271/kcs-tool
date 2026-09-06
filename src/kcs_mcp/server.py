@@ -363,11 +363,14 @@ def pdf_calibration_propose(
     external: str | None = None,
     locator: str | None = None,
     kind: str | None = None,
+    station: str | None = None,
 ) -> str:
     """Derive the section-local calibration proposal (anchors JSON with h,
     real_distance, v, real_delta, tim, datum, datum_elev); D-11 triple on data
     (D-14 step 1 proposal). external/locator/kind attach the D-08 evidence from
-    a recorded run source; the marked anchors stay mandatory."""
+    a recorded run source; the marked anchors stay mandatory. station is the
+    optional explicit station original (a D-03 user correction over the
+    strictly-inside proposal; a title-block range is never the identity)."""
     return _dumps(
         ops.op_pdf_calibration_propose(
             run,
@@ -379,6 +382,7 @@ def pdf_calibration_propose(
             external=external,
             locator=locator,
             kind=kind,
+            station=station,
         )
     )
 

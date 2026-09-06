@@ -267,6 +267,7 @@ def _cmd_pdf(args: argparse.Namespace) -> int:
                 external=args.external,
                 locator=args.locator,
                 kind=args.kind,
+                station=args.station,
             )
         )
     if args.approve_calibration:
