@@ -157,7 +157,11 @@ def _geometry(run_dir: Path) -> list[dict]:
     closures, ordered x/y coordinate strings, accepted repairs/lobes/closures,
     and the persisted area kinds (components, exceptions, exclusions) from
     areas.json when computed. Entities not selected into roles/closures are
-    omitted — never the whole discovered CAD region."""
+    omitted — never the whole discovered CAD region. PDF/image sections keep
+    their calibration evidence: source/page/region, the calibration block
+    (anchors, s_h/s_v, tim/datum), its hash, the transform and the raster-draft
+    provenance are projected from the summary, never recomputed or invented
+    (ING-05, D-05, D-06, D-10, D-13)."""
     areas = _load(run_dir / "areas.json") or {}
     sections: list[dict] = []
     summaries = run_dir / "summaries"
@@ -186,18 +190,30 @@ def _geometry(run_dir: Path) -> list[dict]:
                 }
             )
         section_areas = (areas.get("sections") or {}).get(sid) or {}
-        sections.append(
-            {
-                "section_id": sid,
-                "station": summary.get("station"),
-                "roles": summary.get("roles") or {},
-                "closures": summary.get("closures") or [],
-                "lobes": summary.get("lobes") or [],
-                "repairs": summary.get("repairs") or [],
-                "entities": chain,
-                "kinds": section_areas.get("kinds") or {},
-            }
-        )
+        entry = {
+            "section_id": sid,
+            "station": summary.get("station"),
+            "roles": summary.get("roles") or {},
+            "closures": summary.get("closures") or [],
+            "lobes": summary.get("lobes") or [],
+            "repairs": summary.get("repairs") or [],
+            "entities": chain,
+            "kinds": section_areas.get("kinds") or {},
+        }
+        # Projection only: copy the summary's PDF evidence when present; a CAD
+        # summary carries none of these keys (T-07-02, T-07-06).
+        for key in (
+            "source",
+            "page",
+            "region",
+            "calibration",
+            "calibration_hash",
+            "transform",
+            "raster_draft",
+        ):
+            if key in summary:
+                entry[key] = summary[key]
+        sections.append(entry)
     return sections
 
 
@@ -274,9 +290,7 @@ def _dossier_blockers(run_dir: Path) -> list[str]:
     if not dossier.is_dir():
         return []
     rows = [
-        t
-        for t in (_load(run_dir / "dossier_approvals.json") or [])
-        if t.get("gate") == "promote"
+        t for t in (_load(run_dir / "dossier_approvals.json") or []) if t.get("gate") == "promote"
     ]
     recorded = {
         (r.get("xlsm_sha256"), r.get("pdf_sha256")) for r in rows if r.get("approved") is True
@@ -339,6 +353,14 @@ def _decision_key(ledger: str, row: dict) -> str:
     or invented (D-14)."""
     sid = row.get("section_id") or row.get("section")
     if ledger == "approvals":
+        # ING-05: PDF/image approvals are their own gates — a calibration token
+        # and a geometry token must never share the areas:confirm lookup (D-14,
+        # D-15); a CAD confirm row carries neither gate and keys as before.
+        gate = row.get("gate")
+        if gate == "pdf_calibration":
+            return f"pdf:calibration:{sid}" if sid else "pdf:calibration"
+        if gate == "pdf_geometry":
+            return f"pdf:geometry:{sid}" if sid else "pdf:geometry"
         return f"areas:confirm:{sid}" if sid else "areas:confirm"
     if ledger == "remaining_approvals":
         return "remaining:approve"
@@ -361,6 +383,13 @@ def _current_hashes(run_dir: Path) -> dict[str, str]:
             data = _load(f)
             sid = (data or {}).get("section_id") or f.stem
             current[f"areas:confirm:{sid}"] = summary_hash(data)
+            # ING-05: the PDF calibration gate matches the calibration block
+            # and the geometry gate the full summary (D-14/D-15 content-hash
+            # contract); a CAD summary has no calibration block and adds none.
+            cal = (data or {}).get("calibration")
+            if isinstance(cal, dict):
+                current[f"pdf:calibration:{sid}"] = summary_hash(cal)
+                current[f"pdf:geometry:{sid}"] = summary_hash(data)
     remaining = _load(run_dir / "remaining.json")
     if remaining and remaining.get("remaining_payload_hash"):
         current["remaining:approve"] = remaining["remaining_payload_hash"]
@@ -405,9 +434,7 @@ def classify_decisions(ledgers: dict, current_hashes: dict) -> list[dict]:
     for i, (row, key) in enumerate(keyed):
         out = dict(row)
         idxs = groups[key]
-        later_approved = [
-            j for j in idxs if j > i and keyed[j][0].get("approved") is True
-        ]
+        later_approved = [j for j in idxs if j > i and keyed[j][0].get("approved") is True]
         if row.get("approved") is not True:
             decision, reason = "rejected", "approved is false"
         elif later_approved and keyed[later_approved[0]][0].get("summary_hash") != row.get(
