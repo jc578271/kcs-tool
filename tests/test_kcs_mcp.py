@@ -417,3 +417,205 @@ async def test_parity_volume(tmp_path):
     assert mcp_n["data"]["totals_displayed"] == expected
     # the core-direct driver rewrote volume.json to the identical bytes
     assert (run_dir / "volume.json").read_bytes() == cli_volume_bytes
+
+
+# --- ING-05 Wave 0: PDF/image MCP surface (07-01; tools land in 07-02) ---
+#
+# 07-02 must extend INTEGRATE_TOOLS and PROPOSAL_APPROVE_NAMES above with the
+# pdf_pages / pdf_regions / pdf_calibration_propose / pdf_calibration_approve /
+# pdf_paths / pdf_geometry_propose / pdf_geometry_approve / pdf_volume names —
+# test_typed_tools_not_dispatcher asserts the exact tool set.
+
+PDF_RECT = (70, 380, 260, 520)
+PDF_H = [(100, 500), (200, 500)]
+PDF_V = [(80, 400), (80, 500)]
+PDF_TIM = (100, 500)
+PDF_DATUM = (100, 500)
+PDF_RV = "Nguyen Van A"
+
+
+def _pdf_bytes(path):
+    """Two-page vector tracer PDF (07-02 interfaces; no sample-DWG numbers,
+    D-16): existing/design/closure lines -> 10 m x 2 m = 20 m2 per section."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    for n, text in enumerate(("Km30+620", "Km30+640")):
+        page = doc.new_page(width=842, height=595)
+        shape = page.new_shape()
+        for a, b in (
+            ((100, 500), (200, 500)),
+            ((100, 480), (200, 480)),
+            ((100, 500), (100, 480)),
+            ((200, 500), (200, 480)),
+            ((80, 400), (80, 500)),
+        ):
+            shape.draw_line(pymupdf.Point(*a), pymupdf.Point(*b))
+            shape.finish(color=(0, 0, 0), width=1)
+            shape.commit()
+        page.insert_text((80, 390), text, fontsize=10)
+    doc.save(path)
+    doc.close()
+    return path
+
+
+def _pdf_pts(path):
+    return [(Decimal(str(x)), Decimal(str(y))) for x, y in path["points"]]
+
+
+def _pdf_pick(paths, first, last):
+    f = (Decimal(str(first[0])), Decimal(str(first[1])))
+    l = (Decimal(str(last[0])), Decimal(str(last[1])))
+    for p in paths:
+        pts = _pdf_pts(p)
+        if pts and pts[0] == f and pts[-1] == l:
+            return p["id"]
+    raise AssertionError(f"no candidate path from {first} to {last}")
+
+
+def _confirmed_pdf_run(tmp_path):
+    """Two confirmed PDF sections (620/640) with areas.json written — the
+    pdf_volume parity input. Mirrors tests/test_pdf_volume.py (importlib mode
+    cannot import sibling test modules)."""
+    from kcs_core import pdfimg
+    from kcs_core.area import compute_areas
+    from kcs_core.result import write_approvals, write_areas, write_summary
+
+    src = _pdf_bytes(tmp_path / "sections.pdf")
+    run_dir = start_run(tmp_path, [src])
+    for page in (0, 1):
+        region = pdfimg.mark_region(run_dir, src, page, PDF_RECT)
+        cal = pdfimg.derive_calibration(
+            run_dir,
+            src,
+            page=page,
+            region=region["rect"],
+            h_anchors=PDF_H,
+            real_distance="10",
+            v_anchors=PDF_V,
+            real_delta="10",
+            tim=PDF_TIM,
+            datum=PDF_DATUM,
+            datum_elev="100",
+        )
+        paths = pdfimg.propose_paths(run_dir, src, page, region["rect"])
+        picks = [
+            {"path_id": _pdf_pick(paths, (100, 500), (200, 500)), "role": "existing", "confidence": "high"},
+            {"path_id": _pdf_pick(paths, (100, 480), (200, 480)), "role": "design", "confidence": "high"},
+            {"path_id": _pdf_pick(paths, (100, 500), (100, 480)), "role": "closure", "confidence": "high"},
+            {"path_id": _pdf_pick(paths, (200, 500), (200, 480)), "role": "closure", "confidence": "high"},
+        ]
+        proposal = pdfimg.propose_station(run_dir, src, page, region)
+        summary = pdfimg.normalize_to_engineering(
+            run_dir, src, page, region["rect"], cal, picks, proposal
+        )
+        sid = summary["section_id"]
+        approved = dict(summary, units_confirmed=True)
+        write_summary(run_dir, sid, approved)
+        write_approvals(run_dir, pdfimg.calibration_token(sid, approved["calibration"], reviewer=PDF_RV))
+        write_approvals(run_dir, pdfimg.geometry_token(sid, approved, reviewer=PDF_RV))
+    payload = compute_areas(run_dir)
+    assert payload["run_status"] == "complete"
+    write_areas(run_dir, payload)
+    return run_dir
+
+
+@pytest.mark.anyio
+async def test_mcp_pdf_pages_envelope(tmp_path):
+    """The in-process pdf_pages tool returns JSON text with exactly the five
+    D-10 envelope keys and status ok (D-09, D-10)."""
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    src = _pdf_bytes(tmp_path / "sections.pdf")
+    run_dir = start_run(tmp_path, [src])
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "pdf_pages", {"run": str(run_dir), "source": str(src)}
+        )
+    envelope = json.loads(result.content[0].text)
+    assert set(envelope) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    assert envelope["status"] == "ok"
+
+
+@pytest.mark.anyio
+async def test_parity_pdf_volume(tmp_path):
+    """op_pdf_volume vs kcs pdf --volume vs MCP pdf_volume agree on status and
+    data after dropping TRANSPORT_KEYS and absolute paths (D-12, RUN-01)."""
+    from kcs_core.ops import op_pdf_volume
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    run_dir = _confirmed_pdf_run(tmp_path)
+    op_env = op_pdf_volume(str(run_dir), "Km30+620", "Km30+640")
+    assert cli_main.main(
+        [
+            "pdf",
+            "--run",
+            str(run_dir),
+            "--volume",
+            "--start",
+            "Km30+620",
+            "--end",
+            "Km30+640",
+        ]
+    ) == 0
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "pdf_volume",
+            {"run": str(run_dir), "start": "Km30+620", "end": "Km30+640"},
+        )
+    mcp_env = json.loads(result.content[0].text)
+
+    op_n = normalize_payload(op_env, base=run_dir)
+    mcp_n = normalize_payload(mcp_env, base=run_dir)
+    assert op_n["status"] == mcp_n["status"] == "ok"
+    assert op_n["data"] == mcp_n["data"]
+    # the numbers come from the unchanged AEA kernel over confirmed areas
+    assert op_n["data"]["totals_displayed"]["existing-design"] == "400"
+
+
+@pytest.mark.anyio
+async def test_pdf_proposal_approve_not_combined(tmp_path):
+    """pdf_calibration_propose / pdf_calibration_approve and the geometry pair
+    are distinct typed tools, and the calibration propose envelope carries the
+    D-11 triple (D-11, D-14)."""
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    names = await _tool_names()
+    for propose, approve in (
+        ("pdf_calibration_propose", "pdf_calibration_approve"),
+        ("pdf_geometry_propose", "pdf_geometry_approve"),
+    ):
+        assert propose in names and approve in names
+        assert propose != approve
+    assert len(names) == len(set(names))
+
+    src = _pdf_bytes(tmp_path / "sections.pdf")
+    run_dir = start_run(tmp_path, [src])
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "pdf_calibration_propose",
+            {
+                "run": str(run_dir),
+                "source": str(src),
+                "page": 0,
+                "section": "pdf-p0-30620",
+                "rect": "70,380,260,520",
+                "anchors": json.dumps(
+                    {
+                        "h": [[100, 500], [200, 500]],
+                        "real_distance": "10",
+                        "v": [[80, 400], [80, 500]],
+                        "real_delta": "10",
+                        "tim": [100, 500],
+                        "datum": [100, 500],
+                        "datum_elev": "100",
+                    }
+                ),
+            },
+        )
+        envelope = json.loads(result.content[0].text)
+    assert envelope["status"] == "ok", envelope
+    assert {"summary", "canonical_payload", "payload_hash"} <= set(envelope["data"])
