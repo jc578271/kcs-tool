@@ -1090,6 +1090,18 @@ def op_pdf_geometry_propose(
             _json_arg(picks),
             station,
         )
+        # D-13: the reviewer sees the picked draft or vector points on the
+        # original image BEFORE approving — the overlay renders on every
+        # propose, not only on the edit path (T-07-13).
+        overlay = pdfimg.render_overlay(
+            run_dir,
+            Path(summary["source"]),
+            page=int(summary.get("page", 0)),
+            region=(summary.get("region") or {}).get("rect"),
+            calibration=summary.get("calibration") or {},
+            picks=summary.get("picks"),
+            section_id=summary["section_id"],
+        )
     except PdfImgError as e:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError, TypeError, InvalidOperation) as e:
@@ -1106,6 +1118,7 @@ def op_pdf_geometry_propose(
         artifacts=[
             str(run_dir / "summaries" / f"{sid}.json"),
             str(run_dir / "sections.json"),
+            str(overlay),
         ],
         checkpoints=[{"gate": "pdf_geometry", "action": "approve", "section_id": sid, **triple}],
     )

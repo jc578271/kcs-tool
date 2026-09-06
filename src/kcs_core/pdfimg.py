@@ -514,15 +514,29 @@ def attach_external_measure(
 # ---------------------------------------------------------------------------
 
 
+def _rect_slug(rect) -> str:
+    """The Decimal rect slug embedded in namespaced candidate ids (D-09):
+    x{xmin}y{ymin}x{xmax}y{ymax} with every coordinate str(Decimal(str(v))), so
+    the same rectangle yields the same slug from int, float, str or Decimal
+    callers and two regions can never share one id (D-07, D-09)."""
+    labels = ("x", "y", "x", "y")
+    return "".join(f"{k}{str(Decimal(str(v)))}" for k, v in zip(labels, rect))
+
+
 def propose_paths(run_dir: Path, source_path: Path, page: int, rect) -> list[dict]:
-    """Candidate paths from get_drawings clipped to the region rect, with
-    stable ids p{page}-d{index}. Stroke color/style is evidence, never a role
-    (D-09)."""
+    """Candidate paths from get_drawings clipped to the region rect, with ids
+    namespaced by the source sha256 prefix, the page, and the Decimal rect
+    slug: {sha256_file(source)[:8]}-p{page}-x..y..x..y..-d{index}, the index
+    dense over that clip only. Same source+rect+index is stable across
+    propose_paths, normalize_to_engineering and render_overlay, so two regions
+    on one page never share a handle in compute_section_areas (D-07, D-09).
+    Stroke color/style is evidence, never a role (D-09)."""
     src = Path(source_path)
     errors: list[str] = []
     r = _rect(rect, errors, "region rect")
     if errors:
         raise PdfImgError(errors)
+    prefix = f"{sha256_file(src)[:8]}-p{page}-{_rect_slug(r)}-d"
     doc = pymupdf.open(src)
     try:
         drawings = doc[page].get_drawings()
@@ -539,7 +553,7 @@ def propose_paths(run_dir: Path, source_path: Path, page: int, rect) -> list[dic
         color = d.get("color")
         paths.append(
             {
-                "id": f"p{page}-d{idx}",
+                "id": f"{prefix}{idx}",
                 "points": [[str(x), str(y)] for x, y in pts],
                 "closed": bool(d.get("closePath")),
                 "color": [str(Decimal(str(c))) for c in color] if color else None,
@@ -699,7 +713,26 @@ def normalize_to_engineering(
     except (KeyError, InvalidOperation, TypeError, IndexError) as e:
         raise PdfImgError([f"calibration block is not a derived calibration: {e}"])
 
+    # the section id is derived from the parsed station BEFORE resolving picks,
+    # so registered drafts for this section can join the candidate map (D-10)
+    sid = f"pdf-p{page}-{st.canonical_id}"
     candidates = {p["id"]: p for p in propose_paths(run_dir, src, page, rect_list)}
+    # D-10 promote: registered raster drafts join the SAME candidate map, keyed
+    # by the host line_id, so the user confirms the proposed points through the
+    # ordinary pick row (path_id plus role/confidence). The draft stays
+    # untrusted: units_confirmed stays False until the geometry token (D-10,
+    # D-14). The entity key {sid}:{line_id} keeps two sections from ever
+    # sharing a host line_id in compute_section_areas (D-03, D-09).
+    draft_record = _load_raster_draft(run_dir, sid)
+    for line_id, cand in _draft_candidates(draft_record, sid, rect_list).items():
+        if line_id in candidates:
+            raise PdfImgError(
+                [
+                    f"raster draft line {line_id!r} collides with a vector path id "
+                    f"on page {page} (D-10)"
+                ]
+            )
+        candidates[line_id] = cand
     entities: dict[str, dict] = {}
     roles: dict[str, list[str]] = {
         "existing": [],
@@ -774,7 +807,6 @@ def normalize_to_engineering(
             }
         )
 
-    sid = f"pdf-p{page}-{st.canonical_id}"
     summary = {
         "section_id": sid,
         "station": {
@@ -813,8 +845,12 @@ def normalize_to_engineering(
         # D-10: keep the untrusted raster-draft provenance on the written
         # summary so 07-04 can project it into the audit pack
         **(
-            {"raster_draft": _draft_provenance(d.get("drafts"), d.get("proposer"))}
-            if (d := _load_raster_draft(run_dir, sid))
+            {
+                "raster_draft": _draft_provenance(
+                    draft_record.get("drafts"), draft_record.get("proposer")
+                )
+            }
+            if draft_record
             else {}
         ),
         "status_table": _pdf_status_table(
@@ -928,17 +964,26 @@ def select_primary_station(run_dir: Path, canonical_id: str, section_id: str) ->
 
 
 def render_overlay(
-    run_dir: Path, source_path: Path, page: int = 0, region=None, calibration=None, picks=None
+    run_dir: Path,
+    source_path: Path,
+    page: int = 0,
+    region=None,
+    calibration=None,
+    picks=None,
+    section_id: str | None = None,
 ) -> Path:
     """Draw the region rectangle, H/V calibration anchors, tim, datum/elevation
     mark, the offset and elevation axes with left/right direction marks, and
     the picked paths on a freshly opened COPY of the page (D-13, D-06). The
-    source file is never saved."""
+    source file is never saved. With a section_id the file is
+    pdf/overlays/{section_id}-overlay.png; otherwise page-{page}-overlay.png."""
     run_dir = Path(run_dir)
     src = Path(source_path)
     out_dir = run_dir / "pdf" / "overlays"
     out_dir.mkdir(parents=True, exist_ok=True)
-    out = out_dir / f"page-{page}-overlay.png"
+    out = out_dir / (
+        f"{section_id}-overlay.png" if section_id else f"page-{page}-overlay.png"
+    )
     require_run_artifact(run_dir, out)
     cal = calibration or {}
     with _work_page(src, page) as (_doc, pg):
@@ -1034,6 +1079,45 @@ def _load_raster_draft(run_dir: Path, section_id: str) -> dict | None:
     if not path.exists():
         return None
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _draft_candidates(draft_record: dict | None, section_id: str, rect) -> dict[str, dict]:
+    """Registered raster drafts of one section as pick candidates keyed by the
+    host line_id (D-10): the entity key is {section_id}:{line_id} so two
+    sections can never share a host line_id in compute_section_areas (D-03).
+    Points outside the region fail closed like D-11 edits; nothing here trusts
+    the host — the map only makes the proposed points confirmable through the
+    ordinary pick row, and units_confirmed stays False until the geometry
+    token (D-10, D-14)."""
+    if not draft_record:
+        return {}
+    candidates: dict[str, dict] = {}
+    errors: list[str] = []
+    for i, d in enumerate(draft_record.get("drafts") or []):
+        line_id = str((d or {}).get("line_id") or f"draft-{i}")
+        if line_id in candidates:
+            errors.append(f"raster draft line {line_id!r} appears twice in section {section_id}")
+            continue
+        pts: list[tuple[Decimal, Decimal]] = []
+        for p in (d or {}).get("points") or []:
+            pt = _point(p, errors, f"draft line {line_id} point")
+            if pt is None:
+                break
+            if not _inside(pt, rect):
+                errors.append(
+                    f"draft line {line_id} point {str(pt)} lies outside the section region "
+                    f"{[str(x) for x in rect]} (D-10)"
+                )
+            pts.append(pt)
+        if pts:
+            candidates[line_id] = {
+                "id": f"{section_id}:{line_id}",
+                "points": [[str(x), str(y)] for x, y in pts],
+                "closed": bool(d.get("closed")),
+            }
+    if errors:
+        raise PdfImgError(errors)
+    return candidates
 
 
 def register_raster_draft(run_dir: Path, section_id: str, drafts, proposer: str) -> dict:

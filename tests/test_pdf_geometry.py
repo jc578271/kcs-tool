@@ -431,3 +431,201 @@ def test_overlay_keeps_original(tmp_path):
     )
     assert sha256_file(src) == before
     assert list((run_dir / "pdf").rglob("*.png"))
+
+
+def test_raster_draft_geometry_approve_computes(tmp_path):
+    """Probe A (D-10, D-13, D-14, D-15): registered raster drafts resolve as
+    pick candidates in op_pdf_geometry_propose after the calibration token;
+    the propose envelope lists an overlay PNG under the run; the draft itself
+    stays trusted False and never authorizes compute until the named-reviewer
+    geometry token, after which existing-design computes 20 m2 (D-05 marks)."""
+    from kcs_core import pdfimg
+    from kcs_core.ops import (
+        op_pdf_calibration_approve,
+        op_pdf_calibration_propose,
+        op_pdf_geometry_approve,
+        op_pdf_geometry_propose,
+        op_pdf_raster_draft,
+    )
+
+    png_rect = (60, 280, 260, 420)  # fits the 600x450 pt image page (D-05)
+    src = tmp_path / "scan.png"
+    src.write_bytes(_png_bytes())
+    run_dir = start_run(tmp_path, [src])
+    before = sha256_file(src)
+    sid = "pdf-p0-30620"
+
+    region = pdfimg.mark_region(run_dir, src, 0, png_rect)
+    cal_env = op_pdf_calibration_propose(
+        str(run_dir),
+        str(src),
+        0,
+        sid,
+        region["rect"],
+        anchors=json.dumps(
+            {
+                "h": [(100, 400), (200, 400)],
+                "real_distance": "10",
+                "v": [(80, 300), (80, 400)],
+                "real_delta": "10",
+                "tim": (100, 400),
+                "datum": (100, 400),
+                "datum_elev": "100",
+            }
+        ),
+    )
+    assert cal_env["status"] == "ok", cal_env
+    approved_cal = op_pdf_calibration_approve(str(run_dir), section=sid, reviewer=RV)
+    assert approved_cal["status"] == "ok", approved_cal
+
+    # the host proposes the four tracer polylines in page space (D-10)
+    drafts = [
+        {"line_id": "draft-existing", "points": [[100, 400], [200, 400]], "confidence": "high"},
+        {"line_id": "draft-design", "points": [[100, 380], [200, 380]], "confidence": "high"},
+        {"line_id": "draft-closure-left", "points": [[100, 400], [100, 380]], "confidence": "high"},
+        {"line_id": "draft-closure-right", "points": [[200, 400], [200, 380]], "confidence": "high"},
+    ]
+    draft_env = op_pdf_raster_draft(str(run_dir), sid, json.dumps(drafts), "antigravity")
+    assert draft_env["status"] == "ok", draft_env
+    stored = json.loads((run_dir / "pdf" / "drafts" / f"{sid}.json").read_text(encoding="utf-8"))
+    assert stored["trusted"] is False
+    with pytest.raises(AreaError):
+        compute_section_areas(run_dir, sid)  # a draft alone is not a license (D-10)
+
+    picks = json.dumps(
+        [
+            {"path_id": "draft-existing", "role": "existing", "confidence": "high"},
+            {"path_id": "draft-design", "role": "design", "confidence": "high"},
+            {"path_id": "draft-closure-left", "role": "closure", "confidence": "high"},
+            {"path_id": "draft-closure-right", "role": "closure", "confidence": "high"},
+        ]
+    )
+    prop = op_pdf_geometry_propose(
+        str(run_dir), str(src), 0, region["rect"], picks, section=sid, station="Km30+620"
+    )
+    assert prop["status"] == "ok", prop
+    overlays = [
+        Path(a) for a in prop["artifacts"] if a.endswith(".png") and a.startswith(str(run_dir))
+    ]
+    assert overlays and overlays[0].name == f"{sid}-overlay.png" and overlays[0].is_file()
+    summary = json.loads((run_dir / "summaries" / f"{sid}.json").read_text(encoding="utf-8"))
+    assert summary["units_confirmed"] is False
+    assert summary["raster_draft"]["trusted"] is False
+
+    approved = op_pdf_geometry_approve(str(run_dir), section=sid, reviewer=RV)
+    assert approved["status"] == "ok", approved
+    assert stored["trusted"] is False  # the draft record itself never flips
+    kinds = compute_section_areas(run_dir, sid)
+    ed = next(a for a in kinds if a.kind == "existing-design")
+    assert ed.status == "approved"
+    assert ed.total == Decimal("20")
+    assert sha256_file(src) == before  # source PNG bytes never rewritten (D-01)
+
+
+def test_same_page_regions_distinct_handles_compute(tmp_path):
+    """Probe C (D-07, D-09): two non-overlapping clusters on ONE page keep
+    per-region calibrations, disjoint entity handles after the namespaced
+    path ids, and both compute 20 m2 existing-design."""
+    import pymupdf
+
+    from kcs_core import pdfimg
+    from kcs_core.result import write_approvals, write_summary
+
+    src = tmp_path / "onepage.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=842, height=595)
+    shape = page.new_shape()
+    for a, b in (
+        ((100, 500), (200, 500)),  # A existing
+        ((100, 480), (200, 480)),  # A design
+        ((100, 500), (100, 480)),  # A closure
+        ((200, 500), (200, 480)),  # A closure
+        ((80, 400), (80, 500)),  # A vertical anchor
+        ((320, 500), (420, 500)),  # B existing
+        ((320, 480), (420, 480)),  # B design
+        ((320, 500), (320, 480)),  # B closure
+        ((420, 500), (420, 480)),  # B closure
+        ((320, 400), (320, 500)),  # B vertical anchor
+    ):
+        shape.draw_line(pymupdf.Point(*a), pymupdf.Point(*b))
+        shape.finish(color=(0, 0, 0), width=1)
+        shape.commit()
+    page.insert_text((80, 390), "Km30+620", fontsize=10)
+    page.insert_text((320, 390), "Km30+640", fontsize=10)
+    doc.save(src)
+    doc.close()
+
+    run_dir = start_run(tmp_path, [src])
+
+    def _picks_region(paths, x0, x1):
+        return [
+            {
+                "path_id": _pick(paths, (x0, 500), (x1, 500)),
+                "role": "existing",
+                "confidence": "high",
+            },
+            {"path_id": _pick(paths, (x0, 480), (x1, 480)), "role": "design", "confidence": "high"},
+            {
+                "path_id": _pick(paths, (x0, 500), (x0, 480)),
+                "role": "closure",
+                "confidence": "high",
+            },
+            {
+                "path_id": _pick(paths, (x1, 500), (x1, 480)),
+                "role": "closure",
+                "confidence": "high",
+            },
+        ]
+
+    regions = (
+        (RECT, H_ANCHORS, V_ANCHORS, TIM, 100, 200),
+        (
+            (300, 380, 500, 520),  # second region on the same page (D-07)
+            [(320, 500), (420, 500)],
+            [(320, 400), (320, 500)],
+            (320, 500),
+            320,
+            420,
+        ),
+    )
+    confirmed = []
+    for rect, h_anchors, v_anchors, tim, x0, x1 in regions:
+        region = pdfimg.mark_region(run_dir, src, 0, rect)
+        cal = pdfimg.derive_calibration(
+            run_dir,
+            src,
+            page=0,
+            region=region["rect"],
+            h_anchors=h_anchors,
+            real_distance="10",
+            v_anchors=v_anchors,
+            real_delta="10",
+            tim=tim,
+            datum=tim,
+            datum_elev=DATUM_ELEV,
+        )
+        paths = pdfimg.propose_paths(run_dir, src, 0, region["rect"])
+        proposal = pdfimg.propose_station(run_dir, src, 0, region)
+        summary = pdfimg.normalize_to_engineering(
+            run_dir, src, 0, region["rect"], cal, _picks_region(paths, x0, x1), proposal
+        )
+        sid = summary["section_id"]
+        approved = dict(summary, units_confirmed=True)
+        write_summary(run_dir, sid, approved)
+        write_approvals(
+            run_dir, pdfimg.calibration_token(sid, approved["calibration"], reviewer=RV)
+        )
+        write_approvals(run_dir, pdfimg.geometry_token(sid, approved, reviewer=RV))
+        confirmed.append((sid, approved))
+
+    assert confirmed[0][0] == "pdf-p0-30620"
+    assert confirmed[1][0] == "pdf-p0-30640"
+    handles_a = set(confirmed[0][1]["entities"])
+    handles_b = set(confirmed[1][1]["entities"])
+    assert handles_a and handles_b
+    assert not (handles_a & handles_b)  # disjoint handles (D-09)
+    for sid, _ in confirmed:
+        kinds = compute_section_areas(run_dir, sid)
+        ed = next(a for a in kinds if a.kind == "existing-design")
+        assert ed.status == "approved"
+        assert ed.total == Decimal("20")
