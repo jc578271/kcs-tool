@@ -1,0 +1,883 @@
+"""PDF/image ingest (ING-05): pages, region marks, station proposals, Decimal
+calibration, candidate vector paths, the engineering transform, overlays, and
+the two-step approval tokens. Sources are read-only — every artifact lands
+under the run directory and source bytes are never rewritten (D-01, T-07-03).
+The host contract (D-16): a work-copy PDF is produced by the AutoCAD host
+(plot_pdf to a new run/work file), never by saving the source; pymupdf reads
+that copy or a raster scan and is never a live MCP client."""
+
+import json
+from contextlib import contextmanager
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+import pymupdf
+
+# Decimal Euclidean helper reused from geometry (not copied; D-08).
+from kcs_core.geometry import _distance
+from kcs_core.profile import official_provenance, summary_hash
+from kcs_core.result import write_sections, write_summary
+from kcs_core.run import verify_sources
+from kcs_core.station import Ambiguous, Station, parse_station
+from kcs_core.tabular import SeriesMapping, TabularMapping, TableRow, TabularTable
+
+# Documented Antigravity steps behind the PDF/image work copy. A constant, not
+# a live MCP client (host/core split, D-16).
+HOST_SEQUENCE = (
+    "drawing/open (source DWG, read-only)",
+    "drawing/plot_pdf to a new work PDF under run/work (never the source file)",
+    "pymupdf.open on that work copy (a raster scan opens the same way)",
+)
+
+# Named flattening policy for get_drawings 'c' (Bézier) items: each curve
+# segment becomes BEZIER_STEPS straight samples. Recorded on the summary; user
+# picks are never smoothed (D-09, RESEARCH Pitfall 4).
+BEZIER_STEPS = 16
+
+# Raster suffixes pymupdf opens as image documents (registered in run.py, T-07-05).
+IMAGE_SUFFIXES = ("png", "jpg", "jpeg", "tif", "tiff")
+
+
+class PdfImgError(Exception):
+    """Named aggregate error (cad.CadError shape); .errors drives _error_envelope."""
+
+    def __init__(self, errors: list[str]):
+        super().__init__("; ".join(errors))
+        self.errors = errors
+
+
+# ---------------------------------------------------------------------------
+# guards and small helpers
+# ---------------------------------------------------------------------------
+
+
+def require_run_artifact(run_dir: Path, path: Path) -> Path:
+    """Hash-guard the recorded sources, then confirm the artifact path resolves
+    under the run directory (T-07-04; cad.require_working_dxf shape)."""
+    errors: list[str] = []
+    status = verify_sources(run_dir)
+    if status != "active":
+        errors.append(f"run is {status}; refusing to touch run artifacts")
+    resolved = Path(path).resolve()
+    run_root = Path(run_dir).resolve()
+    if not resolved.is_relative_to(run_root):
+        errors.append(f"run artifact must live under the run directory: {path}")
+    if errors:
+        raise PdfImgError(errors)
+    return resolved
+
+
+def _dec(value, errors: list[str], label: str) -> Decimal | None:
+    """Decimal(str(value)) or a named error — never Decimal(float) (D-05)."""
+    try:
+        d = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        errors.append(f"{label} must be a Decimal-convertible number: {value!r}")
+        return None
+    return d
+
+
+def _rect(values, errors: list[str], label: str) -> list[Decimal] | None:
+    if values is None or len(values) != 4:
+        errors.append(f"{label} must be a 4-number rectangle (xmin,ymin,xmax,ymax)")
+        return None
+    rect = []
+    for v in values:
+        d = _dec(v, errors, f"{label} coordinate")
+        if d is None:
+            return None
+        rect.append(d)
+    return rect
+
+
+def _point(pair, errors: list[str], label: str) -> tuple[Decimal, Decimal] | None:
+    if pair is None or len(pair) != 2:
+        errors.append(f"{label} must be an (x, y) pair in declared page space")
+        return None
+    x = _dec(pair[0], errors, f"{label} x")
+    y = _dec(pair[1], errors, f"{label} y")
+    if x is None or y is None:
+        return None
+    return (x, y)
+
+
+def _inside(p: tuple[Decimal, Decimal], rect: list[Decimal]) -> bool:
+    return rect[0] <= p[0] <= rect[2] and rect[1] <= p[1] <= rect[3]
+
+
+def _page_rect(src: Path, page: int, errors: list[str]) -> tuple[float, float] | None:
+    """(width, height) of one page in declared page space (page.rect)."""
+    try:
+        doc = pymupdf.open(src)
+    except (RuntimeError, ValueError) as e:
+        errors.append(f"cannot open source {src}: {e}")
+        return None
+    try:
+        if page < 0 or page >= doc.page_count:
+            errors.append(f"page {page} out of range: {src} has {doc.page_count} page(s)")
+            return None
+        rect = doc[page].rect
+        return (rect.width, rect.height)
+    finally:
+        doc.close()
+
+
+@contextmanager
+def _work_page(src: Path, page: int):
+    """(doc, page) of a freshly opened WORK COPY: the source document itself
+    when it is a PDF, or an in-memory PDF conversion for raster documents
+    (Shape drawing needs a PDF page). The source file is never saved (D-13)."""
+    doc = pymupdf.open(src)
+    try:
+        if doc.is_pdf:
+            yield doc, doc[page]
+            return
+        work = pymupdf.open("pdf", doc.convert_to_pdf())
+        try:
+            yield work, work[page]
+        finally:
+            work.close()
+    finally:
+        doc.close()
+
+
+def _page_space(src: Path, page: int, errors: list[str]) -> dict:
+    """Declared page-space evidence: page.rect always; for raster sources the
+    native pixel dimensions and the px/pt factor (D-05, RESEARCH Pitfall 1)."""
+    dims = _page_rect(src, page, errors)
+    page_space: dict = {}
+    if dims is None:
+        return page_space
+    page_space["page_rect"] = [str(Decimal(str(dims[0]))), str(Decimal(str(dims[1])))]
+    if src.suffix.lower().lstrip(".") in IMAGE_SUFFIXES:
+        info = pymupdf.Pixmap(str(src))
+        w_px, h_px = int(info.width), int(info.height)
+        page_space["pixels"] = [w_px, h_px]
+        page_space["px_pt_factor"] = str(Decimal(str(dims[0])) / Decimal(w_px))
+    return page_space
+
+
+# ---------------------------------------------------------------------------
+# D-01: page list (no get_drawings)
+# ---------------------------------------------------------------------------
+
+
+def list_pages(run_dir: Path, source_path: Path) -> list[dict]:
+    """One entry per page (index, page.rect size, word count) plus a thumbnail
+    PNG under run/pdf/thumbs. Never calls get_drawings (D-01)."""
+    run_dir = Path(run_dir)
+    src = Path(source_path)
+    thumbs_dir = run_dir / "pdf" / "thumbs"
+    pages_json = run_dir / "pdf" / "pages.json"
+    doc = pymupdf.open(src)
+    pages: list[dict] = []
+    try:
+        for n, page in enumerate(doc):
+            rect = page.rect
+            words = page.get_text("words")
+            pages.append(
+                {
+                    "page": n,
+                    "width": str(Decimal(str(rect.width))),
+                    "height": str(Decimal(str(rect.height))),
+                    "word_count": len(words),
+                }
+            )
+            thumb = thumbs_dir / f"page-{n}.png"
+            require_run_artifact(run_dir, thumb)
+            thumb.parent.mkdir(parents=True, exist_ok=True)
+            pix = page.get_pixmap(matrix=pymupdf.Matrix(0.5, 0.5), alpha=False)
+            thumb.write_bytes(pix.tobytes("png"))
+    finally:
+        doc.close()
+    require_run_artifact(run_dir, run_dir / "pdf" / "pages.json")
+    pages_json = run_dir / "pdf" / "pages.json"
+    pages_json.parent.mkdir(parents=True, exist_ok=True)
+    pages_json.write_text(
+        json.dumps({"source": str(src), "pages": pages}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return pages
+
+
+# ---------------------------------------------------------------------------
+# D-02/D-03: region marks and station proposals
+# ---------------------------------------------------------------------------
+
+
+def mark_region(run_dir: Path, source_path: Path, page: int, rect) -> dict:
+    """Store the user rectangle in declared page space plus a preview PNG that
+    shows the rectangle on a freshly opened copy of the page (D-02). The source
+    file is never saved."""
+    run_dir = Path(run_dir)
+    src = Path(source_path)
+    errors: list[str] = []
+    r = _rect(rect, errors, "region rect")
+    if errors:
+        raise PdfImgError(errors)
+    regions_dir = run_dir / "pdf" / "regions"
+    regions_dir.mkdir(parents=True, exist_ok=True)
+    region_id = f"p{page}-r{len(list(regions_dir.glob('*.json'))) + 1}"
+    region_json = regions_dir / f"{region_id}.json"
+    preview_png = regions_dir / f"{region_id}-preview.png"
+    require_run_artifact(run_dir, region_json)
+    require_run_artifact(run_dir, preview_png)
+    with _work_page(src, page) as (_doc, pg):
+        shape = pg.new_shape()
+        shape.draw_rect(pymupdf.Rect(float(r[0]), float(r[1]), float(r[2]), float(r[3])))
+        shape.finish(color=(1, 0, 0), width=1)
+        shape.commit(overlay=True)
+        pix = pg.get_pixmap(matrix=pymupdf.Matrix(1, 1), alpha=False)
+        preview_png.write_bytes(pix.tobytes("png"))
+    record = {
+        "region_id": region_id,
+        "page": page,
+        "source": str(src),
+        "rect": [str(v) for v in r],
+        "preview_png": str(preview_png),
+    }
+    region_json.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    return record
+
+
+def propose_station(run_dir: Path, source_path: Path, page: int, region: dict) -> dict:
+    """Words near the region are a station PROPOSAL through parse_station; the
+    original display string is preserved and nothing is approved (D-03). A scan
+    with zero words leaves original None for the user to supply."""
+    run_dir = Path(run_dir)
+    src = Path(source_path)
+    errors: list[str] = []
+    rect = _rect((region or {}).get("rect"), errors, "region rect")
+    if errors:
+        raise PdfImgError(errors)
+    doc = pymupdf.open(src)
+    try:
+        words = doc[page].get_text("words")
+    finally:
+        doc.close()
+    inside = [
+        w
+        for w in words
+        if not (
+            Decimal(str(w[2])) < rect[0]
+            or Decimal(str(w[0])) > rect[2]
+            or Decimal(str(w[3])) < rect[1]
+            or Decimal(str(w[1])) > rect[3]
+        )
+    ]
+    texts = [w[4] for w in sorted(inside, key=lambda w: (w[1], w[0]))]
+    candidates = list(texts)
+    for i in range(len(texts) - 1):
+        candidates.append(texts[i] + texts[i + 1])  # split labels: "Km30" "+620"
+    original = None
+    st = None
+    for text in candidates:
+        res = parse_station(text)
+        if isinstance(res, Station):
+            original, st = res.original, res
+            break
+    proposal = {
+        "page": page,
+        "region_id": (region or {}).get("region_id"),
+        "original": original,
+        "provenance": "words" if original else "none",
+        "station": (
+            {"original": st.original, "metres": str(st.metres), "canonical_id": st.canonical_id}
+            if st
+            else None
+        ),
+    }
+    return proposal
+
+
+# ---------------------------------------------------------------------------
+# D-05..D-08: Decimal calibration from marked anchors
+# ---------------------------------------------------------------------------
+
+
+def derive_calibration(
+    run_dir: Path,
+    source_path: Path,
+    page: int = 0,
+    region=None,
+    h_anchors=None,
+    real_distance=None,
+    v_anchors=None,
+    real_delta=None,
+    tim=None,
+    datum=None,
+    datum_elev=None,
+) -> dict:
+    """Derive and validate one section-local calibration (D-05..D-07). Every
+    page coordinate is Decimal(str(...)); s_h and s_v derive ONLY from the
+    marked anchors — pixels, page points and DPI are never metres. Any problem
+    aggregates into one PdfImgError and nothing is persisted (fail closed)."""
+    errors: list[str] = []
+    src = Path(source_path)
+    rect = _rect(region, errors, "region rect")
+    page_space = _page_space(src, page, errors)
+
+    h = _anchor_pair(h_anchors, "horizontal", rect, errors)
+    v = _anchor_pair(v_anchors, "vertical", rect, errors)
+    tim_pt = _mark_point(tim, "tim", rect, errors)  # required, never substituted (D-06)
+    datum_pt = _mark_point(datum, "datum", rect, errors)
+    rd = _dec(real_distance, errors, "real_distance")
+    rdl = _dec(real_delta, errors, "real_delta")
+    de = _dec(datum_elev, errors, "datum_elev")
+    if rd is not None and rd <= 0:
+        errors.append(f"real_distance must be positive: {rd}")
+    if rdl is not None and rdl <= 0:
+        errors.append(f"real_delta must be positive: {rdl}")
+
+    s_h = s_v = None
+    if h and rd is not None:
+        page_dist = _distance(h[0], h[1])  # Euclidean pair distance (RESEARCH Q3)
+        if page_dist != 0:
+            s_h = rd / page_dist
+    if v and rdl is not None:
+        page_dy = abs(v[1][1] - v[0][1])
+        if page_dy != 0:
+            s_v = rdl / page_dy
+    if errors:
+        raise PdfImgError(errors)
+
+    cal = {
+        "page": page,
+        "region": {"rect": [str(x) for x in rect]},
+        "h_anchors": [[str(x), str(y)] for x, y in h],
+        "real_distance": str(rd),
+        "v_anchors": [[str(x), str(y)] for x, y in v],
+        "real_delta": str(rdl),
+        "tim": [str(tim_pt[0]), str(tim_pt[1])],
+        "datum": [str(datum_pt[0]), str(datum_pt[1])],
+        "datum_elev": str(de),
+        "s_h": str(s_h),
+        "s_v": str(s_v),
+        "page_space": page_space,
+    }
+    return cal
+
+
+def _anchor_pair(anchors, label: str, rect, errors: list[str]):
+    """Two distinct marked anchors inside the section region (D-05, D-07)."""
+    if not anchors or len(anchors) != 2:
+        errors.append(
+            f"{label} anchors are required: two distinct marked points on the "
+            f"image/page (D-05); an external document never substitutes a mark (D-08)"
+        )
+        return None
+    pts: list[tuple[Decimal, Decimal]] = []
+    for a in anchors:
+        p = _point(a, errors, f"{label} anchor")
+        if p is None:
+            return None
+        pts.append(p)
+    if rect:
+        for p in pts:
+            if not _inside(p, rect):
+                errors.append(
+                    f"{label} anchor {str(p)} lies outside the section region "
+                    f"{[str(x) for x in rect]} (D-05, D-07)"
+                )
+    if pts[0] == pts[1]:
+        errors.append(
+            f"{label} anchors are coincident; the page distance is zero and no "
+            f"default scale may be invented (D-05)"
+        )
+    return pts
+
+
+def _mark_point(mark, label: str, rect, errors: list[str]):
+    """A required user mark (tim/datum); the crop midpoint is never substituted
+    (D-06)."""
+    p = _point(mark, errors, f"{label} mark")
+    if p is None:
+        errors.append(f"the {label} mark is required; it is never inferred from the region (D-06)")
+        return None
+    if p is not None and rect and not _inside(p, rect):
+        errors.append(
+            f"the {label} mark {str(p)} lies outside the section region "
+            f"{[str(x) for x in rect]} (D-06)"
+        )
+    return p
+
+
+# ---------------------------------------------------------------------------
+# D-09: candidate vector paths
+# ---------------------------------------------------------------------------
+
+
+def propose_paths(run_dir: Path, source_path: Path, page: int, rect) -> list[dict]:
+    """Candidate paths from get_drawings clipped to the region rect, with
+    stable ids p{page}-d{index}. Stroke color/style is evidence, never a role
+    (D-09)."""
+    src = Path(source_path)
+    errors: list[str] = []
+    r = _rect(rect, errors, "region rect")
+    if errors:
+        raise PdfImgError(errors)
+    doc = pymupdf.open(src)
+    try:
+        drawings = doc[page].get_drawings()
+    finally:
+        doc.close()
+    paths: list[dict] = []
+    idx = 0
+    for d in drawings:
+        pts = _drawing_points(d)
+        if not pts:
+            continue
+        if not all(r[0] <= p[0] <= r[2] and r[1] <= p[1] <= r[3] for p in pts):
+            continue  # clip: keep only paths inside the user rectangle (D-02)
+        color = d.get("color")
+        paths.append(
+            {
+                "id": f"p{page}-d{idx}",
+                "points": [[str(x), str(y)] for x, y in pts],
+                "closed": bool(d.get("closePath")),
+                "color": [str(Decimal(str(c))) for c in color] if color else None,
+                "fill": [str(Decimal(str(c))) for c in d["fill"]] if d.get("fill") else None,
+                "width": str(Decimal(str(d["width"]))) if d.get("width") is not None else None,
+                "type": d.get("type"),
+            }
+        )
+        idx += 1
+    return paths
+
+
+def _drawing_points(d: dict) -> list[tuple[Decimal, Decimal]]:
+    """Ordered Decimal page-space points of one get_drawings item list. 'l'
+    items keep their endpoints; 'c' items flatten to BEZIER_STEPS samples; 're'
+    and 'qu' become their corner rings. Consecutive duplicates are dropped and
+    nothing is smoothed (D-09, RESEARCH Pitfall 4)."""
+    out: list[tuple[Decimal, Decimal]] = []
+
+    def emit(x, y):
+        p = (Decimal(str(x)), Decimal(str(y)))
+        if out and out[-1] == p:
+            return  # repeated joint
+        if len(out) >= 2 and out[-2] == p:
+            return  # immediate reversal: pymupdf 1.28 writes stroked lines
+            # there-and-back; the reversed trace is the same segment, not
+            # extra geometry, and would corrupt the endpoint contract (D-09)
+        out.append(p)
+
+    for item in d.get("items", []):
+        kind = item[0]
+        if kind == "l":
+            p1, p2 = item[1], item[2]
+            emit(p1.x, p1.y)
+            emit(p2.x, p2.y)
+        elif kind == "c":
+            p0, p1, p2, p3 = item[1], item[2], item[3], item[4]
+            for i in range(BEZIER_STEPS + 1):
+                t = Decimal(i) / Decimal(BEZIER_STEPS)
+                u = Decimal(1) - t
+                x = (
+                    (u**3) * Decimal(str(p0.x))
+                    + Decimal(3) * (u**2) * t * Decimal(str(p1.x))
+                    + Decimal(3) * u * (t**2) * Decimal(str(p2.x))
+                    + (t**3) * Decimal(str(p3.x))
+                )
+                y = (
+                    (u**3) * Decimal(str(p0.y))
+                    + Decimal(3) * (u**2) * t * Decimal(str(p1.y))
+                    + Decimal(3) * u * (t**2) * Decimal(str(p2.y))
+                    + (t**3) * Decimal(str(p3.y))
+                )
+                emit(x, y)
+        elif kind == "re":
+            rect = item[1]
+            emit(rect.x0, rect.y0)
+            emit(rect.x1, rect.y0)
+            emit(rect.x1, rect.y1)
+            emit(rect.x0, rect.y1)
+            emit(rect.x0, rect.y0)
+        elif kind == "qu":
+            q = item[1].rect
+            emit(q.x0, q.y0)
+            emit(q.x1, q.y0)
+            emit(q.x1, q.y1)
+            emit(q.x0, q.y1)
+            emit(q.x0, q.y0)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# D-13/D-14: engineering normalization, overlays, tokens
+# ---------------------------------------------------------------------------
+
+
+def normalize_to_engineering(
+    run_dir: Path, source_path: Path, page: int, rect, calibration: dict, picks, station
+) -> dict:
+    """Normalize picked paths into a CAD-shaped confirmed-summary proposal:
+    engineering metres as Decimal strings, transform/page_space evidence,
+    calibration + calibration_hash on the summary, section_id
+    pdf-p{page}-{canonical_id} (never a CAD sec- collision), units_confirmed
+    False until the geometry approval. Writes the summary proposal and the
+    sections.json row (excluded False; a competing same-canonical section stays
+    a reference until select_primary_station, D-04)."""
+    run_dir = Path(run_dir)
+    src = Path(source_path)
+    errors: list[str] = []
+    rect_list = _rect(rect, errors, "region rect")
+    if errors:
+        raise PdfImgError(errors)
+
+    original = (station or {}).get("original") if isinstance(station, dict) else station
+    if not original:
+        raise PdfImgError(
+            ["no station text on the section proposal; the user must supply one (D-03)"]
+        )
+    st = parse_station(original)
+    if isinstance(st, Ambiguous):
+        raise PdfImgError(
+            [
+                f"station {original} is ambiguous: "
+                + ", ".join(str(i.metres) for i in st.interpretations)
+            ]
+        )
+    if not isinstance(st, Station):
+        raise PdfImgError([f"unparseable station text: {original!r}"])
+
+    try:
+        s_h = Decimal(calibration["s_h"])
+        s_v = Decimal(calibration["s_v"])
+        tim = (Decimal(calibration["tim"][0]), Decimal(calibration["tim"][1]))
+        datum_y = Decimal(calibration["datum"][1])
+        datum_elev = Decimal(calibration["datum_elev"])
+    except (KeyError, InvalidOperation, TypeError, IndexError) as e:
+        raise PdfImgError([f"calibration block is not a derived calibration: {e}"])
+
+    candidates = {p["id"]: p for p in propose_paths(run_dir, src, page, rect_list)}
+    entities: dict[str, dict] = {}
+    roles: dict[str, list[str]] = {
+        "existing": [],
+        "design": [],
+        "as-built": [],
+        "k-boundary": [],
+    }
+    closures: list[str] = []
+    pick_rows: list[dict] = []
+    unresolved: list[dict] = []
+    seen_ids: set[str] = set()
+    for pick in picks:
+        pid = pick.get("path_id")
+        cand = candidates.get(pid)
+        if cand is None:
+            raise PdfImgError([f"picked path {pid!r} is not a candidate on page {page} (D-09)"])
+        if pid in seen_ids:
+            raise PdfImgError([f"picked path {pid} appears twice in the picks"])
+        seen_ids.add(pid)
+        page_pts = [(Decimal(str(x)), Decimal(str(y))) for x, y in cand["points"]]
+        eng = [
+            {
+                "x": str(s_h * (x - tim[0])),
+                "y": str(datum_elev + s_v * (datum_y - y)),  # explicit y flip (D-05)
+                "bulge": "0",
+            }
+            for x, y in page_pts
+        ]
+        entities[pid] = {
+            "dxftype": "pdfpath",
+            "layer": None,
+            "aci": None,
+            "linetype": None,
+            "closed": cand["closed"],
+            "points": eng,
+            "text": None,
+            "insert": None,
+        }
+        role = pick.get("role")
+        confidence = pick.get("confidence")
+        if role == "closure":
+            closures.append(pid)
+        elif role in roles:
+            roles[role].append(pid)
+        else:
+            raise PdfImgError([f"unknown pick role: {role!r}"])
+        if confidence != "high":
+            blocked_pick = True
+            unresolved.append(
+                {"path_id": pid, "role": role, "reason": f"confidence {confidence!r} is not high"}
+            )
+        else:
+            blocked_pick = False
+        pick_rows.append(
+            {
+                "path_id": pid,
+                "role": role,
+                "confidence": confidence,
+                "points": cand["points"],
+            }
+        )
+
+    sid = f"pdf-p{page}-{st.canonical_id}"
+    blocked = blocked_pick or False
+    summary = {
+        "section_id": sid,
+        "station": {
+            "original": st.original,
+            "metres": str(st.metres),
+            "canonical_id": st.canonical_id,
+        },
+        "roles": roles,
+        "closures": closures,
+        "not_applicable": {
+            "as-built": "no as-built line picked on this PDF section",
+            "k-boundary": "no K boundary picked on this PDF section",
+        },
+        "units": "metres",
+        "units_confirmed": False,  # proposal; op_pdf_geometry_approve sets True (D-14)
+        "lobes": [],
+        "repairs": [],
+        "assignment": {},
+        "blocked": blocked,
+        "entities": entities,
+        "source": str(src),
+        "page": page,
+        "region": {"rect": [str(x) for x in rect_list]},
+        "calibration": calibration,
+        "calibration_hash": summary_hash(calibration),
+        "transform": {
+            "page_space": calibration.get("page_space"),
+            "y_flip": True,
+            "s_h": calibration["s_h"],
+            "s_v": calibration["s_v"],
+            "tim": calibration["tim"],
+            "datum": calibration["datum"],
+        },
+        "picks": pick_rows,
+        "bezier_steps": BEZIER_STEPS,
+        "status_table": _pdf_status_table(
+            sid,
+            src,
+            page,
+            calibration,
+            station_original=st.original,
+            picks=pick_rows,
+            unresolved=unresolved,
+        ),
+        "unresolved": unresolved,
+    }
+    require_run_artifact(run_dir, run_dir / "summaries" / f"{sid}.json")
+    write_summary(run_dir, sid, summary)
+    _upsert_section_row(run_dir, summary)
+    return summary
+
+
+def _pdf_status_table(
+    section, source, page, cal, station_original=None, picks=None, unresolved=None
+) -> dict:
+    """The D-13 parameter/status table: every confirmed mark, scale and
+    unresolved item as JSON — displayed by CLI/MCP envelopes, not a browser."""
+    return {
+        "section": section,
+        "source": str(source),
+        "page": page,
+        "region": cal.get("region"),
+        "station_original": station_original,
+        "h_anchors": cal.get("h_anchors"),
+        "real_distance": cal.get("real_distance"),
+        "v_anchors": cal.get("v_anchors"),
+        "real_delta": cal.get("real_delta"),
+        "s_h": cal.get("s_h"),
+        "s_v": cal.get("s_v"),
+        "tim": cal.get("tim"),
+        "datum_elev": cal.get("datum_elev"),
+        "selected_lines": [
+            {
+                "path_id": p["path_id"],
+                "role": p["role"],
+                "confidence": p.get("confidence"),
+            }
+            for p in (picks or [])
+        ],
+        "unresolved": list(unresolved or []),
+    }
+
+
+def _upsert_section_row(run_dir: Path, summary: dict) -> None:
+    """Persist/replace the sections.json row for this summary. A second section
+    proposing the same canonical station is written excluded True (a reference,
+    never a merged total) until select_primary_station names the primary (D-04)."""
+    path = run_dir / "sections.json"
+    rows = []
+    if path.exists():
+        rows = json.loads(path.read_text(encoding="utf-8")).get("sections", [])
+    sid = summary["section_id"]
+    canonical = summary["station"]["canonical_id"]
+    competing = any(
+        r.get("section_id") != sid
+        and (r.get("station") or {}).get("canonical_id") == canonical
+        and not r.get("excluded")
+        for r in rows
+    )
+    row = {"section_id": sid, "station": summary["station"], "excluded": competing}
+    rows = [r for r in rows if r.get("section_id") != sid] + [row]
+    write_sections(run_dir, rows)
+
+
+def render_overlay(
+    run_dir: Path, source_path: Path, page: int = 0, region=None, calibration=None, picks=None
+) -> Path:
+    """Draw the region rectangle, H/V calibration anchors, tim, datum/elevation
+    mark, the offset and elevation axes with left/right direction marks, and
+    the picked paths on a freshly opened COPY of the page (D-13, D-06). The
+    source file is never saved."""
+    run_dir = Path(run_dir)
+    src = Path(source_path)
+    out_dir = run_dir / "pdf" / "overlays"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"page-{page}-overlay.png"
+    require_run_artifact(run_dir, out)
+    cal = calibration or {}
+    with _work_page(src, page) as (_doc, pg):
+        shape = pg.new_shape()
+        if region:
+            r = [float(Decimal(str(v))) for v in region]
+            shape.draw_rect(pymupdf.Rect(*r))
+            shape.finish(color=(1, 0, 0), width=1)
+        for anchor in cal.get("h_anchors") or []:
+            _draw_mark(shape, anchor, (0, 0, 1))
+        for anchor in cal.get("v_anchors") or []:
+            _draw_mark(shape, anchor, (0, 0.5, 0))
+        tim = cal.get("tim")
+        datum = cal.get("datum")
+        if tim:
+            ty = float(Decimal(str(tim[1])))
+            _draw_mark(shape, tim, (1, 0, 1))
+            # offset axis through tim with left/right direction arrows (D-06)
+            shape.draw_line(pymupdf.Point(20, ty), pymupdf.Point(822, ty))
+            shape.finish(color=(1, 0, 1), width=0.5)
+            for tip, back in ((822, -12), (20, 12)):
+                shape.draw_line(pymupdf.Point(tip + back, ty - 4), pymupdf.Point(tip, ty))
+                shape.finish(color=(1, 0, 1), width=0.5)
+                shape.draw_line(pymupdf.Point(tip + back, ty + 4), pymupdf.Point(tip, ty))
+                shape.finish(color=(1, 0, 1), width=0.5)
+        if datum:
+            dx, dy = float(Decimal(str(datum[0]))), float(Decimal(str(datum[1])))
+            _draw_mark(shape, datum, (0.8, 0.4, 0))
+            # elevation axis through the datum mark (D-06)
+            shape.draw_line(pymupdf.Point(dx, 20), pymupdf.Point(dx, 575))
+            shape.finish(color=(0.8, 0.4, 0), width=0.5)
+            pg.insert_text(
+                (dx + 4, dy),
+                f"datum elev {cal.get('datum_elev', '?')} m",
+                fontsize=7,
+            )
+        if region and picks:
+            candidates = {p["id"]: p for p in propose_paths(run_dir, src, page, region)}
+            for pick in picks:
+                cand = candidates.get(pick.get("path_id"))
+                if not cand:
+                    continue
+                pts = [
+                    pymupdf.Point(float(Decimal(str(x))), float(Decimal(str(y))))
+                    for x, y in cand["points"]
+                ]
+                for i in range(1, len(pts)):
+                    shape.draw_line(pts[i - 1], pts[i])
+                shape.finish(color=(0, 0, 1), width=2)
+        shape.commit(overlay=True)
+        pix = pg.get_pixmap(matrix=pymupdf.Matrix(1, 1), alpha=False)
+        out.write_bytes(pix.tobytes("png"))
+    return out
+
+
+def _draw_mark(shape, anchor, color) -> None:
+    """A small cross + circle marking one user anchor on the overlay."""
+    x = float(Decimal(str(anchor[0])))
+    y = float(Decimal(str(anchor[1])))
+    shape.draw_circle(pymupdf.Point(x, y), 3)
+    shape.finish(color=color, width=1)
+    shape.draw_line(pymupdf.Point(x - 5, y), pymupdf.Point(x + 5, y))
+    shape.finish(color=color, width=0.5)
+    shape.draw_line(pymupdf.Point(x, y - 5), pymupdf.Point(x, y + 5))
+    shape.finish(color=color, width=0.5)
+
+
+# ---------------------------------------------------------------------------
+# two-step approval tokens (D-14)
+# ---------------------------------------------------------------------------
+
+
+def calibration_token(
+    section: str, payload: dict, reviewer: str = "human", driver: str = "cli"
+) -> dict:
+    """D-14 step 1: content-hashed token over the calibration block alone
+    (gate pdf_calibration). The reviewer comes from the caller; ops refuses the
+    generic 'human' identity before a token is ever written (D-15)."""
+    return _pdf_token(section, payload, "pdf_calibration", reviewer, driver)
+
+
+def geometry_token(
+    section: str, payload: dict, reviewer: str = "human", driver: str = "cli"
+) -> dict:
+    """D-14 step 2: content-hashed token over the FULL summary (calibration and
+    calibration_hash included), so a line-only edit stale-dates geometry while a
+    calibration edit stale-dates both (D-11, D-14)."""
+    return _pdf_token(section, payload, "pdf_geometry", reviewer, driver)
+
+
+def _pdf_token(section: str, payload: dict, gate: str, reviewer: str, driver: str) -> dict:
+    return {
+        "section": section,
+        "summary_hash": summary_hash(payload),
+        "approved": True,
+        "gate": gate,
+        "reviewer": reviewer,
+        "official_provenance": official_provenance(
+            gate,
+            f"{gate}_approve",
+            f"{gate} approval for section {section}",
+            payload,
+            reviewer,
+            driver=driver,
+        ),
+    }
+
+
+# ---------------------------------------------------------------------------
+# volume bridge (reconcile._remaining_table precedent; no second formula)
+# ---------------------------------------------------------------------------
+
+
+def pdf_areas_table(run_dir: Path) -> TabularTable:
+    """Pack the confirmed approved kind totals from areas.json into a
+    TabularTable so calc.compute_aea owns the interval math (QTY-02 reuse)."""
+    run_dir = Path(run_dir)
+    status = verify_sources(run_dir)
+    if status != "active":
+        raise PdfImgError([f"run is {status}; refusing to build the PDF areas table"])
+    path = run_dir / "areas.json"
+    if not path.exists():
+        raise PdfImgError(["no areas.json; run kcs areas first"])
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    sections = payload.get("sections", {})
+    order = sorted(sections, key=lambda s: Decimal(sections[s]["station"]["metres"]))
+    kinds: list[str] = []
+    rows: list[TableRow] = []
+    for sid in order:
+        sec = sections[sid]
+        st = sec["station"]
+        areas: dict[str, Decimal] = {}
+        for kind, a in sec.get("kinds", {}).items():
+            if a.get("status") == "approved" and a.get("total") is not None:
+                areas[kind] = Decimal(a["total"])
+                if kind not in kinds:
+                    kinds.append(kind)
+        rows.append(
+            TableRow(
+                Station(st["original"], Decimal(st["metres"]), st["canonical_id"]),
+                areas,
+                {},
+            )
+        )
+    mapping = TabularMapping(
+        sheet=None,
+        station_col="station",
+        areas=[SeriesMapping(kind, kind) for kind in kinds],
+    )
+    return TabularTable(mapping=mapping, rows=rows)

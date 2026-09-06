@@ -179,7 +179,7 @@ def test_bridge_compute_aea(tmp_path):
     assert interval.a1 == Decimal("20")
     assert interval.a2 == Decimal("20")
     assert interval.volume == Decimal("20") * (Decimal("20") + Decimal("20")) / Decimal("2")
-    assert result.totals_displayed["existing-design"] == "400"
+    assert str(result.totals_displayed["existing-design"]) == "400.00"
 
 
 def test_two_station_aea_interval(tmp_path):

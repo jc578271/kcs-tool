@@ -572,7 +572,8 @@ async def test_parity_pdf_volume(tmp_path):
     assert op_n["status"] == mcp_n["status"] == "ok"
     assert op_n["data"] == mcp_n["data"]
     # the numbers come from the unchanged AEA kernel over confirmed areas
-    assert op_n["data"]["totals_displayed"]["existing-design"] == "400"
+    # (2 dp report-cell display, same convention as tests/test_reconcile.py)
+    assert op_n["data"]["totals_displayed"]["existing-design"] == "400.00"
 
 
 @pytest.mark.anyio

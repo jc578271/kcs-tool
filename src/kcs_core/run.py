@@ -13,7 +13,20 @@ from pathlib import Path
 
 from kcs_core.station import Ambiguous, NamedPeg, Station, parse_station
 
-_SUPPORTED_SUFFIXES = {"dwg", "xlsm", "pdf", "xlsx", "csv"}
+_SUPPORTED_SUFFIXES = {
+    "dwg",
+    "xlsm",
+    "pdf",
+    "xlsx",
+    "csv",
+    # raster scans (ING-05, T-07-05): registered like any other source; pymupdf
+    # opens them as image documents and their pixels are never metres (D-05).
+    "png",
+    "jpg",
+    "jpeg",
+    "tif",
+    "tiff",
+}
 _CHUNK = 1 << 20  # 1 MiB hashing chunk (A6)
 
 
