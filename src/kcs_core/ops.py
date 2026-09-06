@@ -886,10 +886,24 @@ def op_pdf_regions(run: str, source, page: int, rect) -> dict:
     return envelope("ok", data=record, artifacts=[record["preview_png"]])
 
 
-def op_pdf_calibration_propose(run: str, source, page: int, section, rect, anchors) -> dict:
+def op_pdf_calibration_propose(
+    run: str,
+    source,
+    page: int,
+    section,
+    rect,
+    anchors,
+    external=None,
+    locator=None,
+    kind=None,
+) -> dict:
     """Derive the section-local calibration proposal and persist it under
-    run/pdf/calibration (D-05..D-08). A proposal op: never appends
-    approvals.json (D-11); the D-11 triple rides data and the checkpoint."""
+    run/pdf/calibration (D-05..D-08). With --external (a recorded run source
+    carrying the number), --locator and --kind, the D-08 evidence attaches:
+    the external value is copied into the calibration block beside the STILL
+    mandatory marked anchors, with path/sha256/locator recorded. A proposal
+    op: never appends approvals.json (D-11); the D-11 triple rides data and
+    the checkpoint."""
     run_dir = resolve_run(run)
     if not section:
         return envelope("error", errors=["--section is required with --calibrate"])
@@ -911,6 +925,8 @@ def op_pdf_calibration_propose(run: str, source, page: int, section, rect, ancho
             datum=anchor_data.get("datum"),
             datum_elev=anchor_data.get("datum_elev"),
         )
+        if external is not None:
+            cal = pdfimg.attach_external_measure(run_dir, cal, Path(external), locator, kind)
     except PdfImgError as e:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError, TypeError) as e:

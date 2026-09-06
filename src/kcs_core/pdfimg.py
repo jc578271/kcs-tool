@@ -6,7 +6,9 @@ The host contract (D-16): a work-copy PDF is produced by the AutoCAD host
 (plot_pdf to a new run/work file), never by saving the source; pymupdf reads
 that copy or a raster scan and is never a live MCP client."""
 
+import csv
 import json
+import os
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -17,7 +19,7 @@ import pymupdf
 from kcs_core.geometry import _distance
 from kcs_core.profile import official_provenance, summary_hash
 from kcs_core.result import write_sections, write_summary
-from kcs_core.run import verify_sources
+from kcs_core.run import sha256_file, verify_sources
 from kcs_core.station import Ambiguous, Station, parse_station
 from kcs_core.tabular import SeriesMapping, TabularMapping, TableRow, TabularTable
 
@@ -400,6 +402,111 @@ def _mark_point(mark, label: str, rect, errors: list[str]):
             f"{[str(x) for x in rect]} (D-06)"
         )
     return p
+
+
+# ---------------------------------------------------------------------------
+# D-08: external measure evidence (never replaces the image mark, T-07-02)
+# ---------------------------------------------------------------------------
+
+# kind -> (anchors key, calibration value key, scale key). The marked anchor
+# pair stays mandatory for every kind; the external number only fills the
+# value the image cannot show (D-08).
+_EXTERNAL_KINDS = {
+    "horizontal_distance": ("h_anchors", "real_distance", "s_h"),
+    "vertical_delta": ("v_anchors", "real_delta", "s_v"),
+}
+
+
+def _external_value(src: Path, kind: str, errors: list[str]) -> Decimal | None:
+    """Read the kind-labelled numeric value from the external document.
+    # ponytail: v1 parses label/value text rows (CSV) only; xlsx/cell-locator
+    readers would be a Rule-4-scale addition, add when a real dossier needs one."""
+    try:
+        text = src.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as e:
+        errors.append(f"cannot read external source {src}: {e}")
+        return None
+    for row in csv.reader(text.splitlines()):
+        if len(row) >= 2 and row[0].strip().lower() == kind.lower():
+            return _dec(row[1], errors, f"external {kind} value")
+    errors.append(f"no {kind} value row found in external source {src} (D-08)")
+    return None
+
+
+def attach_external_measure(
+    run_dir: Path, calibration: dict, source_path: Path, locator, kind: str
+) -> dict:
+    """A real distance/delta read from ANOTHER identified document is evidence
+    beside the marked anchors (D-08): the calibration block gains the external
+    value plus evidence.external {path, sha256, locator, kind}. The source must
+    already be a recorded run.json source — verify_sources runs before hashing,
+    and the file is read-only. Anchors in page space remain mandatory: an
+    external number never licenses guessing a blurred point, so a calibration
+    without the matching anchor pair fails closed (T-07-02)."""
+    errors: list[str] = []
+    spec = _EXTERNAL_KINDS.get(kind)
+    if spec is None:
+        errors.append(f"external measure kind must be one of {sorted(_EXTERNAL_KINDS)}: {kind!r}")
+    loc = (locator or "").strip() if isinstance(locator, str) else ""
+    if not loc:
+        errors.append("locator is required: the page/cell that carries the external value (D-08)")
+    if errors:
+        raise PdfImgError(errors)
+    anchors_key, value_key, scale_key = spec
+
+    run_dir = Path(run_dir)
+    src = Path(source_path)
+    status = verify_sources(run_dir)  # hash-guard every source BEFORE hashing (D-08)
+    if status != "active":
+        raise PdfImgError([f"run is {status}; refusing external measure evidence"])
+    manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    recorded = {os.path.normcase(str(rec.get("path"))) for rec in manifest.get("sources", [])}
+    if os.path.normcase(str(src.resolve())) not in recorded:
+        raise PdfImgError(
+            [
+                f"external source {src} is not a recorded run source; register it with "
+                "kcs start (hash-guarded, read-only) first (D-08)"
+            ]
+        )
+    sha = sha256_file(src)
+
+    cal = dict(calibration or {})
+    anchors = cal.get(anchors_key) or []
+    if len(anchors) != 2:
+        raise PdfImgError(
+            [
+                f"{kind} evidence still requires the two marked page-space anchors "
+                f"({anchors_key}); an external number never substitutes the mark (D-08)"
+            ]
+        )
+    value = _external_value(src, kind, errors)
+    if errors:
+        raise PdfImgError(errors)
+    if value is None or value <= 0:
+        raise PdfImgError([f"external {kind} must be a positive Decimal-convertible number"])
+
+    if kind == "horizontal_distance":
+        page_dist = _distance(
+            (Decimal(str(anchors[0][0])), Decimal(str(anchors[0][1]))),
+            (Decimal(str(anchors[1][0])), Decimal(str(anchors[1][1]))),
+        )
+        if page_dist == 0:
+            raise PdfImgError(
+                ["coincident anchors give a zero page distance; no scale may be invented (D-05)"]
+            )
+        cal[scale_key] = str(value / page_dist)
+    else:
+        page_dy = abs(Decimal(str(anchors[1][1])) - Decimal(str(anchors[0][1])))
+        if page_dy == 0:
+            raise PdfImgError(
+                ["coincident anchors give a zero page distance; no scale may be invented (D-05)"]
+            )
+        cal[scale_key] = str(value / page_dy)
+    cal[value_key] = str(value)
+    evidence = dict(cal.get("evidence") or {})
+    evidence["external"] = {"path": str(src), "sha256": sha, "locator": loc, "kind": kind}
+    cal["evidence"] = evidence
+    return cal
 
 
 # ---------------------------------------------------------------------------

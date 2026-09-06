@@ -258,7 +258,15 @@ def _cmd_pdf(args: argparse.Namespace) -> int:
     if args.calibrate:
         return render_envelope(
             op_pdf_calibration_propose(
-                args.run, args.source, args.page, args.section, args.rect, args.anchors
+                args.run,
+                args.source,
+                args.page,
+                args.section,
+                args.rect,
+                args.anchors,
+                external=args.external,
+                locator=args.locator,
+                kind=args.kind,
             )
         )
     if args.approve_calibration:
@@ -596,6 +604,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_pdf.add_argument(
         "--anchors",
         help="calibration anchors JSON: h, real_distance, v, real_delta, tim, datum, datum_elev",
+    )
+    p_pdf.add_argument(
+        "--external",
+        type=Path,
+        help="external document path carrying an unreadable dimension value "
+        "(--calibrate; must be a recorded run source, D-08)",
+    )
+    p_pdf.add_argument("--locator", help="page/cell locator of the external value (D-08)")
+    p_pdf.add_argument(
+        "--kind",
+        help="external measure kind: horizontal_distance or vertical_delta (D-08)",
     )
     p_pdf.add_argument(
         "--picks", help="path picks JSON: list of {path_id, role, confidence} (D-09)"

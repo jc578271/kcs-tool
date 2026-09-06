@@ -354,12 +354,33 @@ def pdf_regions(run: str, source: str, page: int, rect: str) -> str:
 
 @mcp.tool()
 def pdf_calibration_propose(
-    run: str, source: str, page: int, section: str, rect: str, anchors: str
+    run: str,
+    source: str,
+    page: int,
+    section: str,
+    rect: str,
+    anchors: str,
+    external: str | None = None,
+    locator: str | None = None,
+    kind: str | None = None,
 ) -> str:
     """Derive the section-local calibration proposal (anchors JSON with h,
     real_distance, v, real_delta, tim, datum, datum_elev); D-11 triple on data
-    (D-14 step 1 proposal)."""
-    return _dumps(ops.op_pdf_calibration_propose(run, source, page, section, rect, anchors))
+    (D-14 step 1 proposal). external/locator/kind attach the D-08 evidence from
+    a recorded run source; the marked anchors stay mandatory."""
+    return _dumps(
+        ops.op_pdf_calibration_propose(
+            run,
+            source,
+            page,
+            section,
+            rect,
+            anchors,
+            external=external,
+            locator=locator,
+            kind=kind,
+        )
+    )
 
 
 @mcp.tool()
