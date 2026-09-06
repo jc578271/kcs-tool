@@ -273,6 +273,14 @@ INTEGRATE_TOOLS = {
     "dossier_approve_pdf",
     "verify_golden",
     "audit_export",
+    "pdf_pages",
+    "pdf_regions",
+    "pdf_calibration_propose",
+    "pdf_calibration_approve",
+    "pdf_paths",
+    "pdf_geometry_propose",
+    "pdf_geometry_approve",
+    "pdf_volume",
 }
 
 PROPOSAL_APPROVE_NAMES = (
@@ -287,6 +295,10 @@ PROPOSAL_APPROVE_NAMES = (
     "repair_propose",
     "repair_accept",
     "repair_reject",
+    "pdf_calibration_propose",
+    "pdf_calibration_approve",
+    "pdf_geometry_propose",
+    "pdf_geometry_approve",
 )
 
 
@@ -419,11 +431,11 @@ async def test_parity_volume(tmp_path):
     assert (run_dir / "volume.json").read_bytes() == cli_volume_bytes
 
 
-# --- ING-05 Wave 0: PDF/image MCP surface (07-01; tools land in 07-02) ---
+# --- ING-05 Wave 0: PDF/image MCP surface (07-01; tools landed in 07-02) ---
 #
-# 07-02 must extend INTEGRATE_TOOLS and PROPOSAL_APPROVE_NAMES above with the
-# pdf_pages / pdf_regions / pdf_calibration_propose / pdf_calibration_approve /
-# pdf_paths / pdf_geometry_propose / pdf_geometry_approve / pdf_volume names —
+# INTEGRATE_TOOLS and PROPOSAL_APPROVE_NAMES above carry the pdf_pages /
+# pdf_regions / pdf_calibration_propose / pdf_calibration_approve / pdf_paths /
+# pdf_geometry_propose / pdf_geometry_approve / pdf_volume names —
 # test_typed_tools_not_dispatcher asserts the exact tool set.
 
 PDF_RECT = (70, 380, 260, 520)

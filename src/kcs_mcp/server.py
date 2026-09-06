@@ -333,6 +333,82 @@ def audit_export(run: str) -> str:
     return _dumps(ops.op_audit_export(run))
 
 
+# ---------------------------------------------------------------------------
+# PDF/image ingest (ING-05; D-01..D-14)
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def pdf_pages(run: str, source: str) -> str:
+    """List PDF/image pages with sizes, word counts and thumbnails; no vector
+    extraction at this step (D-01)."""
+    return _dumps(ops.op_pdf_pages(run, source))
+
+
+@mcp.tool()
+def pdf_regions(run: str, source: str, page: int, rect: str) -> str:
+    """Mark a region rectangle on one page ("xmin,ymin,xmax,ymax" in page
+    space); the source is never saved (D-02)."""
+    return _dumps(ops.op_pdf_regions(run, source, page, rect))
+
+
+@mcp.tool()
+def pdf_calibration_propose(
+    run: str, source: str, page: int, section: str, rect: str, anchors: str
+) -> str:
+    """Derive the section-local calibration proposal (anchors JSON with h,
+    real_distance, v, real_delta, tim, datum, datum_elev); D-11 triple on data
+    (D-14 step 1 proposal)."""
+    return _dumps(ops.op_pdf_calibration_propose(run, source, page, section, rect, anchors))
+
+
+@mcp.tool()
+def pdf_calibration_approve(run: str, reviewer: str, section: str) -> str:
+    """Approve the persisted calibration proposal (official; explicit reviewer
+    required, driver=mcp, D-14)."""
+    return _dumps(ops.op_pdf_calibration_approve(run, section, reviewer, driver="mcp"))
+
+
+@mcp.tool()
+def pdf_paths(run: str, source: str, page: int, rect: str) -> str:
+    """Candidate vector paths clipped to a region; stroke style is evidence,
+    never a role (D-09)."""
+    return _dumps(ops.op_pdf_paths(run, source, page, rect))
+
+
+@mcp.tool()
+def pdf_geometry_propose(
+    run: str,
+    source: str,
+    page: int,
+    rect: str,
+    picks: str,
+    section: str | None = None,
+    station: str | None = None,
+) -> str:
+    """Normalize picked paths into a summary proposal (picks JSON: list of
+    {path_id, role, confidence}); D-11 triple on data (D-14 step 2 proposal)."""
+    return _dumps(
+        ops.op_pdf_geometry_propose(
+            run, source, page, rect, picks, section=section, station=station
+        )
+    )
+
+
+@mcp.tool()
+def pdf_geometry_approve(run: str, reviewer: str, section: str) -> str:
+    """Approve the geometry proposal and set units_confirmed (official;
+    explicit reviewer required, driver=mcp, D-14)."""
+    return _dumps(ops.op_pdf_geometry_approve(run, section, reviewer, driver="mcp"))
+
+
+@mcp.tool()
+def pdf_volume(run: str, start: str, end: str, series: list[str] | None = None) -> str:
+    """AEA volume over confirmed PDF sections via the unchanged kernel; paused
+    until every section carries approved calibration and geometry tokens."""
+    return _dumps(ops.op_pdf_volume(run, start, end, series=series))
+
+
 def main() -> None:
     """Run the MCP server on stdio transport (stderr logging only)."""
     logging.basicConfig(

@@ -9,13 +9,13 @@ the single home — no handler logic is duplicated in kcs_mcp."""
 import json
 import shutil
 import hashlib
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import SimpleNamespace
 
 from shapely.geometry import Polygon
 
-from kcs_core import template_map
+from kcs_core import pdfimg, template_map
 from kcs_core.audit import AuditError, build_audit
 from kcs_core.area import AreaError, compute_areas
 from kcs_core.cad import CadError, parse_dxf, require_working_dxf
@@ -55,6 +55,7 @@ from kcs_core.lift import (
     section_approval_token,
     write_preview_dxf,
 )
+from kcs_core.pdfimg import PdfImgError
 from kcs_core.profile import (
     MappingProfile,
     ProfileError,
@@ -63,21 +64,25 @@ from kcs_core.profile import (
     effective_gap_tolerance,
     load_profile,
     summary_hash,
+    token_valid,
 )
 from kcs_core.reconcile import ReconcileError, ReconcileMapping, reconcile_run
 from kcs_core.result import (
     _to_dict,
     load_tabular,
     write_areas,
+    write_approvals,
     write_commit,
     write_lift_approvals,
     write_lift_profile,
     write_preview,
     write_profile,
     write_sections,
+    write_summary,
     write_volume,
 )
 from kcs_core.run import StartRunError, start_run, verify_sources
+from kcs_core.station import Ambiguous, Station, parse_station
 from kcs_core.tabular import IngestError, SeriesMapping, TabularMapping, ingest_tabular
 
 ENVELOPE_KEYS = ("status", "data", "artifacts", "checkpoints", "errors")
@@ -215,7 +220,9 @@ def _dossier_counts(run_dir: Path, k_class: str, start: str, end: str) -> tuple[
 # ---------------------------------------------------------------------------
 
 
-def op_start(sources, label=None, stations=None, resolve_station=None, role=None, root=None) -> dict:
+def op_start(
+    sources, label=None, stations=None, resolve_station=None, role=None, root=None
+) -> dict:
     """Start a new immutable run (lifted from _cmd_start)."""
     try:
         run_dir = start_run(
@@ -361,9 +368,7 @@ def op_repair_propose(run: str, section: str | None = None) -> dict:
         if sec is None:
             raise GeometryError([f"no discovered section {section}"])
         owned = {e["handle"] for e in sec.get("entities", [])}
-        section_view = SimpleNamespace(
-            entities=[e for e in model.entities if e.handle in owned]
-        )
+        section_view = SimpleNamespace(entities=[e for e in model.entities if e.handle in owned])
         proposals = propose_repairs(run_dir, model, section_view, profile, tol)
         if not proposals:
             raise GeometryError([f"no repair proposals for section {section}"])
@@ -381,9 +386,7 @@ def op_repair_propose(run: str, section: str | None = None) -> dict:
         "ok",
         data=triple,
         artifacts=[str(run_dir / "repairs.json")],
-        checkpoints=[
-            {"gate": "repair", "action": "accept", "section_id": section, **triple}
-        ],
+        checkpoints=[{"gate": "repair", "action": "accept", "section_id": section, **triple}],
     )
 
 
@@ -497,17 +500,14 @@ def op_lift_preview(
         if envelope_json is not None:
             ring = _ring_from_json(envelope_json)
             if upper_ref is None or centerline is None:
-                raise LiftError(
-                    ["--upper-ref and --centerline are required with --envelope-json"]
-                )
+                raise LiftError(["--upper-ref and --centerline are required with --envelope-json"])
             ref_y, cl_x = Decimal(str(upper_ref)), Decimal(str(centerline))
             ref_conf, cl_conf = bool(reference_confirmed), bool(centerline_confirmed)
         else:
             summary = _load_json(run_dir / "summaries" / f"{section_id}.json")
             if not summary:
                 raise LiftError(
-                    [f"no confirmed summary for section {section_id}; "
-                     f"run kcs confirm first (D-14)"]
+                    [f"no confirmed summary for section {section_id}; run kcs confirm first (D-14)"]
                 )
             ring, ref_y, cl_x = confirmed_section_envelope(summary)
             ref_conf = cl_conf = True  # the confirm checkpoint licensed this (D-14)
@@ -542,7 +542,8 @@ def op_lift_preview(
     except (OSError, ValueError) as e:
         return envelope("error", errors=[str(e)])
     triple = _proposal_triple(
-        canonical, f"lift preview for section {section_id} ({len(canonical.get('components', []))} components)"
+        canonical,
+        f"lift preview for section {section_id} ({len(canonical.get('components', []))} components)",
     )
     return envelope(
         "ok",
@@ -654,9 +655,7 @@ def op_dossier_select(
     """Fingerprint-gated template selection (lifted from _cmd_dossier --select)."""
     run_dir = resolve_run(run)
     if not (start and end and k_class):
-        return envelope(
-            "error", errors=["--start, --end and --k-class are required with --select"]
-        )
+        return envelope("error", errors=["--start, --end and --k-class are required with --select"])
     if templates_root is None:
         # Same driver parity as CLI --select and op_dossier_fill: fall back to
         # the repo templates/ root, error only when that is absent too.
@@ -759,9 +758,7 @@ def op_dossier_approve_manifest(run: str, reviewer=None, driver: str = "cli") ->
     if (errs := _official_reviewer_error(reviewer)) is not None:
         return envelope("error", errors=errs)
     try:
-        write_dossier_approvals(
-            run_dir, manifest_token(manifest, reviewer, driver=driver)
-        )
+        write_dossier_approvals(run_dir, manifest_token(manifest, reviewer, driver=driver))
     except (OSError, RuntimeError, ValueError, KeyError) as e:
         return envelope("error", errors=[str(e)])
     return envelope("ok", artifacts=[str(run_dir / "dossier_approvals.json")])
@@ -804,9 +801,7 @@ def op_dossier_approve_pdf(
     if not range_id or not (start and end) or not template:
         return envelope(
             "error",
-            errors=[
-                "--range-id, --start, --end and --template are required with --approve-pdf"
-            ],
+            errors=["--range-id, --start, --end and --template are required with --approve-pdf"],
         )
     if (errs := _official_reviewer_error(reviewer)) is not None:
         return envelope("error", errors=errs)
@@ -822,14 +817,350 @@ def op_dossier_approve_pdf(
         meta["pdf_sha256"] = hashlib.sha256(pdf.read_bytes()).hexdigest()
         write_dossier_approvals(run_dir, pdf_token(meta, reviewer, driver=driver))
         xlsm_out, pdf_out = promote_pair(
-            run_dir, range_id, staged, pdf, Path(template), start, end,
-            reviewer=reviewer, driver=driver,
+            run_dir,
+            range_id,
+            staged,
+            pdf,
+            Path(template),
+            start,
+            end,
+            reviewer=reviewer,
+            driver=driver,
         )
     except DossierError as e:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError, KeyError) as e:
         return envelope("error", errors=[str(e)])
     return envelope("ok", artifacts=[str(xlsm_out), str(pdf_out)])
+
+
+# ---------------------------------------------------------------------------
+# PDF/image ingest (ING-05, 07-02): one op per D-01..D-14 step; the same
+# functions serve the CLI pdf subcommand and the MCP pdf_* tools (RUN-01).
+# Sources stay read-only; every artifact lands under the run directory.
+# ---------------------------------------------------------------------------
+
+
+def _pdf_rect(rect):
+    """xmin,ymin,xmax,ymax string (or 4-list) -> list of 4 values for pdfimg."""
+    if isinstance(rect, str):
+        rect = rect.split(",")
+    return [p.strip() if isinstance(p, str) else p for p in (rect or [])]
+
+
+def _json_arg(value):
+    """A JSON string argument (CLI/MCP --anchors/--picks) or an already-parsed
+    list/dict; None stays None."""
+    if value is None or isinstance(value, (list, dict)):
+        return value
+    return json.loads(value)
+
+
+def op_pdf_pages(run: str, source) -> dict:
+    """List the PDF/image pages (sizes, word counts, thumbnails); no
+    get_drawings at this step (D-01)."""
+    run_dir = resolve_run(run)
+    try:
+        pages = pdfimg.list_pages(run_dir, Path(source))
+    except PdfImgError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok",
+        data={"source": str(source), "pages": pages},
+        artifacts=[str(run_dir / "pdf" / "pages.json")],
+    )
+
+
+def op_pdf_regions(run: str, source, page: int, rect) -> dict:
+    """Mark one region rectangle on one page; the record and preview PNG land
+    under run/pdf/regions (D-02) and the source is never saved."""
+    run_dir = resolve_run(run)
+    try:
+        record = pdfimg.mark_region(run_dir, Path(source), page, _pdf_rect(rect))
+    except PdfImgError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", data=record, artifacts=[record["preview_png"]])
+
+
+def op_pdf_calibration_propose(run: str, source, page: int, section, rect, anchors) -> dict:
+    """Derive the section-local calibration proposal and persist it under
+    run/pdf/calibration (D-05..D-08). A proposal op: never appends
+    approvals.json (D-11); the D-11 triple rides data and the checkpoint."""
+    run_dir = resolve_run(run)
+    if not section:
+        return envelope("error", errors=["--section is required with --calibrate"])
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to derive a calibration"])
+        anchor_data = _json_arg(anchors) or {}
+        cal = pdfimg.derive_calibration(
+            run_dir,
+            Path(source),
+            page=page,
+            region=_pdf_rect(rect),
+            h_anchors=anchor_data.get("h"),
+            real_distance=anchor_data.get("real_distance"),
+            v_anchors=anchor_data.get("v"),
+            real_delta=anchor_data.get("real_delta"),
+            tim=anchor_data.get("tim"),
+            datum=anchor_data.get("datum"),
+            datum_elev=anchor_data.get("datum_elev"),
+        )
+    except PdfImgError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    proposal = pdfimg.propose_station(run_dir, Path(source), page, {"rect": _pdf_rect(rect)})
+    target = run_dir / "pdf" / "calibration" / f"{section}.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(
+            {
+                "section": section,
+                "source": str(source),
+                "page": page,
+                "station": proposal["station"],
+                "calibration": cal,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    triple = _proposal_triple(
+        cal,
+        f"calibration proposal for section {section} (s_h={cal['s_h']}, s_v={cal['s_v']})",
+    )
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=[str(target)],
+        checkpoints=[
+            {"gate": "pdf_calibration", "action": "approve", "section_id": section, **triple}
+        ],
+    )
+
+
+def op_pdf_calibration_approve(
+    run: str, section: str | None = None, reviewer=None, driver: str = "cli"
+) -> dict:
+    """Approve the persisted calibration proposal (D-14 step 1). Never derives
+    a calibration (D-11); requires an explicit non-generic reviewer (D-15)."""
+    run_dir = resolve_run(run)
+    if not section:
+        return envelope("error", errors=["--section is required with --approve-calibration"])
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
+    proposal = _load_json(run_dir / "pdf" / "calibration" / f"{section}.json")
+    if not proposal:
+        return envelope(
+            "error",
+            errors=[
+                f"no calibration proposal for section {section}; run kcs pdf --calibrate first"
+            ],
+        )
+    try:
+        write_approvals(
+            run_dir,
+            pdfimg.calibration_token(
+                section, proposal["calibration"], reviewer=reviewer, driver=driver
+            ),
+        )
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", artifacts=[str(run_dir / "approvals.json")])
+
+
+def op_pdf_paths(run: str, source, page: int, rect) -> dict:
+    """Candidate vector paths clipped to a region, persisted under
+    run/pdf/paths (D-09); stroke style is evidence, never a role."""
+    run_dir = resolve_run(run)
+    try:
+        paths = pdfimg.propose_paths(run_dir, Path(source), page, _pdf_rect(rect))
+        target = run_dir / "pdf" / "paths" / f"page-{page}.json"
+        pdfimg.require_run_artifact(run_dir, target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(
+                {"page": page, "source": str(source), "paths": paths},
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    except PdfImgError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", data={"page": page, "paths": paths}, artifacts=[str(target)])
+
+
+def op_pdf_geometry_propose(
+    run: str, source, page: int, rect, picks, section: str | None = None, station=None
+) -> dict:
+    """Normalize picked paths into a CAD-shaped summary proposal (D-13). The
+    derived section id pdf-p{page}-{canonical} is checked against --section
+    BEFORE any write, so a mismatch leaves no partial artifacts (D-03)."""
+    run_dir = resolve_run(run)
+    try:
+        proposal = (
+            _load_json(run_dir / "pdf" / "calibration" / f"{section}.json") if section else None
+        )
+        if station is None:
+            station = (proposal or {}).get("station")
+        original = station if isinstance(station, str) else (station or {}).get("original")
+        if not original:
+            return envelope(
+                "error",
+                errors=[
+                    "--station is required: no station text was proposed for this section "
+                    "(a scan has no words); the user must supply one (D-03)"
+                ],
+            )
+        res = parse_station(original)
+        if isinstance(res, Ambiguous):
+            return envelope(
+                "error",
+                errors=[
+                    f"station {original} is ambiguous: "
+                    + ", ".join(str(i.metres) for i in res.interpretations)
+                ],
+            )
+        if not isinstance(res, Station):
+            return envelope("error", errors=[f"unparseable station text: {original!r}"])
+        derived = f"pdf-p{page}-{res.canonical_id}"
+        if section is not None and section != derived:
+            return envelope(
+                "error",
+                errors=[
+                    f"--section {section} does not match the derived section id {derived} "
+                    f"for station {original} (D-03)"
+                ],
+            )
+        if proposal is None:
+            proposal = _load_json(run_dir / "pdf" / "calibration" / f"{derived}.json")
+        if not proposal:
+            return envelope(
+                "error",
+                errors=[
+                    f"no calibration proposal for section {derived}; run kcs pdf --calibrate "
+                    "first (D-14 step 1)"
+                ],
+            )
+        summary = pdfimg.normalize_to_engineering(
+            run_dir,
+            Path(source),
+            page,
+            _pdf_rect(rect),
+            proposal["calibration"],
+            _json_arg(picks),
+            station,
+        )
+    except PdfImgError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError, InvalidOperation) as e:
+        return envelope("error", errors=[str(e)])
+    sid = summary["section_id"]
+    triple = _proposal_triple(
+        summary,
+        f"geometry proposal for section {sid} ({len(summary.get('picks', []))} picked lines, "
+        f"blocked={summary['blocked']})",
+    )
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=[
+            str(run_dir / "summaries" / f"{sid}.json"),
+            str(run_dir / "sections.json"),
+        ],
+        checkpoints=[{"gate": "pdf_geometry", "action": "approve", "section_id": sid, **triple}],
+    )
+
+
+def op_pdf_geometry_approve(
+    run: str, section: str | None = None, reviewer=None, driver: str = "cli"
+) -> dict:
+    """Approve the geometry proposal and set units_confirmed (D-14 step 2).
+    Never normalizes (D-11); refuses a blocked summary and requires an approved
+    pdf_calibration token matching the summary's calibration (D-13, D-15)."""
+    run_dir = resolve_run(run)
+    if not section:
+        return envelope("error", errors=["--section is required with --approve-geometry"])
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
+    summary = _load_json(run_dir / "summaries" / f"{section}.json")
+    if not summary:
+        return envelope(
+            "error",
+            errors=[f"no geometry proposal for section {section}; run kcs pdf --geometry first"],
+        )
+    if summary.get("blocked"):
+        return envelope(
+            "error",
+            errors=[
+                f"summary for section {section} is blocked by low-confidence picks; "
+                "re-pick with high confidence before approving (D-13)"
+            ],
+        )
+    rows = _load_json(run_dir / "approvals.json") or []
+    if not any(
+        r.get("gate") == "pdf_calibration"
+        and r.get("section") == section
+        and token_valid(r, summary.get("calibration") or {})
+        for r in rows
+    ):
+        return envelope(
+            "error",
+            errors=[
+                f"no approved pdf_calibration token matching section {section}'s calibration; "
+                "approve the calibration first (D-14 step 1)"
+            ],
+        )
+    approved = dict(summary, units_confirmed=True)
+    try:
+        write_summary(run_dir, section, approved)
+        write_approvals(
+            run_dir,
+            pdfimg.geometry_token(section, approved, reviewer=reviewer, driver=driver),
+        )
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok",
+        artifacts=[str(run_dir / "summaries" / f"{section}.json"), str(run_dir / "approvals.json")],
+    )
+
+
+def op_pdf_volume(run: str, start: str, end: str, series: list[str] | None = None) -> dict:
+    """AEA volume over CONFIRMED PDF sections through the unchanged kernel
+    (D-09): compute_areas gates on the two-step tokens; a paused run_status is
+    envelope status paused (exit 2) and writes no volume.json (D-14)."""
+    run_dir = resolve_run(run)
+    try:
+        payload = compute_areas(run_dir)
+        if payload.get("run_status") != "complete":
+            return envelope(
+                "paused",
+                data={"run_status": payload.get("run_status")},
+                errors=[
+                    "volume needs a complete confirmed run; every PDF section must have "
+                    "approved calibration and geometry tokens (D-14)"
+                ],
+            )
+        write_areas(run_dir, payload)
+        table = pdfimg.pdf_areas_table(run_dir)
+        result = compute_aea(table, start, end, series=series)
+        path = write_volume(run_dir, result)
+    except (AreaError, PdfImgError, VolumeError) as e:
+        return _error_envelope(e)
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", data=_to_dict(result), artifacts=[str(path)])
 
 
 # ---------------------------------------------------------------------------

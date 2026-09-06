@@ -561,6 +561,7 @@ def normalize_to_engineering(
     closures: list[str] = []
     pick_rows: list[dict] = []
     unresolved: list[dict] = []
+    blocked = False  # sticky: ANY non-high pick blocks the section (D-13)
     seen_ids: set[str] = set()
     for pick in picks:
         pid = pick.get("path_id")
@@ -598,12 +599,10 @@ def normalize_to_engineering(
         else:
             raise PdfImgError([f"unknown pick role: {role!r}"])
         if confidence != "high":
-            blocked_pick = True
+            blocked = True
             unresolved.append(
                 {"path_id": pid, "role": role, "reason": f"confidence {confidence!r} is not high"}
             )
-        else:
-            blocked_pick = False
         pick_rows.append(
             {
                 "path_id": pid,
@@ -614,7 +613,6 @@ def normalize_to_engineering(
         )
 
     sid = f"pdf-p{page}-{st.canonical_id}"
-    blocked = blocked_pick or False
     summary = {
         "section_id": sid,
         "station": {

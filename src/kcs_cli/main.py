@@ -28,6 +28,14 @@ from kcs_core.ops import (
     op_lift_commit,
     op_lift_preview,
     op_remaining,
+    op_pdf_calibration_approve,
+    op_pdf_calibration_propose,
+    op_pdf_geometry_approve,
+    op_pdf_geometry_propose,
+    op_pdf_pages,
+    op_pdf_paths,
+    op_pdf_regions,
+    op_pdf_volume,
     op_repair_accept,
     op_repair_propose,
     op_repair_reject,
@@ -47,8 +55,13 @@ def _cmd_start(args: argparse.Namespace) -> int:
             return 1
         resolve[orig.strip()] = metres.strip()
     return render_envelope(
-        op_start(args.source, label=args.label, stations=args.station,
-                 resolve_station=resolve, role=args.role)
+        op_start(
+            args.source,
+            label=args.label,
+            stations=args.station,
+            resolve_station=resolve,
+            role=args.role,
+        )
     )
 
 
@@ -111,8 +124,13 @@ def _cmd_audit(args: argparse.Namespace) -> int:
 
 def _cmd_ingest(args: argparse.Namespace) -> int:
     return render_envelope(
-        op_ingest(args.run, args.source, sheet=args.sheet, station_col=args.station_col,
-                  area_pairs=args.area)
+        op_ingest(
+            args.run,
+            args.source,
+            sheet=args.sheet,
+            station_col=args.station_col,
+            area_pairs=args.area,
+        )
     )
 
 
@@ -138,10 +156,13 @@ def _cmd_lift(args: argparse.Namespace) -> int:
     if args.approve_section:
         return render_envelope(op_lift_approve_section(args.run, section_id, args.reviewer))
     if args.approve_range:
-        return render_envelope(op_lift_approve_range(args.run, args.range_id, reviewer=args.reviewer))
+        return render_envelope(
+            op_lift_approve_range(args.run, args.range_id, reviewer=args.reviewer)
+        )
     return render_envelope(
-        op_lift_commit(args.run, section_ids=args.section, range_id=args.range_id,
-                       output=args.output)
+        op_lift_commit(
+            args.run, section_ids=args.section, range_id=args.range_id, output=args.output
+        )
     )
 
 
@@ -161,9 +182,7 @@ def _cmd_remaining(args: argparse.Namespace) -> int:
 
 def _cmd_dossier(args: argparse.Namespace) -> int:
     if args.checking:
-        return render_envelope(
-            op_dossier_checking(args.run, draft=True if args.draft else None)
-        )
+        return render_envelope(op_dossier_checking(args.run, draft=True if args.draft else None))
     if args.select:
         return render_envelope(
             op_dossier_select(
@@ -211,6 +230,43 @@ def _cmd_dossier(args: argparse.Namespace) -> int:
 
 def _cmd_discover(args: argparse.Namespace) -> int:
     return render_envelope(op_discover(args.run, args.dxf, args.region, assign=args.assign))
+
+
+def _cmd_pdf(args: argparse.Namespace) -> int:
+    """kcs pdf: route to exactly one PDF/image ingest op (D-01..D-14)."""
+    if args.pages:
+        return render_envelope(op_pdf_pages(args.run, args.source))
+    if args.region:
+        return render_envelope(op_pdf_regions(args.run, args.source, args.page, args.rect))
+    if args.calibrate:
+        return render_envelope(
+            op_pdf_calibration_propose(
+                args.run, args.source, args.page, args.section, args.rect, args.anchors
+            )
+        )
+    if args.approve_calibration:
+        return render_envelope(
+            op_pdf_calibration_approve(args.run, args.section, reviewer=args.reviewer)
+        )
+    if args.paths:
+        return render_envelope(op_pdf_paths(args.run, args.source, args.page, args.rect))
+    if args.geometry:
+        return render_envelope(
+            op_pdf_geometry_propose(
+                args.run,
+                args.source,
+                args.page,
+                args.rect,
+                args.picks,
+                section=args.section,
+                station=args.station,
+            )
+        )
+    if args.approve_geometry:
+        return render_envelope(
+            op_pdf_geometry_approve(args.run, args.section, reviewer=args.reviewer)
+        )
+    return render_envelope(op_pdf_volume(args.run, args.start, args.end, series=args.series))
 
 
 def _cmd_confirm(args: argparse.Namespace) -> int:
@@ -262,9 +318,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_verify.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
     p_verify.set_defaults(func=_cmd_verify)
 
-    p_audit = sub.add_parser(
-        "audit", help="build the audit pack from persisted run artifacts"
-    )
+    p_audit = sub.add_parser("audit", help="build the audit pack from persisted run artifacts")
     p_audit.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
     p_audit.set_defaults(func=_cmd_audit)
 
@@ -329,17 +383,27 @@ def build_parser() -> argparse.ArgumentParser:
         " and (optionally) the --commit target list",
     )
     action = p_lift.add_mutually_exclusive_group(required=True)
-    action.add_argument("--preview", action="store_true", help="write previews/{section_id}.json + .dxf")
-    action.add_argument("--approve-section", action="store_true", help="approve one section's preview")
+    action.add_argument(
+        "--preview", action="store_true", help="write previews/{section_id}.json + .dxf"
+    )
+    action.add_argument(
+        "--approve-section", action="store_true", help="approve one section's preview"
+    )
     action.add_argument("--approve-range", action="store_true", help="approve the whole range gate")
-    action.add_argument("--commit", action="store_true", help="write commit.json after all gates pass")
+    action.add_argument(
+        "--commit", action="store_true", help="write commit.json after all gates pass"
+    )
     p_lift.add_argument("--range-id", help="range id; required with --approve-range/--commit")
-    p_lift.add_argument("--output", type=Path, help="output DWG path (under the run, .dwg); --commit")
+    p_lift.add_argument(
+        "--output", type=Path, help="output DWG path (under the run, .dwg); --commit"
+    )
     p_lift.add_argument("--override", type=Path, help="JSON section override merged before preview")
     p_lift.add_argument(
         "--reviewer", default=None, help="reviewer name for approval tokens (required)"
     )
-    p_lift.add_argument("--envelope-json", type=Path, help="JSON list of [x,y] rings (--preview only)")
+    p_lift.add_argument(
+        "--envelope-json", type=Path, help="JSON list of [x,y] rings (--preview only)"
+    )
     p_lift.add_argument("--upper-ref", help="upper reference elevation (Decimal string)")
     p_lift.add_argument("--centerline", help="centerline x (Decimal string)")
     p_lift.add_argument("--reference-confirmed", action="store_true")
@@ -394,22 +458,32 @@ def build_parser() -> argparse.ArgumentParser:
         "--checking", action="store_true", help="write the per-station checking workbook (xlsx)"
     )
     dossier_action.add_argument(
-        "--select", action="store_true", help="select the matching K95/K98 template (fingerprint-gated)"
+        "--select",
+        action="store_true",
+        help="select the matching K95/K98 template (fingerprint-gated)",
     )
     dossier_action.add_argument(
-        "--fill", action="store_true", help="clone+fill the matching template into dossier/staging (cell-diff gated)"
+        "--fill",
+        action="store_true",
+        help="clone+fill the matching template into dossier/staging (cell-diff gated)",
     )
     dossier_action.add_argument(
         "--manifest", action="store_true", help="build the ordered print manifest (macro print set)"
     )
     dossier_action.add_argument(
-        "--approve-manifest", action="store_true", help="approve the current print_manifest.json (content-bound)"
+        "--approve-manifest",
+        action="store_true",
+        help="approve the current print_manifest.json (content-bound)",
     )
     dossier_action.add_argument(
-        "--pdf", action="store_true", help="export the staged combined print-set PDF (gated on approvals)"
+        "--pdf",
+        action="store_true",
+        help="export the staged combined print-set PDF (gated on approvals)",
     )
     dossier_action.add_argument(
-        "--approve-pdf", action="store_true", help="approve the staged PDF then promote the XLSM/PDF pair"
+        "--approve-pdf",
+        action="store_true",
+        help="approve the staged PDF then promote the XLSM/PDF pair",
     )
     p_dossier.add_argument("--start", help="chainage range start")
     p_dossier.add_argument("--end", help="chainage range end")
@@ -419,7 +493,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--templates", type=Path, help="templates root (default repo templates/)"
     )
     p_dossier.add_argument(
-        "--template", type=Path, help="explicit template path (--select/--fill/--manifest/--approve-pdf)"
+        "--template",
+        type=Path,
+        help="explicit template path (--select/--fill/--manifest/--approve-pdf)",
     )
     p_dossier.add_argument(
         "--draft",
@@ -436,6 +512,63 @@ def build_parser() -> argparse.ArgumentParser:
         "--reviewer", default=None, help="reviewer name for approval tokens (required)"
     )
     p_dossier.set_defaults(func=_cmd_dossier)
+
+    p_pdf = sub.add_parser(
+        "pdf", help="PDF/image ingest: pages, regions, calibration, paths, geometry, volume"
+    )
+    p_pdf.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    pdf_action = p_pdf.add_mutually_exclusive_group(required=True)
+    pdf_action.add_argument("--pages", action="store_true", help="list pages + thumbnails (D-01)")
+    pdf_action.add_argument(
+        "--region", action="store_true", help="mark a region rectangle on one page (D-02)"
+    )
+    pdf_action.add_argument(
+        "--calibrate",
+        action="store_true",
+        help="derive the section-local calibration proposal (D-05..D-08)",
+    )
+    pdf_action.add_argument(
+        "--approve-calibration",
+        action="store_true",
+        help="approve the persisted calibration proposal (D-14 step 1)",
+    )
+    pdf_action.add_argument(
+        "--paths", action="store_true", help="candidate vector paths in a region (D-09)"
+    )
+    pdf_action.add_argument(
+        "--geometry", action="store_true", help="normalize picks into a summary proposal (D-13)"
+    )
+    pdf_action.add_argument(
+        "--approve-geometry",
+        action="store_true",
+        help="approve the geometry proposal, units_confirmed=True (D-14 step 2)",
+    )
+    pdf_action.add_argument(
+        "--volume", action="store_true", help="AEA volume over confirmed PDF sections"
+    )
+    p_pdf.add_argument("--source", type=Path, help="PDF/image source path (read-only)")
+    p_pdf.add_argument("--page", type=int, default=0, help="page index, 0-based")
+    p_pdf.add_argument("--rect", help="region rect xmin,ymin,xmax,ymax in page space")
+    p_pdf.add_argument("--section", help="section id, e.g. pdf-p0-30620")
+    p_pdf.add_argument(
+        "--station", help="explicit station text (a scan without words proposes none, D-03)"
+    )
+    p_pdf.add_argument(
+        "--anchors",
+        help="calibration anchors JSON: h, real_distance, v, real_delta, tim, datum, datum_elev",
+    )
+    p_pdf.add_argument(
+        "--picks", help="path picks JSON: list of {path_id, role, confidence} (D-09)"
+    )
+    p_pdf.add_argument("--start", help="range start (--volume)")
+    p_pdf.add_argument("--end", help="range end (--volume)")
+    p_pdf.add_argument(
+        "--series", action="append", help="area kind to compute; repeatable (--volume)"
+    )
+    p_pdf.add_argument(
+        "--reviewer", default=None, help="reviewer name for approval tokens (required)"
+    )
+    p_pdf.set_defaults(func=_cmd_pdf)
 
     return parser
 
