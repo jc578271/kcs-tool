@@ -2,17 +2,17 @@
 gsd_state_version: 1.0
 current_phase: 07
 current_phase_name: Confirmed PDF/Image Ingest
-status: executing
-stopped_at: Completed 07-03-PLAN.md
-last_updated: "2026-09-06T01:32:39.969Z"
+status: verifying
+stopped_at: Completed 07-04-PLAN.md
+last_updated: "2026-09-06T01:46:32.863Z"
 last_activity: 2026-09-06
 last_activity_desc: Phase 07 execution started
-state_head: 60d4df56c951155ff15eb38c8535d56b0c09a0bc
+state_head: af43981368bc598e0fd39fe46d98914343a97169
 progress:
   total_phases: 7
   completed_phases: 6
   total_plans: 39
-  completed_plans: 37
+  completed_plans: 39
   percent: 86
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-09-04)
 
 Phase: 07 (Confirmed PDF/Image Ingest) — EXECUTING
 Plan: 4 of 4
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-09-06 — Phase 07 execution started
 
 Progress: [█████████░] 86%
@@ -87,6 +87,7 @@ Progress: [█████████░] 86%
 | Phase 07 P01 | 19 | 3 tasks | 7 files |
 | Phase 07 P02 | 12 min | 2 tasks | 7 files |
 | Phase 07 P03 | 10 | 3 tasks | 5 files |
+| Phase 07 P04 | 8 | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -149,6 +150,8 @@ Recent decisions affecting current work:
 - [Phase 07]: Fragment lists ride the existing picks JSON as path_id arrays (one logical line in user order, role/confidence kept per line) - no op signature change (D-12)
 - [Phase 07]: pdf_select_primary is a separate small op/tool (a sections.json operation), the plan's sanctioned alternative to overloading op_pdf_geometry_propose (D-04)
 - [Phase 07]: edit payload applies change then delete (descending) then add (append-only); attach_external_measure v1 parses label/value CSV rows only (D-08/D-11)
+- [Phase 07]: 07-04: audit projection is copy-only - _geometry copies the seven named summary keys verbatim when present, invents nothing for CAD sections (T-07-02, T-07-06)
+- [Phase 07]: 07-04: pdf:geometry:{sid} hashes the full summary (same content geometry_token hashes) and pdf:calibration:{sid} the calibration block, so the D-14 two-token contract and the D-15 classifier agree on current content
 
 ### Pending Todos
 
@@ -168,6 +171,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-06T01:32:31.727Z
-Stopped at: Completed 07-03-PLAN.md
+Last session: 2026-09-06T01:46:32.324Z
+Stopped at: Completed 07-04-PLAN.md
 Resume file: None
