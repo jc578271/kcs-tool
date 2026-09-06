@@ -63,6 +63,32 @@ def _png_bytes(px_w: int = 800, px_h: int = 600) -> bytes:
     return pix.tobytes("png")
 
 
+def _range_pdf(path: Path, page0_words: list[tuple[int, int, str]]) -> Path:
+    """One-page tracer PDF with caller-placed text words — the G-07-1
+    fixtures: a title-block chainage range and/or a section label inside
+    RECT. No sample-DWG numbers are invented (D-16)."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=842, height=595)
+    shape = page.new_shape()
+    for a, b in (
+        ((100, 500), (200, 500)),  # existing line
+        ((100, 480), (200, 480)),  # design line
+        ((100, 500), (100, 480)),  # closure at x=100
+        ((200, 500), (200, 480)),  # closure at x=200
+        ((80, 400), (80, 500)),  # vertical anchor line
+    ):
+        shape.draw_line(pymupdf.Point(*a), pymupdf.Point(*b))
+        shape.finish(color=(0, 0, 0), width=1)
+        shape.commit()
+    for x, y, text in page0_words:
+        page.insert_text((x, y), text, fontsize=10)
+    doc.save(path)
+    doc.close()
+    return path
+
+
 def _manifest(run_dir: Path) -> dict:
     return json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
 
@@ -196,6 +222,49 @@ def test_scan_without_words_user_station(tmp_path):
     st = parse_station("Km30+620")
     assert st.original == "Km30+620"  # display string preserved
     assert st.canonical_id == "30620"
+
+
+@pytest.mark.parametrize(
+    "range_text",
+    [
+        "Km30+087 - Km32+000",  # hyphen-minus, three separate words
+        "Km30+087–Km32+000",  # en-dash, one span
+        "Km30+087—Km32+000",  # em-dash, one span
+    ],
+)
+def test_station_proposal_skips_title_block_range(tmp_path, range_text):
+    """A title-block chainage range strictly inside the region is never the
+    section proposal: both endpoints (separate words or one span) are dropped
+    whole and the user must supply --station (G-07-1, D-03)."""
+    from kcs_core import pdfimg
+
+    src = _range_pdf(tmp_path / "range.pdf", [(80, 400, range_text)])
+    run_dir = start_run(tmp_path, [src])
+    region = pdfimg.mark_region(run_dir, src, 0, RECT)
+    proposal = pdfimg.propose_station(run_dir, src, 0, region)
+    assert proposal["original"] is None
+    assert proposal["station"] is None
+    assert proposal["provenance"] == "none"
+
+
+def test_station_proposal_prefers_inside_label_over_range(tmp_path):
+    """A real section label strictly inside the region is proposed even when a
+    title-block range is also inside: the range is dropped whole and the label
+    keeps its original display string; the proposal is not an approval (D-03,
+    G-07-1)."""
+    from kcs_core import pdfimg
+
+    src = _range_pdf(
+        tmp_path / "mixed.pdf",
+        [(80, 400, "Km30+087 - Km32+000"), (100, 420, "Km30+620")],
+    )
+    run_dir = start_run(tmp_path, [src])
+    region = pdfimg.mark_region(run_dir, src, 0, RECT)
+    proposal = pdfimg.propose_station(run_dir, src, 0, region)
+    assert proposal["original"] == "Km30+620"
+    assert proposal["station"]["canonical_id"] == "30620"
+    approvals = run_dir / "approvals.json"
+    assert not approvals.exists() or json.loads(approvals.read_text(encoding="utf-8")) == []
 
 
 def test_source_bytes_unchanged_after_pages(tmp_path):

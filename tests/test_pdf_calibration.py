@@ -332,3 +332,83 @@ def test_external_value_needs_image_anchor(tmp_path):
     assert ev["kind"] == "horizontal_distance"
     assert Decimal(cal2["real_distance"]) == Decimal("10")
     assert Decimal(cal2["s_h"]) == Decimal("0.1")
+
+
+def _ops_anchors() -> str:
+    """The tracer calibration anchors as the ops anchors JSON argument."""
+    return json.dumps(
+        {
+            "h": [[100, 500], [200, 500]],
+            "real_distance": "10",
+            "v": [[80, 400], [80, 500]],
+            "real_delta": "10",
+            "tim": [100, 500],
+            "datum": [100, 500],
+            "datum_elev": "100",
+        }
+    )
+
+
+def test_calibrate_normalizes_bare_section_id(tmp_path):
+    """--calibrate --section 30620 (bare canonical) writes the DERIVED id
+    pdf-p0-30620.json — never a bare-canonical twin — and the triple summary
+    names the derived id plus the normalization; --approve-calibration with the
+    bare id resolves the derived file and tokens the STORED derived section;
+    --geometry with the derived id loads that one calibration file (G-07-4,
+    D-14, T-07-14)."""
+    from kcs_core import ops, pdfimg
+
+    src = _synthetic_pdf(tmp_path / "sec.pdf")
+    run_dir = start_run(tmp_path, [src])
+    env = ops.op_pdf_calibration_propose(
+        str(run_dir), str(src), 0, "30620", RECT, anchors=_ops_anchors()
+    )
+    assert env["status"] == "ok", env
+    assert set(env) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    derived = run_dir / "pdf" / "calibration" / "pdf-p0-30620.json"
+    assert derived.is_file()
+    assert not (run_dir / "pdf" / "calibration" / "30620.json").exists()
+    stored = json.loads(derived.read_text(encoding="utf-8"))
+    assert stored["section"] == "pdf-p0-30620"
+    assert stored["station"]["canonical_id"] == "30620"
+    assert "pdf-p0-30620" in env["data"]["summary"]
+    assert "30620" in env["data"]["summary"]  # the note names the input id too
+    assert env["checkpoints"][0]["section_id"] == "pdf-p0-30620"
+
+    approved = ops.op_pdf_calibration_approve(str(run_dir), section="30620", reviewer=RV)
+    assert approved["status"] == "ok", approved
+    rows = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    assert rows[-1]["gate"] == "pdf_calibration"
+    assert rows[-1]["section"] == "pdf-p0-30620"
+
+    paths = pdfimg.propose_paths(run_dir, src, 0, RECT)
+    prop = ops.op_pdf_geometry_propose(
+        str(run_dir),
+        str(src),
+        0,
+        RECT,
+        json.dumps(_picks(paths)),
+        section="pdf-p0-30620",
+        station="Km30+620",
+    )
+    assert prop["status"] == "ok", prop
+    assert (run_dir / "summaries" / "pdf-p0-30620.json").is_file()
+
+
+def test_calibrate_rejects_mismatched_section_station(tmp_path):
+    """A --section naming a DIFFERENT canonical station fails closed: one
+    error envelope naming both ids and no calibration file written (D-03,
+    T-07-14)."""
+    from kcs_core import ops
+
+    src = _synthetic_pdf(tmp_path / "sec.pdf")
+    run_dir = start_run(tmp_path, [src])
+    env = ops.op_pdf_calibration_propose(
+        str(run_dir), str(src), 0, "pdf-p0-30087", RECT, anchors=_ops_anchors()
+    )
+    assert env["status"] == "error", env
+    joined = " ".join(env["errors"])
+    assert "pdf-p0-30087" in joined
+    assert "pdf-p0-30620" in joined
+    assert not (run_dir / "pdf" / "calibration" / "pdf-p0-30087.json").exists()
+    assert not (run_dir / "pdf" / "calibration" / "pdf-p0-30620.json").exists()
