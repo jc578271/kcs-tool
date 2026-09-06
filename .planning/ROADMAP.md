@@ -251,7 +251,7 @@ Plans:
   2. User sees a PDF/image section stay uncomputed when scale, tim, elevation, or line picks are unconfirmed or low-confidence
   3. User can obtain the same area and volume kinds from a confirmed PDF/image section as from the DWG path; this path is not required for the first DWG golden match
 
-**Plans:** 7 plans (5 executed; 2 UAT gap closure pending)
+**Plans:** 6/7 plans executed (5 executed; 2 UAT gap closure pending)
 
 Plans:
 **Wave 1**
@@ -276,7 +276,7 @@ Plans:
 
 **Wave 6** *(UAT gap closure; blocked on Wave 5)*
 
-- [ ] 07-06-PLAN.md — Station range skip and derived calibration section id (G-07-1, G-07-4)
+- [x] 07-06-PLAN.md — Station range skip and derived calibration section id (G-07-1, G-07-4)
 
 **Wave 7** *(UAT gap closure; blocked on Wave 6)*
 
@@ -295,4 +295,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 4. Remaining Quantities and Lift Cut | 5/5 | Complete    | 2026-09-02 |
 | 5. KCS Dossier Export | 10/10 | Complete    | 2026-09-04 |
 | 6. Audit Pack and One Core | 5/5 | In Progress|  |
-| 7. Confirmed PDF/Image Ingest | 5/7 | In Progress|  |
+| 7. Confirmed PDF/Image Ingest | 6/7 | In Progress|  |
