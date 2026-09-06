@@ -3,9 +3,10 @@ D-16). Only simple valid polygons from confirmed entities and closures enter
 approved totals; invalid components stay named exceptions. A source handle on
 two confirmed summaries is refused (D-03)."""
 
+import hashlib
 import json
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from shapely import is_valid, is_valid_reason
@@ -100,6 +101,38 @@ def _discovered_sections(run_dir: Path) -> list[dict]:
     return [sec for sec in data.get("sections", []) if not sec.get("excluded")]
 
 
+def _polygonize_lines(lines: list[LineString]) -> list[Polygon]:
+    """Node open lines and polygonize — the ONE polygonize path shared by
+    compute and the lobe preview so both see the same polygons (D-13)."""
+    noded = unary_union(lines)
+    segments = list(noded.geoms) if noded.geom_type == "MultiLineString" else [noded]
+    return list(polygonize(segments))
+
+
+def lobe_id(canonical_id: str, poly) -> str:
+    """A stable geometry-derived lobe id (G-07-2, T-07-16): sha256 over the
+    centroid quantized to 0.000001 with ROUND_HALF_UP — Decimal arithmetic
+    only, never builtin round or float formatting. Polygonize order cannot
+    rename a lobe: the same open-line geometry yields the same id."""
+    qx = Decimal(str(poly.centroid.x)).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+    qy = Decimal(str(poly.centroid.y)).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+    digest = hashlib.sha256(f"{qx},{qy}".encode("utf-8")).hexdigest()[:8]
+    return f"lob-{canonical_id}-{digest}"
+
+
+def _lobe_ids(canonical_id: str, polys: list) -> list[str]:
+    """Lobe ids for one kind's polygonize list; a quantized-centroid collision
+    inside one kind is suffixed -2, -3 (G-07-2)."""
+    ids: list[str] = []
+    seen: dict[str, int] = {}
+    for poly in polys:
+        base = lobe_id(canonical_id, poly)
+        n = seen.get(base, 0) + 1
+        seen[base] = n
+        ids.append(base if n == 1 else f"{base}-{n}")
+    return ids
+
+
 def _build_kind_geometry(summary, kind: str, handles) -> tuple[list, list, Decimal]:
     """Build the components, exceptions, and total for one area kind from its
     confirmed handles. Closed rings become Polygons gated on is_valid (D-16);
@@ -145,9 +178,7 @@ def _build_kind_geometry(summary, kind: str, handles) -> tuple[list, list, Decim
             open_lines.append(_line_from_entity(ent))
 
     if open_lines:
-        noded = unary_union(open_lines)
-        segments = list(noded.geoms) if noded.geom_type == "MultiLineString" else [noded]
-        polys = list(polygonize(segments))
+        polys = _polygonize_lines(open_lines)
         if not polys:
             # Open pair: confirmed lines do not close into any region (D-14, D-16).
             exceptions.append(
@@ -158,12 +189,11 @@ def _build_kind_geometry(summary, kind: str, handles) -> tuple[list, list, Decim
                     "reason": "unclosed pair: no closed region from confirmed lines",
                 }
             )
+        lobe_ids = _lobe_ids(canonical, polys) if len(polys) > 1 else []
         for idx, poly in enumerate(polys):
-            cid = (
-                f"lob-{canonical}-{idx}"
-                if len(polys) > 1
-                else f"{kind}-{canonical}-{comp_idx}"
-            )
+            # G-07-2: multi-polygon ids are the centroid-hash lobe ids shared
+            # with preview_lobe_candidates — never enumerate idx (T-07-16).
+            cid = lobe_ids[idx] if len(polys) > 1 else f"{kind}-{canonical}-{comp_idx}"
             comp_idx += 1
             if not is_valid(poly):
                 exceptions.append(
@@ -191,6 +221,75 @@ def _build_kind_geometry(summary, kind: str, handles) -> tuple[list, list, Decim
 
     exceptions.sort(key=lambda e: (Decimal(e["station"]["metres"]), e["id"]))
     return components, exceptions, total
+
+
+def _kind_lobe_rows(summary, kind: str, handles) -> list[dict]:
+    """Preview rows for one kind: only when its confirmed open lines
+    polygonize to MORE than one polygon (a single polygon is a plain
+    component that never requires --lobes, D-12). The same assignment /
+    ownership and open-line walk as _build_kind_geometry, so preview ids
+    equal compute ids (D-13)."""
+    sid = summary["section_id"]
+    assignment = summary.get("assignment", {})
+    entities = summary.get("entities", {})
+    lines: list[LineString] = []
+    for h in handles:
+        if assignment.get(h, sid) != sid or h not in entities:
+            continue
+        ent = entities[h]
+        if not ent.get("closed"):
+            lines.append(_line_from_entity(ent))
+    if not lines:
+        return []
+    polys = _polygonize_lines(lines)
+    if len(polys) <= 1:
+        return []
+    ids = _lobe_ids(_station(summary).canonical_id, polys)
+    return [
+        {
+            "id": cid,
+            "kind": kind,
+            "area": str(Decimal(str(poly.area))),
+            "centroid": [
+                str(Decimal(str(poly.centroid.x))),
+                str(Decimal(str(poly.centroid.y))),
+            ],
+        }
+        for cid, poly in zip(ids, polys)
+    ]
+
+
+def preview_lobe_candidates(summary) -> list[dict]:
+    """The lobe proposals a reviewer can name (D-13, G-07-2): one row per
+    multi-polygon kind — id (centroid-hash, stable across polygonize order),
+    kind, area and centroid as Decimal strings — walking the SAME role pairs
+    compute_section_areas uses (existing-design always; the as-built pairs
+    when not_applicable as-built is absent; k_regions when present).
+    Candidates are never auto-confirmed: only the summary's lobes list enters
+    totals, the rest stay unconfirmed-lobe exceptions (GEO-02, T-07-01)."""
+    rows: list[dict] = []
+    na = summary.get("not_applicable", {}) or {}
+
+    def pair_handles(roles: tuple) -> list[str]:
+        handles: list[str] = []
+        for role in roles:
+            handles.extend(summary.get("roles", {}).get(role, []))
+        handles.extend(summary.get("closures", []))
+        return handles
+
+    rows.extend(
+        _kind_lobe_rows(summary, "existing-design", pair_handles(("existing", "design")))
+    )
+    if not na.get("as-built"):
+        rows.extend(
+            _kind_lobe_rows(summary, "existing-asbuilt", pair_handles(("existing", "as-built")))
+        )
+        rows.extend(
+            _kind_lobe_rows(summary, "design-asbuilt", pair_handles(("design", "as-built")))
+        )
+    for region in summary.get("k_regions", []) or []:
+        rows.extend(_kind_lobe_rows(summary, region["class"], region.get("handles", [])))
+    return rows
 
 
 def _compute_pair(summary, kind: str, roles: tuple) -> StationArea:

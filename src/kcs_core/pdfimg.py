@@ -17,6 +17,7 @@ from pathlib import Path
 import pymupdf
 
 # Decimal Euclidean helper reused from geometry (not copied; D-08).
+from kcs_core.area import preview_lobe_candidates
 from kcs_core.geometry import _distance
 from kcs_core.profile import official_provenance, summary_hash
 from kcs_core.result import write_sections, write_summary
@@ -799,15 +800,19 @@ def join_path_fragments(path_dicts, ordered_ids) -> dict:
 
 
 def normalize_to_engineering(
-    run_dir: Path, source_path: Path, page: int, rect, calibration: dict, picks, station
+    run_dir: Path, source_path: Path, page: int, rect, calibration: dict, picks, station, lobes=None
 ) -> dict:
     """Normalize picked paths into a CAD-shaped confirmed-summary proposal:
     engineering metres as Decimal strings, transform/page_space evidence,
     calibration + calibration_hash on the summary, section_id
     pdf-p{page}-{canonical_id} (never a CAD sec- collision), units_confirmed
-    False until the geometry approval. Writes the summary proposal and the
-    sections.json row (excluded False; a competing same-canonical section stays
-    a reference until select_primary_station, D-04)."""
+    False until the geometry approval. lobe_candidates carries the stable
+    centroid-hash lobe proposals (D-13, G-07-2); the optional lobes argument
+    confirms a SUBSET of them onto summary lobes — every id must be a
+    candidate or PdfImgError names it, and candidates are never auto-confirmed
+    (GEO-02, T-07-01). Writes the summary proposal and the sections.json row
+    (excluded False; a competing same-canonical section stays a reference
+    until select_primary_station, D-04)."""
     run_dir = Path(run_dir)
     src = Path(source_path)
     errors: list[str] = []
@@ -934,6 +939,41 @@ def normalize_to_engineering(
             }
         )
 
+    # D-13/G-07-2: the polygonized lobe proposals of THIS summary, computed on
+    # the in-memory roles/closures/entities so proposal and compute share the
+    # same centroid-hash ids. Candidates are evidence, never confirmations.
+    not_applicable = {
+        "as-built": "no as-built line picked on this PDF section",
+        "k-boundary": "no K boundary picked on this PDF section",
+    }
+    lobe_candidates = preview_lobe_candidates(
+        {
+            "section_id": sid,
+            "station": {
+                "original": st.original,
+                "metres": str(st.metres),
+                "canonical_id": st.canonical_id,
+            },
+            "roles": roles,
+            "closures": closures,
+            "not_applicable": not_applicable,
+            "entities": entities,
+            "assignment": {},
+        }
+    )
+    confirmed_lobes: list[str] = []
+    if lobes is not None:
+        cand_ids = {c["id"] for c in lobe_candidates}
+        unknown = [str(x) for x in lobes if str(x) not in cand_ids]
+        if unknown:
+            raise PdfImgError(
+                [
+                    f"unknown lobe id(s) for section {sid}: {', '.join(unknown)}; "
+                    "confirm only ids listed in lobe_candidates (D-13, G-07-2)"
+                ]
+            )
+        confirmed_lobes = [str(x) for x in lobes]
+
     summary = {
         "section_id": sid,
         "station": {
@@ -943,13 +983,11 @@ def normalize_to_engineering(
         },
         "roles": roles,
         "closures": closures,
-        "not_applicable": {
-            "as-built": "no as-built line picked on this PDF section",
-            "k-boundary": "no K boundary picked on this PDF section",
-        },
+        "not_applicable": not_applicable,
         "units": "metres",
         "units_confirmed": False,  # proposal; op_pdf_geometry_approve sets True (D-14)
-        "lobes": [],
+        "lobes": confirmed_lobes,
+        "lobe_candidates": lobe_candidates,
         "repairs": [],
         "assignment": {},
         "blocked": blocked,
@@ -988,6 +1026,8 @@ def normalize_to_engineering(
             station_original=st.original,
             picks=pick_rows,
             unresolved=unresolved,
+            lobe_candidates=lobe_candidates,
+            lobes=confirmed_lobes,
         ),
         "unresolved": unresolved,
     }
@@ -998,10 +1038,20 @@ def normalize_to_engineering(
 
 
 def _pdf_status_table(
-    section, source, page, cal, station_original=None, picks=None, unresolved=None
+    section,
+    source,
+    page,
+    cal,
+    station_original=None,
+    picks=None,
+    unresolved=None,
+    lobe_candidates=None,
+    lobes=None,
 ) -> dict:
     """The D-13 parameter/status table: every confirmed mark, scale and
-    unresolved item as JSON — displayed by CLI/MCP envelopes, not a browser."""
+    unresolved item as JSON — displayed by CLI/MCP envelopes, not a browser.
+    lobe_candidates names the polygonized lobe proposals and lobes the
+    confirmed subset (D-13, G-07-2)."""
     return {
         "section": section,
         "source": str(source),
@@ -1024,6 +1074,8 @@ def _pdf_status_table(
             }
             for p in (picks or [])
         ],
+        "lobe_candidates": list(lobe_candidates or []),
+        "lobes": list(lobes or []),
         "unresolved": list(unresolved or []),
     }
 
@@ -1392,6 +1444,8 @@ def edit_line_points(run_dir: Path, section_id: str, role: str, points) -> dict:
         station_original=(summary.get("station") or {}).get("original"),
         picks=summary.get("picks"),
         unresolved=summary.get("unresolved"),
+        lobe_candidates=summary.get("lobe_candidates"),
+        lobes=summary.get("lobes"),
     )
     # the corrected coordinates are a fresh proposal: confirmation is voided
     # until the user re-approves geometry (D-11); the calibration token stays

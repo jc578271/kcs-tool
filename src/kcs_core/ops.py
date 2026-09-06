@@ -17,7 +17,7 @@ from shapely.geometry import Polygon
 
 from kcs_core import pdfimg, template_map
 from kcs_core.audit import AuditError, build_audit
-from kcs_core.area import AreaError, compute_areas
+from kcs_core.area import AreaError, compute_areas, preview_lobe_candidates
 from kcs_core.cad import CadError, parse_dxf, require_working_dxf
 from kcs_core.calc import VolumeError, compute_aea
 from kcs_core.dossier import (
@@ -856,6 +856,17 @@ def _json_arg(value):
     return json.loads(value)
 
 
+def _lobe_ids(lobes):
+    """Confirmed lobe ids from CLI/MCP input (G-07-2): None stays None; a list
+    is used as-is; a string is comma-separated tokens (same shape as --ids).
+    One splitter for both drivers so CLI and MCP parse identically (RUN-01)."""
+    if lobes is None:
+        return None
+    if isinstance(lobes, str):
+        return [s.strip() for s in lobes.split(",") if s.strip()]
+    return [str(x) for x in lobes]
+
+
 def op_pdf_pages(run: str, source) -> dict:
     """List the PDF/image pages (sizes, word counts, thumbnails); no
     get_drawings at this step (D-01)."""
@@ -1053,16 +1064,19 @@ def op_pdf_geometry_propose(
     section: str | None = None,
     station=None,
     edit=None,
+    lobes=None,
 ) -> dict:
     """Normalize picked paths into a CAD-shaped summary proposal (D-13). The
     section id is normalized against --section through
     pdfimg.normalize_pdf_section_id BEFORE any write — a bare canonical is
     accepted and rewritten to the derived pdf-p{page}-{canonical} id, a
     different canonical errors — so a mismatch leaves no partial artifacts
-    (D-03, G-07-4). With an edit payload (role plus add/delete/change points)
-    the D-11 edit path runs instead: one line is corrected on the persisted
-    summary, the overlay is regenerated, and a FRESH geometry approval is
-    required — no approval token is written here (D-11)."""
+    (D-03, G-07-4). lobes (None, a list or a comma-separated string, G-07-2)
+    confirms a subset of the proposal's lobe_candidates onto summary lobes.
+    With an edit payload (role plus add/delete/change points) the D-11 edit
+    path runs instead: one line is corrected on the persisted summary, the
+    overlay is regenerated, and a FRESH geometry approval is required — no
+    approval token is written here (D-11)."""
     run_dir = resolve_run(run)
     if edit is not None:
         return _pdf_geometry_edit(run_dir, section, edit)
@@ -1100,6 +1114,7 @@ def op_pdf_geometry_propose(
             proposal["calibration"],
             _json_arg(picks),
             station,
+            lobes=_lobe_ids(lobes),
         )
         # D-13: the reviewer sees the picked draft or vector points on the
         # original image BEFORE approving — the overlay renders on every
@@ -1209,11 +1224,16 @@ def _pdf_geometry_edit(run_dir: Path, section: str | None, edit) -> dict:
 
 
 def op_pdf_geometry_approve(
-    run: str, section: str | None = None, reviewer=None, driver: str = "cli"
+    run: str, section: str | None = None, reviewer=None, driver: str = "cli", lobes=None
 ) -> dict:
     """Approve the geometry proposal and set units_confirmed (D-14 step 2).
     Never normalizes (D-11); refuses a blocked summary and requires an approved
-    pdf_calibration token matching the summary's calibration (D-13, D-15)."""
+    pdf_calibration token matching the summary's calibration (D-13, D-15).
+    lobes (None, a list or a comma-separated string, G-07-2) is validated
+    against the proposal's lobe_candidates and written onto summary lobes
+    BEFORE geometry_token hashes the content, so the token always covers the
+    confirmed list (D-14, T-07-17); an unknown id is an error envelope and
+    writes no token."""
     run_dir = resolve_run(run)
     if not section:
         return envelope("error", errors=["--section is required with --approve-geometry"])
@@ -1247,6 +1267,27 @@ def op_pdf_geometry_approve(
                 "approve the calibration first (D-14 step 1)"
             ],
         )
+    # D-14/G-07-2: apply the confirmed lobes BEFORE the token so geometry_token
+    # hashes the summary that lists them (T-07-17). Validation is against the
+    # recomputed preview (same polygonize walk as compute, D-13), falling back
+    # to the proposal's stored lobe_candidates.
+    lobes_list = _lobe_ids(lobes)
+    if lobes_list is not None:
+        candidate_rows = preview_lobe_candidates(summary) or list(
+            summary.get("lobe_candidates") or []
+        )
+        cand_ids = {c["id"] for c in candidate_rows}
+        unknown = [x for x in lobes_list if x not in cand_ids]
+        if unknown:
+            return envelope(
+                "error",
+                errors=[
+                    f"unknown lobe id(s) for section {section}: {', '.join(unknown)}; "
+                    "confirm only ids listed in the geometry proposal's lobe_candidates "
+                    "(D-13, G-07-2)"
+                ],
+            )
+        summary = dict(summary, lobes=lobes_list)
     approved = dict(summary, units_confirmed=True)
     try:
         write_summary(run_dir, section, approved)

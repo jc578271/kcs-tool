@@ -547,11 +547,11 @@ def test_pdf_lobe_candidates_and_lobes_flag(tmp_path):
     small = next(c for c in cands if c["id"] != big["id"])
     appr2 = ops.op_pdf_geometry_approve(str(run_dir), section=sid, reviewer=RV, lobes=[big["id"]])
     assert appr2["status"] == "ok", appr2
-    token = next(
+    token = [
         t
         for t in _approvals(run_dir)
         if t.get("gate") == "pdf_geometry" and t.get("section") == sid
-    )
+    ][-1]  # compute resolves the ledger last-wins (D-05, CR-01)
     on_disk = json.loads((run_dir / "summaries" / f"{sid}.json").read_text(encoding="utf-8"))
     assert on_disk["lobes"] == [big["id"]]
     assert token_valid(token, on_disk)  # D-14: token hashes the summary WITH the id
@@ -656,6 +656,10 @@ def test_raster_draft_geometry_approve_computes(tmp_path):
     summary = json.loads((run_dir / "summaries" / f"{sid}.json").read_text(encoding="utf-8"))
     assert summary["units_confirmed"] is False
     assert summary["raster_draft"]["trusted"] is False
+    # D-12: the single closed rectangle is a plain component — empty
+    # lobe_candidates and no --lobes requirement
+    assert summary["lobe_candidates"] == []
+    assert summary["status_table"]["lobe_candidates"] == []
 
     approved = op_pdf_geometry_approve(str(run_dir), section=sid, reviewer=RV)
     assert approved["status"] == "ok", approved
