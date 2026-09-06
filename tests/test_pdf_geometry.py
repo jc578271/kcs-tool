@@ -21,6 +21,7 @@ from kcs_core.profile import token_valid
 from kcs_core.run import sha256_file, start_run
 
 RECT = (70, 380, 260, 520)
+RECT_B = (300, 380, 500, 520)  # second region on the same page (D-07)
 H_ANCHORS = [(100, 500), (200, 500)]
 V_ANCHORS = [(80, 400), (80, 500)]
 TIM = (100, 500)
@@ -60,6 +61,13 @@ def _synthetic_pdf(path: Path, pages: int = 2, texts=("Km30+620", "Km30+640")) -
             ((100, 500), (100, 480)),  # closure at x=100
             ((200, 500), (200, 480)),  # closure at x=200
             ((80, 400), (80, 500)),  # vertical anchor line
+            # second cluster on the same page (D-07): a different region
+            # (RECT_B) yields disjoint candidate ids, never p0-d0 again
+            ((320, 500), (420, 500)),
+            ((320, 480), (420, 480)),
+            ((320, 500), (320, 480)),
+            ((420, 500), (420, 480)),
+            ((320, 400), (320, 500)),
         ):
             shape.draw_line(pymupdf.Point(*a), pymupdf.Point(*b))
             shape.finish(color=(0, 0, 0), width=1)
@@ -144,8 +152,10 @@ def _approvals(run_dir: Path) -> list[dict]:
 
 
 def test_vector_ids_no_stroke_role(tmp_path):
-    """Candidate paths carry stable ids; stroke color/style survive as
-    evidence only and never assign a CAD role (D-09)."""
+    """Candidate ids are namespaced by the source sha256 prefix, the page and
+    the Decimal rect slug — stable across calls and disjoint across rects, so
+    two regions on one page never share a handle (D-07, D-09); stroke
+    color/style survive as evidence and never assign a CAD role (D-09)."""
     from kcs_core import pdfimg
 
     src = _synthetic_pdf(tmp_path / "sec.pdf")
@@ -154,9 +164,13 @@ def test_vector_ids_no_stroke_role(tmp_path):
     assert paths
     ids = [p["id"] for p in paths]
     assert len(ids) == len(set(ids))
-    assert ids == [f"p0-d{i}" for i in range(len(paths))]
+    prefix = f"{sha256_file(src)[:8]}-p0-x70y380x260y520-d"
+    assert ids == [f"{prefix}{i}" for i in range(len(paths))]
     again = pdfimg.propose_paths(run_dir, src, 0, RECT)
     assert [p["id"] for p in again] == ids  # stable across calls
+    other = [p["id"] for p in pdfimg.propose_paths(run_dir, src, 0, RECT_B)]
+    assert other
+    assert not set(ids) & set(other)  # two rects on one page: disjoint (D-09)
     for p in paths:
         assert p.get("color") is not None  # style fields kept as evidence
         assert not p.get("role")  # no role inferred from stroke style
