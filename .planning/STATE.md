@@ -3,16 +3,16 @@ gsd_state_version: 1.0
 current_phase: 07
 current_phase_name: Confirmed PDF/Image Ingest
 status: executing
-stopped_at: Completed 07-04-PLAN.md
-last_updated: "2026-09-06T02:52:23.681Z"
+stopped_at: Completed 07-05-PLAN.md
+last_updated: "2026-09-06T03:09:09.865Z"
 last_activity: 2026-09-06
 last_activity_desc: Phase 07 execution started
-state_head: 1e3798ec3ebe8ec4d3dfbd9b88dbb954b77b5954
+state_head: 6bfb2a321109bb84c6f113d0d38772a1847e5086
 progress:
   total_phases: 7
   completed_phases: 6
   total_plans: 40
-  completed_plans: 39
+  completed_plans: 40
   percent: 86
 ---
 
@@ -27,8 +27,8 @@ See: .planning/PROJECT.md (updated 2026-09-04)
 
 ## Current Position
 
-Phase: 07 (Confirmed PDF/Image Ingest) — READY TO EXECUTE
-Plan: 4 of 4
+Phase: 07 (Confirmed PDF/Image Ingest) — EXECUTING
+Plan: 2 of 5
 Status: Ready to execute
 Last activity: 2026-09-06 — Phase 07 execution started
 
@@ -88,6 +88,7 @@ Progress: [█████████░] 86%
 | Phase 07 P02 | 12 min | 2 tasks | 7 files |
 | Phase 07 P03 | 10 | 3 tasks | 5 files |
 | Phase 07 P04 | 8 | 2 tasks | 2 files |
+| Phase 07 P05 | 8 min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -152,6 +153,8 @@ Recent decisions affecting current work:
 - [Phase 07]: edit payload applies change then delete (descending) then add (append-only); attach_external_measure v1 parses label/value CSV rows only (D-08/D-11)
 - [Phase 07]: 07-04: audit projection is copy-only - _geometry copies the seven named summary keys verbatim when present, invents nothing for CAD sections (T-07-02, T-07-06)
 - [Phase 07]: 07-04: pdf:geometry:{sid} hashes the full summary (same content geometry_token hashes) and pdf:calibration:{sid} the calibration block, so the D-14 two-token contract and the D-15 classifier agree on current content
+- [Phase 07]: Raster drafts promote into the single pick-row confirm path (one candidate map keyed by host line_id); no second confirm API — assumption-delta scan returned detected:false; the existing pick row (path_id plus optional points) already carries vector ids, fragment lists and D-11 edits
+- [Phase 07]: propose_paths ids namespaced {sha256[:8]}-p{page}-x..y..x..y..-d{idx}; draft entity keys {sid}:{line_id} keep two sections from sharing a handle — two regions on one PDF page previously both owned p0-d0 and compute_section_areas refused the run (CR-01, D-09)
 
 ### Pending Todos
 
@@ -171,6 +174,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-06T01:46:32.324Z
-Stopped at: Completed 07-04-PLAN.md
+Last session: 2026-09-06T03:09:09.353Z
+Stopped at: Completed 07-05-PLAN.md
 Resume file: None
