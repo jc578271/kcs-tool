@@ -239,22 +239,36 @@ def test_disconnected_sum(tmp_path, tracer_summary):
 
 
 def test_crossing_lobes_no_netting(tmp_path, tracer_summary):
+    from kcs_core.area import preview_lobe_candidates
+
     run_dir = _setup_run(tmp_path)
     s = dict(tracer_summary)
     s["roles"] = {"existing": ["E1"], "design": ["D1"], "as-built": [], "k-boundary": []}
     s["closures"] = ["C1", "C2"]
     s["not_applicable"] = {"as-built": "no-hc", "k-boundary": "no K"}
-    s["lobes"] = ["lob-30620-0", "lob-30620-1"]
     s["entities"] = {
         "E1": _line_entity("HT", (0, 0), (10, 0)),
         "D1": _line_entity("TK", (0, 2), (10, -2)),
         "C1": _line_entity("CLOSE", (0, 0), (0, 2)),
         "C2": _line_entity("CLOSE", (10, 0), (10, -2)),
     }
+    # G-07-2: candidates come from preview_lobe_candidates with stable
+    # centroid-hash ids — never positional lob-{canonical}-{idx} (D-13).
+    candidates = preview_lobe_candidates(s)
+    ids = [c["id"] for c in candidates]
+    assert len(ids) == 2
+    assert all(c["kind"] == "existing-design" for c in candidates)
+    # reversing the handle feed order must not rename a lobe (G-07-2)
+    reversed_s = dict(s)
+    reversed_s["roles"] = {k: list(reversed(v)) for k, v in s["roles"].items()}
+    reversed_s["closures"] = list(reversed(s["closures"]))
+    assert {c["id"] for c in preview_lobe_candidates(reversed_s)} == set(ids)
+    s["lobes"] = ids
     _confirm(run_dir, s)
     areas = compute_section_areas(run_dir, "sec-30620")
     ed = [a for a in areas if a.kind == "existing-design"][0]
     assert len(ed.components) == 2
+    assert {c["component_id"] for c in ed.components} == set(ids)
     assert all(c["area"] > Decimal(0) for c in ed.components)
     assert ed.total == sum(c["area"] for c in ed.components)
     assert ed.total > Decimal(0)

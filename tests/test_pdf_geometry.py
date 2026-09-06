@@ -78,6 +78,45 @@ def _synthetic_pdf(path: Path, pages: int = 2, texts=("Km30+620", "Km30+640")) -
     return path
 
 
+def _lobe_pdf(path: Path) -> Path:
+    """One-page vector PDF whose confirmed existing/design/closures polygonize
+    to TWO lobes: the design line crosses the existing line at (150, 500), so
+    the bowtie splits into two triangles (07-07 G-07-2). Tracer anchors keep
+    s_h and s_v at Decimal 0.1; no sample-DWG numbers (D-16)."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=842, height=595)
+    shape = page.new_shape()
+    for a, b in (
+        ((100, 500), (200, 500)),  # existing line
+        ((100, 480), (200, 520)),  # design: crosses existing at (150, 500)
+        ((100, 500), (100, 480)),  # closure at x=100
+        ((200, 500), (200, 520)),  # closure at x=200
+        ((80, 400), (80, 500)),  # vertical anchor line
+    ):
+        shape.draw_line(pymupdf.Point(*a), pymupdf.Point(*b))
+        shape.finish(color=(0, 0, 0), width=1)
+        shape.commit()
+    page.insert_text((80, 395), "Km30+620", fontsize=10)
+    doc.save(path)
+    doc.close()
+    return path
+
+
+def _lobe_picks(paths) -> str:
+    """The four endpoint-selected picks of the two-lobe fixture (never by dense
+    index, D-09)."""
+    return json.dumps(
+        [
+            {"path_id": _pick(paths, (100, 500), (200, 500)), "role": "existing", "confidence": "high"},
+            {"path_id": _pick(paths, (100, 480), (200, 520)), "role": "design", "confidence": "high"},
+            {"path_id": _pick(paths, (100, 500), (100, 480)), "role": "closure", "confidence": "high"},
+            {"path_id": _pick(paths, (200, 500), (200, 520)), "role": "closure", "confidence": "high"},
+        ]
+    )
+
+
 def _png_bytes(px_w: int = 800, px_h: int = 600) -> bytes:
     import pymupdf
 
@@ -445,6 +484,98 @@ def test_overlay_keeps_original(tmp_path):
     )
     assert sha256_file(src) == before
     assert list((run_dir / "pdf").rglob("*.png"))
+
+
+def test_pdf_lobe_candidates_and_lobes_flag(tmp_path):
+    """G-07-2/D-13/D-14: the geometry proposal writes lobe_candidates with
+    stable centroid-hash ids and names them on the D-13 status table while
+    summary lobes stays empty; a no-lobes approve keeps every lobe an
+    unconfirmed-lobe exception out of totals (GEO-02); approving with lobes
+    confirms the named candidate BEFORE geometry_token hashes the summary
+    (D-14); an unknown id errors with no new pdf_geometry row; the source PDF
+    bytes never change (D-01, T-07-16, T-07-17)."""
+    from kcs_core import ops, pdfimg
+    from kcs_core.area import preview_lobe_candidates
+
+    src = _lobe_pdf(tmp_path / "lobes.pdf")
+    run_dir = start_run(tmp_path, [src])
+    before = sha256_file(src)
+    sid = "pdf-p0-30620"
+
+    anchors = json.dumps(
+        {
+            "h": [[100, 500], [200, 500]],
+            "real_distance": "10",
+            "v": [[80, 400], [80, 500]],
+            "real_delta": "10",
+            "tim": [100, 500],
+            "datum": [100, 500],
+            "datum_elev": "100",
+        }
+    )
+    env = ops.op_pdf_calibration_propose(str(run_dir), str(src), 0, sid, RECT, anchors=anchors)
+    assert env["status"] == "ok", env
+    assert ops.op_pdf_calibration_approve(str(run_dir), section=sid, reviewer=RV)["status"] == "ok"
+
+    paths = pdfimg.propose_paths(run_dir, src, 0, RECT)
+    prop = ops.op_pdf_geometry_propose(
+        str(run_dir), str(src), 0, RECT, _lobe_picks(paths), section=sid, station="Km30+620"
+    )
+    assert prop["status"] == "ok", prop
+    summary = json.loads((run_dir / "summaries" / f"{sid}.json").read_text(encoding="utf-8"))
+    cands = summary["lobe_candidates"]
+    assert len(cands) >= 2  # the bowtie polygonizes to two lobes (G-07-2)
+    assert all(c["kind"] == "existing-design" for c in cands)
+    assert summary["lobes"] == []  # candidates are never auto-confirmed (T-07-01)
+    table = summary["status_table"]
+    assert sorted(c["id"] for c in table["lobe_candidates"]) == sorted(c["id"] for c in cands)
+    assert table["lobes"] == []
+    # preview on the persisted summary reproduces the stored candidate ids
+    assert sorted(c["id"] for c in preview_lobe_candidates(summary)) == sorted(c["id"] for c in cands)
+
+    # no-lobes approve: both lobes stay named unconfirmed-lobe exceptions (GEO-02)
+    appr = ops.op_pdf_geometry_approve(str(run_dir), section=sid, reviewer=RV)
+    assert appr["status"] == "ok", appr
+    ed = next(a for a in compute_section_areas(run_dir, sid) if a.kind == "existing-design")
+    assert len(ed.components) == 0
+    assert ed.total == Decimal(0)  # not the sum of the two lobes
+    assert {e["id"] for e in ed.exceptions} == {c["id"] for c in cands}
+    assert all(e["reason"] == "unconfirmed lobe" for e in ed.exceptions)
+
+    # approve with lobes: the larger-area candidate becomes paid, the other not
+    big = max(cands, key=lambda c: Decimal(c["area"]))
+    small = next(c for c in cands if c["id"] != big["id"])
+    appr2 = ops.op_pdf_geometry_approve(str(run_dir), section=sid, reviewer=RV, lobes=[big["id"]])
+    assert appr2["status"] == "ok", appr2
+    token = next(
+        t
+        for t in _approvals(run_dir)
+        if t.get("gate") == "pdf_geometry" and t.get("section") == sid
+    )
+    on_disk = json.loads((run_dir / "summaries" / f"{sid}.json").read_text(encoding="utf-8"))
+    assert on_disk["lobes"] == [big["id"]]
+    assert token_valid(token, on_disk)  # D-14: token hashes the summary WITH the id
+    ed2 = next(a for a in compute_section_areas(run_dir, sid) if a.kind == "existing-design")
+    assert [c["component_id"] for c in ed2.components] == [big["id"]]
+    assert ed2.total == Decimal(str(big["area"]))
+    assert small["id"] in {e["id"] for e in ed2.exceptions}
+
+    # unknown lobe id: error envelope, approvals.json gains no pdf_geometry row
+    def _geo_rows():
+        return [
+            t
+            for t in _approvals(run_dir)
+            if t.get("gate") == "pdf_geometry" and t.get("section") == sid
+        ]
+
+    rows_before = len(_geo_rows())
+    bad = ops.op_pdf_geometry_approve(
+        str(run_dir), section=sid, reviewer=RV, lobes=["lob-30620-00000000"]
+    )
+    assert bad["status"] == "error"
+    assert any("lobe" in e for e in bad["errors"])
+    assert len(_geo_rows()) == rows_before
+    assert sha256_file(src) == before  # source PDF bytes unchanged (D-01)
 
 
 def test_raster_draft_geometry_approve_computes(tmp_path):
