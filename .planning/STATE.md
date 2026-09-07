@@ -3,16 +3,16 @@ gsd_state_version: 1.0
 current_phase: 07
 current_phase_name: Confirmed PDF/Image Ingest
 status: executing
-stopped_at: Completed 07-08-PLAN.md
-last_updated: "2026-09-07T02:19:58.185Z"
+stopped_at: Completed 07-09-PLAN.md
+last_updated: "2026-09-07T03:35:05.350Z"
 last_activity: 2026-09-07
 last_activity_desc: Phase 07 execution started
-state_head: fc447396cd8e58dbe1f215332122f3c23bfdc837
+state_head: 5c982a3a5c2f78110ed05e89732e9c79ff8ecaae
 progress:
   total_phases: 7
   completed_phases: 6
-  total_plans: 43
-  completed_plans: 43
+  total_plans: 44
+  completed_plans: 44
   percent: 86
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-04)
 ## Current Position
 
 Phase: 07 (Confirmed PDF/Image Ingest) — EXECUTING
-Plan: 2 of 8
+Plan: 2 of 9
 Status: Ready to execute
 Last activity: 2026-09-07 — Phase 07 execution started
 
@@ -92,6 +92,7 @@ Progress: [█████████░] 86%
 | Phase 07 P06 | 10min | 2 tasks | 9 files |
 | Phase 07 P07 | 14 min | 2 tasks | 7 files |
 | Phase 07 P08 | 17 min | 2 tasks | 5 files |
+| Phase 07 P09 | 8 | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -160,6 +161,8 @@ Recent decisions affecting current work:
 - [Phase 07]: propose_paths ids namespaced {sha256[:8]}-p{page}-x..y..x..y..-d{idx}; draft entity keys {sid}:{line_id} keep two sections from sharing a handle — two regions on one PDF page previously both owned p0-d0 and compute_section_areas refused the run (CR-01, D-09)
 - [Phase 07]: Lobe ids are geometry-derived: Decimal centroid quantized to 0.000001 ROUND_HALF_UP then sha256 (lob-{canonical}-{digest8}); preview_lobe_candidates and _build_kind_geometry share one polygonize path so proposal and compute never disagree on ids (G-07-2, T-07-16)
 - [Phase 07]: Lobe candidates are never auto-confirmed: a no-lobes approve keeps every lobe an unconfirmed-lobe exception out of totals, and a single closed polygon is a plain component needing no --lobes (GEO-02, D-12, T-07-01)
+- [Phase 07]: Range dash adjacency and split-label concat are evaluated per pymupdf (block, line) group in word_no order, not the flat (y0,x0) list (G-07-7 condition A) — A rotated range sharing one extracted line drops even when the sort interleaves other title-block words, because the flat sort destroyed dash adjacency on the live D-16 title block
+- [Phase 07]: Word-proposal identity keep-filter is local to pdfimg (_word_identity): Km-prefixed or compact 5-6 digits only; parse_station bare-int untouched so --station 1/NamedPeg/compact keep working (G-07-7 condition B, ING-02) — The plan forbids modifying station.py and --station must keep accepting bare-int/NamedPeg/compact metres, so the bare-int rejection cannot live in parse_station
 
 ### Pending Todos
 
@@ -179,6 +182,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-07T02:19:57.652Z
-Stopped at: Completed 07-08-PLAN.md
+Last session: 2026-09-07T03:34:42.609Z
+Stopped at: Completed 07-09-PLAN.md
 Resume file: None
