@@ -1,9 +1,9 @@
 ---
-status: complete
+status: diagnosed
 phase: 07-confirmed-pdf-image-ingest
 source: [07-VERIFICATION.md]
 started: 2026-09-07T03:05:00Z
-updated: 2026-09-07T02:55:01Z
+updated: 2026-09-07T02:59:33Z
 ---
 
 ## Current Test
@@ -35,10 +35,19 @@ blocked: 0
   reason: "User reported: Auto-tested 2026-09-07. Station proposal without --station still returns original=kM30+087 (title-block range start) so G-07-1 is not closed on this rotated title block."
   severity: major
   test: 1
-  artifacts: []
-  missing: []
-  root_cause: ""
-  debug_session: ""
+  root_cause: "Two conditions. (A) propose_station flattens get_text('words') to texts=[w[4] for w in sorted(inside,(y0,x0))] and discards pymupdf block/line/word_no; _range_endpoints rule B tests dash adjacency only at ±1/±2 in that flat list. On the D-16 90°-rotated title block the range kM30+087 / - / km32+000 is one extracted line (block 125 line 0 word_no 0/1/2) but the sort interleaves other title lines so the dash sits at index 108 vs endpoints 104/111 — never adjacent — and kM30+087 is the first kept Station. (B) parse_station _BARE_INT accepts any integer, so leftover '1'/'13'/'2025' would still become the proposal if (A) were fixed alone. The 07-06 test only covers a horizontal range in an otherwise empty region."
+  artifacts:
+    - path: src/kcs_core/pdfimg.py
+      issue: "propose_station discards block/line/word_no (line 276); _range_endpoints rule B is positional in the flat (y0,x0) sort (lines 309-327)"
+    - path: src/kcs_core/station.py
+      issue: "_BARE_INT makes any bare integer a station candidate, so title-block numerals remain proposals after the range is dropped"
+    - path: tests/test_pdf_ingest.py
+      issue: "test_station_proposal_skips_title_block_range is horizontal-only with no leftover numerals"
+  missing:
+    - "Evaluate dash adjacency within pymupdf (block, line) grouping, not flat (y0,x0) sort position"
+    - "Do not accept bare-int numerals as word-proposed section identity (Km-prefixed/compact grammars only, or equivalent)"
+    - "Add a rotated-text fixture and a numeral-contamination fixture"
+  debug_session: .planning/debug/title-block-range-proposed-as-station.md
 
 ## Evidence (2026-09-07 auto-run)
 
