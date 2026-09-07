@@ -397,9 +397,11 @@ def test_raster_draft_not_compute(tmp_path):
 
 
 def test_fragments_one_line_no_bridge(tmp_path):
-    """join_path_fragments concatenates the picked fragments in the user's id
+    """join_path_fragments concatenates the MEETING fragments in the user's id
     order; vertex count equals the sum of fragment vertices and no connecting
-    vertex is invented (D-12)."""
+    vertex is invented (D-12). The reversed id order is genuinely gapped
+    ((200,500) does not meet (100,500)) so it reports gaps and returns no
+    polyline across the gap (G-07-6, D-12)."""
     import pymupdf
 
     from kcs_core import pdfimg
@@ -425,7 +427,8 @@ def test_fragments_one_line_no_bridge(tmp_path):
     assert _pts(joined) == _pts(paths[0]) + _pts(paths[1])
     assert len(_pts(joined)) == len(_pts(paths[0])) + len(_pts(paths[1]))
     joined_rev = pdfimg.join_path_fragments(paths, [ids[1], ids[0]])
-    assert _pts(joined_rev) == _pts(paths[1]) + _pts(paths[0])
+    assert joined_rev["gaps"]  # (200,500) does not meet (100,500) — stay open
+    assert joined_rev["points"] == []  # never a polyline across the gap (G-07-6)
 
 
 def test_competing_station_primary(tmp_path):

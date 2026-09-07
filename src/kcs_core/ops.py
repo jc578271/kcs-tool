@@ -1364,9 +1364,10 @@ def op_pdf_raster_draft(run: str, section: str | None, drafts, proposer) -> dict
 def op_pdf_join(run: str, source, page: int, rect, ids) -> dict:
     """Join several candidate path ids into ONE logical line in the user's
     explicit order (D-12) — an inspection op over the persisted candidates.
-    Where fragments do not meet, the gap stays open and surfaces as a
-    checkpoint: bridging it is the existing kcs repair propose/accept flow,
-    never an invented vertex here (T-07-06)."""
+    A gapped join FAILS CLOSED (G-07-6): status error with the gap strings and
+    the joined dict kept for inspection — never status ok, never a checkpoint
+    pointing at a CAD repair path (PDF ingest writes no DXF for
+    op_repair_propose), never an invented vertex (T-07-19)."""
     run_dir = resolve_run(run)
     try:
         if isinstance(ids, str):
@@ -1384,18 +1385,9 @@ def op_pdf_join(run: str, source, page: int, rect, ids) -> dict:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError) as e:
         return envelope("error", errors=[str(e)])
-    checkpoints = []
     if joined.get("gaps"):
-        checkpoints.append(
-            {
-                "gate": "pdf_geometry",
-                "action": "propose",
-                "gaps": joined["gaps"],
-                "note": "fragment gaps stay open; bridge them only through the existing "
-                "kcs repair propose/accept flow — no vertex is invented here (D-12)",
-            }
-        )
-    return envelope("ok", data=joined, checkpoints=checkpoints)
+        return envelope("error", data=joined, errors=list(joined["gaps"]))
+    return envelope("ok", data=joined)
 
 
 def op_pdf_select_primary(run: str, canonical_id: str, section: str | None = None) -> dict:

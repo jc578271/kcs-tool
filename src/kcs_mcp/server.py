@@ -463,8 +463,8 @@ def pdf_volume(run: str, start: str, end: str, series: list[str] | None = None) 
 @mcp.tool()
 def pdf_join(run: str, source: str, page: int, rect: str, ids: list[str]) -> str:
     """Inspect several candidate path ids as ONE logical line in the given
-    order; gaps stay open and route through the repair flow, no invented
-    vertex (D-12)."""
+    order; a gapped join fails closed with the gap strings, no invented
+    vertex (D-12, G-07-6)."""
     return _dumps(ops.op_pdf_join(run, source, page, rect, ids))
 
 

@@ -760,9 +760,11 @@ def _drawing_points(d: dict) -> list[tuple[Decimal, Decimal]]:
 def join_path_fragments(path_dicts, ordered_ids) -> dict:
     """Concatenate the picked fragments in the user's explicit id order as ONE
     logical line (D-12). Nothing is inserted between fragments — where two
-    fragments do not meet, the gap stays open and is reported in 'gaps'; the
-    bridge belongs to the existing per-location repair propose/accept flow,
-    never to this join (T-07-06)."""
+    fragments do not meet, the gap stays open, is reported in 'gaps', and NO
+    points list is returned: concatenating the fragments would hand Shapely an
+    invented edge across the gap that could enter quantities (G-07-6, T-07-19).
+    Meeting fragments concatenate exactly as picked; the bridge belongs to the
+    existing per-location repair propose/accept flow, never to this join."""
     by_id = {p["id"]: p for p in path_dicts or []}
     errors: list[str] = []
     frags = []
@@ -776,15 +778,16 @@ def join_path_fragments(path_dicts, ordered_ids) -> dict:
         raise PdfImgError(errors)
     if not frags:
         raise PdfImgError(["no fragment ids given"])
-    points: list[tuple[Decimal, Decimal]] = []
-    for f in frags:
-        points.extend((Decimal(str(x)), Decimal(str(y))) for x, y in f["points"])
     gaps = []
     for a, b in zip(frags, frags[1:]):
         end = (Decimal(str(a["points"][-1][0])), Decimal(str(a["points"][-1][1])))
         start = (Decimal(str(b["points"][0][0])), Decimal(str(b["points"][0][1])))
         if end != start:
             gaps.append(f"{a['id']}->{b['id']}: {str(end)} does not meet {str(start)}")
+    points: list[tuple[Decimal, Decimal]] = []
+    if not gaps:  # G-07-6: a gapped join returns no polyline at all
+        for f in frags:
+            points.extend((Decimal(str(x)), Decimal(str(y))) for x, y in f["points"])
     return {
         "id": "join:" + "+".join(str(i) for i in ordered_ids),
         "points": [[str(x), str(y)] for x, y in points],
@@ -911,6 +914,10 @@ def normalize_to_engineering(
                 raise PdfImgError([f"picked path {fid!r} is not a candidate on page {page} (D-09)"])
             frags.append(cand)
         cand = frags[0] if len(frags) == 1 else join_path_fragments(frags, frag_ids)
+        if cand.get("gaps"):
+            # G-07-6: a joined pick with gaps never becomes one entity — the
+            # gap strings fail the section closed before any summary is written.
+            raise PdfImgError(cand["gaps"])
         line_id = cand["id"]
         for fid in frag_ids:
             if fid in seen_ids:
