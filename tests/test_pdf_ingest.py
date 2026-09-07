@@ -63,7 +63,11 @@ def _png_bytes(px_w: int = 800, px_h: int = 600) -> bytes:
     return pix.tobytes("png")
 
 
-def _range_pdf(path: Path, page0_words: list[tuple[int, int, str]]) -> Path:
+def _range_pdf(
+    path: Path,
+    page0_words: list[tuple[int, int, str]],
+    rotated_words: list[tuple[int, int, str]] | None = None,
+) -> Path:
     """One-page tracer PDF with caller-placed text words — the G-07-1
     fixtures: a title-block chainage range and/or a section label inside
     RECT. No sample-DWG numbers are invented (D-16)."""
@@ -84,6 +88,10 @@ def _range_pdf(path: Path, page0_words: list[tuple[int, int, str]]) -> Path:
         shape.commit()
     for x, y, text in page0_words:
         page.insert_text((x, y), text, fontsize=10)
+    for x, y, text in rotated_words or []:
+        # 90-degree-rotated title-block text (D-16 live shape): pymupdf
+        # extracts the whole string as ONE (block, line).
+        page.insert_text((x, y), text, fontsize=10, rotate=90)
     doc.save(path)
     doc.close()
     return path
@@ -265,6 +273,59 @@ def test_station_proposal_prefers_inside_label_over_range(tmp_path):
     assert proposal["station"]["canonical_id"] == "30620"
     approvals = run_dir / "approvals.json"
     assert not approvals.exists() or json.loads(approvals.read_text(encoding="utf-8")) == []
+
+
+def test_station_proposal_skips_rotated_title_block_range(tmp_path):
+    """G-07-7 condition A (D-16): a 90-degree-rotated title-block range whose
+    three words share ONE pymupdf (block, line) is dropped whole even when a
+    (y0,x0) sort interleaves other title-block words between them — the
+    proposal is neither the range start kM30+087 nor the end km32+000; the
+    user must supply --station (D-03)."""
+    import pymupdf
+
+    from kcs_core import pdfimg
+
+    src = _range_pdf(
+        tmp_path / "rot.pdf",
+        [(120, 400, "TITLE LINE A"), (140, 430, "TITLE LINE B")],
+        rotated_words=[(90, 500, "kM30+087 - km32+000")],
+    )
+    run_dir = start_run(tmp_path, [src])
+    region = pdfimg.mark_region(run_dir, src, 0, RECT)
+    proposal = pdfimg.propose_station(run_dir, src, 0, region)
+
+    # Fixture health (pymupdf get_text words, NOT propose_station): the three
+    # range words are strictly inside RECT, share one (block, line) with
+    # word_no 0/1/2, and the (y0,x0) sort does NOT place the dash at +/-1 of
+    # BOTH endpoints — the flat sort destroys the adjacency the range rule
+    # needs. If this fails the fixture does not reproduce G-07-7; fix the
+    # fixture, do not weaken it to an empty region.
+    doc = pymupdf.open(src)
+    try:
+        words = doc[0].get_text("words")
+    finally:
+        doc.close()
+    inside = [
+        w
+        for w in words
+        if RECT[0] <= Decimal(str(w[0]))
+        and Decimal(str(w[2])) <= RECT[2]
+        and RECT[1] <= Decimal(str(w[1]))
+        and Decimal(str(w[3])) <= RECT[3]
+    ]
+    assert len(inside) == 9  # 3 range words + 2 title lines of 3 words
+    range_words = [w for w in inside if w[4] in ("kM30+087", "-", "km32+000")]
+    assert sorted(w[7] for w in range_words) == [0, 1, 2]  # word_no order
+    assert len({(w[5], w[6]) for w in range_words}) == 1  # ONE pymupdf line
+    texts = [w[4] for w in sorted(inside, key=lambda w: (w[1], w[0]))]
+    dash, start, end = texts.index("-"), texts.index("kM30+087"), texts.index("km32+000")
+    assert not (abs(dash - start) == 1 and abs(dash - end) == 1)
+
+    assert proposal["original"] is None
+    assert proposal["station"] is None
+    assert proposal["provenance"] == "none"
+    assert not (run_dir / "approvals.json").exists()
+    assert sha256_file(src) == _manifest(run_dir)["sources"][0]["sha256"]  # D-01
 
 
 def test_source_bytes_unchanged_after_pages(tmp_path):
