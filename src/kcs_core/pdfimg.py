@@ -251,9 +251,13 @@ def propose_station(run_dir: Path, source_path: Path, page: int, region: dict) -
     the rect with inclusive Decimal edges — border/title-block text is never a
     candidate (G-07-1). A title-block chainage range (two Station tokens joined
     by a hyphen-minus, en-dash or em-dash, as separate words or one span) is
-    dropped whole: neither endpoint becomes the proposal (G-07-1, D-03). A scan
-    with zero words — or a region holding only a range — leaves original None
-    for the user to supply."""
+    dropped whole: neither endpoint becomes the proposal (G-07-1, D-03), and
+    dash adjacency is evaluated inside each pymupdf (block, line) group in
+    word_no order, so a 90-degree-rotated range sharing one extracted line is
+    dropped even when a (y0,x0) sort interleaves other title-block words
+    between its words (G-07-7 condition A). A scan with zero words — or a
+    region holding only a range — leaves original None for the user to
+    supply."""
     run_dir = Path(run_dir)
     src = Path(source_path)
     errors: list[str] = []
@@ -273,12 +277,27 @@ def propose_station(run_dir: Path, source_path: Path, page: int, region: dict) -
         and rect[1] <= Decimal(str(w[1]))
         and Decimal(str(w[3])) <= rect[3]
     ]
-    texts = [w[4] for w in sorted(inside, key=lambda w: (w[1], w[0]))]
-    drop = _range_endpoints(texts)
-    kept = [t for i, t in enumerate(texts) if i not in drop]
+    ordered = sorted(inside, key=lambda w: (w[1], w[0]))  # display (y0,x0) order
+    # pymupdf's own line grouping (block, line) with word_no order drives
+    # range detection AND split-label concat: a rotated title-block line's
+    # words stay adjacent in word_no even when the (y0,x0) sort interleaves
+    # other lines between them (G-07-7 condition A). _range_endpoints rules
+    # are unchanged (G-07-1); they run once per group over that group's
+    # word_no texts, and the dropped words are unioned back into the flat
+    # display order.
+    groups: dict[tuple[int, int], list[tuple[int, tuple]]] = {}
+    for i, w in enumerate(ordered):
+        groups.setdefault((w[5], w[6]), []).append((i, w))
+    drop: set[int] = set()
+    for members in groups.values():
+        by_no = sorted(members, key=lambda m: m[1][7])
+        for j in _range_endpoints([w[4] for _, w in by_no]):
+            drop.add(by_no[j][0])
+    kept = [w[4] for i, w in enumerate(ordered) if i not in drop]
     candidates = list(kept)
-    for i in range(len(kept) - 1):
-        candidates.append(kept[i] + kept[i + 1])  # split labels: "Km30" "+620"
+    for members in groups.values():
+        gkept = [w[4] for i, w in sorted(members, key=lambda m: m[1][7]) if i not in drop]
+        candidates.extend(a + b for a, b in zip(gkept, gkept[1:]))  # split labels: "Km30" "+620"
     original = None
     st = None
     for text in candidates:
