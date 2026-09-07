@@ -328,6 +328,35 @@ def test_station_proposal_skips_rotated_title_block_range(tmp_path):
     assert sha256_file(src) == _manifest(run_dir)["sources"][0]["sha256"]  # D-01
 
 
+def test_station_proposal_skips_title_block_numerals(tmp_path):
+    """G-07-7 condition B (D-16): after the title-block range is dropped, the
+    leftover bare-int numerals 1 / 13 / 2025 are NOT word-proposed as the
+    section identity — the user must supply --station (D-03). The bare-int
+    grammar itself stays in parse_station so --station 1 keeps working
+    (station.py is not modified)."""
+    from kcs_core import pdfimg
+
+    src = _range_pdf(
+        tmp_path / "num.pdf",
+        [
+            (80, 400, "Km30+087 - Km32+000"),
+            (100, 410, "1"),
+            (110, 420, "13"),
+            (120, 430, "2025"),
+        ],
+    )
+    run_dir = start_run(tmp_path, [src])
+    region = pdfimg.mark_region(run_dir, src, 0, RECT)
+    proposal = pdfimg.propose_station(run_dir, src, 0, region)
+    assert proposal["original"] is None  # not 1, not 13, not 2025
+    assert proposal["station"] is None
+    assert proposal["provenance"] == "none"
+    st = parse_station("1")  # the keep-filter is word-proposal only
+    assert isinstance(st, Station)
+    assert str(st.metres) == "1"
+    assert sha256_file(src) == _manifest(run_dir)["sources"][0]["sha256"]  # D-01
+
+
 def test_source_bytes_unchanged_after_pages(tmp_path):
     """Source PDF and PNG sha256 after list_pages equals the run.json recorded
     hash — extraction is read-only (T-07-03, ING-01)."""
