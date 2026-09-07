@@ -799,6 +799,25 @@ def join_path_fragments(path_dicts, ordered_ids) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def _k_regions_from_boundary(canonical_id: str, handles: list[str]) -> list[dict]:
+    """G-07-5 (D-09): the ONE k-boundary role maps onto the kernel's k_regions
+    classes — a k95 and a k98 region sharing the same handles, so
+    compute_section_areas builds both kinds from the same picked boundary
+    (tests/test_area.py _summary_with_k_region shape). No picks -> no regions."""
+    if not handles:
+        return []
+    return [
+        {
+            "class": cls,
+            "region_id": f"{cls}-{canonical_id}",
+            "provenance_text": "k-boundary",
+            "suggested_order": [],
+            "handles": list(handles),
+        }
+        for cls in ("k95", "k98")
+    ]
+
+
 def normalize_to_engineering(
     run_dir: Path, source_path: Path, page: int, rect, calibration: dict, picks, station, lobes=None
 ) -> dict:
@@ -806,7 +825,10 @@ def normalize_to_engineering(
     engineering metres as Decimal strings, transform/page_space evidence,
     calibration + calibration_hash on the summary, section_id
     pdf-p{page}-{canonical_id} (never a CAD sec- collision), units_confirmed
-    False until the geometry approval. lobe_candidates carries the stable
+    False until the geometry approval. not_applicable names a role only when
+    that role has no picks, and a picked k-boundary writes k_regions (k95 and
+    k98 sharing those handles) so compute_section_areas builds the paid kinds
+    (D-09, G-07-5). lobe_candidates carries the stable
     centroid-hash lobe proposals (D-13, G-07-2); the optional lobes argument
     confirms a SUBSET of them onto summary lobes — every id must be a
     candidate or PdfImgError names it, and candidates are never auto-confirmed
@@ -939,13 +961,17 @@ def normalize_to_engineering(
             }
         )
 
+    # G-07-5 (D-09): not_applicable names a role only when it has NO picks; a
+    # picked k-boundary emits the k95/k98 regions the kernel walks (D-09).
+    not_applicable: dict[str, str] = {}
+    if not roles["as-built"]:
+        not_applicable["as-built"] = "no as-built line picked on this PDF section"
+    if not roles["k-boundary"]:
+        not_applicable["k-boundary"] = "no K boundary picked on this PDF section"
+    k_regions = _k_regions_from_boundary(st.canonical_id, roles["k-boundary"])
     # D-13/G-07-2: the polygonized lobe proposals of THIS summary, computed on
     # the in-memory roles/closures/entities so proposal and compute share the
     # same centroid-hash ids. Candidates are evidence, never confirmations.
-    not_applicable = {
-        "as-built": "no as-built line picked on this PDF section",
-        "k-boundary": "no K boundary picked on this PDF section",
-    }
     lobe_candidates = preview_lobe_candidates(
         {
             "section_id": sid,
@@ -957,6 +983,7 @@ def normalize_to_engineering(
             "roles": roles,
             "closures": closures,
             "not_applicable": not_applicable,
+            "k_regions": k_regions,
             "entities": entities,
             "assignment": {},
         }
@@ -984,6 +1011,7 @@ def normalize_to_engineering(
         "roles": roles,
         "closures": closures,
         "not_applicable": not_applicable,
+        "k_regions": k_regions,
         "units": "metres",
         "units_confirmed": False,  # proposal; op_pdf_geometry_approve sets True (D-14)
         "lobes": confirmed_lobes,
