@@ -13,6 +13,7 @@ name: D-16 paired work-copy plot of BVHC dao dap dot 13.dwg (07-USER-SETUP.md st
 expected: |
   Engineer copies the sample DWG to a work path, plots 1-2 sections to a new PDF under the run, optionally renders a PNG twin, runs kcs pdf pages → region → station → calibration with real anchors → picks or drafts → geometry approve with an explicit human reviewer, compares available kinds to the confirmed DWG path, and confirms the templates/ source DWG sha256 is unchanged. Station proposal without --station on this title block must be original None (G-07-7); the user supplies --station.
 awaiting: user response
+auto_run: 2026-09-07T14:22Z completed end-to-end under the user's "auto test all checkpoints" instruction (see Auto-Run below). This is NOT a human sign-off; the D-16 paired exercise still needs the engineer's own pass with an explicit human reviewer.
 
 ## Tests
 
@@ -32,6 +33,39 @@ blocked: 0
 ## Gaps
 
 G-07-7 closed in code by 07-09 (see Previous Cycle). No open UAT gaps.
+
+## Auto-Run (2026-09-07 post-07-09 — agent-driven, NOT a human sign-off)
+
+AUTO-DRIVEN DISCLOSURE: every approval (--approve-calibration, --approve-geometry --lobes) was
+executed by the agent with reviewer id "jc578271" under the user's "auto test all checkpoints"
+instruction. This is NOT a human UAT sign-off. 07-USER-SETUP.md stays Incomplete.
+
+Run: `runs/20260907-142247-d16-uat-20260907-post0709/`. Same work copy + plot reused
+(`runs/run-d16-uat/work/plot-30620.pdf`, sha 6c5dad9e…; source DWG never re-saved). PNG twin
+re-rendered with pymupdf 2× into the run's `work/plot-30620.png` (347,340 bytes, 1224×1584).
+
+| Step | Result |
+|------|--------|
+| pages | `pdf/pages.json` written from the recorded PDF source |
+| calibrate WITHOUT --station (G-07-7 live) | `pdf/calibration/pdf-p0-30660.json` with **station = None** — the title-block range `kM30+087 / - / km32+000` is no longer proposed (pre-07-09 this returned original=`kM30+087`); D-03 fallback normalized `--section 30660` → `pdf-p0-30660` |
+| calibrate WITH --station Km30+660 | same derived id `pdf-p0-30660` (G-07-4); s_h/s_v identical Decimal strings to prior cycles |
+| approve-calibration | reviewer jc578271, gate pdf_calibration |
+| paths | `pdf/paths/page-0.json`; prior ids d1779/d1884/d1893 all present |
+| geometry (confidence "high") | summary + `pdf/overlays/pdf-p0-30660-overlay.png`; `lobe_candidates` ids **lob-30660-0c454056 / 396a4a11 / 0d4eef5e** — byte-identical centroid-hash ids to prior cycles (G-07-2 stable across runs) |
+| approve-geometry --lobes lob-30660-396a4a11 | units_confirmed True; both approvals recorded in approvals.json |
+| areas | existing-design approved total **28.02107690792315**; two unconfirmed-lobe exceptions (0c454056, 0d4eef5e); as-built/k95/k98 unavailable (not picked) |
+| kcs check | active |
+| source DWG sha256 | 5d92882653a169abf2f648f8eb568384258079a8f45ce51bf56fb3ddc29e3859 identical before and after |
+
+Gate behavior observed: numeric confidences (0.95) block the summary — D-13 requires the literal
+`"high"` per pick before `--approve-geometry` will run; the first approve attempt was correctly
+refused ("blocked by low-confidence picks"), the re-pick with `"high"` passed. This is the gate
+working as designed.
+
+Kinds comparison unchanged from prior cycles: PDF existing-design 28.021 m² vs template/DWG k95
+608.26 m² at sec-30660 — same documented scale/coverage limit (unreviewed auto-calibration must
+not enter paid quantities; D-06 human scale confirmation needed for full-sheet ingest). Not a
+code gap.
 
 ## Previous Cycle (2026-09-07 pre-07-09 — diagnosed G-07-7)
 
