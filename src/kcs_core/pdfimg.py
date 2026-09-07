@@ -255,9 +255,11 @@ def propose_station(run_dir: Path, source_path: Path, page: int, region: dict) -
     dash adjacency is evaluated inside each pymupdf (block, line) group in
     word_no order, so a 90-degree-rotated range sharing one extracted line is
     dropped even when a (y0,x0) sort interleaves other title-block words
-    between its words (G-07-7 condition A). A scan with zero words — or a
-    region holding only a range — leaves original None for the user to
-    supply."""
+    between its words (G-07-7 condition A). A word proposes identity only when
+    it is Km-prefixed or a compact 5-6 digit chainage; leftover bare-int
+    numerals are never section identity (G-07-7 condition B). A scan with zero
+    words — or a region holding only a range and numerals — leaves original
+    None for the user to supply."""
     run_dir = Path(run_dir)
     src = Path(source_path)
     errors: list[str] = []
@@ -302,7 +304,7 @@ def propose_station(run_dir: Path, source_path: Path, page: int, region: dict) -
     st = None
     for text in candidates:
         res = parse_station(text)
-        if isinstance(res, Station):
+        if isinstance(res, Station) and _word_identity(res.original):
             original, st = res.original, res
             break
     proposal = {
@@ -344,6 +346,20 @@ def _range_endpoints(texts: list[str]) -> set[int]:
                 if isinstance(parse_station(texts[far]), Station):
                     drop.update((i, far))
     return drop
+
+
+# Word-proposal identity keep-filter (G-07-7 condition B, D-03): from region
+# words, only a Km-prefixed label (Km-plus or Km-compact, case-insensitive) or
+# a compact 5-6 digit chainage with optional decimal may propose the section
+# station — leftover title-block bare integers (1, 13, 2025) are not section
+# identity. parse_station's bare-int grammar itself stays for --station
+# (station.py is not modified); NamedPeg and Ambiguous were never Stations.
+_IDENTITY_KM = re.compile(r"^Km\s*\d", re.I)
+_IDENTITY_COMPACT = re.compile(r"^\d{5,6}([.,]\d+)?$")
+
+
+def _word_identity(original: str) -> bool:
+    return bool(_IDENTITY_KM.match(original) or _IDENTITY_COMPACT.match(original))
 
 
 def _valid_section_name(section: str) -> bool:
