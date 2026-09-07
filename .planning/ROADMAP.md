@@ -251,7 +251,7 @@ Plans:
   2. User sees a PDF/image section stay uncomputed when scale, tim, elevation, or line picks are unconfirmed or low-confidence
   3. User can obtain the same area and volume kinds from a confirmed PDF/image section as from the DWG path; this path is not required for the first DWG golden match
 
-**Plans:** 8/8 plans executed
+**Plans:** 9 plans
 
 Plans:
 **Wave 1**
@@ -286,6 +286,10 @@ Plans:
 
 - [x] 07-08-PLAN.md — Kind parity and fail-closed gapped joins (G-07-5, G-07-6)
 
+**Wave 9** *(UAT gap closure; blocked on Wave 8)*
+
+- [ ] 07-09-PLAN.md — Rotated title-block range grouping and Km/compact word-proposal identity (G-07-7)
+
 ## Progress
 
 **Execution Order:**
@@ -299,4 +303,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 4. Remaining Quantities and Lift Cut | 5/5 | Complete    | 2026-09-02 |
 | 5. KCS Dossier Export | 10/10 | Complete    | 2026-09-04 |
 | 6. Audit Pack and One Core | 5/5 | In Progress|  |
-| 7. Confirmed PDF/Image Ingest | 8/8 | In Progress|  |
+| 7. Confirmed PDF/Image Ingest | 8/9 | In Progress|  |
