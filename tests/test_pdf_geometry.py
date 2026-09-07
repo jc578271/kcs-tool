@@ -866,3 +866,56 @@ def test_same_page_regions_distinct_handles_compute(tmp_path):
         ed = next(a for a in kinds if a.kind == "existing-design")
         assert ed.status == "approved"
         assert ed.total == Decimal("20")
+
+
+def test_gapped_fragments_no_billed_edge(tmp_path):
+    """G-07-6 (D-12): two fragments that do not meet stay open — the join
+    reports the gaps and returns no concatenated polyline, a normalize pick of
+    the gapped ids raises PdfImgError and writes no summary, and op_pdf_join
+    returns a status-error envelope with the gap strings. No invented
+    connecting edge can ever enter quantities (T-07-19)."""
+    import pymupdf
+
+    from kcs_core import ops, pdfimg
+    from kcs_core.ops import op_pdf_join
+
+    src = tmp_path / "gap.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=842, height=595)
+    for a, b in (((100, 500), (150, 500)), ((160, 500), (200, 500))):
+        shape = page.new_shape()
+        shape.draw_line(pymupdf.Point(*a), pymupdf.Point(*b))
+        shape.finish(color=(0, 0, 0), width=1)
+        shape.commit()
+    page.insert_text((80, 395), "Km30+620", fontsize=10)
+    doc.save(src)
+    doc.close()
+
+    run_dir = start_run(tmp_path, [src])
+    pdfimg.mark_region(run_dir, src, 0, RECT)
+    paths = pdfimg.propose_paths(run_dir, src, 0, RECT)
+    assert len(paths) == 2
+    first = _pick(paths, (100, 500), (150, 500))
+    second = _pick(paths, (160, 500), (200, 500))
+
+    joined = pdfimg.join_path_fragments(paths, [first, second])
+    assert joined["gaps"]  # the 10-point gap is reported, never closed
+    assert _pts(joined) != _pts(paths[0]) + _pts(paths[1])
+    assert joined["points"] == []  # no polyline spans the gap
+
+    cal = pdfimg.derive_calibration(run_dir, src, **_cal_kwargs(region=RECT))
+    picks = [{"path_id": [first, second], "role": "existing", "confidence": "high"}]
+    with pytest.raises(pdfimg.PdfImgError) as ei:
+        pdfimg.normalize_to_engineering(run_dir, src, 0, RECT, cal, picks, "Km30+620")
+    assert any("does not meet" in e for e in ei.value.errors)
+    # fail closed before any summary is written (G-07-6)
+    assert not (run_dir / "summaries" / "pdf-p0-30620.json").exists()
+    assert not list((run_dir / "summaries").glob("*.json"))
+
+    env = op_pdf_join(str(run_dir), str(src), 0, RECT, [first, second])
+    assert env["status"] == "error"
+    assert env["errors"]
+    assert env["data"] == joined  # the joined dict stays inspectable
+    assert sorted(env) == ["artifacts", "checkpoints", "data", "errors", "status"]
+    work_dir = run_dir / "work"
+    assert not (work_dir.exists() and list(work_dir.rglob("*.dxf")))
