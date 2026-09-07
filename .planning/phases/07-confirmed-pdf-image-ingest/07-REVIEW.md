@@ -1,8 +1,8 @@
 ---
 phase: 07-confirmed-pdf-image-ingest
-reviewed: 2026-09-07T02:30:10Z
+reviewed: 2026-09-07T03:52:07Z
 depth: standard
-files_reviewed: 16
+files_reviewed: 15
 files_reviewed_list:
   - pyproject.toml
   - src/kcs_cli/main.py
@@ -19,29 +19,28 @@ files_reviewed_list:
   - tests/test_pdf_geometry.py
   - tests/test_pdf_ingest.py
   - tests/test_pdf_volume.py
-  - uv.lock
 findings:
   critical: 1
-  warning: 6
-  info: 4
-  total: 11
+  warning: 7
+  info: 5
+  total: 13
 status: issues_found
 ---
 
 # Phase 07: Code Review Report
 
-**Reviewed:** 2026-09-07T02:30:10Z
+**Reviewed:** 2026-09-07T03:52:07Z
 **Depth:** standard
-**Files Reviewed:** 16
+**Files Reviewed:** 15
 **Status:** issues_found
 
 ## Summary
 
-Final-scope re-review of ING-05 (all 8 plans). Decimal calibration, two-step tokens, `trusted=False` drafts, source-byte immutability, namespaced path ids, title-block range skip, centroid-hash lobes, and CLI/MCP envelope parity are in the right shape.
+Re-review after 07-09 (G-07-7). `propose_station` now groups pymupdf words by `(block, line)`, runs `_range_endpoints` in `word_no` order, concatenates split labels inside that group only, and keeps a word-proposed `Station` only when `_word_identity` sees a Km prefix or a 5–6 digit compact chainage. `station.py` is untouched. The two new ingest tests encode the diagnosed live conditions (rotated three-word range with `(y0,x0)` interleave; leftover `1`/`13`/`2025`). That gap-closure is correct for the cases it claims.
 
-Two Critical items from the prior report are **fixed and not re-filed**: gapped fragment joins now return no polyline and fail closed in `normalize_to_engineering` / `op_pdf_join` (`test_gapped_fragments_no_billed_edge`); picked as-built / k-boundary roles now compute through `k_regions` (`test_pdf_asbuilt_and_k_kinds_compute`). The prior glob claim that `--section 20` uniquely matches `pdf-p0-30620.json` is **disproven** (`pdf-p*-20.json` only matches `pdf-p0-20.json`).
+It does not fix the rest of ING-05. `derive_calibration` still persists `s_v="None"` for distinct same-`y` V anchors and will still issue an official calibration token for it. PDF tokens still nest D-14 provenance. Ingest still opens unrecorded paths. G-07-4 resolve is still calibration-approve-only. Compute last-wins any `approvals.json` row including `pdf_calibration`. `_compute_k_region` still strips lobe ids. D-11 edit overlays still drop `section_id`. Newly proven: geometry-approve treats an empty `preview_lobe_candidates` list as missing and falls back to stale stored ids (`[] or stored`).
 
-What remains: `derive_calibration` still persists and will approve `s_v="None"` for distinct V anchors that share `y`; PDF tokens still nest D-14 provenance so audit marks them legacy; PDF ingest still opens files that are not recorded run sources; G-07-4 resolve is still calibration-approve-only; compute last-wins any `approvals.json` row including `pdf_calibration`; `_compute_k_region` still strips lobe ids; D-11 edit overlays write the wrong filename.
+Pixels and PDF points are not treated as metres in the transform path (`s_h * (x - tim)`, `datum_elev + s_v * (datum_y - y)`). No sample-DWG measurements are invented here.
 
 ## Narrative Findings (AI reviewer)
 
@@ -49,10 +48,10 @@ What remains: `derive_calibration` still persists and will approve `s_v="None"` 
 
 ### CR-01: `derive_calibration` does not fail closed when vertical page-delta is zero
 
-**File:** `src/kcs_core/pdfimg.py:462-487`
-**Issue:** D-05 requires fail-closed on zero-distance anchors and non-positive scales. Horizontal coincident points are caught (`pts[0] == pts[1]`). Vertical scale uses only `|y2 - y1|`. Distinct V anchors that share `y` (a horizontal pair marked as the vertical bar — easy user error) produce `page_dy == 0`, skip the `s_v` assignment, add **no** error, and serialize `"s_v": "None"`.
+**File:** `src/kcs_core/pdfimg.py:497-520`
+**Issue:** D-05 requires fail-closed on zero page distance and non-positive scales. Horizontal coincident points are caught (`pts[0] == pts[1]`). Vertical scale uses only `|y2 - y1|`. Distinct V anchors that share `y` (a horizontal pair marked as the vertical bar) produce `page_dy == 0`, skip the `s_v` assignment, add **no** error, and serialize `"s_v": "None"`.
 
-`op_pdf_calibration_propose` then hashes and persists that block; `op_pdf_calibration_approve` will issue an official `pdf_calibration` token for it. Geometry later dies on `Decimal("None")`, so paid quantities are not invented — but the calibration gate already accepted an invalid scale. `attach_external_measure` already treats `page_dy == 0` as an error; `derive_calibration` does not. Tests only cover fully coincident V points (`test_fail_closed_coincident_anchors`), not same-`y` distinct-`x`. Unfixed from the prior review.
+`op_pdf_calibration_propose` then hashes and persists that block; `op_pdf_calibration_approve` will issue an official `pdf_calibration` token for it. Geometry later dies on `Decimal("None")`, so paid m² are not invented — but the calibration gate already accepted an invalid scale. `attach_external_measure` already treats `page_dy == 0` as an error; `derive_calibration` does not. Tests cover fully coincident V points (`test_fail_closed_coincident_anchors`), not same-`y` distinct-`x`. Unfixed from the prior review; 07-09 did not touch this path.
 
 **Fix:** After computing scales, require both to be strictly positive Decimals before returning; treat zero page distance as an error even when the two marks are not coincident:
 
@@ -79,8 +78,8 @@ if errors:
 
 ### WR-01: PDF approval tokens nest `official_provenance`, so audit classifies them as legacy
 
-**File:** `src/kcs_core/pdfimg.py:1527-1542`
-**Issue:** Lift and dossier tokens splat D-14 fields onto the ledger row (`**official_provenance(...)`). `_pdf_token` nests them under `official_provenance`. `classify_decisions` looks for `timestamp` / `driver` / `core_version` / `action` / `summary_text` / `canonical_payload` on the row (`src/kcs_core/audit.py:460-463`). Every PDF calibration/geometry approval therefore gets `provenance: "legacy"` plus a `missing` list, even when the reviewer and driver were recorded. Unfixed from the prior review.
+**File:** `src/kcs_core/pdfimg.py:1562-1577`
+**Issue:** Lift (`src/kcs_core/lift.py:588`, `:616`) and dossier splat D-14 fields onto the ledger row (`**official_provenance(...)`). `_pdf_token` nests them under `official_provenance`. `classify_decisions` looks for `timestamp` / `driver` / `core_version` / `action` / `summary_text` / `canonical_payload` on the row (`src/kcs_core/audit.py:460-463`). Every PDF calibration/geometry approval therefore gets `provenance: "legacy"` plus a `missing` list, even when the reviewer and driver were recorded. Unfixed from the prior review.
 
 **Fix:** Match the lift/dossier shape:
 
@@ -103,15 +102,15 @@ return {
 
 ### WR-02: PDF ingest ops do not require the file to be a recorded run source
 
-**File:** `src/kcs_core/pdfimg.py:169-203` (and `mark_region` / `derive_calibration` / `propose_paths` / `normalize_to_engineering`)
-**Issue:** `attach_external_measure` refuses a path not listed in `run.json` and hash-guards it first. Page list, region mark, calibration, path extract, and geometry normalize accept any filesystem path. `verify_sources` only re-hashes recorded sources, so a PDF that actually produced quantities can change without locking the run. Audit `sources[]` then does not identify the file behind the summary `source` key (often a non-resolved `str(source)`). Unfixed from the prior review.
+**File:** `src/kcs_core/pdfimg.py:169-203` (and `mark_region` / `propose_station` / `derive_calibration` / `propose_paths` / `normalize_to_engineering`)
+**Issue:** `attach_external_measure` refuses a path not listed in `run.json` and hash-guards it first. Page list, region mark, station proposal, calibration, path extract, and geometry normalize accept any filesystem path. `verify_sources` only re-hashes recorded sources, so a PDF that actually produced quantities can change without locking the run. Audit `sources[]` then does not identify the file behind the summary `source` key (often a non-resolved `str(source)`). Unfixed from the prior review.
 
 **Fix:** Share the recorded-source check from `attach_external_measure` (normcase + `resolve()` vs `run.json` paths) as `require_recorded_source(run_dir, src)` and call it from every `op_pdf_*` that opens a document. Store `str(src.resolve())` on artifacts so identity matches `run.json`.
 
 ### WR-03: G-07-4 id resolve is not used on geometry propose / approve / draft / edit
 
 **File:** `src/kcs_core/ops.py:1084-1108`
-**Issue:** Calibrate writes `pdf/calibration/pdf-p0-30620.json` and stores the station inside it. `op_pdf_geometry_propose` loads `pdf/calibration/{section}.json` first and only then reads the station. A bare `--section 30620` without repeating `--station` therefore misses the file, treats original as missing, and returns the scan-has-no-words error even though the calibration artifact has the station. The later reload of `{sid}.json` never runs. `test_calibrate_normalizes_bare_section_id` exercises geometry with the already-derived id plus an explicit `--station`, so the hole is untested.
+**Issue:** Calibrate writes `pdf/calibration/pdf-p0-30620.json` and stores the station inside it. `op_pdf_geometry_propose` loads `pdf/calibration/{section}.json` first and only then reads the station. A bare `--section 30620` without repeating `--station` therefore misses the file, treats original as missing, and returns the scan-has-no-words error even though the calibration artifact has the station. The later reload of `{sid}.json` never runs. After 07-09 this is worse in practice: a title-block region now correctly proposes `original is None`, so the only way the station lands on the calibration file is `--station` at calibrate time — and geometry still cannot recover it from a bare canonical `--section`.
 
 `resolve_calibration_path` exists for `--approve-calibration` only. `--approve-geometry`, `--edit`, and `--draft` still interpolate the raw `--section` as `summaries/{section}.json` / `pdf/drafts/{section}.json`. Drafts registered under `30620` are invisible to `normalize_to_engineering`, which looks up `_load_raster_draft(run_dir, "pdf-p0-30620")`.
 
@@ -137,7 +136,7 @@ if token.get("section") == section_id and token.get("approved") is True:
 **File:** `src/kcs_core/area.py:311-315`
 **Issue:** G-07-2 `_build_kind_geometry` ids multi-polygon open lines as `lob-{canonical}-{digest}` and gates them on `summary["lobes"]`. `_compute_k_region` then rewrites every paid `component_id` to `region_id` / `region_id-{i}`. Preview / `--lobes` names and `areas.json` component ids diverge for any k-region that polygonizes to more than one polygon. Totals still exclude unconfirmed lobes (the check runs before the rewrite), but the audit component identity is no longer the confirmed lobe id.
 
-This now applies to the PDF path: G-07-5 emits `k_regions` for a picked k-boundary. The current PDF k-kind test uses a single square (one polygon), so the rewrite is hidden.
+This applies to the PDF path: G-07-5 emits `k_regions` for a picked k-boundary. The current PDF k-kind test uses a single square (one polygon), so the rewrite is hidden.
 
 **Fix:** Keep the hash id on each component; attach `region_id` as a separate field:
 
@@ -152,22 +151,48 @@ CAD tests that assert `component_id == region_id` for a single-polygon region ne
 
 ### WR-06: D-11 edit overlay drops `section_id` and can clobber another section on the same page
 
-**File:** `src/kcs_core/pdfimg.py:1493-1500`
-**Issue:** `op_pdf_geometry_propose` renders `{section_id}-overlay.png` (D-13: reviewer sees picked points on the original image before approving). `edit_line_points` calls `render_overlay` without `section_id`, so the PNG is `page-{page}-overlay.png`. The section-named overlay from propose is left stale. Two sections on one page that both get a D-11 edit write the same `page-N-overlay.png` and clobber each other. `_pdf_geometry_edit` then reports that page-level path as the artifact, so the envelope points at the wrong file.
+**File:** `src/kcs_core/pdfimg.py:1528-1535`
+**Issue:** `op_pdf_geometry_propose` renders `{section_id}-overlay.png` (D-13: reviewer sees picked points on the original image before approving). `edit_line_points` calls `render_overlay` without `section_id`, so the PNG is `page-{page}-overlay.png`. The section-named overlay from propose is left stale. Two sections on one page that both get a D-11 edit write the same `page-N-overlay.png` and clobber each other. `_pdf_geometry_edit` then reports that page-level path as the artifact (`src/kcs_core/ops.py:1218`), so the envelope points at the wrong file.
 
-**Fix:** Pass `section_id=section_id` into the edit overlay call (same as propose). Delete unused `_lines_from_handles` (`src/kcs_core/area.py:57-65`) while touching the area helpers.
+**Fix:** Pass `section_id=section_id` into the edit overlay call (same as propose). Point the edit envelope artifact at `{section_id}-overlay.png`.
+
+### WR-07: geometry-approve treats empty lobe preview as missing and accepts stale ids
+
+**File:** `src/kcs_core/ops.py:1274-1290`
+**Issue:** Confirmed-lobe validation is:
+
+```python
+candidate_rows = preview_lobe_candidates(summary) or list(
+    summary.get("lobe_candidates") or []
+)
+```
+
+`preview_lobe_candidates` returns `[]` when the current geometry polygonizes to one (or zero) polygons — a single polygon is a plain component and never requires `--lobes` (D-12). In Python `[]` is falsy, so the `or` falls through to the proposal's stored `lobe_candidates`.
+
+`edit_line_points` rewrites entity coordinates but does **not** recompute `lobe_candidates`. After a D-11 edit that collapses two lobes into one, `--lobes <old-id>` still validates against the stale stored list, and the approved summary is written with `lobes` naming polygons that no longer exist. Compute then ignores `lobes` for the single polygon, so totals are not silently inflated — but the hashed, approved content lists lobe ids that do not match the geometry, and a later re-edit that re-splits can leave those stale ids in `summary["lobes"]` without a re-check against the new preview (approve with `lobes=None` keeps the list already on disk).
+
+**Fix:** Do not use `or` on a list. Prefer the live preview; use stored candidates only when preview cannot run:
+
+```python
+candidate_rows = preview_lobe_candidates(summary)
+if not candidate_rows and not summary.get("entities"):
+    candidate_rows = list(summary.get("lobe_candidates") or [])
+cand_ids = {c["id"] for c in candidate_rows}
+```
+
+Recompute `lobe_candidates` (and drop stale `lobes`) inside `edit_line_points` after the entity rewrite.
 
 ## Info
 
 ### IN-01: Duplicate `mcp[cli]` runtime pin
 
 **File:** `pyproject.toml:8-10`
-**Issue:** `"mcp[cli]>=1.17,<2"` appears twice in `dependencies`. Harmless (`uv.lock` has one `mcp` row) but noisy. The lockfile otherwise carries the intended `pymupdf>=1.28.2,<2` runtime pin.
+**Issue:** `"mcp[cli]>=1.17,<2"` appears twice in `dependencies`. Harmless (`uv.lock` has one `mcp` row) but noisy.
 **Fix:** Delete the duplicate line.
 
 ### IN-02: Overlay axes are hardcoded to A4 landscape points
 
-**File:** `src/kcs_core/pdfimg.py:1219-1231`
+**File:** `src/kcs_core/pdfimg.py:1254-1266`
 **Issue:** Offset axis is `(20, ty)`–`(822, ty)` and elevation axis `(dx, 20)`–`(dx, 575)`, i.e. the tracer 842×595 page. A different page size gets axes that do not span the sheet (or run off it). Cosmetic, not a quantity bug.
 **Fix:** Use `pg.rect` (`x0+20` / `x1-20` / `y0+20` / `y1-20`) instead of magic numbers.
 
@@ -180,11 +205,20 @@ CAD tests that assert `component_id == region_id` for a single-polygon region ne
 ### IN-04: `_lines_from_handles` is dead
 
 **File:** `src/kcs_core/area.py:57-65`
-**Issue:** `_lines_from_handles` is never called. Overlay filename mismatch is WR-06; this leftover is just unused code.
+**Issue:** `_lines_from_handles` is never called.
 **Fix:** Delete it.
+
+### IN-05: split-token range endpoints can be rebuilt by same-line concat; split-label concat is untested
+
+**File:** `src/kcs_core/pdfimg.py:298-347`
+**Issue:** `_range_endpoints` rule B only fires when each endpoint word itself parses as a `Station`. Same-line concat then runs on whatever remains (`a + b` adjacent in `word_no` order). If a producer extracts `kM30` / `+087` / `-` / `km32` / `+000` instead of three whole tokens, none of the singles are Stations, the range is not dropped, and concat reconstructs `kM30+087` — which `_word_identity` keeps. The D-16 live extract and `test_station_proposal_skips_rotated_title_block_range` use three whole-token words, so G-07-7 as diagnosed is closed; other tokenizations are untested.
+
+The `"Km30" + "+620"` concat path 07-09 moved from the flat `(y0,x0)` list into the `(block, line)` group also has no named test (`test_station_proposal_from_words` inserts one token `Km30+620`).
+
+**Fix:** Add a synthetic fixture with two-word split label `Km30` / `+620` on one pymupdf line (must still propose `Km30+620`) and, if desired, a five-word dashed range (must still return `original is None`). Do not open the live plot PDF (D-16).
 
 ---
 
-_Reviewed: 2026-09-07T02:30:10Z_
+_Reviewed: 2026-09-07T03:52:07Z_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: standard_
