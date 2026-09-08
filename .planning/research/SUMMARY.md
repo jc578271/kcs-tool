@@ -1,253 +1,251 @@
 # Project Research Summary
 
 **Project:** KCS Tool
-**Domain:** Windows-local road cross-section earthwork quantities and Vietnamese K95/K98 KCS acceptance dossiers
-**Researched:** 2026-08-27
-**Confidence:** HIGH for v1 approach (stack, golden-package features, immutability, AEA); MEDIUM for K-layer thickness, rounding-tie policy, and DWG layer census
+**Domain:** Windows-local culvert (cống hộp) quantity/material takeoff + verified vector/clear-scan PDF, beside existing K95/K98 earthwork
+**Milestone:** v1.1 — Khối lượng cống & PDF kiểm chứng
+**Researched:** 2026-09-08
+**Confidence:** MEDIUM overall — HIGH for as-built core contracts and sample *observations*; LOW that any sample cell is an approved golden; N/A for PDF accuracy (not measured)
+
+This file **replaces** the 2026-08-27 v1 earthwork summary. Archived v1 research stays at `.planning/milestones/v1.0-research/`. Do not treat that archive as the v1.1 backlog. v1 K95/K98 is a **regression contract**, not a rebuild. v1 was archived without marking shipped. Next implementation phase number is **08**.
+
+**How to read this file:** *quan sát* = measured or read in code/templates this research pass; *đề xuất* = recommendation for requirements/roadmap, **not yet user-approved**; *chưa quyết* = needs an engineer or source decision. Filename `_Chuan.xlsx` is not authority.
 
 ## Executive Summary
 
-KCS Tool is a one-user Windows workstation product: Antigravity drives a shared Python calculation core through CLI and MCP so a KCS engineer can ingest 2D mặt cắt, confirm line roles, compute verifiable K95/K98 areas and average-end-area volumes, preview lift cuts, and emit a cloned `.xlsm` dossier plus PDF without ever overwriting approved sources. Experts in this niche do not rebuild Civil 3D corridors or generic form engines — they extract geometry, apply the payment method already in the signed workbook (`V = L × (A₁ + A₂) / 2`), and fill the existing MOT-style KCS package (PYC, NT, KL, dtich, bìa). v1 is that vertical slice only, proven against one golden K95 range (`Km30+620–Km30+800`) and one golden K98 range (`Km30+087–Km30+220`) in `templates/13 Nghiem thu dot 13 Km30+087-Km32+000/`.
+KCS Tool v1.1 is still a one-user Windows product: AGY (Antigravity) điều phối CLI + MCP trên **một** lõi Python. V1 đã có luồng đắp nền K95/K98 (AEA, golden 2 dp, XLSM COM). Milestone này thêm bóc cống hộp 2×(4.0×4.0) m KM122+000 — bê tông C30/C25/C16/C8, đá dăm đệm, cốt thép, vật liệu mối nối — và đọc PDF vector **cùng scan rõ** có duyệt người, rồi xuất bảng khối lượng / đối chiếu / vật tư-đặt hàng (Excel + PDF + audit). Không làm bộ hồ sơ nghiệm thu cống đầy đủ. Không Civil 3D. Không cloud OCR. Không nested MCP.
 
-Recommended approach: Python 3.12 `kcs_core` (shapely + `Decimal` + pydantic IR) behind thin `kcs_cli` and `kcs_mcp`. AutoCAD MCP is the only DWG host — open source read-only, export a work DXF, draw/save only on a new copy. Excel COM (`pywin32`) is the only XLSM/PDF host — byte-copy template, write mapped cells, `CalculateFull`, `ExportAsFixedFormat` with print areas on. ezdxf and openpyxl never open `.dwg` or `save()` a KCS `.xlsm`. Human checkpoints (CP-01…CP-09) are product behavior: CLI and MCP must refuse CAD/Excel writes without the same approval tokens. Cockburn test: with AutoCAD and Excel closed, `pytest` still matches golden KL after rounding from committed JSON/DXF fixtures.
+Cách làm đúng: **hai pipeline song song, một `ops` envelope**. Tái sử dụng `pdf_pages` / region / hash / propose≠approve / Decimal / Excel COM cho *bản sao đầu ra*. Không nhét cống vào AEA, `tabular.json`, `sections.json`, `GoldenProfile` 2 dp, hay `assert_official_writable`. Công thức cống là lăng trụ/đếm (`L×H×W×n`, haunch tam giác, thép `count × Lmm/1000 × n_đốt`) ghi rõ trên từng dòng. BVTC / bóc tách / đơn đặt hàng là **ba họ số**; mâu thuẫn (quan sát: C30 1043.150 vs 886.076 m³; đá dăm H16 vs ghi chú 83.20) phải thành discrepancy, không tự chọn bên thắng. PDF: lớp chữ extractable ≠ bảng BOQ đúng nghĩa — nhiều trang BOQ là ảnh 1-bit; 56/57 trang “có words” không chứng minh đã đọc được bảng.
 
-Key risks are not missing features — they are silent wrong pay quantities: unconfirmed H/V scale, guessed đen/TK/HC/K lines, invalid rings auto-repaired, 20 m station grids, rounding every intermediate, openpyxl destroying VBA, and inventing K95/K98 thickness from TCVN folklore. Mitigate by failing closed at named gates, matching approved templates after documented rounding, writing only under `runs/<run_id>/out/`, and treating leftover workbook junk (`RANDBETWEEN`, `#REF!`, K95 labels inside a K98 file) as artifacts to preserve or flag — not as physics to fix.
+Rủi ro chính không phải thiếu thư viện — là **số thanh toán sai mà không ai thấy**, AGY “xong” bằng stdio, và golden giả từ `_Chuan`. Giảm rủi ro: fail-closed; token gắn hash; reviewer là người thật (không `jc578271`, không `"human"`); cổng official cống riêng (không bỏ qua an toàn chỉ vì không gọi gate nền); OCR host Tesseract là **ứng viên tối thiểu chưa đo**; scan rõ **không được hoãn**. Vector chạy được khi chưa cài Tesseract; thiếu OCR thì **chặn** thao tác scan/raster-BOQ, không được tuyên bố milestone không cần scan.
 
 ## Key Findings
 
 ### Recommended Stack
 
-See [STACK.md](STACK.md). One local CPython 3.12 venv (`uv`). Do not share AutoCAD MCP's 3.11 venv. Do not add a web app, Docker, Civil 3D plugin, Node kernel, ODA File Converter, mcp 2.x, Prefect FastMCP, pandas, xlwings, or OCR libraries in v1.
+See [STACK.md](STACK.md). **Không thêm pip package** cho extract v1.1. Không mở lại AEA/shapely/GoldenProfile.
 
-**Core technologies:**
-- **Python 3.12.10** (`>=3.10,<3.14`): shared domain core, CLI, KCS MCP — already on this machine; wheels for shapely/ezdxf/pywin32/pymupdf.
-- **AutoCAD + AutoCAD MCP v3.0.0** (`D:\projects\autocad-mcp`): in-process DWG open / `save_as_dxf` / draw / SaveAs copy / plot. Sample DWG is AC1021 16.8 MB; ezdxf cannot read DWG. Never QSAVE the source.
-- **Excel + pywin32 312 COM**: XLSM copy/fill/`CalculateFull`/PDF. K95/K98 templates contain VBA and/or ActiveX, OLE, VML, printerSettings, externalLinks. openpyxl `save()` will corrupt them. `Workbooks.Open(..., UpdateLinks=0)`.
-- **mcp Python SDK 1.x** (pin `mcp[cli]>=1.17,<2`; local 1.27.2): KCS FastMCP stdio server, same style as autocad-mcp. Do not nest MCP servers — Antigravity orchestrates AutoCAD MCP and kcs MCP as siblings.
-- **ezdxf 1.4.4**: parse/write DXF only, after AutoCAD export or from committed fixtures.
-- **shapely 2.1.2 (pin exact)**: 2D polygon area, boolean, `offset_curve`. GEOS orientation is wheel-dependent.
-- **openpyxl 3.1.5**: read xlsx/xlsm/csv-adjacent; write **new** quantity `.xlsx`. Never `Workbook.save` on KCS `.xlsm`.
-- **pydantic 2.13 + `decimal.Decimal`**: IR, audit JSON; Decimal serializes as strings. No builtin `round()`, no float `==`.
-- **PyMuPDF 1.28.2**: vector PDF paths + pixmap for the later PDF/image path. Not a quantity source until CP-02.
-- **pytest 9.x + ruff + `PYTHONUTF8=1`**: golden JSON compare; Vietnamese paths/sheet names.
+**Core technologies (locked, reuse):**
+- **CPython 3.12.10** (`>=3.10,<3.14`) — một lõi CLI + MCP
+- **pymupdf 1.28.2** (`>=1.28.2,<2`) — vector text (`words`/`dict`/`rawdict`/`get_texttrace`), pixmap, `find_tables` (đề xuất lưới, không phải sự thật), cầu Tesseract
+- **openpyxl 3.1.5** — đọc sách mẫu; ghi **xlsx mới** khối lượng/đối chiếu/đặt hàng
+- **pywin32 312** — Excel COM PDF của sách *đầu ra* (không `save()` XLSM KCS)
+- **mcp 1.x** pin `>=1.17,<2` — *quan sát:* venv hiện **1.29.1** (ghi chú cũ 1.27.2). Không lên 2.x
+- **shapely 2.1.2 / ezdxf 1.4.4 / Decimal** — giữ cho nền; cống không import AEA
+- **uv 0.11.28** — không `uv add` OCR
 
-**Host vs core (do not mix):**
+**v1.1 delta (capability, not packages):**
+- Vector-first trong clip người dùng. `find_tables(clip=…)` bắt buộc clip trên tờ CAD (unclipped → `paused: table_clip_required`).
+- **Tesseract 5 host + tessdata `vie`+`eng`**, gọi qua pymupdf (`pdfocr_tobytes` ưu tiên; không pytesseract, không Pillow). *Quan sát 2026-09-08:* Tesseract **chưa có** trên máy này (`get_textpage_ocr` → `No tessdata specified and Tesseract is not installed`). Installer UB Mannheim / layout tessdata / packing `vie` **chưa kiểm trên PC này**.
+- Nghĩa của “optional Tesseract”: thao tác **vector-only chạy được khi chưa cài OCR**. Milestone **vẫn bắt buộc hỗ trợ scan rõ**. Thiếu OCR → `blocked` trên ops scan/OCR/bảng raster, không im lặng bỏ yêu cầu, không hoãn sang v1.2.
+- Benchmark có biên **trước khi** đóng backend OCR. Nếu Tesseract-on-clip không đạt cổng (sau khi user duyệt cổng), bake-off offline một ứng viên ONNX trên **cùng clip đã duyệt** — không cài máy mới trong research này, không đóng cửa alternatives.
 
-```
-Antigravity
-  ├─ kcs CLI / kcs MCP  →  kcs_core (shapely, Decimal, pydantic)
-  ├─ AutoCAD MCP        →  AutoCAD  (DWG I/O only)
-  └─ Excel COM          →  Excel    (from kcs_core.office; not Excel MCP writes)
-```
+**Không dùng:** pandas/`to_pandas()`, opencv, cloud OCR, mcp 2.x, nested OCR MCP, OCR mặc định `eng` @ 72 dpi, OCR mọi trang vector.
 
-Civil 3D MCP stays unconnected. Corridor/surface volumes are a different method than the golden AEA appendix.
+**Bất đồng STACK vs ARCHITECTURE (giữ nguyên hai file):** STACK đề xuất tool `health`; ARCHITECTURE nói đừng thêm `health` suy diễn, dùng `check` sau `start`. *Đề xuất tổng hợp:* báo `ocr_ready` / tessdata / `vie`+`eng` trên probe không mở CAD/Excel. Mặc định **mở rộng `check`** (hoặc `kcs health` mỏng nếu CLI cần verb riêng). Quyết lúc plan-phase. Không tạo kernel thứ hai.
+
+**Bất đồng phiên bản (chưa quyết máy):** STACK pymupdf lock 1.28.2; ARCHITECTURE ghi wheel local `1.27.2.3` vs `pyproject >=1.28.2`. Plan-phase ghi `pymupdf.__version__` thực tế.
 
 ### Expected Features
 
-See [FEATURES.md](FEATURES.md). Traceability, source immutability, station normalization, rounding parity, and golden compare are user-visible behavior.
+See [FEATURES.md](FEATURES.md). Bảy việc **không được gộp** thành “đọc PDF ra một tổng”: **J1** đọc nhãn; **J2** trích bảng (thường là ảnh); **J3** đối chiếu; **J4** hình học bê tông/đá; **J5** thép (mét trước, kg chỉ khi có bảng kg/m đã duyệt); **J6** mối nối đơn vị gốc; **J7** chuyển mua hàng (ROUNDUP tồn kho ≠ khối lượng thiết kế).
 
-**Must have (table stakes) — v1 launch:**
-- Source files immutable; writes only to a new output tree with hashes (TS-01)
-- Station canon + original display strings (`Km30+087` / `Km30087` / `30763.93` / comma decimals) (TS-02)
-- Per-project mapping + human confirm of đen / thiết kế / hoàn công / K bounds on every section (TS-03, TS-04)
-- DWG ingest (primary) and Excel/CSV ingest; never edit source (TS-05, TS-06)
-- Areas đen–TK, đen–HC, TK–HC, each K layer; geometry gate before totals (TS-08, TS-09)
-- Arbitrary chainage range, unequal L, extra cọc, AEA only (TS-10, TS-11, TS-12)
-- Rounding parity with golden cells; remaining vs BVTC/prior lots, nền only — do not swallow lề (TS-13, TS-14)
-- Configurable K95/K98 lift cut, preview, DWG **copy** after approve (TS-15, TS-16)
-- Clone matching K95/K98 `.xlsm` per range, fill print set, keep VBA/formulas/print areas, PDF (TS-17–TS-20)
-- Audit JSON; golden K95 `Km30+620–Km30+800` and K98 `Km30+087–Km30+220`; stop on ambiguity (TS-21–TS-23)
-- One core behind Antigravity, CLI, MCP; Vietnamese I/O; working quantity workbook (TS-24–TS-26)
-- Checkpoints CP-01…CP-09 as features, not optional UX
+**Must have (table stakes) — v1.1:**
+- TS-REG-01…07 — regression K95/K98; nguồn bất biến; một lõi; fail-closed; audit; PDF nền vẫn còn; **D-16 human UAT là hạng mục hạng nhất** (CARRY-01)
+- TS-PDF-01…04, 06…09 — inventory trang + **tập trang in-scope đã xác nhận**; nhãn + bbox + raw string; phân loại vector text / path / **bảng ảnh 1-bit** / scan trống; encoding thấp = checkpoint; đơn vị/tỷ lệ theo vùng; **coverage metrics tách** extract vs sau duyệt; không upload
+- TS-CUL-01/02/05/06 — C30 thân + C8 lót + đá dăm từ công thức có tên (lát cắt dọc tối thiểu)
+- TS-REC-01/02 — BVTC vs bóc tách vs delta vs ghi chú vs status; **không auto-pick**
+- TS-OUT-01/02/05 — xlsx khối lượng + đối chiếu + audit (sách mới)
+- TS-AGY-01/02 — AGY **thật** list + call + pause/deny/approve/resume; tiếng Việt; CLI parity
+- CP-C01…C05, C08…C10 — checkpoint là sản phẩm
 
-**Should have (after one range is trusted):**
-- Batch all 6 K95 + 11 K98 ranges in the đợt (DF-05)
-- Hardened PDF/image path (TS-07 / DF-04) — v1 contract, but **do not block first golden match**
-- Prior-lot ledger UI (DF-06); Muc luc/NKTC date fill from existing lists only (DF-07)
+**Should have (cùng milestone, sau lát C30 xanh):**
+- TS-CUL-03/04 — C25/C16 với cờ phạm vi (hạ lưu vs “cả 2 đầu”)
+- TS-CUL-07/08 — thép length + kg/m *đã xác nhận*; mối nối đơn vị gốc
+- TS-REC-03, TS-OUT-03/04 — bảng đặt hàng tách; PDF in
+- TS-PDF-05 — lưới bảng raster/scan rõ (p.11/14/20…). **Không được refuse-all** để “đạt accuracy”
+- DF-06 — twin scan rõ **khi có file được duyệt** (hiện **không có** trong folder)
 
-**Defer (v2+). Do not invent extra platforms or categories:**
-- Đắp lề K95, thay đất, đào nền, đào khuôn (DF-08)
-- Civil 3D alignments / sample lines / surfaces / corridors (DF-09)
-- THKL / IPC / giá trị fill (DF-10)
-- Lab compaction into KT, mass-haul, cost, web app (DF-11, DF-12, AF-12)
+**Defer (v1.2+):**
+- DF-07 culvert khác / hầm / 2×2 — leftover sheet 2×2 là **nhiễm**, không phải golden thứ hai
+- DF-08 bộ NT cống đầy đủ
+- DF-09 Civil 3D solids
+- Đắp K95/K98 quanh cống từ PDF này (vẫn là bài nền, không trộn m³ cống)
 
-**Do not build:** silent OCR to quantities, overwrite sources, generic KCS form designer, prismoidal default, Precision as displayed, one XLSM for the whole Km30–32 package, mix lề into nền, auto-close gaps, treat `RANDBETWEEN` / leftover `TĐ` as project data.
+**Anti-features (không làm):** `_Chuan` = golden; một tổng từ 57 trang; `pdf_volume`/AEA cho m³ cống; OCR/cloud im lặng; hard-code TCVN kg/m; ROUNDUP 11.7 m như số NT; điền XLSM NT cống; auto-double C25; plug 0.01 / −3.315 như hình học đo; overwrite nguồn; nested MCP; agent-reviewer = UAT.
+
+*Quan sát mẫu (không phải đáp án):* PDF 57 trang A3, **rotation 270 mọi trang**; p.20/11/14/17/32/38 là BOQ ảnh; p.42 0 words; p.51+ DG122-1/hầm; Excel leftover `2×(2×2)m KM122+200` ≈ 346.055 m³ trùng `Don_dat_hang!F26`. *Đề xuất tập trang:* 1–20 cho 2×4×4 KM122+000 — kỹ sư xác nhận (CP-C02).
 
 ### Architecture Approach
 
-See [ARCHITECTURE.md](ARCHITECTURE.md). Resolve the one stack conflict now: **v1 DWG path is AutoCAD MCP → work DXF → ezdxf, not ODA `odafc`.** Architecture's hexagonal idea stands; its ODA adapter does not. No Protocol forest, no plugin host, no database, no in-process AutoCAD plugin.
-
-**Prescribed layout:**
-
-```
-src/kcs_core/     model, calc, pipeline, store, cad (DXF only), office (COM fill)
-src/kcs_cli/      argparse → pipeline
-src/kcs_mcp/      FastMCP tools → pipeline (run_id handle; no write_file / send_command)
-tests/golden/     extracted station/area/volume JSON — not the 16 MB DWG / 2 MB XLSM
-```
+See [ARCHITECTURE.md](ARCHITECTURE.md). Cây as-built là `kcs_core.ops` + domain modules — không phải sketch 2026-08-27 (`model.py`/`pipeline.py`/`odafc`).
 
 **Major components:**
-1. **`kcs_core.model`** — versioned IR (`kcs-ir/1`): Station (raw + meters), Polyline, Section, LayerGeom, EndArea, IntervalVolume, Gate, Approval, provenance
-2. **`kcs_core.calc`** — the only place formulas live: close rings, area, K offsets, AEA `V=L*(A1+A2)/2`, rounding policy. Shapely stays here. Floats never stored as the quantity.
-3. **`kcs_core.pipeline`** — ordered use cases + gate checks; CLI and MCP are copy-paste thin
-4. **`kcs_core.cad`** — ezdxf on DXF/fixtures; does not open `.dwg`; does not call AutoCAD
-5. **`kcs_core.office`** — CSV/XLSX ingest; `shutil.copy2` + Excel COM for XLSM/PDF
-6. **`kcs_core.store`** — run tree, SHA-256 sources, refuse writes to source paths, staging → `out/` atomic promote
-7. **Drivers** — CLI, FastMCP, pytest all call `pipeline.*`
+1. **`kcs_core.ops`** — orchestration duy nhất; envelope 5 khóa; propose triple; reviewer gate
+2. **`kcs_cli` / `kcs_mcp`** — driver mỏng; MCP `json.dumps` giữ Decimal string; **thêm `culvert_*`**, không dispatcher, không `kcs pdf --volume` cho cống
+3. **`kcs_core.pdfimg`** — tái sử dụng pages/region/words/hash; **không** `derive_calibration` (tim/datum) cho bảng thép; **không** `pdf_areas_table` → AEA
+4. **`kcs_core.culvert` (NEW)** — IR dòng (cấu kiện, vật liệu, công thức, toán hạng, đơn vị, locator, sha256); lăng trụ/thép/mối nối; discrepancy; token riêng
+5. **`culvert_approvals.json`** — ledger mới; **cấm** nhét token cống vào `approvals.json` không có `_decision_key` (unknown → `areas:confirm:{sid}`)
+6. **Audit** — completeness **theo domain**: culvert-only không đòi golden K95/K98; export cống **không** gọi `assert_official_writable`
+7. **Earthwork stack** (`calc`/`area`/`golden`/`dossier` XLSM) — **không đụng** trừ regression
 
-Gates: `INGESTED → GEOMETRY_CONFIRMED → LINES_IDENTIFIED → QUANTITIES_PREVIEWED → LAYERS_PREVIEWED → DOSSIER_PREVIEWED → COMMITTED`. `commit` is illegal until every required gate is approved. Reject returns to the earliest dirty gate.
+**Cổng official cống (*đề xuất*):** không được “an toàn vì không gọi gate nền”. Dùng primitive dùng chung (`verify_sources`, `summary_hash`, `token_valid`, reviewer ≠ `"human"`, hash-guard write) + rule domain: mọi số official có locator + token + không discrepancy unresolved trên trường critical (hoặc export DRAFT có watermark — *chưa quyết* CP-C08: block vs DRAFT; *đề xuất:* official **block**; DRAFT có danh sách unresolved thì được).
 
-Pick one AEA ownership in the XLSM phase and record it in IR: either fill volumes from `calc.aea` and freeze Excel formulas, or fill areas only and golden-test Excel's `L*(A1+A2)/2` against `calc.aea`. Never both silently.
+**AGY:** host, không phải kernel. Pytest memory transport và Phase 06 stdio (24 tools) = **protocol**. Không đóng CARRY-02.
 
 ### Critical Pitfalls
 
-See [PITFALLS.md](PITFALLS.md). These must shape phases — not get a later hardening pass.
+See [PITFALLS.md](PITFALLS.md). Top risks:
 
-1. **Unconfirmed scale / units / paperspace** — 1000× linear becomes 1e6× area; sample `plot.log` already has `1:0.213993`. Measure a known dimension; confirm independent H and V scale before any area. Never treat plot scale as geometry scale.
-2. **Wrong line roles and silent topology repair** — guessed đen/TK/HC/K or `make_valid`/`abs(area)` on invalid rings ships a pay quantity. Mapping file + CP-03; refuse `is_valid=False`; expand bulges (`xyb`); halt, do not auto-close.
-3. **Station identity and irregular L** — sample mixes `Km30+087`, `Km30087`, `30763.93`, comma decimals, cọc `30-NC27`. Never snap to 20 m. Never `LEFT/RIGHT` or `IFERROR(VLOOKUP,0)` as engine behavior.
-4. **Rounding too early / two AEA cores** — Excel formats `0.00`; only `Muc luc` was observed using `ROUND(...,2)`. Carry full precision; round at documented report cells with Excel-compatible ROUND (not Python bankers). One kernel.
-5. **openpyxl save on KCS `.xlsm` / overwrite sources** — strips VBA/ActiveX/print areas; legal record destroyed. Byte-copy + Excel COM; output dir only; hash sources after the job.
-6. **Invented K95/K98 rules and wrong quantity kind** — TCVN Table 2 is compaction vs depth, not 20 cm lifts. `thực tế` is this đợt remaining, not lifetime as-built. Extract thickness/width and cell maps from golden Tong hop / DAP columns; do not swallow lề.
+1. **SHX / ToUnicode / ActualText** — chữ trên màn đúng, digit extract sai. Dual-flag extract; `U+FFFD` → abstain. *Quan sát docs:* PDFSHX 0/1/2; pymupdf CID-for-unknown mặc định che encoding.
+2. **Token số / thập phân / Ø / mm↔m** — `12,5` vs `12.5`; mm³ ×10⁹. Giữ `raw_token` + unit; convert linear **trước** nhân. Không copy GoldenProfile 2 dp sang thép.
+3. **Sai cột bảng / merged / identity cấu kiện** — adjacency-F1 không bắt column shift. Triple `(component_id, quantity_kind, unit)` + locator. `find_tables` unclipped = khung trang, không phải schedule (*quan sát:* 38/57 trang “có table”).
+4. **`_Chuan` / mâu thuẫn = một golden** — CARRY-04. Gold của contradiction là **discrepancy record**.
+5. **Eval theater + fake AGY** — refuse-all = precision 100%; PNG twin ≠ scan; `tools/list` ≠ `tools/call` trong AGY; reviewer agent ≠ người. **Cấm 5% silent-wrong trên số official/trả tiền.** Ngưỡng 2–5% / 70–80% coverage bên dưới là **đề xuất pre-review extractor**, không phải SLA thanh toán, không phải kết quả đo.
 
 ## Implications for Roadmap
 
-v1 = one K95 + one K98 range matching golden after rounding, with checkpoints and immutable outputs. PDF/image ingest trails DWG. No other hạng mục, no Civil 3D objects, no THKL, no web.
+v1.1 = một cống KM122+000 2×(4.0×4.0) có đối chiếu trung thực + PDF có nguồn + AGY host thật + regression nền. Phase numbering tiếp **08**. Requirements/roadmap chi tiết **chưa** được user duyệt — đây là *đề xuất* cho roadmapper.
 
-### Phase 1: Identity, IR, immutable store, CLI skeleton
-**Rationale:** Every later table keys on station identity, Decimal, and never-write-sources. Cheap, unblocks everything. Numbers before CAD.
-**Delivers:** `kcs_core.model` + `store` + argparse CLI that can start a run, hash sources, refuse source-path writes, persist `kcs-ir/1` JSON. Station parser round-trip. `PYTHONUTF8=1`. No AutoCAD, no Excel COM yet.
-**Addresses:** TS-01, TS-02, TS-25; CP-01 lock; TS-24 skeleton
-**Avoids:** Pitfall 3 (station grammar), 16 (locale/Unicode/MAX_PATH), 12/13 source overwrite
-**Stack:** Python 3.12, uv, pydantic, pytest, ruff
+### Phase 08: Carryover gates + AGY tracer + khóa regression nền
+**Rationale:** Không được tuyên bố PDF/AGY xong khi D-16 còn `human_needed` và Phase 06 chỉ có stdio. Định nghĩa lớp bằng chứng trước khi viết culvert.
+**Delivers:** Chính sách UAT người vs agent; CARRY-01 D-16 vẫn mở hoặc đóng bởi kỹ sư (không `jc578271`); CARRY-03 kiểm `s_v="None"` trên **đường nền**, không gắn culvert; K95/K98 golden xanh; AGY **tracer**: host `tools/list` + `start` + `pdf_pages`/`check` + một propose → **dừng** cho người duyệt → resume; log/screenshot AGY. CLI parity trên cùng run dir.
+**Addresses:** TS-REG-01…07, TS-AGY-01 (mảnh tracer), CARRY-01/02/03
+**Avoids:** Pitfall 9 (token/stale reviewer), 11 (stdio = AGY), AF-17
+**Không giao:** số cống; không đóng D-16 bằng culvert E2E
 
-### Phase 2: Golden AEA kernel (no CAD)
-**Rationale:** Product value is matching approved m³. Prove it from extracted golden areas before touching DWG.
-**Delivers:** `calc.aea` + rounding policy tests against committed JSON from K95 `Km30+620–Km30+800` and K98 `Km30+087–Km30+220`. Unequal L (`30763.93` → 3.93 then 16.07). First-row area-only / degenerate volume. Gap flag (e.g. 30220–30260) — do not auto-fill. Quantity kinds: design / actual / accepted_this_period / remaining.
-**Addresses:** TS-10, TS-11, TS-12, TS-13, TS-14 (ledger fields, not UI), TS-22 partial
-**Avoids:** Pitfall 6 (20 m grid, string `"0"`), 8 (early ROUND), 9 (lũy kế vs đợt), AF-07 prismoidal
-**Research during planning:** lock rounding/tie from cached KL/`Muc luc` cells — do not assume 2 d.p. everywhere.
+### Phase 09: Vector PDF + XLSX evidence (chưa tính m³)
+**Rationale:** Rác encoding/trang lạ không được thành khối lượng. Tách J1/J2 classification khỏi compute.
+**Delivers:** `op_culvert_evidence_propose/approve` + `op_culvert_xlsx_read`; inventory trang; đề xuất in-scope (1–20 *đề xuất*); phân loại image_table vs vector; nhãn + bbox + raw (kể cả TCVN3); locators typed `culvert_pdf`/`culvert_xlsx`; rotation 270 / CropBox trong audit; dual-open Excel; **không** tim/datum; **không** `get_drawings` mặc định (p.2 ~68k paths). Vector path **không cần** Tesseract.
+**Addresses:** TS-PDF-01…04, 06, 07, 09; CP-C01…C04 (vector); TS-REG-02
+**Uses:** pymupdf clip text/texttrace; reuse `list_pages`/`mark_region`
+**Avoids:** Pitfall 1, 2, 4; AF-02/03; anti-pattern tim-for-rebar
+**Implements:** `culvert.py` IR evidence + `culvert_approvals.json` skeleton
 
-### Phase 3: Area / topology engine
-**Rationale:** Volumes are only as honest as the polygons. Synthetic fixtures catch bow-ties before a 16 MB DWG exists.
-**Delivers:** `calc` polygonize, signed area, left/right/overlap, K-layer rings from labeled faces + thickness/width **config** (values still placeholders until Phase 5). Invalid geometry fails closed. Dual report: engine total vs template SUM ranges (`SUM(K:L)` vs `SUM(K:BZ)` vs K98 skip layers 1–2).
-**Addresses:** TS-08, TS-09, TS-23 (geometry)
-**Avoids:** Pitfall 5 (gaps, bulge-as-chord, silent `make_valid`), 7 (`abs()`, wrong SUM)
-**Implements:** `kcs_core.calc` only; tests must not import cad/office
+### Phase 10: Scan rõ + bảng raster + benchmark OCR có biên
+**Rationale:** User đã duyệt scan rõ trong scope. “Optional Tesseract” ≠ hoãn scan. BOQ p.20 mà Excel trích “Trang 20” **không có** trong `get_text()`.
+**Delivers:** OCR chỉ khi clip không có text đáng tin / user hỏi / SHX-as-strokes đã rasterize; `vie+eng`, 200–300 dpi, tessdata tường minh; thiếu OCR → `blocked` trên ops scan/OCR/bảng raster; scan mờ/méo → `source_insufficient`; lưới đề xuất + người gõ/xác nhận; metrics coverage **tách** (vùng thử / auto vs typed / lỗi digit-unit lúc review / số sau duyệt). Benchmark trên clip **kỹ sư duyệt**, local, không upload. Twin PNG chỉ diagnostic. Nếu Tesseract trượt cổng đã duyệt → bake-off có điều kiện, không cài lúc research.
+**Addresses:** TS-PDF-05, TS-PDF-08; DF-06 khi có scan được giao
+**Avoids:** Pitfall 12 (refuse-all, twin-as-scan, zero-denominator); AF-04, AF-14
+**Blocker mẫu:** folder hiện **không có** scan rõ; không bịa gói thứ hai
 
-### Phase 4: DWG ingest via AutoCAD MCP + line-role checkpoints
-**Rationale:** Geometry host is AutoCAD, calculation host is Python. Export DXF once per ingest; cache under the run dir. Mapping is per-project, never a hardcoded ACI table.
-**Delivers:** Antigravity/CLI path: AutoCAD MCP `drawing.open` (no QSAVE) → `save_as_dxf` work copy → ezdxf → Section drafts. Known-dimension H/V scale confirm. User confirms section set/order and line roles (CP-02 N/A for DWG unless scale/tim unclear; CP-03, CP-04). Excel/CSV ingest of tabulated stations/areas as corroboration (`Chi tiet KL DAP NEN theo MC.xlsx`), not as geometry. Committed DXF/JSON fixtures so pytest stays headless.
-**Addresses:** TS-03, TS-04, TS-05, TS-06
-**Uses:** AutoCAD MCP, ezdxf, openpyxl/csv reads
-**Avoids:** Pitfall 1 (scale), 2 (grouping/order), 4 (line semantics), 12 (ezdxf-as-DWG-reader, in-place save). **Not ODA.**
-**Implements:** `kcs_core.cad` (DXF), pipeline ingest; AutoCAD stays a sibling process
+### Phase 11: Culvert takeoff (lăng trụ trước, thép/mối nối sau)
+**Rationale:** Toán hạng đã freeze mới được nhân. Cấm AEA.
+**Delivers:** `op_culvert_compute`. P1: C30 thân + C8 + đá dăm, công thức có tên, Decimal string, 3 dp *quan sát trên sách mẫu* (chưa đóng profile). P1b: C25/C16 + cờ phạm vi + dòng fudge tách khỏi hình học. P1c: thép **mét**; kg chỉ với bảng kg/m **đã duyệt** (sample `W:X` không phải TCVN). P1d: mối nối đơn vị gốc; title 2×2×2 = discrepancy. Unit gate mm/m; fixture mm/m phải fail-closed.
+**Addresses:** TS-CUL-01…08; CP-C05…C07
+**Avoids:** Pitfall 5, 6, 7, 8; AF-03, AF-05, AF-10, AF-11, AF-16
+**Không:** import `calc.compute_aea`; không `sections.json`
 
-### Phase 5: Range freeze, remaining ledger, K-layer preview and DWG copy
-**Rationale:** Lift geometry is config + preview, not the string K95. CAD write is the irreversible step in the engineer's mind — gate it.
-**Delivers:** CP-05 station list + interpolation record (only if a bound falls between cọc — method must be verified, not assumed). TS-14 remaining vs BVTC/prior lots for nền; keep lề as a leftover column. Sample-derived thickness/half-width from K98/K95 `Tong hop` (observed ~8.5 m half-width, ~1.275 m thickness — **confirm, do not freeze from this summary**). CP-06 preview hatch/labels; AutoCAD MCP writes a **new** DWG under staging only after approve. Source hash unchanged.
-**Addresses:** TS-14, TS-15, TS-16, CP-05, CP-06
-**Avoids:** Pitfall 10 (invented TCVN lifts), AF-06, AF-10 (mix lề), AF-02 overwrite
+### Phase 12: Đối chiếu + xuất qty/order + audit domain
+**Rationale:** Ledger trước golden. Mua hàng sau khi đã thấy design vs takeoff.
+**Delivers:** `op_culvert_reconcile` (status match/rounding/scope/method/foreign_sheet/unresolved); export xlsx **tách** khối lượng / đối chiếu / đặt hàng; PDF COM trên sách đầu ra; audit pack culvert; completeness không đòi K95/K98; **không** `assert_official_writable`. Cảnh báo nếu C30 mua là 1043 / 886 / 346 mà chưa có quyết định.
+**Addresses:** TS-REC-01…03; TS-OUT-01…05; CP-C08/C09
+**Avoids:** Pitfall 8 layer-4, 10; AF-01, AF-06, AF-07, AF-09
+**Golden tests:** cho đến CP-C08, test **báo cáo** mâu thuẫn (hàng −157 m³ tồn tại; leftover 2×2 bị cờ; p.20 = `image_table`), **không** `assert G12 == F12`
 
-### Phase 6: XLSM clone-fill + print-set PDF (Excel COM)
-**Rationale:** Practitioners submit that workbook. Filling before the number is trusted would stamp a wrong pay quantity with macros.
-**Delivers:** Byte-copy golden-shaped K95/K98 `.xlsm` into staging. Write mapped cells only (`DATA`, `Lýtrinh`, `dtich`, `KL`, identity). Preserve VBA, named ranges `dtichtt`/`lytrinh1`/`kthuoctt`, print areas, hidden sheets. `CalculateFull`. CP-08 cell diff. PDF via `ExportAsFixedFormat` on the macro print set (`IgnorePrintAreas=False`) — not the whole workbook (skip Tong hop 8k rows). Working quantity `.xlsx` (TS-26). Inventory fail if VBA/print_area vanished.
-**Addresses:** TS-17–TS-20, TS-26, CP-08, CP-09
-**Uses:** pywin32 COM; openpyxl only for reads / new xlsx
-**Avoids:** Pitfall 13 (openpyxl save, WMF drop as sole path), 14 (whole-book PDF), 9 (wrong đợt column), AF-16 rewrite VBA
-**Decision to lock here:** fill volumes from core vs leave KL/dtich formulas — one path, golden-tested.
-
-### Phase 7: MCP + audit pack + golden K95/K98 close
-**Rationale:** Same functions as CLI. Writes still require CP tokens. v1 is done when both representative dossiers match after rounding and a reviewer can reconstruct every m³ from `audit.json` without the drawing.
-**Delivers:** `kcs_mcp` FastMCP tools wrapping `pipeline` with `run_id`. Staging → `out/` atomic promote (DWG copy, XLSM copy, PDF, quantity xlsx, `audit.json`, `MANIFEST.json`). Deterministic second run. Golden compare per station / lift / rounded cell — fail closed with coordinates, not close enough. CLI and MCP refuse `commit` without CP-01…CP-09 tokens.
-**Addresses:** TS-21, TS-22, TS-23, TS-24, remaining CPs
-**Avoids:** Pitfall 15 (number without provenance), nested MCP, two maths
-
-### v1.x (not a v1 blocker): PDF/image ingest
-**Rationale:** PROJECT.md includes PDF/ảnh, but FEATURES is right — OCR must not block the first golden match. DWG-first proves AEA/KCS.
-**Delivers:** PyMuPDF drafts; CP-02 mandatory (scale, tim, cao độ, polylines). Low confidence = missing data. No Tesseract as truth.
-**Addresses:** TS-07, DF-04, CP-02
-**Avoids:** Pitfall 11, AF-01, AF-15
+### Phase 13: Đo PDF trên hold-out + AGY E2E đầy đủ
+**Rationale:** Metric sau khi đã có locator; AGY sau khi tool tồn tại. Không gộp vào pytest Phase 09.
+**Delivers:** Corpus tách T-V / H-V / H-S / D-R / X-P / C-X; gold dual-human; bảng metric **đo được** hoặc tuyên bố trung thực “extractor shipped, accuracy not demonstrated”; AGY E2E PDF→propose→pause→approve→compute→xlsx/PDF+audit; CLI parity; D-16 vẫn độc lập nếu Phase 08 chưa đóng.
+**Addresses:** TS-PDF-08; TS-AGY-01; PROJECT active “độ chính xác PDF…”
+**Avoids:** Pitfall 11, 12
+**Blocker:** thiếu H-V + H-S độc lập → **không** được claim requirement accuracy
 
 ### Phase Ordering Rationale
 
-- **Numbers before CAD before Excel before MCP.** Architecture build order and pitfalls agree: AEA golden tests do not need AutoCAD; a wrong number must never land in a macro workbook; MCP does not reduce quantity risk.
-- **Identity → area → volume → sample-derived K rules → dossier.** Station/scale mistakes multiply; layer-cut without confirmed lines is fiction; fill last.
-- **One core, two thin drivers, sibling hosts.** CLI from Phase 1 for tests; MCP in Phase 7 once gates exist. Antigravity calls AutoCAD MCP and kcs MCP separately.
-- **Human gates are the product.** Any phase that can write DWG/XLSM/PDF must carry the matching CP; best-effort complete is a failed v1.
-- **K95/K98 only.** Other templates stay reference so taxonomy is known. Implementing them now splits the golden target.
+- Carryover trước để v1.1 không “xong PDF” bằng nợ D-16/stdio.
+- Evidence vector trước compute — token rác không thành m³/kg. Vector không phụ thuộc Tesseract.
+- Scan/raster **cùng milestone**, không chặn lát C30 từ Excel/nhãn đã duyệt, nhưng **không drop** khỏi v1.1.
+- Discrepancy trước freeze golden — nếu không, test đóng băng một cuộc cãi giữa hai ô.
+- Export có cổng domain riêng; regression nền vẫn `verify_golden` trên run nền.
+- Eval + AGY E2E cuối vì cần tool và (với accuracy) mẫu hold-out. **Định nghĩa** bằng chứng AGY thuộc Phase 08.
 
 ### Research Flags
 
-Phases likely needing `/gsd-plan-phase --research-phase` during planning:
+Cần `/gsd-plan-phase --research-phase` (hoặc spike trong phase):
 
-- **Phase 2:** Exact Excel rounding/tie vs `Decimal.quantize` from cached KL/`Muc luc` cells; whether off-cọc range bounds interpolate in the approved method (not observed — do not assume).
-- **Phase 4:** DWG layer/color/linetype census of `BVHC dao dap dot 13.dwg` via AutoCAD MCP (unknown today; mapping is a v1 requirement). Confirm `$INSUNITS` and a known dimension on the sample.
-- **Phase 5:** Written RULES.md from golden `Tong hop` only — thickness, half-width, layer count (K95 layers down from 60 vs K98 layers 1–2), meaning of `5000/1.13`. Mark every constant `sample-derived, verify`.
-- **Phase 6:** Which sheets VBA actually prints (`code in` / `Danh mục In`); whether to fill KL volumes or leave formulas; confirm openpyxl-vs-COM on the real 2.5 MB K95 `.xlsm` (19 drawings, WMF). DAP/DAO column map for this đợt vs lũy kế.
+- **Phase 08:** CARRY-03 — đọc code calibration hiện tại; đừng tin review cũ mù. Host AGY registration (ngoài repo).
+- **Phase 09:** Profile SHX/ToUnicode/comment **thật** của BVTC KM122 (chưa spike trong research). `find_tables(clip)` trên vài vùng — proposal aid only.
+- **Phase 10:** Layout Tesseract Windows + `vie` trên clip đã duyệt; bounded digit/unit/cell error. **Không** survey engine trừ khi trượt cổng.
+- **Phase 11:** Quy tắc include/exclude haunch/void/mối nối **từ hồ sơ đã duyệt sau khi giải mâu thuẫn** — không bịa TCVN/NRM2. Bảng kg/m do kỹ sư. Quantize m³ vs kg vs thanh.
+- **Phase 13:** Thu thập H-V/H-S; dual annotation; 3/n bound. Host AGY E2E không đóng trong pytest.
 
-Phases with standard patterns (skip research-phase):
+Pattern chuẩn (skip research-phase):
 
-- **Phase 1:** pydantic IR, argparse, pathlib hashes, pytest src layout
-- **Phase 3:** shapely validity fixtures (bow-tie, open ring, overlap)
-- **Phase 7:** FastMCP wrapping existing functions; golden JSON `assert expected == actual`
+- **Phase 12:** openpyxl `Workbook.save` new xlsx (như `write_checking`); envelope ops; MCP tool additive + cập nhật `INTEGRATE_TOOLS`
+- Arithmetic Decimal có tên + pytest fixture **copy vào tests**, không live `_Chuan` làm expected
 
 ## Confidence Assessment
 
 | Area | Confidence | Notes |
 |------|------------|-------|
-| Stack | HIGH | PyPI versions + local AutoCAD/Excel MCP venvs + template OOXML/DWG header inspection. ODA rejected for v1 by STACK + this synthesis. |
-| Features | HIGH for v1 table stakes; MEDIUM for competitor/legal landscape | Golden package inspected; TCVN/BGTVT used only to avoid inventing lift geometry. |
-| Architecture | MEDIUM | IR, gates, and CLI+MCP split are solid. Original ARCHITECTURE.md proposed ODA — overridden here in favor of AutoCAD MCP. Package names follow STACK (`kcs_core` / `kcs_cli` / `kcs_mcp`). |
-| Pitfalls | MEDIUM overall; HIGH for workbook failure modes | Direct XLSM/XLSX/`plot.log` inspection. CAD unit/bulge behavior from official docs (MEDIUM). Regulatory K thickness unknown. |
+| Stack | MEDIUM | HIGH APIs đã cài / pin; MEDIUM dây Tesseract-via-pymupdf; **không đo** accuracy; tessdata chưa có trên máy |
+| Features | HIGH quan sát mẫu; LOW số “đúng” | openpyxl/pymupdf read-only; không có kernel cống trong `src/` |
+| Architecture | HIGH as-built; MEDIUM AGY host | Đọc ops/pdfimg/golden_gate; AGY chưa có session trong research |
+| Pitfalls | MEDIUM | HIGH cho quote thư viện/MCP/CGPM; LOW TCVN/SoM/kg/m; metric **PROPOSED NOT MEASURED** |
 
-**Overall confidence:** HIGH that v1 should be the K95/K98 DWG→AEA→clone-XLSM slice on this stack; MEDIUM that specific lift numbers, rounding ties, and DWG layer maps are already known — they are not. Extract them in the flagged phases.
+**Overall confidence:** MEDIUM rằng hướng (parallel culvert pipeline, vector-first, Tesseract host cho scan, ledger trước golden, AGY host E2E) là đúng; LOW rằng KM122 đã có đáp án; **không có** cơ sở tuyên bố độ chính xác PDF.
 
 ### Gaps to Address
 
-- **K95/K98 lift thickness / half-width / layer schedule:** not in TCVN Table 2. Reverse-engineer from golden Tong hop + DWG offsets in Phase 5; user-confirmed config, never folklore.
-- **Rounding policy per sheet:** only `Muc luc` `ROUND(...,2)` observed; dtich cached values are full IEEE (`11.844033177243546`). Lock during Phase 2 against `data_only` cells.
-- **Fill KL volumes vs leave template AEA formulas:** pick one in Phase 6; record in IR `plan`.
-- **thực tế vs as-built hatch vs `Chi tiet KL DAP NEN` G/I columns:** confirm on the golden K95 range so TS-14 maps the right quantity kind.
-- **DWG layer/color legend:** not recovered without opening the DWG. Phase 4 spike via AutoCAD MCP.
-- **Off-cọc interpolation:** PROJECT.md requires arbitrary ranges; sample bounds are stored cọc. Do not implement a method until Phase 2/5 research says the approved appendix does this.
-- **`5000/1.13` and nghiệm thu = thực tế:** sample-derived unknowns; do not encode as law.
-- **VBA print-set membership:** read macros in Excel during Phase 6; do not guess from visible sheets.
-- **ODA / headless DWG:** only if AutoCAD is absent. Not a v1 dependency.
+- **Đáp án kỹ sư (CARRY-04):** X-01…X-13 trong FEATURES — C30 1043.150 vs 886.076; C25 cả 2 đầu vs hạ lưu; đá dăm 83.19 vs ghi chú 83.20; plug C16/C8; L=59080 vs 59840 vs 59.08 m; đơn 1043 vs 886 vs 346.055; joint 2×2×2; cao su tấm vs m²; kg/m; vữa M100 / móng giật cấp C25 out-of-list. *Chưa quyết.*
+- **CP-C08 policy:** official block vs DRAFT-with-unresolved. *Đề xuất: block official.*
+- **Tập trang in-scope** và identity p.21–57. *Đề xuất 1–20, chưa duyệt.*
+- **Scan rõ + hold-out:** cần ≥2 PDF vector độc lập (H-V) và ≥2 scan rõ thật (H-S) + dual gold. Twin PNG không thay. Không bịa gói. Thiếu → accuracy **not demonstrated**.
+- **OCR backend:** ứng viên Tesseract `vie+eng`; installer/layout chưa verify; không đóng cửa alternative nếu benchmark trượt.
+- **Health vs check:** xem bất đồng stack.
+- **D-16** trên plot BVHC nền — khác bài bảng cống; không lấy làm điểm số table culvert.
+- **Bằng chứng AGY** (list + call + deny/approve/resume + export + parity) là deliverable, không phải ghi chú.
+- **Rounding cống:** không copy AEA 2 dp; reverse-engineer sau khi có số đã duyệt.
+
+## Proposed acceptance metrics (cần user duyệt — không phải kết quả đo)
+
+PITFALLS đề xuất hợp đồng đánh giá. **Không dán vào release note như đã đạt.**
+
+**Official / số trả tiền (bắt buộc, không thương lượng 5%):**
+- 0 trường critical **accepted** mà sai (value + unit + component) đi vào Excel/PDF official
+- 0 hallucination trên trường critical
+- 0 discrepancy unresolved trên cổng official (hoặc không gọi là official)
+- Tổng sau làm tròn **khớp chuỗi** với bộ tham chiếu kỹ sư đã duyệt — chỉ sau CARRY-04
+- Coverage: refuse-all **không** được tính pass; reject blurry là đúng scope, reject mọi BOQ ảnh thì fail TS-PDF-05
+- Denominator = 0 → **cannot score**, không phải 100%
+
+**Pre-review extractor (*đề xuất operating point*, chưa đo, cần user approve hoặc đổi):**
+- Exactness trên **accepted** fields: ≥ 0.98 hold-out vector (H-V); ≥ 0.95 hold-out clear scan (H-S)
+- Silent-wrong trong accepted: ≤ 0.02 H-V; ≤ 0.05 H-S — đây là **rủi ro extractor trước checkpoint**, không phải tỷ lệ cho phép trên hồ sơ ký
+- Coverage (attempt/gold-present): ≥ 0.80 H-V; ≥ 0.70 H-S **và** giữ trần silent-wrong (risk–coverage, không chọn coverage 0.1)
+- Locator: page ≥ 0.95; bbox IoU 0.5 **hoặc** địa chỉ ô ≥ 0.80 (*IoU 0.5 là operating point đề xuất*)
+- Row coverage bảng H-V ≥ 0.90
+- Post-review trên field kỹ sư đưa vào official: **1.00** (lệch = lỗi quy trình)
+- Cỡ mẫu trung thực: 0 lỗi với bound ~95% 3/n ≤ 2% ⇒ n ≳ 150 accepted critical fields hold-out; báo 3/n cho đến khi đủ. Field trên một typical-detail **không i.i.d.** — báo thêm document-level
+
+**Tách metric (bắt buộc khi báo):**
+- Locator đúng ≠ field đúng ≠ unit đúng ≠ component đúng ≠ nonzero denominator
+- Extract pre-review ≠ số sau duyệt
+- Có lớp chữ trên trang ≠ bảng BOQ semantic (56/57 pages-with-words không phải 56/57 bảng đã đọc)
 
 ## Sources
 
-### Primary (HIGH confidence)
+### Primary (HIGH)
 
-- `.planning/PROJECT.md` — v1 K95/K98, checkpoints, immutability, golden after rounding, CLI+MCP one core
-- `templates/13 Nghiem thu dot 13 Km30+087-Km32+000/` — K95/K98 `.xlsm`, `Chi tiet KL DAP NEN theo MC.xlsx`, `BVHC dao dap dot 13.dwg` (AC1021), `plot.log`, CSV
-- Local MCP hosts: `D:\projects\autocad-mcp`, `D:\projects\excel-mcp-server`, `D:\projects\civil3d-mcp` (unused in v1)
-- PyPI / installed: ezdxf 1.4.4, shapely 2.1.2, openpyxl 3.1.5, pymupdf 1.28.2, pydantic 2.13.4, mcp 1.27.2 local / 2.1.1 upstream (do not take 2.x), pywin32 312, pytest 9.1.1, ruff 0.16.4
-- ezdxf odafc docs — DWG is not native (reason we use AutoCAD MCP instead)
-- openpyxl docs — `keep_vba` is not usable VBA; do not save KCS xlsm
-- Shapely manual — no validate-on-construct; `make_valid` changes meaning
-- Excel VBA: `Workbooks.Open`, `CalculateFull`, `ExportAsFixedFormat`
-- Pydantic Decimal JSON as strings
-- Observed formulas: `dtich!G27=(D26+D27)/2*C27`; `KL!I14=IF($D14>0,E14*(F14+F13)/2,"")`; `Muc luc!I51=ROUND(HLOOKUP(...),2)`
+- `.planning/PROJECT.md` (v1.1 scope 2026-09-08), `.planning/milestones/v1.0-CARRYOVER.md` (CARRY-01…04)
+- As-built: `src/kcs_core/{ops,run,pdfimg,tabular,calc,area,golden,golden_gate,audit,dossier,office,profile}.py`, `src/kcs_cli/main.py`, `src/kcs_mcp/server.py`, `tests/test_kcs_mcp.py`
+- Local read-only 2026-09-08: `templates/betong-cong-km122+000/` (PDF counts/API; openpyxl formulas + cached; never saved)
+- Installed: pymupdf 1.28.2 APIs present; Tesseract missing (quoted RuntimeError); mcp 1.29.1 in venv; openpyxl 3.1.5; pywin32 312
+- v1.0-phases 06/07 UAT/VERIFICATION — stdio ≠ AGY; D-16 `human_needed`
 
-### Secondary (MEDIUM confidence)
+### Secondary (MEDIUM)
 
-- Civil 3D sectional volumes help — AEA vs prismoidal; first sample line volume 0
-- MCP tools spec / FastMCP — wrap functions; explicit `run_id`; human confirm on sensitive ops
-- TCVN 9436:2012 Table 2 — K is compaction vs depth/class, **not** lift geometry
-- Công văn 6553/BGTVT-CQLXD (2022) — PYC + NT; K95/K98 as separate NT steps
-- Microsoft Excel floating-point / ROUND / Precision as displayed
-- Microsoft MAX_PATH / long paths
-- W3C PROV Primer — field vocabulary for `audit.json`, not RDF
-- QLCL GXD market expectation for PYC/NT/KL package shape
-- FHWA earthwork practice — AEA, extra stations, round at report stage (not VN regulation)
-- Autodesk DWG version codes — AC1021 = 2007–2009 (MEDIUM name mapping; HIGH that the file header is AC1021)
+- PyMuPDF 1.28.2 docs: text/OCR/page/find_tables/flags
+- Autodesk PDFSHX; CGPM 2003 decimal marker; Tesseract ImproveQuality; ICDAR cTDaR; TEDS arXiv:1911.10683; Geifman 2017; Document AI evaluate; MCP spec 2025-06-18 tools
+- UB Mannheim Tesseract installer name — **not executed**
+- mcp SDK upstream v2 warning — pin stays `<2`
 
-### Tertiary (LOW confidence)
+### Tertiary (LOW) / not authority
 
-- Individual webfetch pages of ezdxf/Shapely/openpyxl/Win32 as architecture authority — treat library docs as MEDIUM; do not treat scraped pages as design law
-- Meaning of `1.13`, legal K95 vs K98 zone geometry, required extra MC at slope breaks — unknown; sample-derived later
+- ISO 32000-1 §9.10 (unread this run); ISO 129-1 (403); EN 10080 / `d²/162` blogs; NRM2 deduction tables; TCVN unit-mass
+- 3/n mnemonic (JAMA 1983 unread; arithmetic OK)
+- Competitor Bluebeam/GXD behavior
+- Mọi số trong `_Chuan` / đơn đặt hàng / ghi chú “khớp chính xác”
 
 ---
-*Research completed: 2026-08-27*
-*Ready for roadmap: yes*
+*Research completed: 2026-09-08*
+*Ready for roadmap: yes (phase suggestions 08–13). Detailed requirements and roadmap **not** user-approved yet.*

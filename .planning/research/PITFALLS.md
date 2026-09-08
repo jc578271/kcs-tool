@@ -1,376 +1,403 @@
 # Pitfalls Research
 
-**Domain:** Road cross-section earthwork quantities and Vietnamese KCS dossiers (K95/K98 v1)
-**Researched:** 2026-08-27
-**Confidence:** MEDIUM overall — HIGH for sample-workbook failure modes (direct inspection of `templates/`); MEDIUM for library/CAD/AEA behavior (official docs + web, GSD `classify-confidence` rates webfetch/websearch MEDIUM when verified); LOW / unknown for Vietnamese regulatory K95/K98 thickness, testing frequency, and compaction factors — those must be derived from golden samples, not invented.
+**Domain:** Culvert (cống) quantity takeoff + verified PDF ingest (vector and *clear* scans) for KCS Tool v1.1; AGY (Antigravity) as the real host, not a second kernel
+**Researched:** 2026-09-08
+**Confidence:** MEDIUM overall — HIGH for quoted library/spec/eval-protocol facts we actually extracted; LOW for Vietnamese TCVN / culvert method-of-measurement / rebar unit-mass tables (not extracted; must come from engineer-approved dossier). GSD `classify-confidence` in this runtime rates generic `webfetch` LOW (Context7 unavailable). Quoted official pages are still treated as HIGH *for those quotes*; search-only folklore is not used as authority.
 
-This file is the pitfalls dimension only. Roadmap phases below are **suggested names** for `/gsd-new-project` sequencing (no ROADMAP.md exists yet).
+This file is the **v1.1 pitfalls dimension only**. It does **not** re-litigate v1 earthwork pitfalls (those live in `.planning/milestones/v1.0-research/PITFALLS.md`). It does **not** treat old phase-review warnings as current defects. Roadmap phase names below are **suggested** for `/gsd-new-milestone` sequencing.
+
+**Observation vs inference vs proposed:** every critical pitfall tags the claim type. Numeric accuracy targets in the PDF acceptance section are **PROPOSED NOT MEASURED**.
 
 ---
 
 ## Critical Pitfalls
 
-### Pitfall 1: Units, scale, and coordinate transforms look right on screen and still explode area
+### Pitfall 1: SHX / missing ToUnicode / ActualText — glyphs look right, extracted digits are wrong
 
 **What goes wrong:**
-A 1 000× linear unit error (mm stored as m, or m read as mm) becomes a **1 000 000× area error**. A paperspace plot scale (sample `plot.log` records `1:0.213993` and `1:0.19538` in the same DWG) or a vertical exaggeration on mặt cắt ngang quietly scales only one axis. Block INSERT scale, OCS extrusion, and UCS origins move geometry without changing how the sheet *looks*. The resulting polygon still looks like a road section; the number is garbage.
+A CAD-plotted PDF shows `D12`, `Ø25`, `1,50 m` correctly on screen. `page.get_text()` returns CID bytes, U+FFFD, comment text, hidden overlay text, or a different string than the painted glyphs. Those strings then enter rebar marks, diameters, and table cells. The audit looks complete because *some* text was extracted.
+
+**Why it happens (observation from official docs):**
+- AutoCAD `PDFSHX` (integer, registry, initial value **1**): **0** = no extra comments, SHX kept as **geometry**; **1** = comments from SHX text objects; **2** = **hidden text** from SHX text objects. Named `EPDFSHX` in AutoCAD 2016 SP1. Older PDF viewers may draw those comments on the page. PDF does not natively carry SHX fonts as PDF text. Source: Autodesk AutoCAD Help, PDFSHX. Confidence: HIGH for the quoted values.
+- PyMuPDF default extraction includes `TEXT_USE_CID_FOR_UNKNOWN_UNICODE` (128). Missing/uncertain encoding is **hidden** unless that flag is turned **off** and the result is scanned for `U+FFFD`. `TEXT_IGNORE_ACTUALTEXT` (2048) exists because stored replacement text can disagree with displayed glyphs. Confidence: HIGH (PyMuPDF vars + recipes, docs through 1.28.2).
+- ISO 32000-1:2008 clause 9.10 (ToUnicode mapping algorithm) was **not extracted this run** (PDF size limit). Do not treat search paraphrases of 9.10 as quoted spec. Inference: without a usable Unicode map, extractors are free to emit raw codes or replacements; that is a silent-wrong factory for digits. Confidence: MEDIUM inference.
+
+**How to avoid:**
+- Classify every PDF page: `has_tounicode_text` / `shx_geometry_or_comments` / `raster_only` / `mixed`. Refuse to treat geometry-only SHX as text.
+- Extract twice: default flags, and flags with CID-for-unknown **off**. If `U+FFFD` appears, mark the span `encoding_uncertain` and **abstain**.
+- Compare painted text vs ActualText when both exist; disagreement is a checkpoint, not a coin-flip.
+- Vector dimensions that exist only as paths: propose from geometry **after** scale confirm, never from guessed OCR of line-art (PyMuPDF: Tesseract does not recognize vector graphics).
+- Human must confirm critical numeric fields before compute. Agent-reviewer strings do not count (CARRY-01).
+
+**Warning signs:**
+Searchable PDF in Acrobat but `get_text()` is empty or garbage; comment layer named like SHX; lots of Type3 / CID fonts; `U+FFFD` after disabling CID-for-unknown; text extract and dimension-line geometry disagree.
+
+**Phase to address:**
+Vector PDF extract + encoding/locator/abstention (before any culvert number is official).
+
+**Claim type:** observation (Autodesk, PyMuPDF) + inference (ISO 32000 unread).
+
+---
+
+### Pitfall 2: Digit / decimal / diameter / unit token confusion
+
+**What goes wrong:**
+`12,5` becomes `125` or `12.5` under the wrong locale. `Ø25` / `φ12` becomes `025` or `012` or a linear 25. Title-block **mm** is applied as **m**. One wrong token survives into kg or m³.
 
 **Why it happens:**
-DXF/DWG coordinates are unitless; `$INSUNITS` is the modelspace unit flag and ezdxf's `modelspace.units` is always 0 (unitless) — using it as meters is a real bug. CAD auto-scales XREFs/blocks when source and host INSUNITS differ. Cross-section sheets are often 2D layouts in modelspace, not station/offset world coordinates. PDF print from CAD bakes viewport scale. Visual review compares shape, not a known dimension.
+- 22nd CGPM (2003) Resolution 10: the decimal marker **shall be either the point on the line or the comma on the line**; thousands groups use **spaces**, not dots/commas (reaffirm 9th CGPM 1948). Vietnamese drawings and Excel routinely use comma decimals. Confidence: HIGH (BIPM/CGPM page).
+- ISO 129-1 (dimensioning) text was **not fetched** (403). Diameter-symbol vs zero is an **OCR class risk**, not a quoted ISO clause. Confidence: LOW as standard citation, MEDIUM as operational risk.
+- Tesseract: quality drops with skew and with images well below ~300 dpi. Confidence: HIGH (tessdoc ImproveQuality).
+- Inference: tokenizers that strip punctuation destroy the only signal that `1.250` is not `1250`.
 
 **How to avoid:**
-- Canonical model: meters, station increasing, offset signed (document left-negative vs left-positive once per project mapping).
-- On ingest, read `$INSUNITS` and `$MEASUREMENT`, then **measure a known dimension** (labeled offset, 2 m shoulder, grid). Refuse compute until the user confirms independent **H scale and V scale**.
-- Never treat `plot.log` plot scale as geometry scale.
-- Convert OCS→WCS; explode/apply INSERT scale explicitly; reject non-uniform scale on bulged polylines.
-- Store the transform in the audit JSON (units, scales, origin, confirmation id).
+- Keep `raw_token`, `normalized_value`, `unit`, `decimal_convention` (comma|point|unknown) as separate audit fields. Never discard the raw token.
+- Do not guess decimal convention from a single token. Prefer title-block / sheet language; if mixed on one sheet, **abstain** on ambiguous numbers.
+- Diameter/radius marks (`D`, `Ø`, `φ`, `R`) are part of the **critical triple** (number, unit, component), not optional prefix junk.
+- Default drawing unit is a **confirmed** field, not mm-by-habit. Refuse compute until unit is confirmed (same spirit as v1 `units_confirmed`).
+- Do not run OCR on vector text that already extracted cleanly.
 
 **Warning signs:**
-Areas ~10⁶ too big/small vs sample; offsets of 8 500 instead of 8.5; elevations 311 000 instead of 311; mixed plot scales in `plot.log`; `$INSUNITS` 0 or 4 on a drawing labeled meters.
+Same sheet contains both `1,50` and `1.50`; diameters without a mark; values ~1000× neighbours; OCR on a page that already has a text layer.
 
 **Phase to address:**
-Geometry ingest (before any area). Golden tests must include a deliberate mm/m fixture that must fail closed.
+PDF extract (token model) + culvert takeoff (unit gate).
 
-**Concrete failure that passes visual review:**
-PDF of MC looks identical at 1:100 vs 1:200. User sees a familiar section. Area quadruples. Volume follows.
+**Claim type:** observation (CGPM, Tesseract) + inference (token design).
 
 ---
 
-### Pitfall 2: Cross-section grouping and order (wrong MC, right-looking table)
+### Pitfall 3: Table row/column assignment and merged cells
 
 **What goes wrong:**
-Many mặt cắt live in one DWG, tiled in modelspace and/or paperspace layouts (`In A3 dao`, `30087-31280`). Grouping by proximity, by layout, or by the nearest `Km…` TEXT attaches the wrong polygon to the wrong station. Unsorted stations make `L = sta[i]-sta[i-1]` negative or huge. Duplicate stations from overlapping layouts double-count a slice.
+The right number is read from the wrong cell: adjacent column (BVTC vs bóc tách), spanned header, or the row above. Totals still “look like a table.” ICDAR-style adjacency F1 can stay high while a whole column has shifted.
+
+**Why it happens (observation):**
+- PDFs almost never contain table objects. PyMuPDF: it is “normal, standard text, formatted to appear as tabular data.” `find_tables()` strategies: `lines` (default, vector grid), `lines_strict`, `text` (virtual lines from word alignment). Cells may be `None`. Finder lifetime equals the page. Confidence: HIGH.
+- ICDAR 2019 cTDaR: recognition scored by **adjacency relations of non-empty cells** after IoU match; **blank cells generate no relations**; spans via start/end row/column. Confidence: HIGH.
+- PubTabNet TEDS (Zhong et al., arXiv:1911.10683): `TEDS = 1 - EditDist / max(|Ta|,|Tb|)`. Adjacency F1 **under-reacts to cell shift** and **over-reacts to content noise**. Confidence: HIGH.
+- Inference: `None` holes plus header spans are exactly how a steel-schedule quantity lands in the unit column.
+
+**How to avoid:**
+- Evaluate tables as **(row identity, column identity, cell value, locator)** — not “we found a grid.”
+- Do not use adjacency-F1 as the only table metric (TEDS/structure-exact + critical-cell exactness).
+- Merged/spanned cells: if the grid has `None` under a span, **do not invent** a value from the neighbour unless a human-approved span rule says so; otherwise abstain.
+- Multi-page table fragments must be joined only under a confirmed header map.
+- Every official cell stores `page`, bbox or grid address, and the raw string.
+
+**Warning signs:**
+Empty cells in the middle of a schedule; header text wider than one column; two numeric columns with similar magnitudes (the KM122-class BVTC vs bóc tách trap); pandas reshape that forward-fills blanks.
+
+**Phase to address:**
+PDF extract (tables) + discrepancy ledger.
+
+**Claim type:** observation (PyMuPDF, ICDAR, TEDS) + inference (product mapping).
+
+---
+
+### Pitfall 4: Rotation, mixed pages, mixed viewports, mixed scales
+
+**What goes wrong:**
+Locators and measured lengths are computed in the wrong space. One sheet is 90° rotated; CropBox origin is not (0,0); one layout has a 1:100 viewport and a 1:20 detail. A length taken from page-space is treated as metres. v1 already recorded that plot scale is not geometry scale; that still applies.
+
+**Why it happens (observation):**
+- PyMuPDF (since v1.17.0): coordinates for `get_text` / drawings are **unrotated page** space. `Page.rect`/`bound()` reflect rotation; **CropBox does not**. Use `rotation_matrix` / `derotation_matrix` when talking to other readers. Confidence: HIGH.
+- `get_drawings()` ignores clip/hide; reconstruction “is not perfect.” Hidden viewports still yield paths. Confidence: HIGH.
+- Autodesk plot-to-scale articles 403’d this run. Inference from v1 project constraint + CAD practice: paperspace plot 1:1 with **viewport** scales; “Fit to paper” and PDF-viewer “fit” destroy scale. Confidence: MEDIUM inference, not a newly quoted Autodesk article.
+
+**How to avoid:**
+- Per page: `Rotate`, MediaBox, CropBox, UserUnit if present, and whether content coords are derotated. Store them in audit JSON.
+- Per view: independent H/V scale confirm (carry v1 PDF checkpoint). Mixed viewports on one page = multiple scale frames, not one page scale.
+- Never use PDF user-space units as metres without a confirmed scale frame.
+- Raster OCR of a rotated scan: deskew first (Tesseract: skew hurts line segmentation). Do not OCR a vector page “to be safe.”
+
+**Warning signs:**
+BBoxes off by 90° vs screenshot; two north arrows; detail bubble with a second scale bar; page `rect` ≠ cropbox; dimensions that match paper millimetres instead of structure metres.
+
+**Phase to address:**
+Carryover PDF ingest regression + vector extract + clear-scan gate.
+
+**Claim type:** observation (PyMuPDF, Tesseract) + inference (viewport scale).
+
+---
+
+### Pitfall 5: Wrong component identity (right number, wrong part)
+
+**What goes wrong:**
+C30 volume is assigned to the apron instead of the barrel; C8 bedding stone is billed as C16; a typical detail is applied to the wrong cell. The number matches *a* source box. The structure does not.
 
 **Why it happens:**
-There is no Civil 3D sample-line object in v1 (out of scope). TEXT labels drift. Layout names use compact stations (`30087-31280`) while model TEXT uses `Km30+087`. Spatial clustering merges two adjacent sheets.
+Inference from document-IE practice (Document AI parent/child labels; TEDS global tree): field F1 does not measure **group/template** correctness. Culvert sheets reuse typical details. PROJECT.md: PDF/ảnh are not truth until the user confirms geometry and roles. Confidence: MEDIUM inference + HIGH project constraint.
 
 **How to avoid:**
-- Identity of a section is `(station_m, source_handle_or_bbox, user_confirmed)`.
-- Group candidates, then **require user confirmation** of the set and order before compute (PROJECT.md checkpoint).
-- Sort by canonical station; fail on duplicates unless the user marks left/right carriageway or a named cọc (`30-NC27`).
-- Do not use paperspace title blocks as geometry.
+- Critical output key is a **triple**: `(component_id, quantity_kind, unit)` plus source locator. A number without component_id cannot become official.
+- Typical-detail reuse is a checkpoint (“this detail applies to N cells”), never an implicit multiply.
+- Material grade (C30/C25/C16/C8, stone, joint compound, bar mark) is its own confirmed field.
+- Do not fold culvert volumes into K95/K98 AEA machinery.
 
 **Warning signs:**
-Station list not monotone; two polygons share a bbox; table order follows CAD draw-order not chainage; a gap of 200 m next to 20 m without a flag.
+One grade total with no component breakdown; typical mark with count 1; locator points at a note, not the schedule row; same m³ reused across two components.
 
 **Phase to address:**
-Geometry ingest + line-semantics checkpoint.
+Culvert component takeoff (after extract, before Excel).
+
+**Claim type:** inference + project constraint.
 
 ---
 
-### Pitfall 3: Station parsing — `Km30+087`, `Km30087`, `30+087.00`, `30763.93`, `Km30+103,11`
+### Pitfall 6: mm vs m — linear ×10³, area ×10⁶, volume ×10⁹
 
 **What goes wrong:**
-Parsers that "strip non-digits" turn `Km30+087` and `Km30087` into the same integer (good) but also turn `Km3+0087` or `30.087 km` into collisions. Compact encoding `30620` with template `MID(...,1,D3)` and `D3=2` means "first two digits are km". That breaks at km≥100 and at km<10. Filename `Km30087-Km30220` vs sheet `Km30+620 - Km30+800` vs cọc `30-31` vs fractional `30763.93` vs comma `Km30+763,93` vs `Km30103.11` are **all in the sample set**. A miss here assigns areas to the wrong interval; the table still prints `Km30+xxx` via number format `"Km"#"+"000.00`.
+Drawings dimension in mm; billed concrete is m³; rebar length is m; stone may be m³. Converting only once, or after multiplying, explodes or shrinks the pay/order number while the sketch still looks right.
 
 **Why it happens:**
-Excel stores compact meters (`30620`) and *displays* `Km30+620`. VBA/macros and `Muc luc!D8` rebuild strings with `MID`. Humans mix plus, comma, dot, spaces. `MATCH` in `In HS` is called **without match_type** (Excel default approximate). `IFERROR(VLOOKUP(...),0)` hides a miss as station 0.
+SI arithmetic (not a construction code): 1000 mm = 1 m ⇒ 10⁹ mm³ = 1 m³. CGPM: number and unit are a pair; unit symbols are not decorations. Confidence: HIGH for the arithmetic and CGPM decimal-marker resolution. No TCVN clause extracted.
 
 **How to avoid:**
-- One canonical type: `station_m: float` plus `original: str` plus `compact: int` only when the value is within 0.001 of an integer millimetre.
-- Accept the sample grammar explicitly: `Km?\s*\d+\s*\+\s*\d+([.,]\d+)?`, compact `\d{5,6}([.,]\d+)?`, cọc `\d+-\d+|…-NC\d+`.
-- Vietnamese decimal: comma is decimal in labels/sheet names; compact `30620` is **not** 30.620 km.
-- Exact lookup only (`VLOOKUP` range_lookup 0, `MATCH` type 0). Log misses; never coerce to 0.
-- Preserve original text for hồ sơ output (PROJECT.md).
+- Canonical store: `Decimal` value + unit. Convert **each linear** to the formula unit **before** multiply. Audit the conversion.
+- Dimensional check: concrete → m³, bar length → m, bar mass → kg, joint sealant → m or kg as the **approved** schedule says, not as a global default.
+- Sanity bounds per component class (order-of-magnitude vs structure size) as **warnings that force review**, not as auto-corrections.
+- Do **not** reuse GoldenProfile v1 (2 dp + ROUND_HALF_UP AEA) as the culvert rounding rule. Rounding comes from the approved culvert sheets after contradiction resolution.
 
 **Warning signs:**
-Two originals map to one canonical; `In HS!B2=30620` formatted as `Km30+620` while filename says something else; `MATCH` hits the wrong row on an unsorted list; leftover `Km49+311.61` text from an older project still in `dtich` headers.
+Volumes in the thousands of m³ for a 2×4×4 cell; bar lengths in mm stored as m; mixed unit labels in one column.
 
 **Phase to address:**
-Ingest & identity — first computational phase, with a table-driven parser test file taken from every sample filename/sheet/cell format.
+Culvert takeoff unit gate; golden tests with a deliberate mm/m fixture that must fail closed.
+
+**Claim type:** observation (SI arithmetic, CGPM) + project constraint (do not copy AEA rounding).
 
 ---
 
-### Pitfall 4: Line semantics — đen / thiết kế / hoàn công / lớp K by color, layer, or linetype
+### Pitfall 7: Haunch, joints, and exclusions silently included or omitted
 
 **What goes wrong:**
-The tool hatches "the black line to the red line" on the wrong pair. Existing ground (đường đen), design, as-built, and K-layer boundaries often share layers or are color-by-entity. Plot styles (CTB) and PDF print make everything black. A hatch that *looks* like fill K95 is a leftover from another lớp.
+Haunch concrete is missed or double-counted with slab/wall. Joint material is cubed like concrete. Openings/chamfers/voids are deducted with a rule that is not the project’s. The total is tidy and wrong.
 
 **Why it happens:**
-PROJECT.md already states CAD names/colors change per project. Sample CSV is three points, not a legend. DXF color 7 vs 250 vs layer color. Vision/OCR on PDF has no reliable color.
+RICS NRM2 exists as a **building** measurement ruleset (current suite 28 Oct 2021, reissued Oct 2022, “no material changes”). This run did **not** extract NRM2 tabulated deduction thresholds. Importing 0.05 m³-class folklore into Vietnamese culvert KCS would be an invented standard. Confidence: HIGH that NRM2 is the wrong default to copy; LOW on any specific deduction number.
 
 **How to avoid:**
-- Per-project mapping file: layer/color/linetype/weight → role, with a **user confirmation step** before compute.
-- Never default "darkest line = existing".
-- If PDF/raster: user traces or accepts proposed polylines; do not auto-assign roles.
-- Audit records the mapping version and entity handles.
+- Explicit inclusion/exclusion list per component, sourced from the **approved** BVTC/notes, not from a named foreign method of measurement.
+- Haunch, bedding stone, joint filler, and voids are **separate line items** with their own units and locators.
+- If the drawing is silent, **abstain** and ask; do not “do what NRM2 would do.”
+- Discrepancy ledger when Excel and PDF disagree on whether a haunch is in the total (do not pick a winner).
 
 **Warning signs:**
-Area ≈ full embankment when the KCS sheet's *thực tế* is ~12 m² (sample K95 `dtich` E26≈11.84 vs design D26=734.55); K98 workbook `dtich` still labeled `Đắp đất nền đường K95`.
+One lump “bê tông C30” with no haunch line; joint items in m³; chamfer notes with no quantity effect and no explicit “excluded.”
 
 **Phase to address:**
-Line semantics checkpoint. Golden tests must pin the mapping used for the sample DWG, not a guessed ACI table.
+Culvert takeoff + discrepancy ledger. Needs a short **phase-level** research flag: derive inclusion rules from the approved KM122 set *after* the engineer resolves contradictions — do not invent TCVN.
 
-**Unknown (do not invent):**
-Which exact layers/colors in `BVHC dao dap dot 13.dwg` mean which role — extract during geometry-ingest research/spike against the DWG, not from regulation folklore.
+**Claim type:** inference (takeoff class) + negative claim (do not import NRM2 numbers).
 
 ---
 
-### Pitfall 5: Intersections and topology (visually closed, computationally open)
+### Pitfall 8: Rebar count / cutting length / kg vs mill-stock order
 
 **What goes wrong:**
-A 1 mm gap, a self-crossing at a slope intersection, a polyline that is not `closed` (LWPOLYLINE flag), or a bulge ignored as a chord, all produce a plausible polygon. Shapely still returns `.area` on invalid geometry. `make_valid` / `buffer(0)` can split a bow-tie into two polygons (areas **add**) or drop spikes to LineStrings (area 0). Overlapping K-layer polygons double-count if union is skipped.
+The tool reports one “thép” number. It is actually a mash of piece count, cutting length, theoretical mass, and bars to order from 11.7 m (or other) stock. Order waste is billed as design; design kg is used as a purchase list.
 
 **Why it happens:**
-CAD users close by eye. `get_points("xy")` in ezdxf **drops bulge**. Hatches vs boundary polylines disagree. Boolean difference of design−existing creates slivers.
+No EN 10080 / ACI / TCVN rebar clause was extracted. Unofficial pages quote density 7.85 kg/dm³ and `d²/162` — **not authority**. Inference: those four quantities are different objects in every serious BBS/order workflow. PROJECT.md: do not mix purchase numbers with acceptance/design takeoff. Confidence: HIGH project constraint; LOW on any mass table.
 
 **How to avoid:**
-- Refuse `is_valid=False`; surface `is_valid_reason`; checkpoint, do not silent-repair into a pay quantity.
-- Expand bulges to arcs before area (`xyb` / `virtual_entities`).
-- Require closed rings (flag or first≈last within a documented tolerance, then still check validity).
-- Layer areas: compute each lớp as a simple polygon; assert pairwise overlap area < epsilon or user-approved shared boundary.
-- Compare CAD AREA / sample cell vs engine on the same ring (golden).
+- Four layers, always: (1) piece count + mark + diameter, (2) cutting length per piece, (3) theoretical mass using the **approved** unit-mass table (from the dossier, not hard-coded), (4) stock/order quantity (stock length, offcuts, extras) as a **separate** workbook/PDF.
+- Laps, hooks, haunch bars, “typ.” multiples: either sourced and confirmed or abstain. Do not assume 40d.
+- Never apply earthwork AEA rounding to kg.
+- Official output of layer 3 cannot be the purchase order for layer 4 without an explicit transform the user approves.
 
 **Warning signs:**
-`explain_validity` contains `Self-intersection`; area changes after `make_valid`; left+right ≠ total; hatch area ≠ polyline area.
+Single kg total with no mark schedule; order sheet equals theoretical kg to the gram; unit mass not cited; diameter as text `D12` parsed as 12 m length.
 
 **Phase to address:**
-Area engine, with fixtures: open ring, bow-tie, bulge vs chord, overlap.
+Culvert takeoff (1–3) then qty-vs-order outputs (4).
+
+**Claim type:** inference + project constraint. **Do not invent** a unit-mass standard.
 
 ---
 
-### Pitfall 6: Partial chainage ranges and irregular L
+### Pitfall 9: Stale approvals after edits (token licenses the wrong bytes)
 
 **What goes wrong:**
-User asks Km30+650–Km30+700 but sections exist at 620, 640, 660, …. Using full 20 m slices overstates volume. Skipping a mid-range section uses a 40 m L across a break. Sample **does** use actual deltas, including `30763.93` with L=3.93 then 16.07 back to 30780 — a parser that snaps to 20 m grid is wrong. Sample K98 files jump `30220` → `30260` (40 m gap). Treating the gap as fill **or** as "no work" without a flag both can look tidy.
+User approved a proposal. Source PDF is replaced, a repair is applied, or Excel mapping changes. Old token still promotes official XLSM/PDF. Or an agent writes `approved_by=jc578271` and the UAT is marked done.
 
 **Why it happens:**
-AEA wants consecutive representative sections. Software likes uniform grids. Template `dtich` C column: `IF(B27-B26>0,B27-B26,"0")` — **string `"0"`** on non-positive gaps, silently dropping reverse/duplicate stations.
+Observation from **this project’s locked v1 decisions** (PROJECT.md / CARRY-01/02): tokens bind `summary_hash` / sha256; reviewer strings in auto-run are **not** human sign-off; D-16 UAT is still `human_needed`. MCP spec (2025-06-18): tools are discovered with `tools/list` and executed with `tools/call`; hosts **SHOULD** keep a human able to deny invocations. Listing tools is not running the culvert workflow in AGY. Confidence: HIGH for project decisions + MCP spec.
 
 **How to avoid:**
-- Volume only between consecutive confirmed sections whose stations lie in range.
-- If a range bound falls between sections: insert an interpolated area at the bound (document method), split L; do not invent this as TCVN — **verify against sample if a bound ≠ a cọc**.
-- Flag gaps > configured threshold (start 25 m, tune from sample) as checkpoint: bridge, culvert, missing MC, or true skip.
-- Use numeric L, never the string `"0"`.
+- Reuse v1 pattern: approval token = content hash of the exact proposal (PDF bytes + extract version + mapping + rounding profile). Any byte change invalidates.
+- Human checkpoint is a host action in AGY (or an engineer-signed UAT artifact), not a string the agent can type.
+- `tools/list` + a stdio script is protocol evidence (CARRY-02 keeps that result). It is **not** AGY E2E.
+- Do not nest MCP servers.
 
 **Warning signs:**
-All L=20 except the ones that aren't; string zeros in C; K98 In HS lists many ranges in one book selected by `L1`.
+Token older than source sha256; UAT “passed” with agent reviewer; MCP client script relabeled as AGY; compute after repair without re-confirm.
 
 **Phase to address:**
-Volume & range engine.
+Carryover gates first; AGY E2E last. Bind tokens in every write path in between.
 
-**Unknown:**
-Why 30220–30260 is empty (structure vs not-yet vs other hạng mục). Do not auto-fill.
+**Claim type:** observation (project + MCP spec).
 
 ---
 
-### Pitfall 7: Area sign, left/right, and overlap
+### Pitfall 10: Contradictory references treated as one golden number
 
 **What goes wrong:**
-Shoelace sign depends on winding. Taking `abs()` hides a reversed ring that actually included the wrong side of tim. Left and right computed independently then summed can overlap at centerline or miss a median. Sample `Tong hop` has separate trái/phải columns and keys `l{layer}c{station_index}` plus `D{side}L{layer}COC{station}`. Summing the wrong side pair, or summing K26:L26 (2 layers) vs K:BZ (all layers) vs M:AC (skip layers 1–2), is **already in the templates**.
-
-**Observed in samples (HIGH):**
-- K95 `dtich!E26=SUM(K26:L26)` (layers 1–2 only) then later rows `SUM(K:BZ)`.
-- K98 `dtich!E26=SUM(M26:AC26)` (skips K,L = layers 1–2) then `E27=SUM(K27:L27)` then `E50=SUM(K50:BZ50)`.
-These are plausible-looking totals. Reimplementing "the mathematically complete sum" will **fail golden tests** and also may be what a reviewer wants. Treat as a spec conflict: reproduce template formula vs compute independent total, and **diff them**.
-
-**How to avoid:**
-- Engine computes signed area, then project rule: fill areas positive; cut vs fill is a later hạng mục.
-- Always emit left, right, total, and overlap.
-- Golden tests: match template cell formulas for dossier fill; separately report engine-true sum if they diverge.
-- Do not `abs()` without logging orientation.
-
-**Warning signs:**
-K98 labeled K95 in `dtich`; first-row SUM range ≠ later rows; left+right ≠ VLOOKUP total.
-
-**Phase to address:**
-Area engine + KCS fill (two different truths).
-
----
-
-### Pitfall 8: Rounding timing — display 0.00 is not ROUND
-
-**What goes wrong:**
-Matching "the number on the printed page" by rounding every intermediate area produces a different total than Excel, which stores full IEEE and **formats** `0.00` / accounting `#,##0.00`. Cached values in the sample K95 `dtich` are like `11.844033177243546` and AEA `(734.55+682.5)/2*20 = 14170.5` exactly. The only `ROUND(...,2)` found is on `Muc luc` via `HLOOKUP` of layer volumes. Rounding in the engine too early makes golden tests flake by 0.01–0.04 m³ per slice, then meters cubed off the dossier.
+`_Chuan.xlsx` is believed because of the filename. Two cells disagree (PROJECT.md examples: C30 BVTC **1043.150** vs bóc tách **886.076** m³; đá dăm **83.190** vs note **83.20** m³). The tool picks a winner or nudges to match a total. Tests “pass.” Engineering truth is undefined.
 
 **Why it happens:**
-Excel number formats are not `ROUND`. Python `round` uses bankers rounding; Excel `ROUND` is away-from-zero on .5. `0.1+0.2` residue shows up (`K12=438.18999999999994` in DAP sheet).
+PROJECT.md / CARRY-04: those files are **inputs**, not an approved golden. Filename is not authority. Auto-reconcile hides the only useful product: a discrepancy with locators. Confidence: HIGH as project fact; the numerical examples are **as stated in planning docs**, not re-measured in this research.
 
 **How to avoid:**
-- Internal: full float (or Decimal if matching Excel becomes necessary).
-- Round only at the documented report cell, with Excel-compatible ROUND, after matching the sample (`Muc luc` 2 d.p. is observed — **confirm per sheet with golden**).
-- Compare tests at two levels: unrounded engine vs cached `data_only` (tolerance ~1e-6 relative) and rounded report vs displayed/printed.
-- Never round L before multiplying.
+- Gold for contradictions is the **discrepancy record**, not a single m³.
+- Every compared number has locator (PDF page/bbox **or** Excel sheet!cell) and role (BVTC / bóc tách / order).
+- No silent average, no silent match-to-total, no “Chuan wins.”
+- Close a golden takeoff set only after the engineer records a decision per discrepancy.
 
 **Warning signs:**
-Engine matches 2 d.p. per row but total is off; tests pass on `0.00` formatted CSV export but fail on `data_only`.
+One total with two sources; tests that assert equality to `_Chuan.xlsx` without a decision log; rounding used to erase 83.190 vs 83.20.
 
 **Phase to address:**
-Volume engine + golden tests. Do not "clean" numbers in ingest.
+Discrepancy ledger **before** freeze of culvert goldens.
+
+**Claim type:** observation (project planning).
 
 ---
 
-### Pitfall 9: Cumulative vs current acceptance quantities (lũy kế / đợt / còn lại)
+### Pitfall 11: Fake AGY provenance and “looks done” host proof
 
 **What goes wrong:**
-Writing this đợt's volume into `Muc luc` **Lũy kế** (`J9=I9+J8`) or into the wrong **Đợt N** column double-pays or under-pays. Sample DAP sheet: columns `Đợt 5`, `Đợt 7`, `Đợt 12`, `Tổng NT`, `Còn lại`; current piece is `G=D-E-F-I` (BVTC − previous đợt − remaining), `H=SUM(E:G)` (does not include còn lại). Sample DAO sheet **inconsistently** uses `L=SUM(E:K)` (includes `K=D-I` remaining, so Tổng NT collapses toward BVTC) vs `L=SUM(E:J)` on other rows. KL sheet sets Thiết kế = Thực tế = Nghiệm thu (`G13=+F13`, `H13=F13`) for that K95 file — copying "design area 734" into KL would not match.
+Unit tests pass. A Python stdio client lists 24 tools and runs start→ingest. Someone pastes that log as “AGY works.” The engineer still cannot complete PDF → propose → approve → compute → Excel/PDF+audit **inside Antigravity**.
 
 **Why it happens:**
-Payment dossiers accumulate. Column letters drift per file. `Còn lại` means leftover work, leftover this layer, or design−actual depending on sheet. IPC 13 ≠ column "Đợt 13".
+MCP spec: `tools/list` ≠ `tools/call` ≠ host UX. CARRY-02: stdio evidence is kept as protocol proof and must not be rewritten as AGY. PROJECT.md: AGY must discover and operate tools with real human approvals. Confidence: HIGH.
 
 **How to avoid:**
-- Explicit quantity kinds in the domain model: `design`, `actual`, `accepted_this_period`, `accepted_cumulative`, `remaining`.
-- Map each output cell from the **sample workbook**, not from Vietnamese synonyms.
-- Never infer đợt index from folder name `dot 13`.
-- Guard: `cumulative == sum(periods)` and `design ≈ cumulative + remaining` within rounding; fail closed if not.
+- Separate evidence classes: (a) core/CLI pytest, (b) MCP stdio protocol, (c) **AGY session** (host log / screenshots / run dir produced by AGY), (d) **human UAT**.
+- (c) requires the host process, not a renamed script. (d) requires the engineer, not `approved_by` in JSON.
+- Missing confirm → wait-state with what is needed, not traceback, not official output (project constraint).
 
 **Warning signs:**
-`J` grows while `I` is already a total; DAP `K` (Tổng NT duplicate) ≠ `H`; DAO `SUM` range changes mid-sheet.
+“AGY” in a commit message with only pytest; UAT checked by the implementing agent; tools listed but checkpoints never shown in the host.
 
 **Phase to address:**
-KCS fill, after volume engine. Needs a cell-map extracted from one K95 and one K98 golden.
+Define evidence classes in carryover; execute AGY E2E as its own phase, not as a checkbox on unit tests.
+
+**Claim type:** observation (MCP spec + CARRY-02).
 
 ---
 
-### Pitfall 10: K95 / K98 rules guessed from regulation instead of the sample
+### Pitfall 12: Evaluation theater — 100%, reject-all, zero-denominator, synthetic twins as scan proof
 
 **What goes wrong:**
-Inventing lift thickness, compaction 95%/98%, K95 as "body" and K98 as "capping", or testing frequency `5000/1.13` as a legal rule. The sample **does** contain `Muc luc!R5=5000/1.13` and `Q8=IF(J8>=$R$5,1,"")` (tần suất). K95 `Muc luc` numbers layers **down from 60**; K98 golden uses layers **2 and 1**. K98 `dtich` number format and header still say K95. Wrong layer count or thickness draws pretty polylines that do not match `Tong hop` keys `l{n}c{i}`.
+The milestone “passes PDF accuracy” because: every hard page was abstained (precision 100%, coverage ~0); metrics were computed on 0 gold fields; a PNG dump of the vector PDF was OCR’d and matched itself; or marketing copy says 100% accurate.
 
 **Why it happens:**
-Engineers know TCVN/22 TCN folklore. The approved dossier is a specific workbook with leftover cells from another project (`#REF!`, `Km49+…`, `Bắc Giang - Lạng Sơn` text in a Hữu Nghị–Chi Lăng file).
+- Document AI: raising the confidence threshold **raises precision and lowers recall**. “False Negatives (Below Threshold)” exist so you cannot hide cutoffs. Confidence: HIGH (Google Cloud evaluate, updated 2026-09-03).
+- Geifman & El-Yaniv (arXiv:1705.08500, 2017): selective classification **trades coverage for risk**. A target risk without a coverage floor is reject-all. Confidence: HIGH.
+- Binomial zero events: if 0 errors in *n* independent trials, a ~95% one-sided upper bound on the rate is **≈ 3/n** (Hanley & Lippman-Hand, *JAMA* 1983, as commonly stated; PubMed page not fetched this run). 0/5 errors does **not** support “<1% silent-wrong.” Confidence: MEDIUM for the citation, HIGH for the arithmetic.
+- Tesseract ≥300 dpi; skew hurts. A **raster twin** of a vector PDF has no scanner noise. Confidence: HIGH for tessdoc; HIGH as construct-validity argument that twins ≠ scans.
+- Project: v1.1 is vector + **clear** scans; blurry/distorted photos are out of scope and must **fail closed**, not be scored as success.
 
 **How to avoid:**
-- v1 rules = documented extraction from golden K95 + K98 workbooks + user-confirmed thickness/range config (PROJECT.md).
-- Mark every compaction/thickness/frequency constant as `sample-derived, verify`.
-- Do not write K-layer geometry to source DWG; preview then copy.
-- Layer keys must round-trip: engine area for `(station, layer, side)` equals `VLOOKUP("l"&layer&"c"&idx, dtichtt, …)`.
+Use the scheme in **Measurable PDF acceptance** below. Coverage floor + silent-wrong among **accepted** fields + independent hold-out + real scans. No universal 100% claim, ever.
 
 **Warning signs:**
-K98 file with K95 labels; `#REF!` in `dtich!C10` and `Muc luc!Q9`; named ranges `display_area_2=#N/A`, `hhkl` pointing at missing `Sheet1`.
+Accuracy reported without denominator; only vector pages in the “scan” set; abstention rate ≈ 1.0 and still “passed”; CI omitted on zero errors.
 
 **Phase to address:**
-K95/K98 layer rules phase, **after** area/volume engines, with a written RULES.md sourced only from samples.
+Hold-out measurable eval (after extract exists, before claiming the PDF requirement done).
 
-**Unknown business rules (explicit):**
-- What `1.13` is (swell/shrink/compacted factor?).
-- Legal K95 vs K98 zone geometry.
-- Whether nghiệm thu must equal thực tế (true in inspected KL, maybe not always).
-- Required extra MC at slope breaks vs using existing cọc only.
+**Claim type:** observation (Document AI, Geifman, tessdoc) + statistical arithmetic.
 
 ---
 
-### Pitfall 11: PDF / OCR / raster as if they were CAD
+## Measurable PDF acceptance (PROPOSED NOT MEASURED)
 
-**What goes wrong:**
-A vector PDF from `PDF reDirect v2` still has plot scale and may flatten colors. A scan has no geometry. OCR reads `Km30+087` as `Km30+08T` or swaps comma/dot. Auto-traced polylines look like the section. Quantities then follow the trace, not the design.
+This section is a **bounded evaluation contract** for user approval. **No number below is a measured result on KM122 or any other drawing.** Do not paste these thresholds into a release note as achieved.
 
-**Why it happens:**
-Takeoff tools encourage "just calibrate scale". PROJECT.md forbids unsupervised digitizing.
+### What this is not
 
-**How to avoid:**
-- Classify input: DWG/DXF, vector PDF, raster.
-- Vector PDF: extract paths, still require scale + role confirmation.
-- Raster: propose, never compute until user confirms tim, datum, H/V scale, and each role line.
-- Low-confidence tokens (OCR station, OCR elevation) block the pipeline.
+| Forbidden proof | Why it is invalid |
+|-----------------|-------------------|
+| “100% accurate” | Zero-event samples cannot demonstrate zero risk; 3/n bound. |
+| Precision-only / F1-only | Hide silent wrongs and reject-all. |
+| Coverage with denominator 0 | Undefined; treat as **cannot score**. |
+| Pass by abstaining everything | Violates coverage floor. Same knob as Document AI threshold. |
+| Synthetic PNG twins as the **only** scan proof | Tests rasterization + OCR on clean render, not scanner DPI/skew/background. Allowed only as a **diagnostic** of the raster path vs vector text. |
+| Tuning on KM122 then scoring KM122 | Not a hold-out. |
+| Agent self-label vs gold | Not human review. |
+| Filename `_Chuan.xlsx` as gold | CARRY-04; contradictions are gold *as contradictions*. |
 
-**Warning signs:**
-No selectable text; mixed raster/vector; plot scale ≠ 1; OCR station not in the Excel cọc list.
+### Corpus classes (keep separate)
 
-**Phase to address:**
-Geometry ingest (PDF path), after DWG path works.
+| Class | Role | May freeze gold? |
+|-------|------|------------------|
+| **T-V** Tuning vector | KM122 BVTC and similar **dev** pages | No. Extractor fitting only. |
+| **H-V** Hold-out vector | Other culvert BVTC PDFs, **not** used to tune rules/prompts/thresholds | Yes, after dual human review. |
+| **H-S** Hold-out **clear scan** | Real scanner PDFs (legible, roughly level, not phone-warped). Independent of T-V/H-V | Yes, after dual human review. |
+| **D-R** Raster twin | PNG/pixmap of a **vector** page | Diagnostic only. Never the scan score. |
+| **X-P** Distorted photo / blurry scan | Out of scope | Fail-closed fixtures. Not a quality score. |
+| **C-X** Contradiction items | Known dual values (BVTC vs bóc tách vs note) | Gold = discrepancy records, not a picked total. |
 
----
+**Hold-out must be independently reviewed documents/clear scans, separate from tuning fixtures.** If the project only has KM122 today, **acceptance cannot be claimed** — extra samples are a gate, not a nicety.
 
-### Pitfall 12: DWG mutations and non-round-trip CAD
+### Gold record (minimum fields)
 
-**What goes wrong:**
-Opening AC1021 DWG in ezdxf without ODA File Converter fails or silently no-ops. Writing back "the same" DWG via DXF round-trip drops proxies, hatches, annotative scales, and paperspace viewports. Explode/offset for K-layer preview, then save over the source, destroys the nghiệm thu drawing. Civil 3D AEC objects are not LWPOLYLINE.
+For each critical item: `doc_id`, `page`, locator (bbox **or** table `sheet/row/col` / grid), `component_id`, `quantity_kind`, `raw_token`, `value`, `unit`, `role` (BVTC / takeoff / order / note), `absent_ok` (true if the field is truly not on the page). Two engineers or engineer+checker. Disagreements go to a third decision or stay unresolved (not averaged).
 
-**Why it happens:**
-ezdxf is DXF-native; DWG is ODA. Sample is `.dwg` 16 MB AC1021. PROJECT.md: source files immutable; Civil 3D objects out of scope.
+Critical fields (v1.1): numeric quantities that enter Excel/PDF **and** their unit **and** component identity. Non-critical: decorative notes, unreadable stamps.
 
-**How to avoid:**
-- Ingest: ODA→DXF or AutoCAD COM/MCP extract to a domain JSON; never require in-place DWG edit.
-- Output: new file in output dir; preview in a sidecar DXF/DWG.
-- After write, entity-count and bbox diff vs source; fail if source hash changed.
-- If ODA is missing, fail with install instructions, do not parse binary DWG as text (layer names are not in clear ASCII in this file).
+### Metrics (every one has a denominator; skip if denom = 0)
 
-**Warning signs:**
-`odafc.is_installed()==False`; entity counts collapse; paperspace layouts missing; source timestamp changed.
+Let:
+- \(G\) = gold critical fields on the scored class (H-V or H-S)
+- \(A\) = system outputs **accepted** (non-abstain) that attempt a critical field
+- \(A_{\mathrm{right}}\) = accepted and exact on the **triple** (value after documented normalize, unit, component)
+- \(A_{\mathrm{wrong}}\) = accepted and wrong on any of the three (**silent-wrong** if the system did not flag uncertainty)
+- \(Abstain_G\) = gold-present fields the system refused
+- \(Halluc\) = accepted fields with no gold (invented)
+- Locator correct = page exact, and (bbox IoU ≥ 0.5 **or** exact table address), matching ICDAR-style geometric match — IoU 0.5 is a **proposed** operating point, not a law
 
-**Phase to address:**
-Geometry ingest + export. Spike ODA vs AutoCAD COM early.
+| Metric | Formula | What it catches | PROPOSED operating target (NOT MEASURED) |
+|--------|---------|-----------------|------------------------------------------|
+| **Critical-field exactness (accepted)** | \(A_{\mathrm{right}} / A\) | Silent wrongs among emitted numbers | ≥ **0.98** on H-V; ≥ **0.95** on H-S |
+| **Critical-field exactness (vs gold, pre-review)** | \(A_{\mathrm{right}} / G\) | Combined miss+wrong | Report only; do not use as the single pass knob |
+| **Silent-wrong rate** | \(A_{\mathrm{wrong}} / A\) | The dangerous rate | ≤ **0.02** H-V; ≤ **0.05** H-S |
+| **Hallucination rate** | \(Halluc / A\) | Filled absent fields | **0** on critical fields (any hallucination is a fail for that item) |
+| **Coverage (recall of attempts)** | \((A \cap G) / G_{\mathrm{present}}\) | Reject-all | ≥ **0.80** H-V; ≥ **0.70** H-S, **and** silent-wrong target held |
+| **Abstention on gold-present** | \(Abstain_G / G_{\mathrm{present}}\) | Over-refuse | Complementary to coverage; not a pass by itself |
+| **Row coverage (tables)** | rows with all critical cells exact-or-abstain / gold rows | Shifted grids | ≥ **0.90** H-V tables |
+| **Locator correctness** | locators correct / accepted critical fields | Right number, wrong box | ≥ **0.95** page; ≥ **0.80** bbox-or-cell |
+| **Post-review field exactness** | after human checkpoint on the same items | Checkpoint quality | **1.00** on fields the engineer accepted into official output (mismatch ⇒ process bug) |
+| **Final rounded quantities** | official Excel/PDF totals vs **engineer-approved** gold totals after rounding rules | End-to-end | Exact string match on approved displayed values — **only after** CARRY-04 decisions exist |
 
----
+**Normalize (documented, not silent):** trim spaces; comma/point per confirmed convention; no thousands separators; unit aliases (`m3`/`m³`). Do **not** treat 83.190 vs 83.20 as a normalize step — that is a discrepancy.
 
-### Pitfall 13: XLSM macros, WMF, print areas, defined names
+**Risk–coverage:** plot silent-wrong vs coverage while sweeping the abstain threshold (Geifman-style). Pass requires a point that meets **both** coverage floor and silent-wrong cap. If no such point, the system is not acceptable yet — do not “pass” at coverage 0.1.
 
-**What goes wrong:**
-`openpyxl.load_workbook(keep_vba=True)` on the sample already warns **WMF image format is not supported so the image is being dropped**. Saving `.xlsx` or omitting `keep_vba` strips VBA (`vba=True` on both K95 and K98). Print areas are sheet-specific (`KL!C1:L58`, `dtich!A1:J161`, `NT!A1:S51`, `KT!F1:P332`, `BIA1!B2:M41`) with scales 81–95. ~600 defined names including `dtichtt`, `lytrinh1`, `kthuoctt`, plus dead `Sheet1` names. Losing `dtichtt` makes every VLOOKUP 0 — volumes print as empty/zero and look like "no work this lớp".
+### Sample size honesty (PROPOSED)
 
-**Why it happens:**
-openpyxl is not Excel. Print_Area as whole-column/defined-name can be dropped. DrawingML incomplete. 599 names are a minefield.
+To even *talk* about a 2% silent-wrong cap with 0 observed errors at a ~95% one-sided bound, \(3/n \le 0.02\) ⇒ **n ≥ ~150 accepted critical fields** on the hold-out class. For 1%, **n ≥ ~300**. Until those counts exist, report the **3/n** upper bound and do **not** claim the target is demonstrated.
 
-**How to avoid:**
-- **Preferred on this Windows+Office machine:** `shutil.copyfile` template → output `.xlsm`, fill designated cells via Excel COM, `CalculateFull`, save, export PDF from Excel (honors print area).
-- If openpyxl is used at all: `keep_vba=True`, save `.xlsm`, then **inventory** VBA part, WMF/media, print_area, page_setup, defined names vs the template; fail the job if any required part vanished.
-- Fill values that feed formulas; do not rewrite AEA formulas.
-- Never touch source templates (`templates/` is gitignored; still copy-out only).
+Independence: many fields on one typical-detail sheet are not independent. Prefer **document-level** also: fraction of hold-out documents with **zero** silent-wrongs on critical fields. Proposed reporting: both field-level and document-level, without pretending they are i.i.d.
 
-**Warning signs:**
-File size collapse (~2.5 MB K95 → tens of KB); macros disabled banner; print preview missing header/logo; `#NAME?` on `dtichtt`.
+### Extra samples / gold still required before “PDF accuracy” can be claimed
 
-**Phase to address:**
-KCS fill & PDF export.
+1. Engineer-reviewed gold on KM122 **including** unresolved discrepancies (C-X), not a forced total.
+2. At least **two** additional vector culvert PDFs (H-V) from other stations/cells, independently annotated. One project PDF cannot be both tune and test.
+3. At least **two** real **clear scans** (H-S) of structural sheets (schedules and/or sections), not phone photos, not twins of the same vector file.
+4. Dual annotation on H-V and H-S; record annotator disagreement rate (if annotators disagree 8%, a 2% system target is not interpretable).
+5. Frozen extract version + hash of each hold-out file (immutable sources).
+6. D-16 human UAT for *nền* PDF (CARRY-01) closed or explicitly residual — that is a different geometry task; do not use it as the culvert-table score, and do not skip it.
+7. AGY session evidence (Pitfall 11) for the same documents the metrics used — metrics on CLI-only runs do not close the AGY requirement.
 
----
+If 2–4 cannot be supplied in-milestone, the honest status is: **extractor shipped with fail-closed abstention; accuracy not demonstrated.** That is acceptable as a scoped result; claiming the Active requirement “độ chính xác PDF được đánh giá trên bộ dữ liệu có đáp án đã duyệt” is not.
 
-### Pitfall 14: PDF export from the workbook is not "Save as PDF"
+### Before vs after review
 
-**What goes wrong:**
-Exporting the whole workbook prints DATA, Tong hop (8348 rows, landscape), code-in sheets, and skips the actual hồ sơ print areas. Each print sheet has a different scale (KL 87, dtich 81, NT 95, KT 85, BIA 95). Wrong printer/paper (paper size 9 = A4) vs CAD A3. Vietnamese date format `"Lạng Sơn, ngày "dd" tháng "mm" năm "yyyy` uses **combining diacritics** (`ngày`); a rebuilt string in NFC looks the same but may not match a golden PDF hash.
-
-**How to avoid:**
-- Export only the print set the macros use (`Danh mục In` / `code in`). Reverse that list from the sample, do not guess.
-- Use Excel `ExportAsFixedFormat` with the sheet's print area.
-- Golden: PDF page count and a few raster hashes of BIA/NT/KL, not the whole-byte file if fonts substitute.
-
-**Warning signs:**
-PDF page count ≠ sample; Tong hop appears; logos missing (WMF dropped).
-
-**Phase to address:**
-KCS PDF export, after fill.
-
----
-
-### Pitfall 15: Audit is a final number (not reproducible)
-
-**What goes wrong:**
-A reviewer asks "why 14170.5?" and the tool has no station pair, areas, L, formula, rounding stage, mapping version, or source hash. Re-running later on the same DWG yields a different float because order of boolean ops or CAD explode changed.
-
-**Why it happens:**
-PROJECT.md requires provenance; it is easy to ship the Excel and skip JSON.
-
-**How to avoid:**
-- Every quantity row: source files+hashes, config version, entity ids, polygon WKT or handle list, A1, A2, L, formula `L*(A1+A2)/2`, rounding stage, user confirmation ids.
-- Engine must be deterministic (sort vertices/ids).
-- Refuse to emit hồ sơ if audit JSON is missing.
-
-**Warning signs:**
-No JSON in output dir; JSON without formula; different totals on second run.
-
-**Phase to address:**
-Cross-cutting; enforce in volume engine and fill.
-
----
-
-### Pitfall 16: Locale, Unicode paths, and Excel decimal comma
-
-**What goes wrong:**
-`float("30,087")` throws or becomes 30087 depending on locale. Sheet `Km30+763,93-Km30+980` vs `30763.93`. Path `13 Nghiem thu dot 13 Km30+087-Km32+000\01 Ho so KCS\…` plus Vietnamese names plus `+` can hit Win32 **MAX_PATH (260)**; Python open fails with FileNotFoundError that looks like a bad mapping. NFC vs NFD: sample date format uses decomposed `ngày`. Matching NFC-normalized path to on-disk NFD (or vice versa) "loses" the file. CSV header has a leading space: ` STT diem`. Elevation `+311.58` with a plus.
-
-**How to avoid:**
-- Parse numbers with an explicit function: Vietnamese labels allow comma decimal; CSV of this project uses `.` ; compact station integers never use a decimal comma in the middle of km+m.
-- Open files with the OS path as opaque (Microsoft: do not normalize for Win32 I/O). Use a separate NFC key only for in-memory identity.
-- Enable long paths (`LongPathsEnabled` + `longPathAware`) or `\\?\` absolute backslash paths for output.
-- Round-trip original Unicode into Excel cells; do not `unidecode` names on BIA.
-
-**Warning signs:**
-Works on a short `C:\kcs\` copy, fails from the real hồ sơ tree; `Km30+087` parsed as 30.087 m; CSV columns shifted because of leading spaces.
-
-**Phase to address:**
-Ingest & identity (first).
+Report **pairs**: pre-review accepted exactness / coverage / silent-wrong, and post-review official exactness. A system that is sloppy pre-review but safe post-review can still be useful **if** AGY checkpoints are real. A system that is sloppy pre-review and then auto-promotes is a fail.
 
 ---
 
@@ -378,16 +405,14 @@ Ingest & identity (first).
 
 | Shortcut | Immediate Benefit | Long-term Cost | When Acceptable |
 |----------|-------------------|----------------|-----------------|
-| `IFERROR(VLOOKUP,0)` like the template | Matches Excel when a lớp is absent | Missing geometry looks like zero work | Only when filling template cells; engine must log misses separately |
-| openpyxl-only XLSM fill | No Excel COM | Lost VBA/WMF/print areas | Never as the only path on a machine that has Excel |
-| `abs(shapely.area)` on invalid polygons | Always a number | Wrong topology ships | Never |
-| Silent `make_valid` | Pipeline doesn't stop | Area meaning changes | Never for pay quantities |
-| Assume 20 m spacing | Simple loop | Wrong L at `30763.93` | Never — sample contradicts |
-| Hard-code ACI colors | No mapping UI | Next project is wrong | Never — mapping file + confirm |
-| Round every area to 2 d.p. | Matches print visually | Totals diverge from Excel | Never — round at report cells only |
-| Invent TCVN thickness | Feels complete | Golden fail + legal risk | Never — sample-derived + user config |
-| Parse binary DWG as strings | No ODA | Empty layers | Never |
-| Rewrite AEA formulas in KL/dtich | "Cleaner" workbook | Macro/print mismatch | Never — fill inputs, keep formulas |
+| OCR every page | One pipeline | Destroys good vector text; 1000× slower; SHX geometry still unread | Never as default. OCR only when text layer empty **and** page is a clear raster |
+| Hard-code `d²/162` or EN 10080 table | Fast kg | Wrong mass basis; untraceable | Never. Pin unit mass from approved BBS/spec |
+| Copy v1 AEA 2 dp rounding | Reuse | Wrong for bars/order | Never for culvert |
+| Adjacency-F1 as only table QA | Familiar ICDAR number | Misses column shift | Diagnostic only |
+| Raster twin as scan QA | Cheap | False scan quality | Diagnostic of raster path only |
+| Treat `_Chuan.xlsx` as gold | Fast tests | Encodes a contradiction | Never |
+| Stdio log as AGY | Fast checkbox | False integration | Never |
+| Import NRM2 void thresholds | Feels “standard” | Invented rule vs Vietnamese dossier | Never without an explicit project decision |
 
 ---
 
@@ -395,15 +420,15 @@ Ingest & identity (first).
 
 | Integration | Common Mistake | Correct Approach |
 |-------------|----------------|------------------|
-| ezdxf + DWG | `ezdxf.readfile("*.dwg")` | ODA `odafc.readfile` or AutoCAD COM/MCP extract; check `is_installed()` |
-| ezdxf LWPOLYLINE | `get_points("xy")` | `"xyb"` / `virtual_entities`; honor `closed` |
-| ezdxf units | `msp.units` | `doc.units` / `$INSUNITS`; explicit conversion_factor |
-| AutoCAD MCP/COM | Two engines (COM area vs Python area) | One domain core; CAD is I/O |
-| openpyxl XLSM | load/save like xlsx | copy template; COM fill; or keep_vba + inventory |
-| Excel COM PDF | `Workbook.ExportAsFixedFormat` whole book | Print the macro's sheet list with each print_area |
-| Pillow missing | all images dropped | Depend on Pillow **and** still expect WMF loss |
-| Windows paths | `/` + NFC normalize + relative `\\?\` | Absolute `\`, opaque names, long-path opt-in |
-| CSV | `csv.reader` default and `float` | Strip header spaces; parse `+elev`; don't assume comma decimal in this CSV |
+| AutoCAD-plotted PDF | Assume `get_text()` equals SHX notes | Detect PDFSHX geometry/comments/hidden text; abstain if digits are not real PDF text |
+| PyMuPDF `get_text` | Leave CID-for-unknown on, never look for U+FFFD | Dual extract; flag encoding_uncertain |
+| PyMuPDF `get_drawings` | Treat paths as the visible clip | Remember hidden paths; reconstruction not perfect |
+| PyMuPDF `find_tables` | Forward-fill `None` as merged truth | Abstain or confirm spans |
+| Tesseract via PyMuPDF | OCR vector line-art dimensions | Official: Tesseract does not recognize vector graphics |
+| Excel COM fill | Write order kg into design qty cells | Separate books; same core, different mapping |
+| MCP / AGY | `tools/list` as done | `tools/call` in the **AGY host** with human deny/approve |
+| Cloud OCR | Upload drawings | Out of scope; local only |
+| Nested MCP | KCS MCP calls AutoCAD MCP | Antigravity orchestrates; core stays local |
 
 ---
 
@@ -411,13 +436,12 @@ Ingest & identity (first).
 
 | Trap | Symptoms | Prevention | When It Breaks |
 |------|----------|------------|----------------|
-| Loading Tong hop 8348×39 with data_only twice | Multi-second opens, RAM | Fill only needed cells; don't recompute Tong hop in Python | Already at one dossier |
-| Boolean ops on unsimplified CAD polylines (thousands of vertices) | Minutes per MC | Simplify only after validity check, with documented tolerance | ~50 MC × many lớp |
-| Raster OCR every page every run | GPU/CPU, nondeterminism | Cache OCR with source hash; user confirm once | Multi-page scans |
-| Excel COM visible + screen updating | UI freeze | `ScreenUpdating=False`, one Excel instance | Batch of K98 files (11 in sample) |
-| Re-ODA-converting 16 MB DWG per query | Slow MCP | Convert once to working DXF/JSON in output/cache | Interactive Antigravity use |
+| OCR all pages | Minutes per sheet | Vector text first; OCR once to a TextPage and reuse (`textpage=`) | First multi-page scan set |
+| `TEXT_PRESERVE_IMAGES` default on dict | RAM spike | Official PyMuPDF warning: turn images off unless needed | Large BVTC PDFs |
+| `get_drawings` on heavy CAD PDF | Huge path lists including hidden clips | Page/region clip after scale frames; don’t boolean-area every path | 16 MB-class plots |
+| Re-extract per field | Quadratic page walks | One extract snapshot hashed into the approval token | Interactive AGY review |
 
-v1 scale is one user, one Windows PC, one đợt (~100 MC). Do not design a cluster. Do not skip the validity checks to go faster.
+This product is single-user local. Optimize for **correct abstention**, not 1M users.
 
 ---
 
@@ -425,13 +449,11 @@ v1 scale is one user, one Windows PC, one đợt (~100 MC). Do not design a clus
 
 | Mistake | Risk | Prevention |
 |---------|------|------------|
-| Writing into source DWG/XLSM | Destroy approved hồ sơ | Read-only open; output dir only; source hash check after job |
-| `odafc` executable path hijack | ezdxf docs: running an external converter is a security issue | Pin ODA path in config; don't take it from the DWG |
-| Trusting OCR/LLM line roles | Wrong pay quantity | Checkpoint; no compute on low confidence |
-| Macro-enabled output from untrusted templates | VBA malware | v1 only copies **this** project's templates; do not execute unknown macros |
-| Path traversal in CLI output path | Overwrite elsewhere | Resolve output under a configured root |
-
-This is a local engineering tool, not a web app. The real "security" failure is **corrupting legal quantity documents**.
+| Upload PDF to cloud OCR | Leak of construction dossiers | Local PyMuPDF/Tesseract only; no network document send |
+| Trust MCP tool annotations | MCP spec: annotations untrusted unless server trusted | Pin KCS MCP; do not take annotation “readOnly” as safety |
+| Official output without human deny path | MCP SHOULD keep a human in the loop | AGY confirmation UI; tokens |
+| Agent-written `approved_by` | Fake audit | Human UAT artifact / host approval id that the agent cannot mint |
+| Source overwrite | Destroy approved BVTC | Immutable sources; copies only (existing v1 constraint) |
 
 ---
 
@@ -439,29 +461,28 @@ This is a local engineering tool, not a web app. The real "security" failure is 
 
 | Pitfall | User Impact | Better Approach |
 |---------|-------------|-----------------|
-| Dumping 80 CAD warnings | User clicks through, then gets a bad number | One checkpoint list: scale, tim, roles, invalid rings, gaps |
-| Auto-fix geometry | User thinks CAD was wrong, quantities change | Show overlay; user accepts or edits |
-| Replacing compact `30620` with `Km30+620` in a numeric cell | Breaks VLOOKUP | Write the type the formula expects; let number format render |
-| English-only errors | KCS user stalls | Vietnamese messages, keep original filenames |
-| Preview without numbers | User approves pretty lines | Preview + per-MC area vs last golden/sample |
+| Dump 400 low-confidence cells | Rubber-stamp or rage-quit | Critical fields first; abstain the rest with locators |
+| No source highlight | Cannot check a number in 5 seconds | Page thumbnail + bbox / cell address on every proposal |
+| Mixing design m³ and order kg on one screen without labels | Wrong sheet gets signed | Separate views: bóc tách vs vật tư/đặt hàng |
+| Silent unit convert | User trusts a familiar magnitude | Show raw token → unit → converted value |
+| Checkpoint that looks like a log line | Agent “approves” it | Host control the engineer actually clicks (AGY) |
 
 ---
 
 ## "Looks Done But Isn't" Checklist
 
-- [ ] **Station parser:** All sample filenames, sheet names, `Lýtrinh` display formats, cọc `30-NC27`, fractional `30763.93`, comma `763,93` — verify round-trip to `station_m` and back to the cell's expected type.
-- [ ] **AEA:** First row `A/2*L` vs subsequent `(A1+A2)/2*L`; empty C26 → volume 0; irregular L at NC cọc — verify against cached `data_only`.
-- [ ] **SUM ranges:** Independent engine total vs template `SUM(K:L)` / `SUM(M:AC)` / `SUM(K:BZ)` — verify both are reported.
-- [ ] **Thiết kế vs thực tế vs nghiệm thu vs lũy kế vs đợt:** mapped per sheet, not by synonym — verify DAP/DAO/KL/Muc luc.
-- [ ] **Invalid geometry:** bow-tie fixture must **block**, not emit area.
-- [ ] **Scale:** mm/m fixture must **block** without user confirm; H and V independent.
-- [ ] **XLSM:** after fill, VBA present, print_area unchanged, WMF/logo policy documented, `#REF!` not introduced.
-- [ ] **PDF:** page count and print set match sample, not the whole workbook.
-- [ ] **Source immutability:** hashes of inputs unchanged.
-- [ ] **Audit JSON:** every KL row reconstructible from JSON without the drawing.
-- [ ] **Unicode paths:** job runs from the real `templates/13 Nghiem thu…` tree, not a shortened copy.
-- [ ] **K98 leftover K95 labels:** tool must not "fix" labels unless the sample-derived map says to write them; golden is the approved file.
-- [ ] **MATCH/VLOOKUP misses:** never stored as 0 without an explicit miss record.
+- [ ] **PDF text:** Encoding probe (U+FFFD with CID flag off) run on hold-out — not only a happy-path extract.
+- [ ] **SHX:** Pages classified; geometry-only SHX not counted as text accuracy.
+- [ ] **Tables:** At least one gold case with a merged header and a BVTC-vs-takeoff pair of columns.
+- [ ] **Units:** Deliberate mm/m fixture fails closed (volume off by 10⁹ if conversion skipped).
+- [ ] **Haunch/joint:** Explicit include/exclude list from *approved* notes — not a copied foreign SoM.
+- [ ] **Rebar:** Count, length, kg, order are four outputs or four clearly labeled columns.
+- [ ] **Contradictions:** 1043.150 vs 886.076-class items remain discrepancies until the engineer decides.
+- [ ] **Tokens:** Edit PDF bytes → old approval unusable.
+- [ ] **D-16:** Human UAT still pending unless the engineer closed it; auto-run reviewer ≠ closed.
+- [ ] **AGY:** Evidence class (c) from Antigravity, not stdio.
+- [ ] **Metrics:** Hold-out H-V and H-S scored with denominators; twins not used as the scan score; coverage floor met.
+- [ ] **No 100% banner** on any user-facing accuracy claim.
 
 ---
 
@@ -469,80 +490,105 @@ This is a local engineering tool, not a web app. The real "security" failure is 
 
 | Pitfall | Recovery Cost | Recovery Steps |
 |---------|---------------|----------------|
-| Wrong scale already in Excel | HIGH | Do not patch cells. Re-run from immutable sources with confirmed scale; replace output files only |
-| openpyxl stripped VBA | MEDIUM | Discard output; copy template again; switch to Excel COM |
-| IFERROR zeros from bad keys | MEDIUM | Diff engine miss-log vs Tong hop keys; rebuild `l#c#` / `D#L#COC#` |
-| Invalid rings silent-repaired | HIGH | Recompute from raw polylines; quarantine affected stations |
-| Wrong đợt column | HIGH | Payment risk; restore from source template; remap periods; regenerate PDF |
-| Source DWG overwritten | HIGH | Restore from backup/VCS; add write-guard; treat as incident |
-| Golden mismatch 0.01 | LOW | Check rounding stage first, then L, then SUM range, then left/right |
-| MAX_PATH failure | LOW | Enable long paths or shorten output root; do not rename source hồ sơ |
+| Bad encoding extract in a run | LOW | Re-extract with flags; invalidate token; do not patch numbers in Excel |
+| Wrong table column map | MEDIUM | New mapping version; re-confirm; discrepancy diff vs previous official |
+| mm/m in official output | HIGH | Recall outputs; unit-gate regression; re-approve |
+| Mixed design/order kg | MEDIUM | Split files; keep audit of which number went where |
+| Fake AGY pass | LOW–MEDIUM | Re-run in host; leave stdio evidence labeled protocol-only |
+| Frozen false golden from `_Chuan.xlsx` | HIGH | Convert tests to discrepancy fixtures; engineer decisions; then freeze |
 
 ---
 
 ## Pitfall-to-Phase Mapping
 
-| Pitfall | Prevention Phase | Verification |
-|---------|------------------|--------------|
-| Locale / Unicode / station parsing | 1 Ingest & identity | Fixture table of every sample station string; path open from real tree |
-| Source overwrite | 1 Ingest & identity | Hash before/after; write only under output root |
-| Units / H-V scale / OCS / INSUNITS | 2 Geometry ingest | Known-dimension check; mm/m fixture must fail closed |
-| PDF/OCR uncertainty | 2 Geometry ingest | Raster path cannot compute without confirm tokens |
-| DWG/ODA/paperspace | 2 Geometry ingest | AC1021 sample loads; layout geometry not mixed into MC |
-| Grouping / order / duplicates | 2–3 Geometry + semantics | Monotone stations; user-confirmed set |
-| Line semantics (đen/TK/HC/K) | 3 Semantics checkpoint | Mapping file + confirm; K98-not-K95 label trap |
-| Topology / bulge / overlap | 4 Area engine | Invalid fixtures block; bulge vs chord golden |
-| Area SUM-range conflict | 4 Area + 7 Fill | Dual report: engine total vs template SUM |
-| Partial range / irregular L / string `"0"` | 5 Volume & chainage | `30763.93` L=3.93; gap 30220–30260 flagged |
-| AEA formula / first-row half area | 5 Volume & chainage | `data_only` 14170.5 style equalities |
-| Rounding timing | 5 Volume + 8 Golden | Unrounded vs ROUND 2 at Muc luc |
-| Cumulative vs current / đợt | 6 Quantity kinds + 7 Fill | DAP/DAO column map; lũy kế ≠ this period |
-| K95/K98 rules | 6 Layer rules (sample-derived) | Layer keys match Tong hop; no invented TCVN |
-| XLSM VBA / WMF / print_area | 7 KCS fill | Inventory vs template; macros run |
-| PDF export print set | 7 KCS PDF | Page count / print areas |
-| Audit reproducibility | 8 Golden & audit (also 5–7) | Reconstruct row from JSON; second run identical |
+Suggested v1.1 phase order (dependencies, not an existing ROADMAP):
 
-**Phase ordering rationale:** identity and scale before geometry; geometry and roles before area; area before volume; sample-derived K rules before drawing lớp; Excel fill last so a wrong number never lands in a macro workbook. Golden tests bind to the sample as soon as the volume engine exists, not after PDF.
+| Pitfall | Prevention phase (suggested) | Verification |
+|---------|------------------------------|--------------|
+| 9 stale tokens, 11 fake AGY, D-16 leftover | **0 – Carryover gates** | Human UAT policy; evidence classes a–d named; K95/K98 regression still green; do not “fix” old reviews blindly |
+| 1 SHX/ToUnicode, 2 tokens, 3 tables, 4 rotation/scale | **1 – Vector PDF extract + abstention + locators** | Dual-flag encoding probe; locator JSON; no official qty yet |
+| 4 (scans), 12 (twins) | **2 – Clear-scan gate** | Reject blurry/warped; OCR only when no text layer; twins diagnostic-only |
+| 5 identity, 6 units, 7 haunch/joint, 8 rebar layers 1–3 | **3 – Culvert takeoff** | Triple key; unit gate; four rebar layers started; **phase research** for dossier measurement rules |
+| 10 contradictions | **4 – Discrepancy ledger** | C-X fixtures; no forced totals |
+| 8 layer 4, Excel/PDF/audit | **5 – Qty vs order outputs** | Separate books; COM fill of copies; audit locators |
+| 12 eval theater | **6 – Hold-out measurable eval** | H-V/H-S gold exists; metrics table filled with **measured** numbers; 3/n reported |
+| 11 AGY E2E | **7 – AGY + human approvals** | Host session on real PDF→Excel; engineer sign-off |
 
-**Research flags for later phases:**
-- Phase 2: DWG layer/color census of `BVHC dao dap dot 13.dwg` (ODA/COM spike) — **needs deeper research**.
-- Phase 6: meaning of `5000/1.13`, layer 60-down vs 1–2, thickness — **sample-derived only**.
-- Phase 7: which sheets the VBA actually prints (`code in` / `Danh mục In`) — **read macros in Excel**, not guess.
-- Phase 5: whether range bounds off-cọc interpolate in the approved method — **not observed; do not assume**.
+**Phase ordering rationale:**
+- Carryover first so v1.1 does not declare PDF/AGY done with leftover D-16/stdio.
+- Extract+abstain before takeoff so garbage tokens never become m³/kg.
+- Discrepancy ledger before goldens, or tests encode a fight between two cells.
+- Measurable eval **after** the pipeline can emit locators, otherwise there is nothing honest to score.
+- AGY last among feature phases because it needs the tools to exist — but the **definition** of AGY evidence belongs in phase 0 so people do not “pass” it early.
+
+**Research flags:**
+- Phase 3 (takeoff rules, haunch/joint, unit-mass table): **needs deeper research against the approved dossier** once contradictions are decided. Do not invent TCVN/EN.
+- Phase 6 (eval): needs extra H-V/H-S samples (see corpus). Without them, do not claim the accuracy requirement.
+- Phases 1–2: standard PyMuPDF/Tesseract patterns; encoding/SHX still deserves a spike on the **actual** KM122 PDF in implementation (not done in this research; private files not opened).
+- Phase 7: host-specific; cannot be closed in pytest.
+
+---
+
+## Confidence Assessment
+
+| Area | Confidence | Notes |
+|------|------------|-------|
+| SHX / PDFSHX / PyMuPDF encoding flags | HIGH | Autodesk Help PDFSHX; PyMuPDF vars/recipes fetched |
+| ISO 32000-1 §9.10 ToUnicode algorithm | LOW–MEDIUM | Authorized PDF not extractable this run; not quoted |
+| Table eval (ICDAR adjacency, TEDS) | HIGH | cTDaR page + arXiv:1911.10683 HTML |
+| Decimal comma vs point | HIGH | CGPM 2003 Resolution 10 |
+| Diameter symbol as ISO 129 clause | LOW | ISO 129-1 not fetched |
+| Scan DPI/skew | HIGH | Tesseract ImproveQuality |
+| Selective prediction / threshold gaming | HIGH | Document AI evaluate; Geifman 2017 |
+| 3/n zero-event bound | MEDIUM citation / HIGH arithmetic | JAMA 1983 not fetched; binomial bound is standard |
+| Culvert SoM, haunch, TCVN, EN 10080 tables | LOW | Not extracted; must not be invented |
+| AGY vs stdio | HIGH | MCP 2025-06-18 tools + CARRY-02 |
+| Proposed numeric targets | N/A | **PROPOSED NOT MEASURED** |
 
 ---
 
 ## Sources
 
-### Sample-derived (HIGH — direct inspection 2026-08-27)
+Official / primary (fetched and used):
 
-- `templates/13 Nghiem thu dot 13 Km30+087-Km32+000/01 Ho so KCS/02 Dap nen K95/04-1 KCS K95 Km30+620 - Km30+800 dot 13 ok.xlsm` — sheets DATA, Tong hop, Lýtrinh, dtich, In HS, Muc luc, BIA1, PYC, NT, KT, KL; AEA formulas; `ROUND` only on Muc luc; `dtichtt`; print areas; VBA present; WMF drop warning.
-- `…/03 Dap K98/04-1_1 KCS dap K98 Km30087-Km30220 dot 13.xlsm` — same structure plus BIAN; In HS multi-range; leftover K95 formats; `#REF!` on Muc luc Q9; SUM range skip layers 1–2 on first dtich row.
-- `…/02 Ban ve hoan cong/Chi tiet KL DAP NEN theo MC.xlsx` — đợt 5/7/12 vs còn lại vs Tổng NT; sheet names `Km30103-Km30200`, `31620-31760`.
-- `…/02 Ban ve hoan cong/Chi tiet KL DAO NEN theo MC.xlsx` — `Km30+763,93`, `(thay đất)`, inconsistent `SUM(E:K)` vs `SUM(E:J)`; units m2.
-- `…/02 Ban ve hoan cong/plot.log` — PDF reDirect v2, A3, mixed `1:0.213993` / `1:0.19538`.
-- `…/02 Ban ve hoan cong/BVHC dao dap dot 13.csv` — leading space header, `+elevation`.
-- `…/02 Ban ve hoan cong/BVHC dao dap dot 13.dwg` — AC1021, 16.1 MB (binary; not used as a layer legend).
-- `.planning/PROJECT.md` — immutable sources, checkpoint on PDF, golden after rounding, CLI+MCP one core.
+- PyMuPDF text recipes (docs through 1.28.2): https://pymupdf.readthedocs.io/en/latest/recipes-text.html
+- PyMuPDF drawing recipes: https://pymupdf.readthedocs.io/en/latest/recipes-drawing-and-graphics.html
+- PyMuPDF Page API (rotation, cropbox, find_tables, coordinates): https://pymupdf.readthedocs.io/en/latest/page.html
+- PyMuPDF text flags (`TEXT_USE_CID_FOR_UNKNOWN_UNICODE`, `TEXT_IGNORE_ACTUALTEXT`): https://pymupdf.readthedocs.io/en/latest/vars.html
+- PyMuPDF OCR recipe: https://pymupdf.readthedocs.io/en/latest/recipes-ocr.html
+- Autodesk AutoCAD Help — PDFSHX: https://help.autodesk.com/cloudhelp/2025/ENU/AutoCAD-Core/files/GUID-56EA988C-A1DA-4E85-8765-B3F31A01AB02.htm
+- 22nd CGPM (2003) Resolution 10, decimal marker: https://www.bipm.org/en/committees/cg/cgpm/22-2003/resolution-10
+- Tesseract ImproveQuality: https://tesseract-ocr.github.io/tessdoc/ImproveQuality.html
+- ICDAR 2019 cTDaR evaluation: https://cndplab-founder.github.io/cTDaR2019/evaluation.html
+- Zhong et al., PubTabNet / TEDS, arXiv:1911.10683: https://arxiv.org/abs/1911.10683 and https://arxiv.org/html/1911.10683
+- Geifman & El-Yaniv, selective classification, arXiv:1705.08500: https://arxiv.org/abs/1705.08500
+- Google Cloud Document AI — Evaluate performance (page “Last updated 2026-09-03 UTC”): https://docs.cloud.google.com/document-ai/docs/evaluate
+- MCP specification 2025-06-18 — Tools (`tools/list`, `tools/call`, human in the loop): https://modelcontextprotocol.io/specification/2025-06-18/server/tools
+- RICS NRM landing (what NRM2 is; edition dates; **not** the tabulated rules): https://www.rics.org/profession-standards/rics-standards-and-guidance/sector-standards/construction-standards/nrm
+- Project planning (observation, not a public standard): `.planning/PROJECT.md`, `.planning/milestones/v1.0-CARRYOVER.md`
 
-### Official / library (MEDIUM — docs fetched; GSD webfetch/websearch MEDIUM when verified)
+Not fetched / not used as authority:
 
-- [ezdxf ODA File Converter](https://ezdxf.mozman.at/docs/addons/odafc.html)
-- [ezdxf units / $INSUNITS](https://ezdxf.mozman.at/docs/concepts/units.html)
-- [ezdxf LWPOLYLINE bulge](https://ezdxf.mozman.at/docs/dxfentities/lwpolyline.html)
-- [Shapely manual — validity, make_valid, buffer(0), area](https://shapely.readthedocs.io/en/stable/manual.html)
-- [Shapely make_valid](https://shapely.readthedocs.io/en/latest/reference/shapely.make_valid.html)
-- [openpyxl drawings reader — WMF dropped](https://openpyxl.readthedocs.io/en/stable/_modules/openpyxl/reader/drawings.html)
-- [Microsoft MAX_PATH / long paths](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation) (updated 2025-04-15)
-- Autodesk: blocks/xrefs/images scaled on insert when INSUNITS differ
-- FHWA/USACE/DOT practice: AEA `V=(A1+A2)L/2`, extra sections at breaks, round at report stage (cross-checked web; not a VN regulation)
-
-### Do not treat as facts
-
-- Vietnamese legal definitions of K95/K98 geometry, lift thickness, and `1.13`.
-- That the template's inconsistent `SUM` ranges are "correct" engineering — they are **approved artifacts** to match or flag, not physics.
+- ISO 32000-1:2008 full text (Adobe authorized PDF size-limited)
+- ISO 129-1:2018 (403)
+- EN 10080 product tables, `d²/162` blogs
+- NRM2 PDF deduction thresholds
+- Autodesk “searchable PDF” / “print to scale” support articles (403)
+- Hanley & Lippman-Hand, *JAMA* 1983 (PubMed cookie wall) — cited only as the usual source of the 3/n mnemonic
 
 ---
 
-*Pitfalls research for: KCS Tool — automated MC earthwork quantities and K95/K98 dossiers*
-*Researched: 2026-08-27*
+## Evidence still needed (implementation / later phase research)
+
+- Actual font/ToUnicode/SHX/comment profile of the KM122 BVTC PDF (local spike; do not assume).
+- Engineer decisions on CARRY-04 contradictions before any culvert **quantity** golden.
+- Named unit-mass table and rounding for steel/concrete/order from the **approved** sheets.
+- Inclusion rules for haunch, bedding, joints, voids from that same set (or an explicit “not shown → abstain”).
+- H-V and H-S documents + dual gold (see corpus).
+- D-16 human UAT outcome (pass, fail, or residual) — not an agent reviewer line.
+- AGY host logs for the real PDF→Excel path.
+
+---
+
+*Pitfalls research for: KCS Tool v1.1 culvert takeoff + verified PDF + AGY provenance*
+*Researched: 2026-09-08*
