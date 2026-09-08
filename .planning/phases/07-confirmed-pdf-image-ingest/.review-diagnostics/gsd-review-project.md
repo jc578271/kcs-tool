@@ -1,0 +1,80 @@
+# KCS Tool
+
+## What This Is
+
+KCS Tool là bộ công cụ cục bộ cho kỹ sư KCS nền đường, được Antigravity điều phối qua CLI và MCP trên một máy Windows. Công cụ đọc bản vẽ mặt cắt ngang và dữ liệu liên quan, nhận diện các đường đen/hiện trạng, thiết kế, hoàn công và ranh giới lớp K; sau đó tính diện tích, khối lượng theo khoảng lý trình, cắt lớp đắp K95/K98 có bước duyệt, và xuất lại bản vẽ cùng hồ sơ KCS theo mẫu.
+
+V1 tập trung làm trọn luồng đắp nền K95/K98 bằng chính bộ hồ sơ mẫu trong `templates/` làm nguồn quy tắc và bộ kiểm thử chuẩn. Mọi kết quả phải có dấu vết đủ để người dùng kiểm tra nguồn hình học, công thức, nội suy, làm tròn và dữ liệu đã điền vào hồ sơ.
+
+## Core Value
+
+Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm chứng, khớp hồ sơ mẫu đã duyệt sau cùng quy tắc làm tròn.
+
+## Requirements
+
+### Validated
+
+- ✓ Công cụ có thể nhập mặt cắt từ DWG, PDF/ảnh và Excel/CSV mà không sửa file nguồn — Phase 1 (source immutability + CSV start-run slice: byte-identity, sha256, run.json manifest)
+- ✓ Phương pháp tính, nội suy tại biên khoảng lý trình và quy tắc làm tròn được suy ra, tài liệu hóa và kiểm thử từ các bảng KCS/khối lượng mẫu — Phase 2 (GoldenProfile v1: 2 dp + ROUND_HALF_UP; AEA over actual station differences; off-cọc interpolation at full precision; extrapolation/reversed/equal bounds refused)
+- ✓ Một ca K95 và một ca K98 đại diện trong `templates/` được dùng làm golden tests; kết quả tự động phải khớp số liệu mẫu sau làm tròn — Phase 2 (committed `tests/golden/k95_km30620_km30800.json` displayed 73484.24 and `k98_km30087_km30220.json` displayed 0.00; `compare_to_fixture` exact string compare)
+- ✓ Công cụ nhận diện hoặc cho phép xác nhận đường đen/hiện trạng, đường thiết kế, đường hoàn công và ranh giới từng lớp K trên mỗi mặt cắt — Phase 3 (MappingProfile persist + propose-not-approve; confirm_section per-section; region-bounded discover; repair propose/accept/reject; profile.json survives rediscover)
+- ✓ Người dùng có thể chọn một khoảng lý trình bất kỳ và nhận diện tích, khối lượng giữa đen–thiết kế, đen–hoàn công, thiết kế–hoàn công và riêng từng lớp K — Phase 3 (compute_section_areas per-station areas from confirmed role pairs; invalid geometry on named exception list, never in approved totals; units_confirmed gate; areas.json unit provenance)
+- ✓ Công cụ sinh ranh giới K95/K98 từ đường chuẩn và quy tắc chiều dày/phạm vi cấu hình được, hiển thị preview và chỉ ghi vào bản sao DWG sau khi người dùng duyệt — Phase 4 (LiftProfile count/thickness/extents; generate_lifts K98 2×0.15 + K95 0.25 + one partial; preview DXF/JSON overlay; approve-section/range tokens; one commit.json; AutoCAD MCP host copy per LIFT_HOST_SEQUENCE; source DWG immutable)
+- ✓ Công cụ xuất bảng Excel khối lượng, DWG đã cắt lớp/gắn nhãn, JSON kiểm toán, và bản sao hồ sơ KCS `.xlsm` giữ nguyên macro/định dạng rồi xuất PDF — Phase 4/5 (DOC-01..03: fill_dossier clone+fill qua Excel COM với cell_diff sạch; promote_pair cặp XLSM/PDF cùng stem sau token duyệt; checking.xlsx 3 sheet + DRAFT khi bị chặn; DWG cắt lớp qua AutoCAD host Phase 4; hồ sơ nguồn sha256 bất biến, UAT tự động 70/70 mục kiểm tra)
+
+### Active
+
+- [ ] Người dùng có thể yêu cầu và duyệt từng bước xử lý từ Antigravity; Antigravity gọi cùng một lõi nghiệp vụ qua CLI và MCP.
+- [ ] Với PDF/ảnh, công cụ nhận dạng vector/OCR khi có thể và bắt buộc người dùng xác nhận tỷ lệ, tim, cao độ và các đường hình học trước khi tính.
+- [ ] Khi dữ liệu thiếu, đường giao nhau không hợp lệ hoặc nhận dạng có độ tin cậy thấp, công cụ dừng tại checkpoint và nêu rõ nội dung cần người dùng xác nhận thay vì tự đoán.
+
+### Out of Scope
+
+- Đọc trực tiếp đối tượng Civil 3D như alignment, sample line, section, surface hoặc corridor — DWG/PDF/bảng dữ liệu đủ cho v1; chỉ thêm khi luồng K95/K98 đã được kiểm chứng.
+- Tự động hóa đầy đủ đắp lề K95, thay đất, đào nền và đào khuôn — bộ mẫu vẫn được giữ làm tham chiếu, nhưng triển khai sau khi v1 K95/K98 ổn định.
+- Số hóa ảnh scan hoàn toàn không cần người duyệt — rủi ro sai tỷ lệ và chọn nhầm đường không phù hợp với mục tiêu kiểm chứng.
+- Web app, tài khoản, phân quyền, máy chủ hoặc cộng tác thời gian thực — v1 chạy cục bộ cho một người dùng trên Windows.
+- Bộ sinh hồ sơ tổng quát cho mọi biểu mẫu KCS — v1 sao chép và điền đúng các workbook mẫu K95/K98 hiện có.
+- Ghi đè bản vẽ hoặc hồ sơ nguồn — mọi thay đổi được ghi vào thư mục đầu ra hoặc bản sao mới.
+
+## Context
+
+- Quy trình hiện tại phụ thuộc nhiều vào thao tác CAD/Excel thủ công: xác định diện tích trên từng mặt cắt, tổng hợp theo lý trình, chia lớp đắp và điền nhiều sheet hồ sơ KCS. Dự án nhằm giảm thao tác lặp nhưng không đánh đổi khả năng kiểm tra số liệu.
+- Antigravity là nơi người dùng đặt câu hỏi, chọn đầu vào, xem cảnh báo/preview và xác nhận thao tác. CLI phục vụ xử lý lặp lại, kiểm thử và gọi từ agent; MCP phục vụ tương tác với AutoCAD/Civil 3D hoặc các thao tác cần ngữ cảnh ứng dụng.
+- Bộ tham chiếu hiện có tại `templates/13 Nghiem thu dot 13 Km30+087-Km32+000/`, gồm:
+  - `02 Ban ve hoan cong/BVHC dao dap dot 13.dwg` và CSV liên quan;
+  - bảng chi tiết khối lượng đào/đắp theo mặt cắt;
+  - các workbook `.xlsm` hoàn chỉnh cho K95, K98, đắp lề, thay đất, đào nền và đào khuôn;
+  - bảng tổng hợp khối lượng/giá trị và tài liệu PDF.
+- Workbook K95/K98 mẫu chứa các sheet dữ liệu, lý trình, diện tích, kiểm tra, khối lượng và biểu mẫu in. Công thức phụ lục khối lượng đã quan sát dùng phương pháp diện tích đầu cuối trung bình dạng `L × (A₁ + A₂) / 2`; tuy nhiên toàn bộ quy tắc nội suy và làm tròn vẫn phải được truy vết từ mẫu trước khi đóng thành đặc tả.
+- Các tên lớp CAD, màu, kiểu đối tượng và cách bố trí mặt cắt có thể thay đổi giữa dự án. V1 cần hồ sơ ánh xạ theo dự án và một bước người dùng xác nhận thay vì phụ thuộc vào suy luận không kiểm soát.
+- Dữ liệu và giao diện nghiệp vụ dùng tiếng Việt, gồm nhiều cách viết lý trình như `Km30+087`, `Km30087`, dấu chấm/phẩy thập phân và các tên hạng mục có dấu; parser phải chuẩn hóa nhưng vẫn giữ nguyên biểu diễn gốc để xuất hồ sơ.
+
+## Constraints
+
+- **Nền tảng**: Chạy cục bộ trên Windows cùng Antigravity, AutoCAD và Microsoft Office — đây là môi trường làm việc thực tế của người dùng.
+- **Tích hợp**: Cung cấp cả CLI và MCP nhưng dùng chung một lõi tính toán — tránh hai cách tính cho cùng một dữ liệu.
+- **An toàn dữ liệu**: File nguồn chỉ đọc; DWG/XLSM/PDF đầu ra luôn là bản sao mới — tránh mất hoặc làm hỏng hồ sơ đã duyệt.
+- **Độ chính xác**: Golden tests phải khớp số liệu mẫu sau cùng quy tắc làm tròn — sai khác phải được báo theo từng mặt cắt và từng bước tính.
+- **Khả năng kiểm toán**: Mỗi kết quả lưu nguồn đầu vào, phiên bản cấu hình, đường đã chọn, diện tích, khoảng cách, công thức và quyết định duyệt — số cuối không được là “hộp đen”.
+- **Tương thích hồ sơ**: Khi điền `.xlsm`, phải bảo toàn macro, công thức, định dạng, vùng in và cấu trúc sheet của template.
+- **Nhận dạng**: PDF/ảnh chỉ được dùng để tính sau khi người dùng xác nhận chuẩn tỷ lệ và hình học — không coi OCR/vision là nguồn sự thật tuyệt đối.
+- **Phạm vi v1**: K95/K98 trước; các loại đào/đắp khác chỉ được thêm sau khi luồng dọc đã chạy và được đối chiếu thành công.
+
+## Key Decisions
+
+| Decision | Rationale | Outcome |
+|----------|-----------|---------|
+| Antigravity điều phối cả CLI và MCP | CLI dễ lặp lại/kiểm thử; MCP cần cho tương tác CAD, nhưng cả hai phải gọi chung lõi nghiệp vụ | — Pending |
+| Quy trình có checkpoint duyệt | Số liệu KCS và thao tác ghi CAD cần người dùng xác nhận, đặc biệt khi nhận dạng từ PDF/ảnh | — Pending |
+| Dùng hồ sơ mẫu cộng với quy tắc được tài liệu hóa | Mẫu phản ánh cách làm đã được duyệt; quy tắc rõ ràng giúp tránh sao chép mù và cho phép kiểm thử | — Pending |
+| V1 chỉ hoàn thiện K95/K98 | Đây là lát cắt nhỏ nhất bao trọn đọc mặt cắt → tính → cắt lớp → xuất KCS; giảm rủi ro mở rộng sớm | — Pending |
+| Sao mẫu XLSM rồi xuất PDF | Bảo toàn biểu mẫu, macro và định dạng đã dùng thực tế thay vì xây lại hệ thống tài liệu | — Pending |
+| PDF/ảnh nhận dạng có duyệt | Tận dụng tự động hóa nhưng không để sai tỷ lệ hoặc đường nhận dạng sai đi thẳng vào khối lượng | — Pending |
+| Kết quả phải khớp mẫu sau làm tròn | Mục tiêu v1 là độ tin cậy và khả năng kiểm chứng, không chỉ tạo ra một con số gần đúng | — Pending |
+| Mọi file nguồn là bất biến | Hồ sơ mẫu và bản vẽ gốc là tài liệu quan trọng; đầu ra phải tách biệt và có thể tái tạo | — Pending |
+| run.json schema_version 1: một manifest mỗi run dir (option-a) | Một file mà các phase sau mở; UTF-8 JSON là định dạng golden; khớp D-16 (path/size/sha256) và D-09 (original + metres) | — Phase 1 (locked) |
+| Station canonical_id = str(metres) | Km30+087 và Km30087 chia sẻ identity 30087 (D-12); hai cách viết cùng metres giữ nguyên original + provenance | — Phase 1 (locked) |
+| verify_sources khóa run khi nguồn đổi/mất, không re-baseline sha256 | Hash-guard bảo toàn dấu vết đầu tiên; kcs check --run báo active/locked (D-13, D-14, D-15) | — Phase 1 (locked) |
+| GoldenProfile v1: 2 dp + ROUND_HALF_UP (Excel ROUND) là quantization duy nhất ở ô báo cáo | Khớp Excel ROUND half-away-from-zero; interval và tổng giữ full precision, không dùng builtin round() (D-14, D-15) | — Phase 2 (locked) |
+| AEA trên hiệu số metres thực; cọc phụ 30763.93 là station hạng nhất, không phải lưới 20 m | Độ dài interval luôn là chênh lệch metres canonical; station đầu đóng góp volume 0 (QTY-01, D-08) | — Phase 2 (locked) |

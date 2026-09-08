@@ -1,0 +1,2 @@
+gsd-tools: warning: unknown config key(s) in .planning/config.json: quick_branch_template — these will be ignored
+gsd-tools: warning: C:\Users\ngleh\.gsd\defaults.json sets model_profile, commit_docs, parallelization, granularity but a project config takes precedence here — those global keys are ignored for model resolution. (#3532)

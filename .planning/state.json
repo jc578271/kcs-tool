@@ -1,0 +1,48 @@
+{
+  "contract": "1.0.0",
+  "flavor": "core",
+  "milestone": null,
+  "phases": [
+    {
+      "number": "1",
+      "name": "Immutable KCS Run",
+      "status": "complete"
+    },
+    {
+      "number": "2",
+      "name": "Golden AEA Quantities",
+      "status": "complete"
+    },
+    {
+      "number": "3",
+      "name": "Confirmed DWG Geometry",
+      "status": "complete"
+    },
+    {
+      "number": "4",
+      "name": "Remaining Quantities and Lift Cut",
+      "status": "complete"
+    },
+    {
+      "number": "5",
+      "name": "KCS Dossier Export",
+      "status": "complete"
+    },
+    {
+      "number": "6",
+      "name": "Audit Pack and One Core",
+      "status": "in_progress"
+    },
+    {
+      "number": "7",
+      "name": "Confirmed PDF/Image Ingest",
+      "status": "in_progress"
+    }
+  ],
+  "next": {
+    "command": "/gsd:progress --next",
+    "label": "Advance to the next step",
+    "reason": "Phase 7 of 7 · 86% · executing"
+  },
+  "updated_at": "2026-09-07T03:34:35.328Z"
+}

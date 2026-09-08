@@ -1,19 +1,22 @@
 ---
 phase: 06-audit-pack-and-one-core
 verified: 2026-09-05T13:49:16Z
-status: human_needed
+status: passed
 score: 18/18 must-haves verified
 behavior_unverified: 0
 overrides_applied: 0
 requirement_ids:
+
   - AUD-01
   - AUD-02
   - RUN-01
+
 decision_coverage:
   honored: 16
   total: 16
   not_honored: []
 human_verification:
+
   - test: "Register the kcs stdio server in C:/Users/ngleh/.gemini/config/mcp_config.json (command = this repo .venv/Scripts/python.exe, args = [\"-m\", \"kcs_mcp\"]), then from Antigravity call verify_golden and audit_export once on a real run dir"
     expected: "Both tools return JSON with exactly keys status, data, artifacts, checkpoints, errors; verify_golden is ok or blocked (never a traceback); audit_export names audit-DRAFT.json or audit.json matching the pack kind"
     why_human: "Host mcp_config.json is outside the repo. In-process FastMCP tests prove the same server, but they cannot prove Antigravity registered and round-tripped the envelope (06-05 PLAN human-check; RUN-01)"

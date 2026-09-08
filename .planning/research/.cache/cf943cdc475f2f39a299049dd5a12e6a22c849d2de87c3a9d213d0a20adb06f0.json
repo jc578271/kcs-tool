@@ -1,0 +1,1 @@
+{"content":"MuPDF coordinate system: y-axis oriented top to bottom, units are points (72 per inch); page methods take coordinates relative to the unrotated page since v1.17; page.rect reflects rotation. Docs rect.html + page.html.","source":"web","provider":"context7","confidence":"MEDIUM","fetched_at":"2026-09-05T15:58:40.550Z","ttl":86400000,"kind":"docs"}

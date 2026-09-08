@@ -713,6 +713,39 @@ def write_preview_dxf(
     doc.header["$MEASUREMENT"] = 1  # metric
     if "KCS" not in doc.appids:
         doc.appids.add("KCS")
+
+    for lyr_name, clr in [
+        (LAYER_ENVELOPE, 7),
+        (LAYER_REFERENCE, 3),
+        (LAYER_CENTERLINE, 6),
+        (LAYER_K98, _K98_ACI),
+        (LAYER_K95, _K95_ACI),
+        (LAYER_SOURCE, 2),
+    ]:
+        if lyr_name not in doc.layers:
+            doc.layers.add(lyr_name, color=clr)
+
+    # Set active viewport so CAD viewers open directly centered on the section
+    bounds = None
+    if envelope is not None and not envelope.is_empty:
+        bounds = envelope.bounds
+    elif reference_line is not None and len(reference_line) > 0:
+        xs = [float(p[0]) for p in reference_line]
+        ys = [float(p[1]) for p in reference_line]
+        bounds = (min(xs), min(ys), max(xs), max(ys))
+
+    if bounds:
+        min_x, min_y, max_x, max_y = bounds
+        center_x = (min_x + max_x) / 2.0
+        center_y = (min_y + max_y) / 2.0
+        width = max(max_x - min_x, 1.0)
+        height = max(max_y - min_y, 0.5)
+        vp_height = max(height * 2.0, width * 0.7)
+        for vp in doc.viewports:
+            if vp.dxf.name == "*Active":
+                vp.dxf.center = (center_x, center_y, 0.0)
+                vp.dxf.height = vp_height
+
     msp = doc.modelspace()
 
     # D-14 source identity: the confirmed fill envelope boundary.
