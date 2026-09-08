@@ -2,13 +2,28 @@
 
 ## What This Is
 
-KCS Tool là bộ công cụ cục bộ cho kỹ sư KCS nền đường, được Antigravity điều phối qua CLI và MCP trên một máy Windows. Công cụ đọc bản vẽ mặt cắt ngang và dữ liệu liên quan, nhận diện các đường đen/hiện trạng, thiết kế, hoàn công và ranh giới lớp K; sau đó tính diện tích, khối lượng theo khoảng lý trình, cắt lớp đắp K95/K98 có bước duyệt, và xuất lại bản vẽ cùng hồ sơ KCS theo mẫu.
+KCS Tool là bộ công cụ cục bộ cho kỹ sư KCS và quản lý khối lượng, được AGY (Antigravity) điều phối qua CLI và MCP trên một máy Windows. Lõi hiện có xử lý mặt cắt nền K95/K98; milestone v1.1 mở rộng sang bóc khối lượng cống, tổng hợp vật tư và đọc PDF vector/scan rõ có kiểm chứng nguồn.
 
-V1 tập trung làm trọn luồng đắp nền K95/K98 bằng chính bộ hồ sơ mẫu trong `templates/` làm nguồn quy tắc và bộ kiểm thử chuẩn. Mọi kết quả phải có dấu vết đủ để người dùng kiểm tra nguồn hình học, công thức, nội suy, làm tròn và dữ liệu đã điền vào hồ sơ.
+Mọi kết quả phải có dấu vết đủ để kiểm tra số nguồn, hình học, công thức, đơn vị, nội suy, làm tròn và quyết định duyệt. Có file Excel/PDF trong `templates/` không có nghĩa tính năng đã được triển khai hoặc số trong file đã được duyệt làm golden.
 
 ## Core Value
 
-Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm chứng, khớp hồ sơ mẫu đã duyệt sau cùng quy tắc làm tròn.
+Tạo ra số liệu khối lượng nền đường và vật liệu cống có thể kiểm chứng tới nguồn đầu vào, khớp bộ số mẫu đã duyệt sau quy tắc làm tròn tương ứng.
+
+## Current Milestone: v1.1 Khối lượng cống & PDF kiểm chứng
+
+**Goal:** Kỹ sư dùng AGY để đọc PDF vector hoặc scan rõ, kiểm tra và duyệt số liệu, bóc bê tông/cốt thép/đá dăm/vật liệu mối nối cống, rồi nhận bảng khối lượng và vật tư Excel/PDF có audit và đối chiếu BVTC.
+
+**Target features:**
+- Khối lượng cống theo cấu kiện, vật liệu, số lượng và đơn vị đúng nghiệp vụ; tổng hợp vật tư/đặt hàng tách biệt với khối lượng thiết kế và bóc tách.
+- PDF vector + scan rõ: trích kích thước, chú thích vật liệu, bảng thép/khối lượng; truy nguồn tới trang/vùng/cell; đề xuất có duyệt, không đoán số thiếu.
+- Bộ số chuẩn phải đối chiếu PDF/BVTC/Excel và được kỹ sư duyệt; báo mâu thuẫn, không lấy tên `_Chuan.xlsx` làm thẩm quyền.
+- AGY kết nối KCS MCP, khám phá tool và chạy luồng thực từ PDF đến bảng khối lượng/vật tư, Excel/PDF và audit. Kiểm thử nội bộ không thay thế kiểm chứng trong AGY; CLI và MCP cùng lõi, cùng số, cùng checkpoint.
+- Đưa UAT PDF nền và bằng chứng tích hợp AGY còn thiếu từ v1 vào đầu milestone này; giữ regression K95/K98.
+
+**Scope decisions confirmed by user (2026-09-08):** PDF vector và scan rõ; đầu ra khối lượng + vật tư, chưa gồm bộ biểu mẫu nghiệm thu cống đầy đủ; tiếp số từ Phase 8; mang phần v1 chưa nghiệm thu sang, không đánh dấu đã đạt. Yêu cầu AGY sử dụng tool thực tế được người dùng bổ sung và xác nhận riêng.
+
+**Baseline status:** v1 có triển khai Phase 1–7 nhưng chưa nghiệm thu đầy đủ. Snapshot nguyên trạng và các việc chuyển tiếp ở `.planning/milestones/v1.0-*`; xem `v1.0-CARRYOVER.md`. Nhãn lưu trữ v1.0 chỉ định danh chu kỳ v1 cũ, không tuyên bố đã phát hành.
 
 ## Requirements
 
@@ -24,9 +39,14 @@ Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm c
 
 ### Active
 
-- [ ] Người dùng có thể yêu cầu và duyệt từng bước xử lý từ Antigravity; Antigravity gọi cùng một lõi nghiệp vụ qua CLI và MCP.
-- [ ] Với PDF/ảnh, công cụ nhận dạng vector/OCR khi có thể và bắt buộc người dùng xác nhận tỷ lệ, tim, cao độ và các đường hình học trước khi tính.
-- [ ] Khi dữ liệu thiếu, đường giao nhau không hợp lệ hoặc nhận dạng có độ tin cậy thấp, công cụ dừng tại checkpoint và nêu rõ nội dung cần người dùng xác nhận thay vì tự đoán.
+- [ ] Kỹ sư hoàn tất hoặc xác định rõ lỗi còn mở của UAT PDF nền D-16; giữ nguyên sự phân biệt giữa kiểm thử agent và duyệt nghiệp vụ của con người.
+- [ ] Người dùng đọc PDF vector hoặc scan rõ để lấy đề xuất kích thước, vật liệu, bảng thép/khối lượng, xem vị trí nguồn và sửa/duyệt trước khi tính; số thiếu, mâu thuẫn hoặc không đọc chắc phải được báo rõ.
+- [ ] Người dùng đối chiếu BVTC với Excel và duyệt bộ tham chiếu cống KM122+000; mỗi chênh lệch có nguyên nhân hoặc trạng thái chưa giải quyết, không tự sửa cho khớp tổng.
+- [ ] Người dùng bóc bê tông C30/C25/C16/C8, đá dăm đệm, cốt thép và vật liệu mối nối theo cấu kiện, đơn vị và quy tắc của bộ mẫu được duyệt.
+- [ ] Người dùng xuất bảng khối lượng, bảng đối chiếu và tổng hợp vật tư/đặt hàng ra Excel/PDF có nguồn, công thức và quyết định duyệt; không trộn số mua hàng với số nghiệm thu.
+- [ ] AGY kết nối KCS MCP và thực sự chạy luồng đọc PDF → đề xuất → chờ duyệt → tính → xuất Excel/PDF + audit; có bằng chứng thao tác trong AGY, không chỉ client stdio giả lập host hoặc unit test.
+- [ ] CLI và MCP dùng chung lõi, cùng số và cùng checkpoint; thiếu xác nhận phải trả trạng thái chờ cùng thông tin cần bổ sung thay vì traceback hay ghi đầu ra chính thức.
+- [ ] Độ chính xác PDF được đánh giá trên bộ dữ liệu có đáp án đã duyệt, đo riêng chất lượng trích xuất trước duyệt, độ bao phủ, lỗi số/đơn vị và số cuối sau duyệt; không tuyên bố đạt bằng cách từ chối mọi đầu vào khó.
 
 ### Out of Scope
 
@@ -36,9 +56,20 @@ Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm c
 - Web app, tài khoản, phân quyền, máy chủ hoặc cộng tác thời gian thực — v1 chạy cục bộ cho một người dùng trên Windows.
 - Bộ sinh hồ sơ tổng quát cho mọi biểu mẫu KCS — v1 sao chép và điền đúng các workbook mẫu K95/K98 hiện có.
 - Ghi đè bản vẽ hoặc hồ sơ nguồn — mọi thay đổi được ghi vào thư mục đầu ra hoặc bản sao mới.
+- Bộ biểu mẫu nghiệm thu KCS cống đầy đủ — v1.1 được chốt ở bảng khối lượng, đối chiếu và vật tư/đặt hàng.
+- Tự đọc chính xác mọi scan mờ hoặc ảnh chụp méo — v1.1 nhận PDF vector và scan rõ; nguồn không đủ rõ phải báo thiếu hoặc yêu cầu thay thế.
+- Cloud OCR hoặc tự gửi bản vẽ lên dịch vụ bên ngoài — giữ môi trường cục bộ và file nguồn bất biến; không có chấp thuận truyền hồ sơ ra ngoài.
 
 ## Context
 
+**v1.1 — bộ cống và giới hạn số chuẩn:**
+- Bộ đầu vào: `templates/betong-cong-km122+000/01_BVTC_CONG 2X4X4-KM122+000 (25_08_2026).pdf`, `02 Khoi luong Be tong CH KM122+000_Chuan.xlsx`, `02 Khoi luong CH KM122+000 (1).xlsx`, `Don_dat_hang_KM122+000_1_sheet.xlsx`.
+- Bảng bê tông hiện có C30/C25/C16/C8, đá dăm đệm; bảng còn lại có thép theo FS và vật liệu mối nối. Đây là đầu vào tham chiếu, chưa phải bộ golden được chấp thuận.
+- Ví dụ cần giải quyết: `TH.KL Bê tông` F12/G12 ghi C30 BVTC 1043.150 so với bóc tách 886.076 m³; dòng đá dăm H16/I16 của `KL.BT C8 Lót móng` ghi 83.190 so với ghi chú BVTC 83.20 m³. Không tự chọn bên thắng hoặc sửa cho khớp.
+- AGY là Antigravity, không phải một kernel tính toán riêng. Chỉ có client script MCP stdio chạy được là chưa đủ tiêu chí AGY mà người dùng yêu cầu.
+- PDF nền hiện có calibration/two-step approval/overlay; cần kiểm tra khả năng tái sử dụng cho trích bảng và kích thước cống, không ép bảng thép hoặc thể tích cấu kiện vào AEA.
+
+**Baseline nền đường (v1):**
 - Quy trình hiện tại phụ thuộc nhiều vào thao tác CAD/Excel thủ công: xác định diện tích trên từng mặt cắt, tổng hợp theo lý trình, chia lớp đắp và điền nhiều sheet hồ sơ KCS. Dự án nhằm giảm thao tác lặp nhưng không đánh đổi khả năng kiểm tra số liệu.
 - Antigravity là nơi người dùng đặt câu hỏi, chọn đầu vào, xem cảnh báo/preview và xác nhận thao tác. CLI phục vụ xử lý lặp lại, kiểm thử và gọi từ agent; MCP phục vụ tương tác với AutoCAD/Civil 3D hoặc các thao tác cần ngữ cảnh ứng dụng.
 - Bộ tham chiếu hiện có tại `templates/13 Nghiem thu dot 13 Km30+087-Km32+000/`, gồm:
@@ -60,6 +91,9 @@ Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm c
 - **Tương thích hồ sơ**: Khi điền `.xlsm`, phải bảo toàn macro, công thức, định dạng, vùng in và cấu trúc sheet của template.
 - **Nhận dạng**: PDF/ảnh chỉ được dùng để tính sau khi người dùng xác nhận chuẩn tỷ lệ và hình học — không coi OCR/vision là nguồn sự thật tuyệt đối.
 - **Phạm vi v1**: K95/K98 trước; các loại đào/đắp khác chỉ được thêm sau khi luồng dọc đã chạy và được đối chiếu thành công.
+- **Phạm vi v1.1**: Khối lượng cống + vật tư, PDF vector/scan rõ, AGY dùng được tool thật; giữ bộ K95/K98 và mở đầu bằng xử lý các việc nghiệm thu/tích hợp còn thiếu.
+- **Chuẩn số cống**: Không áp mặc định quy tắc làm tròn AEA nền cho thép, bê tông hoặc đơn đặt hàng; xác định từ hồ sơ và quyết định được duyệt, tách số thiết kế/bóc tách/mua hàng.
+- **Bằng chứng chất lượng PDF**: Báo riêng độ chính xác trích xuất, độ bao phủ/tỷ lệ cần sửa và khối lượng sau duyệt trên mẫu có đáp án; không lấy confidence tự báo hay kết quả tổng khớp tình cờ làm thước đo duy nhất.
 
 ## Key Decisions
 
@@ -113,4 +147,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-09-04 after Phase 5*
+*Last updated: 2026-09-08 after user approval of milestone v1.1 scope and AGY acceptance criterion*
