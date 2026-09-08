@@ -1,0 +1,1 @@
+{"content":"page.get_text('words') returns tuples (x0,y0,x1,y1,word,block,line,word_no) in page points; verified on 1.28.2: inserted 'Km30+620' at (50,50) gives bbox (50,39.25,98.64,52.99,...). Scanned/raster pages return zero words.","source":"web","provider":"context7","confidence":"MEDIUM","fetched_at":"2026-09-05T15:58:40.216Z","ttl":86400000,"kind":"docs"}
