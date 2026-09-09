@@ -855,10 +855,12 @@ def resolve_pdf_section_id(run_dir: Path, section: str | None) -> str | None:
     """The stored section id for a --section argument (WR-03, G-07-4): a bare
     canonical id (30620) resolves the derived pdf-p{page}-{canonical} artifacts
     through pdfimg.resolve_calibration_path, so every geometry op hits the same
-    files without repeating --station. An id with no calibration proposal still
-    resolves to its own raw-named artifacts (the later artifact load raises the
-    missing-file error); a traversal-shaped id is refused here before any path
-    is built (T-08-03). None stays None."""
+    files without repeating --station. A missing calibration proposal fails
+    closed with the calibrate-first error (WR-05): falling back to the raw name
+    would split the namespace — a bare draft written before calibrate is
+    orphaned once the derived id exists — except when a derived summary for the
+    id already exists. A traversal-shaped id is refused here before any path is
+    built (T-08-03). None stays None."""
     if not section:
         return section
     try:
@@ -866,7 +868,20 @@ def resolve_pdf_section_id(run_dir: Path, section: str | None) -> str | None:
     except PdfImgError as e:
         if any("not a usable section id" in err for err in e.errors):
             raise
-        return section
+        # WR-05: write paths never create raw-named artifacts. The raw name
+        # resolves only when exactly one derived summary already exists.
+        derived = sorted((run_dir / "summaries").glob(f"pdf-p*-{section}.json"))
+        if len(derived) > 1:
+            raise PdfImgError(
+                [
+                    f"section {section} matches several summaries: "
+                    + ", ".join(p.name for p in derived)
+                    + " (D-14)"
+                ]
+            )
+        if derived:
+            return derived[0].stem
+        raise
 
 
 def _json_arg(value):

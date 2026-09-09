@@ -733,3 +733,49 @@ def test_pdf_reject_refuses_when_geometry_approved(tmp_path):
     assert env["status"] == "ok", env.get("errors")
     pending = op_pending(str(run_dir))["data"]["pending"]
     assert [i["action"] for i in pending] == ["re-propose"]
+
+
+def test_resolve_pdf_section_id_without_calibration(tmp_path):
+    """WR-05: with no calibration proposal a bare canonical id fails closed
+    with the calibrate-first error; the raw name resolves only when a derived
+    summary for it already exists, and several matches are refused."""
+    import pytest
+
+    from kcs_core.ops import resolve_pdf_section_id
+    from kcs_core.pdfimg import PdfImgError
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    with pytest.raises(PdfImgError) as ei:
+        resolve_pdf_section_id(run_dir, "30620")
+    assert "calibrate first" in str(ei.value)
+
+    summaries = run_dir / "summaries"
+    summaries.mkdir()
+    (summaries / "pdf-p0-30620.json").write_text("{}", encoding="utf-8")
+    assert resolve_pdf_section_id(run_dir, "30620") == "pdf-p0-30620"
+
+    (summaries / "pdf-p1-30620.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(PdfImgError) as ei:
+        resolve_pdf_section_id(run_dir, "30620")
+    assert "several summaries" in str(ei.value)
+
+
+def test_bare_draft_before_calibrate_fails_closed(tmp_path):
+    """WR-05: op_pdf_raster_draft with a bare canonical id and no calibration
+    proposal returns the calibrate-first error and writes no orphan
+    pdf/drafts/30620.json — the derived pdf-p namespace stays the only one."""
+    from kcs_core.ops import op_pdf_raster_draft
+    from kcs_core.run import start_run
+
+    src = _synthetic_pdf(tmp_path / "sec.pdf")
+    run_dir = start_run(tmp_path, [src])
+    env = op_pdf_raster_draft(
+        str(run_dir),
+        "30620",
+        json.dumps([{"line_id": "L1", "points": [[100, 500], [150, 495]], "confidence": "high"}]),
+        "antigravity",
+    )
+    assert env["status"] == "error"
+    assert "calibrate first" in " ".join(env["errors"])
+    assert not (run_dir / "pdf" / "drafts" / "30620.json").exists()
