@@ -893,6 +893,33 @@ def test_edit_overlay_named_by_section(tmp_path):
     assert sha256_file(src) == before  # the source stays read-only (D-01)
 
 
+def test_edit_overlay_failure_keeps_previous_summary(tmp_path, monkeypatch):
+    """WR-06: the overlay renders BEFORE the summary write — when the render
+    raises, the previous summary bytes stay on disk and the caller sees the
+    failure, never a rewritten proposal. On success the persisted summary
+    records the rendered overlay path in the same write."""
+    import kcs_core.pdfimg as pdfimg
+
+    src = _synthetic_pdf(tmp_path / "sec.pdf")
+    run_dir = start_run(tmp_path, [src])
+    sid, _summary, _paths = _confirm_pdf_section(run_dir, src, 0)
+    path = run_dir / "summaries" / f"{sid}.json"
+    before = path.read_bytes()
+
+    def boom(*args, **kwargs):
+        raise OSError("overlay render failed")
+
+    monkeypatch.setattr(pdfimg, "render_overlay", boom)
+    with pytest.raises(OSError):
+        pdfimg.edit_line_points(run_dir, sid, "design", [(100, 470), (200, 470)])
+    assert path.read_bytes() == before  # nothing was persisted (WR-06)
+
+    monkeypatch.undo()
+    data2 = pdfimg.edit_line_points(run_dir, sid, "design", [(100, 470), (200, 470)])
+    on_disk = json.loads(path.read_text(encoding="utf-8"))
+    assert on_disk["overlay_png"] == str(data2["overlay_png"])
+
+
 def test_edit_recomputes_lobe_candidates(tmp_path):
     """WR-07 (edit half): after a collapsing edit the summary persists
     lobe_candidates recomputed through the SAME polygonize path

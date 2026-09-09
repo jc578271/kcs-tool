@@ -1555,10 +1555,13 @@ def edit_line_points(run_dir: Path, section_id: str, role: str, points) -> dict:
     draft = _load_raster_draft(run_dir, section_id)
     if draft and "raster_draft" not in summary:
         summary["raster_draft"] = _draft_provenance(draft.get("drafts"), draft.get("proposer"))
-    write_summary(run_dir, section_id, summary)
-    # WR-06: the refreshed overlay keeps the section's own name (same as the
-    # propose path), so two sections sharing one page never clobber each other
-    # and the section overlay from propose is not left stale (D-13).
+    # WR-06: render the overlay BEFORE the summary write. If the render raises
+    # (require_recorded_source, I/O), the previous summary bytes stay on disk —
+    # the caller sees the failure and disk keeps the last approved proposal.
+    # The refreshed overlay keeps the section's own name (same as the propose
+    # path), so two sections sharing one page never clobber each other and the
+    # section overlay from propose is not left stale (D-13); the path is
+    # recorded on the persisted summary in the same write.
     overlay = render_overlay(
         run_dir,
         Path(summary["source"]),
@@ -1569,6 +1572,7 @@ def edit_line_points(run_dir: Path, section_id: str, role: str, points) -> dict:
         section_id=section_id,
     )
     summary["overlay_png"] = str(overlay)
+    write_summary(run_dir, section_id, summary)
     return summary
 
 
