@@ -779,3 +779,16 @@ def test_bare_draft_before_calibrate_fails_closed(tmp_path):
     assert env["status"] == "error"
     assert "calibrate first" in " ".join(env["errors"])
     assert not (run_dir / "pdf" / "drafts" / "30620.json").exists()
+
+
+def test_op_host_probe_missing_run_is_envelope(tmp_path):
+    """WR-02: a probe against a run that does not exist returns the five-key
+    error envelope naming the run — never an uncaught FileNotFoundError
+    traceback."""
+    from kcs_core.ops import ENVELOPE_KEYS, op_host_probe
+
+    env = op_host_probe(str(tmp_path / "no-such-run"), {"elicitation": "accept"})
+    assert env["status"] == "error"
+    assert sorted(env) == sorted(ENVELOPE_KEYS)
+    assert "no such run" in " ".join(env["errors"])
+    assert not (tmp_path / "no-such-run" / "host_probe.json").exists()

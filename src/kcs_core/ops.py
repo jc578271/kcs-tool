@@ -1271,17 +1271,24 @@ def op_host_probe(run: str, probe, root=None) -> dict:
         )
     target = run_dir / "host_probe.json"
     try:
+        # WR-02: a missing run (verify_sources reads run.json) and any write
+        # failure surface as the five-key envelope — status ok on this tool
+        # means an observation was recorded, so a crash is never that contract.
         pdfimg.require_run_artifact(run_dir, target)
+        target.write_text(
+            json.dumps(
+                {"at": datetime.now().astimezone().isoformat(), **probe},
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    except FileNotFoundError:
+        return envelope("error", errors=[f"no such run: {run_dir}"])
     except PdfImgError as e:
         return _error_envelope(e)
-    target.write_text(
-        json.dumps(
-            {"at": datetime.now().astimezone().isoformat(), **probe},
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
+    except OSError as e:
+        return envelope("error", errors=[str(e)])
     return envelope("ok", artifacts=[str(target)])
 
 
