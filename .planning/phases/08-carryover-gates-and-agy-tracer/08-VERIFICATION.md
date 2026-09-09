@@ -42,7 +42,7 @@ covered_files:
   - tests/test_pdf_ingest.py
   - tests/test_profile.py
   - uv.lock
-covered_digest: "v1:sha256:b1f955c77ade9535088e6ee2319472bc4fe4035ad77384f3103972c87ade6eba"
+covered_digest: "v1:sha256:0c4883b3bdeb38b1b473591d6b47d76daa39b0affcb2cea676c7c035c312fe56"
 behavior_unverified: 0
 overrides_applied: 3
 requirement_ids:
@@ -285,6 +285,10 @@ The engineer explicitly issued the direction **`bỏ qua human_needed`** (confir
 1. **UAT D-16**: Accepted based on the clean technical deliverables in `evidence/D-16-30660-CHOT.md` (fresh upright PDF `plot-30660.pdf` for Km30+660, measured calibration, unbridged geometry picks, and Pitfall-5 type/scope distinction: `existing-design` 655.23 m² vs `K95` 608.26 m²).
 2. **AGY-01**: Host screenshot gap acknowledged and waived for Phase 08 carryover; host verification remains tracked for Phase 13 E2E.
 3. **MAP-07**: Host elicitation accept requirement waived for Phase 08 carryover; elicitation wiring and live accept will be completed in Phase 13 E2E.
+
+### Fingerprint refresh (2026-09-09)
+
+`covered_digest` was recomputed over the same `covered_files` list after the override commit changed `.planning/REQUIREMENTS.md`, which made GSD treat the report as `stale`. Override/UAT conclusions above are unchanged. This is a machine-record close, not a new engineering sign-off and not culvert approval.
 
 ### Gaps Summary
 
