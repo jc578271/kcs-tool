@@ -12,7 +12,7 @@ Phase 09 cung cấp bằng chứng có truy nguồn từ PDF vector và XLSX c�
 
 Không triển khai OCR scan/bảng ảnh (Phase 10), tính khối lượng cống (Phase 11), bộ đối chiếu/đóng golden/xuất khối lượng-vật tư chính thức (Phase 12), hoặc đo nghiệm thu hold-out và AGY E2E đầy đủ (Phase 13). Phase 09 phải nhận diện và nêu vùng cần OCR, không báo bảng ảnh đã được đọc nhờ chữ vector của khung tên. Không web app, kernel thứ hai, nested MCP, cloud OCR hay upload hồ sơ.
 
-**Trạng thái kế thừa:** `STATE.md` và `REQUIREMENTS.md` đã ghi Phase 08 hoàn tất qua human override ngày 2026-09-09; phần tiến độ trong `ROADMAP.md` còn ghi In Progress. Discussion này không mở lại Phase 08 hoặc sửa lịch sử để đồng nhất báo cáo. Override chỉ đóng carryover của Phase 08, không phải duyệt dữ liệu cống hay miễn bằng chứng người thật cho các quyết định mới; host elicitation-accept đầy đủ vẫn là follow-up của Phase 13.
+**Trạng thái kế thừa:** Phase 08 đã đóng qua human override ngày 2026-09-09; fingerprint GSD đã được làm mới và `ROADMAP.md` ghi Complete. Discussion này không mở lại UAT/D-16 hay biến override thành duyệt dữ liệu cống. Override chỉ đóng carryover của Phase 08, không phải duyệt số cống hay miễn bằng chứng người thật cho các quyết định mới; host elicitation-accept đầy đủ vẫn là follow-up của Phase 13.
 
 </domain>
 
@@ -66,7 +66,7 @@ Không triển khai OCR scan/bảng ảnh (Phase 10), tính khối lượng cố
 **Downstream agents MUST read these before planning or implementing.** Các tài liệu research cũ là quan sát/đề xuất; quyết định người dùng và yêu cầu hiện hành thắng khi có khác biệt. Đường dẫn phase v1 bên dưới dùng vị trí lưu trữ hiện hành, không sửa snapshot để trỏ theo roadmap v1.1.
 
 ### Phạm vi, trạng thái và hợp đồng
-- `.planning/ROADMAP.md` § Phase 09, Ràng buộc kỹ thuật xuyên phase, Milestone release và acceptance blockers — chín yêu cầu, phạm vi bằng chứng và chuẩn bị đánh giá trước Phase 13; phần tiến độ Phase 08 còn cũ như đã nêu ở domain.
+- `.planning/ROADMAP.md` § Phase 09, Ràng buộc kỹ thuật xuyên phase, Milestone release và acceptance blockers — chín yêu cầu, phạm vi bằng chứng và chuẩn bị đánh giá trước Phase 13. Phase 08 trên ROADMAP là Complete sau khi fingerprint được làm mới; không dùng đó làm duyệt cống.
 - `.planning/REQUIREMENTS.md` § B, D, Acceptance contract, Traceability — ING-07/08, PDF-02..06, MAP-05/06; critical fields, mẫu số exactness/coverage, locator, source/approval và đối chiếu không chọn hộ.
 - `.planning/PROJECT.md` § Context, Constraints, Current Milestone — bộ KM122, bất biến, một lõi và ranh giới khối lượng/vật tư.
 - `.planning/STATE.md` § Current Position, Blockers/Concerns — Phase 08 đóng qua override có phạm vi; số cống/hold-out/OCR còn chưa giải. Không dùng các ghi chú lịch sử mâu thuẫn nhau làm phê duyệt nghiệp vụ mới.
