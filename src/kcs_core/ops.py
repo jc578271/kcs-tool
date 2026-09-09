@@ -848,6 +848,24 @@ def _pdf_rect(rect):
     return [p.strip() if isinstance(p, str) else p for p in (rect or [])]
 
 
+def resolve_pdf_section_id(run_dir: Path, section: str | None) -> str | None:
+    """The stored section id for a --section argument (WR-03, G-07-4): a bare
+    canonical id (30620) resolves the derived pdf-p{page}-{canonical} artifacts
+    through pdfimg.resolve_calibration_path, so every geometry op hits the same
+    files without repeating --station. An id with no calibration proposal still
+    resolves to its own raw-named artifacts (the later artifact load raises the
+    missing-file error); a traversal-shaped id is refused here before any path
+    is built (T-08-03). None stays None."""
+    if not section:
+        return section
+    try:
+        return pdfimg.resolve_calibration_path(run_dir, section).stem
+    except PdfImgError as e:
+        if any("not a usable section id" in err for err in e.errors):
+            raise
+        return section
+
+
 def _json_arg(value):
     """A JSON string argument (CLI/MCP --anchors/--picks) or an already-parsed
     list/dict; None stays None."""
@@ -1081,9 +1099,10 @@ def op_pdf_geometry_propose(
     if edit is not None:
         return _pdf_geometry_edit(run_dir, section, edit)
     try:
-        proposal = (
-            _load_json(run_dir / "pdf" / "calibration" / f"{section}.json") if section else None
-        )
+        # WR-03: the calibration proposal resolves through resolve_calibration_path
+        # BEFORE the station is read, so a bare canonical --section recovers the
+        # station it stores (G-07-4).
+        proposal = _load_json(pdfimg.resolve_calibration_path(run_dir, section)) if section else None
         if station is None:
             station = (proposal or {}).get("station")
         original = station if isinstance(station, str) else (station or {}).get("original")
@@ -1161,12 +1180,13 @@ def _pdf_geometry_edit(run_dir: Path, section: str | None, edit) -> dict:
         return envelope("error", errors=["--section is required with --edit (D-11)"])
     payload = _json_arg(edit) or {}
     try:
+        sid = resolve_pdf_section_id(run_dir, section)  # WR-03: bare canonical resolves
         role = payload.get("role")
         if not role:
             raise PdfImgError(["edit payload needs a named line/role (D-11)"])
-        summary = _load_json(run_dir / "summaries" / f"{section}.json")
+        summary = _load_json(run_dir / "summaries" / f"{sid}.json")
         if not summary:
-            raise PdfImgError([f"no summary for section {section}; run kcs pdf --geometry first"])
+            raise PdfImgError([f"no summary for section {sid}; run kcs pdf --geometry first"])
         target, err = pdfimg.edit_target(summary, role)
         if err:
             raise PdfImgError([err])
@@ -1200,25 +1220,28 @@ def _pdf_geometry_edit(run_dir: Path, section: str | None, edit) -> dict:
             pts.append([Decimal(str(add[0])), Decimal(str(add[1]))])
         if not pts:
             raise PdfImgError([f"edit leaves line {target} with no points (D-11)"])
-        new_summary = pdfimg.edit_line_points(run_dir, section, role, [[p[0], p[1]] for p in pts])
+        new_summary = pdfimg.edit_line_points(run_dir, sid, role, [[p[0], p[1]] for p in pts])
     except PdfImgError as e:
         return _error_envelope(e)
     except (OSError, ValueError, TypeError, InvalidOperation) as e:
         return envelope("error", errors=[str(e)])
+    sid = new_summary["section_id"]
     triple = _proposal_triple(
         new_summary,
-        f"geometry edit proposal for section {section} (line {target}: {len(pts)} "
+        f"geometry edit proposal for section {sid} (line {target}: {len(pts)} "
         f"point(s)); fresh geometry approval required (D-11)",
     )
     return envelope(
         "ok",
         data=triple,
         artifacts=[
-            str(run_dir / "summaries" / f"{section}.json"),
-            str(run_dir / "pdf" / "overlays" / f"page-{new_summary.get('page', 0)}-overlay.png"),
+            str(run_dir / "summaries" / f"{sid}.json"),
+            # WR-06b: the envelope names the section-named overlay edit_line_points
+            # rendered — never the page-level file two sections would clobber
+            str(new_summary.get("overlay_png")),
         ],
         checkpoints=[
-            {"gate": "pdf_geometry", "action": "approve", "section_id": section, **triple}
+            {"gate": "pdf_geometry", "action": "approve", "section_id": sid, **triple}
         ],
     )
 
@@ -1239,50 +1262,66 @@ def op_pdf_geometry_approve(
         return envelope("error", errors=["--section is required with --approve-geometry"])
     if (errs := _official_reviewer_error(reviewer)) is not None:
         return envelope("error", errors=errs)
-    summary = _load_json(run_dir / "summaries" / f"{section}.json")
+    # WR-03/T-08-03: a traversal-shaped --section is refused BEFORE any
+    # summaries/ read or write (T-07-14), and the artifact path is confirmed
+    # under the run directory before it is loaded.
+    if not pdfimg._valid_section_name(section):
+        return envelope(
+            "error",
+            errors=[f"--section {section!r} is not a usable section id (D-14)"],
+        )
+    sid = resolve_pdf_section_id(run_dir, section)  # WR-03: bare canonical resolves
+    summary_path = run_dir / "summaries" / f"{sid}.json"
+    try:
+        pdfimg.require_run_artifact(run_dir, summary_path)
+    except PdfImgError as e:
+        return _error_envelope(e)
+    summary = _load_json(summary_path)
     if not summary:
         return envelope(
             "error",
-            errors=[f"no geometry proposal for section {section}; run kcs pdf --geometry first"],
+            errors=[f"no geometry proposal for section {sid}; run kcs pdf --geometry first"],
         )
     if summary.get("blocked"):
         return envelope(
             "error",
             errors=[
-                f"summary for section {section} is blocked by low-confidence picks; "
+                f"summary for section {sid} is blocked by low-confidence picks; "
                 "re-pick with high confidence before approving (D-13)"
             ],
         )
     rows = _load_json(run_dir / "approvals.json") or []
     if not any(
         r.get("gate") == "pdf_calibration"
-        and r.get("section") == section
+        and r.get("section") == sid
         and token_valid(r, summary.get("calibration") or {})
         for r in rows
     ):
         return envelope(
             "error",
             errors=[
-                f"no approved pdf_calibration token matching section {section}'s calibration; "
+                f"no approved pdf_calibration token matching section {sid}'s calibration; "
                 "approve the calibration first (D-14 step 1)"
             ],
         )
-    # D-14/G-07-2: apply the confirmed lobes BEFORE the token so geometry_token
-    # hashes the summary that lists them (T-07-17). Validation is against the
-    # recomputed preview (same polygonize walk as compute, D-13), falling back
-    # to the proposal's stored lobe_candidates.
+    # D-14/G-07-2/WR-07: apply the confirmed lobes BEFORE the token so
+    # geometry_token hashes the summary that lists them (T-07-17). Validation is
+    # against the LIVE recomputed preview (same polygonize walk as compute,
+    # D-13); the stored list is used only when the summary has no entities at
+    # all — a single polygon is a plain component whose preview is empty (D-12),
+    # never a license for a stale stored id.
     lobes_list = _lobe_ids(lobes)
     if lobes_list is not None:
-        candidate_rows = preview_lobe_candidates(summary) or list(
-            summary.get("lobe_candidates") or []
-        )
+        candidate_rows = preview_lobe_candidates(summary)
+        if not candidate_rows and not summary.get("entities"):
+            candidate_rows = list(summary.get("lobe_candidates") or [])
         cand_ids = {c["id"] for c in candidate_rows}
         unknown = [x for x in lobes_list if x not in cand_ids]
         if unknown:
             return envelope(
                 "error",
                 errors=[
-                    f"unknown lobe id(s) for section {section}: {', '.join(unknown)}; "
+                    f"unknown lobe id(s) for section {sid}: {', '.join(unknown)}; "
                     "confirm only ids listed in the geometry proposal's lobe_candidates "
                     "(D-13, G-07-2)"
                 ],
@@ -1290,16 +1329,16 @@ def op_pdf_geometry_approve(
         summary = dict(summary, lobes=lobes_list)
     approved = dict(summary, units_confirmed=True)
     try:
-        write_summary(run_dir, section, approved)
+        write_summary(run_dir, sid, approved)
         write_approvals(
             run_dir,
-            pdfimg.geometry_token(section, approved, reviewer=reviewer, driver=driver),
+            pdfimg.geometry_token(sid, approved, reviewer=reviewer, driver=driver),
         )
     except (OSError, ValueError) as e:
         return envelope("error", errors=[str(e)])
     return envelope(
         "ok",
-        artifacts=[str(run_dir / "summaries" / f"{section}.json"), str(run_dir / "approvals.json")],
+        artifacts=[str(run_dir / "summaries" / f"{sid}.json"), str(run_dir / "approvals.json")],
     )
 
 
@@ -1340,23 +1379,24 @@ def op_pdf_raster_draft(run: str, section: str | None, drafts, proposer) -> dict
     if not section:
         return envelope("error", errors=["--section is required with --draft"])
     try:
-        record = pdfimg.register_raster_draft(run_dir, section, _json_arg(drafts), proposer)
+        sid = resolve_pdf_section_id(run_dir, section)  # WR-03: bare canonical resolves
+        record = pdfimg.register_raster_draft(run_dir, sid, _json_arg(drafts), proposer)
     except PdfImgError as e:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError, TypeError) as e:
         return envelope("error", errors=[str(e)])
     triple = _proposal_triple(
         record,
-        f"raster draft proposal for section {section} ({len(record['drafts'])} line(s) "
+        f"raster draft proposal for section {sid} ({len(record['drafts'])} line(s) "
         f"proposed by {record['proposer']}, trusted=False); confirm through geometry "
         "propose/approve before any compute (D-10)",
     )
     return envelope(
         "ok",
         data=triple,
-        artifacts=[str(run_dir / "pdf" / "drafts" / f"{section}.json")],
+        artifacts=[str(run_dir / "pdf" / "drafts" / f"{sid}.json")],
         checkpoints=[
-            {"gate": "pdf_geometry", "action": "propose", "section_id": section, **triple}
+            {"gate": "pdf_geometry", "action": "propose", "section_id": sid, **triple}
         ],
     )
 

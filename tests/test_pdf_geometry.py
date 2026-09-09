@@ -932,6 +932,117 @@ def test_edit_recomputes_lobe_candidates(tmp_path):
     assert on_disk["lobes"] == []
 
 
+def test_geometry_propose_resolves_bare_section(tmp_path):
+    """WR-03: a bare canonical --section (30620) resolves the derived
+    pdf-p0-30620 artifacts on every geometry op — the calibration proposal
+    written with --station holds the station, a raster draft registered under
+    the bare id lands on the derived file, and geometry propose recovers the
+    station from the proposal without repeating --station (G-07-4, D-14)."""
+    from kcs_core import ops, pdfimg
+
+    src = _synthetic_pdf(tmp_path / "sec.pdf")
+    run_dir = start_run(tmp_path, [src])
+    env = ops.op_pdf_calibration_propose(
+        str(run_dir), str(src), 0, "30620", RECT, anchors=_TRACER_ANCHORS_JSON,
+        station="Km30+620",
+    )
+    assert env["status"] == "ok", env
+    assert (run_dir / "pdf" / "calibration" / "pdf-p0-30620.json").exists()
+    assert ops.op_pdf_calibration_approve(str(run_dir), section="30620", reviewer=RV)[
+        "status"
+    ] == "ok"
+    # a raster draft registered under the bare canonical id hits the derived file
+    draft_env = ops.op_pdf_raster_draft(
+        str(run_dir),
+        "30620",
+        json.dumps([{"line_id": "L1", "points": [[100, 500], [150, 495]], "confidence": "high"}]),
+        "antigravity",
+    )
+    assert draft_env["status"] == "ok", draft_env
+    assert (run_dir / "pdf" / "drafts" / "pdf-p0-30620.json").exists()
+
+    # bare section, no --station: the station is recovered from the proposal
+    paths = pdfimg.propose_paths(run_dir, src, 0, RECT)
+    prop = ops.op_pdf_geometry_propose(
+        str(run_dir), str(src), 0, RECT, _picks(paths), section="30620"
+    )
+    assert prop["status"] == "ok", prop
+    assert (run_dir / "summaries" / "pdf-p0-30620.json").exists()
+    assert not any("scan has no words" in e for e in prop["errors"])
+
+
+@pytest.mark.parametrize("bad", ["..\\evil", "../evil"])
+def test_geometry_approve_refuses_traversal_section(tmp_path, bad):
+    """WR-03/T-08-03: op_pdf_geometry_approve refuses a --section containing
+    path separators or traversal before any summaries/ read or write — the
+    five-key error envelope names the unusable id and nothing is written
+    outside the run dir (canon OWASP path-traversal;
+    cad.require_working_dxf precedent, T-07-14)."""
+    from kcs_core.ops import ENVELOPE_KEYS, op_pdf_geometry_approve
+
+    src = _synthetic_pdf(tmp_path / "sec.pdf")
+    run_dir = start_run(tmp_path, [src])
+    env = op_pdf_geometry_approve(str(run_dir), section=bad, reviewer=RV)
+    assert env["status"] == "error"
+    assert sorted(env) == sorted(ENVELOPE_KEYS)
+    assert any("not a usable section id" in e for e in env["errors"])
+    # nothing landed at the traversal target, inside or outside the run dir
+    assert not (run_dir / "evil.json").exists()
+    assert not (run_dir.parent / "evil.json").exists()
+    assert not list((run_dir / "summaries").glob("*.json"))
+
+
+def test_geometry_approve_prefers_live_lobe_preview(tmp_path):
+    """WR-07a: the approve gate validates --lobes against the LIVE
+    preview_lobe_candidates of the current geometry; the stored
+    lobe_candidates list is used only when the summary has no entities at all.
+    A stale stored id (left by any writer that skips the edit-path recompute)
+    is an error envelope with no token, and a no-lobes approve treats the
+    single polygon as a plain component (D-12, D-13)."""
+    from kcs_core import ops, pdfimg
+
+    src = _lobe_pdf(tmp_path / "lobes.pdf")
+    run_dir = start_run(tmp_path, [src])
+    sid = "pdf-p0-30620"
+    env = ops.op_pdf_calibration_propose(
+        str(run_dir), str(src), 0, sid, RECT, anchors=_TRACER_ANCHORS_JSON
+    )
+    assert env["status"] == "ok", env
+    assert ops.op_pdf_calibration_approve(str(run_dir), section=sid, reviewer=RV)["status"] == "ok"
+    paths = pdfimg.propose_paths(run_dir, src, 0, RECT)
+    prop = ops.op_pdf_geometry_propose(
+        str(run_dir), str(src), 0, RECT, _lobe_picks(paths), section=sid, station="Km30+620"
+    )
+    assert prop["status"] == "ok", prop
+    summary = json.loads((run_dir / "summaries" / f"{sid}.json").read_text(encoding="utf-8"))
+    assert len(summary["lobe_candidates"]) == 2
+    stale = max(summary["lobe_candidates"], key=lambda c: Decimal(c["area"]))["id"]
+
+    # collapse the bowtie to ONE polygon directly on disk, leaving the stored
+    # lobe_candidates stale (any writer that skips the edit-path recompute)
+    design_id = summary["roles"]["design"][0]
+    summary["entities"][design_id]["points"] = [
+        {"x": "0", "y": "100", "bulge": "0"},  # (100, 500) through the calibration
+        {"x": "10", "y": "98", "bulge": "0"},  # (200, 520)
+    ]
+    (run_dir / "summaries" / f"{sid}.json").write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    bad = ops.op_pdf_geometry_approve(str(run_dir), section=sid, reviewer=RV, lobes=[stale])
+    assert bad["status"] == "error"
+    assert any("lobe" in e for e in bad["errors"])
+    geo_rows = [t for t in _approvals(run_dir) if t.get("gate") == "pdf_geometry"]
+    assert not geo_rows  # no token written for a stale id
+
+    ok = ops.op_pdf_geometry_approve(str(run_dir), section=sid, reviewer=RV)
+    assert ok["status"] == "ok", ok
+    ed = next(a for a in compute_section_areas(run_dir, sid) if a.kind == "existing-design")
+    assert ed.status == "approved"
+    assert len(ed.components) == 1  # single polygon: a plain component (D-12)
+    assert ed.total == Decimal("10")
+
+
 def test_gapped_fragments_no_billed_edge(tmp_path):
     """G-07-6 (D-12): two fragments that do not meet stay open — the join
     reports the gaps and returns no concatenated polyline, a normalize pick of
