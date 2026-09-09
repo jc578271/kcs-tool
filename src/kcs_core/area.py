@@ -5,6 +5,7 @@ two confirmed summaries is refused (D-03)."""
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -346,6 +347,28 @@ def _token(run_dir: Path, section_id: str) -> dict | None:
     return match
 
 
+def _calibration_licensed(run_dir: Path, section_id: str, summary: dict) -> bool:
+    """CR-01/D-04: a PDF section computes only while a currently valid
+    calibration token covers its summary's calibration block (the D-14
+    two-step gate). A refusal row (approved False) on the live calibration
+    un-licenses compute even though a standing geometry token still matches
+    the full summary — a refusal never becomes agreement on a silent re-run.
+    CAD-confirm sections carry no calibration gate."""
+    if not re.match(r"pdf-p\d+-", str(section_id)):
+        return True
+    approvals_path = run_dir / "approvals.json"
+    if not approvals_path.exists():
+        return False
+    rows = json.loads(approvals_path.read_text(encoding="utf-8"))
+    cal = summary.get("calibration") or {}
+    return any(
+        r.get("gate") == "pdf_calibration"
+        and r.get("section") == section_id
+        and token_valid(r, cal)
+        for r in rows
+    )
+
+
 def _load_excluded_kinds(run_dir: Path) -> dict[tuple[str, str], str]:
     """Mapping of (section_id, kind) -> reason from exceptions.json, so a
     rejected-repair exclusion can omit that kind from approved totals (D-10,
@@ -395,6 +418,17 @@ def compute_section_areas(run_dir: Path, section_id: str) -> list[StationArea]:
     if token is None or not token_valid(token, target):
         raise AreaError([f"summary hash mismatch for section {section_id}"])
 
+    # CR-01/D-04: the calibration gate is the other half of the two-step D-14
+    # license — a rejected or unapproved calibration never computes, even with
+    # a standing geometry token on the full summary.
+    if not _calibration_licensed(run_dir, section_id, target):
+        raise AreaError(
+            [
+                f"no valid pdf_calibration token for section {section_id}; "
+                "approve (or re-propose) the calibration first (D-04, D-14)"
+            ]
+        )
+
     ed = _compute_pair(target, "existing-design", ("existing", "design"))
     na = target.get("not_applicable", {})
     kinds = [ed]
@@ -443,6 +477,9 @@ def compute_areas(run_dir: Path) -> dict:
         data = json.loads(summary_path.read_text(encoding="utf-8"))
         token = _token(run_dir, sid)
         if token is None or not token_valid(token, data):
+            complete = False
+            continue
+        if not _calibration_licensed(run_dir, sid, data):  # CR-01: rejected calibration pauses
             complete = False
             continue
         kinds = compute_section_areas(run_dir, sid)

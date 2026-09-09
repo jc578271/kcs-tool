@@ -26,6 +26,22 @@ def _confirm(run_dir, summary):
     return run_dir / "summaries" / f"{summary['section_id']}.json"
 
 
+def _discover(run_dir, summary):
+    """One non-excluded sections.json row, as geometry propose persists it."""
+    from kcs_core.result import write_sections
+
+    write_sections(
+        run_dir,
+        [
+            {
+                "section_id": summary["section_id"],
+                "station": summary["station"],
+                "excluded": False,
+            }
+        ],
+    )
+
+
 def _line_entity(layer, p1, p2, text=None):
     return {
         "dxftype": "LWPOLYLINE",
@@ -422,3 +438,72 @@ def test_exception_order(tmp_path, tracer_summary):
     ed = [a for a in areas if a.kind == "existing-design"][0]
     ids = [e["id"] for e in ed.exceptions]
     assert ids == sorted(ids)
+
+
+def _pdf_summary(tracer_summary):
+    """tracer_summary under the derived pdf namespace with a calibration block,
+    as op_pdf_geometry_approve persists it (D-14)."""
+    s = dict(tracer_summary, section_id="pdf-p0-30620")
+    s["calibration"] = {"s_h": "0.1", "s_v": "0.1", "tim": ["100", "500"], "datum": ["100", "500"]}
+    return s
+
+
+def test_rejected_calibration_blocks_compute(tmp_path, tracer_summary):
+    """CR-01/D-04: a pdf-p section whose live calibration was refused
+    (approved False on the current content) never computes on the standing
+    geometry token — a refusal does not become agreement on a silent re-run.
+    A currently valid calibration token keeps licensing it (D-14)."""
+    from kcs_core.area import compute_areas
+    from kcs_core.profile import summary_hash
+    from kcs_core.result import write_approvals
+
+    run_dir = _setup_run(tmp_path)
+    s = _pdf_summary(tracer_summary)
+    _confirm(run_dir, s)  # geometry token over the full summary
+    _discover(run_dir, s)
+    cal = s["calibration"]
+    write_approvals(
+        run_dir,
+        {
+            "section": s["section_id"],
+            "summary_hash": summary_hash(cal),
+            "approved": False,
+            "reason": "scales wrong",
+            "gate": "pdf_calibration",
+        },
+    )
+    with pytest.raises(AreaError) as ei:
+        compute_section_areas(run_dir, s["section_id"])
+    assert "pdf_calibration" in str(ei.value)
+    payload = compute_areas(run_dir)
+    assert payload["run_status"] == "paused"
+    assert s["section_id"] not in payload["sections"]
+
+    # a currently approved calibration row for the same block licenses compute
+    write_approvals(
+        run_dir,
+        {
+            "section": s["section_id"],
+            "summary_hash": summary_hash(cal),
+            "approved": True,
+            "gate": "pdf_calibration",
+            "reviewer": "QC1",
+        },
+    )
+    areas = compute_section_areas(run_dir, s["section_id"])
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    assert ed.total == Decimal(20)
+
+
+def test_cad_section_needs_no_calibration_token(tmp_path, tracer_summary):
+    """CR-01: the calibration gate applies only to the derived pdf-p namespace;
+    a CAD-confirm section computes exactly as before."""
+    from kcs_core.area import compute_areas
+
+    run_dir = _setup_run(tmp_path)
+    _confirm(run_dir, tracer_summary)
+    _discover(run_dir, tracer_summary)
+    areas = compute_section_areas(run_dir, "sec-30620")
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    assert ed.total == Decimal(20)
+    assert compute_areas(run_dir)["run_status"] == "complete"
