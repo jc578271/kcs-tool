@@ -23,7 +23,7 @@ affects: [08-04 MCP tool wiring, 08-05 UAT and AGY tracer evidence, MAP-07]
 actuals:
   tokens: 6784    # 27136 diff chars / 4 over the files actually changed
   tasks: 3
-  commits: 3      # MEASURED: git rev-list --count 677322b..HEAD after the docs commit
+  commits: 4      # MEASURED: git rev-list --count 677322b..HEAD after the docs + self-check commits
 
 # Tech tracking
 tech-stack:
@@ -208,3 +208,10 @@ None - no external service configuration required.
 ---
 *Phase: 08-carryover-gates-and-agy-tracer*
 *Completed: 2026-09-09*
+
+## Self-Check: PASSED
+
+- FOUND: 08-03-SUMMARY.md (this file, committed in ee17b17)
+- FOUND: d04c238 (Task 2), 6c32df4 (Task 3), ee17b17 (plan metadata)
+- commits measured from plan base 677322b: 4 (2 production + docs + self-check)
+- STATE.md position advanced to plan 4 of 5; stopped-at "Completed 08-03-PLAN.md"
