@@ -5,11 +5,11 @@ milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 08
 current_phase_name: Carryover Gates and AGY Tracer
 status: executing
-stopped_at: Completed 08-02-PLAN.md
-last_updated: "2026-09-09T08:20:53.748Z"
+stopped_at: Completed 08-03-PLAN.md
+last_updated: "2026-09-09T08:51:59.142Z"
 last_activity: 2026-09-09
 last_activity_desc: Phase 08 execution started
-state_head: "0b97c80a616ade3d64ec93867fb81abb8cd1a447"
+state_head: 6c32df48132b80f827cc9a98e357647a7e9984f4
 progress:
   total_phases: 6
   completed_phases: 0
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-09)
 ## Current Position
 
 Phase: 08 (Carryover Gates and AGY Tracer) — EXECUTING
-Plan: 3 of 5
+Plan: 4 of 5
 Status: Ready to execute
 Last activity: 2026-09-09 — Phase 08 execution started
 
@@ -105,6 +105,7 @@ Progress: [░░░░░░░░░░] 0% (milestone v1.1)
 | Phase 07 P09 | 8 | 2 tasks | 2 files |
 | Phase 08 P01 | 13 | 2 tasks | 4 files |
 | Phase 08 P02 | 11 | 3 tasks | 7 files |
+| Phase 08 P03 | 10 | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -190,6 +191,7 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 08]: 08-02: WR-04 fixed as a gate filter inside area._token (skip pdf_calibration rows) — CAD confirm rows keep working and the calibration gate never licenses compute — Gate filter plus the standing geometry token is the whole fix; a second ledger was never needed, and goldens reference no k-region component ids (verified before adjusting the two single-polygon assertions)
 - [Phase 08]: 08-02: require_recorded_source guards every PDF/image document opener (7 call sites) and approval tokens splat official_provenance at row level like lift/dossier, so fresh PDF rows classify current with audit.py untouched — One shared guard and one row shape close WR-02/WR-01 for CLI and MCP at once; render_overlay was added beyond the plan's named call sites because it opens the source document itself (Rule 2)
 - [Phase 08]: 08-02: geometry approve/draft/edit resolve a bare canonical --section through resolve_pdf_section_id and refuse traversal sections before any summaries/ read; --lobes validates against the live preview only — One resolver helper plus resolve_calibration_path keeps every op on the same artifacts (WR-03); live-preview-first (WR-07a) makes a stale stored lobe list a last-resort fallback only when the summary has no entities
+- [Phase 08]: Approved pydantic>=2.13,<3 declaration at the plan 08-03 blocking-human package-legitimacy checkpoint; the decision was made by the human user, not an agent (T-08-SC). Wheel already installed transitively via mcp 1.29.1; duplicate mcp pin removed. — The decision is human-approved and recorded verbatim; the specifier is bounded >=2.13,<3 and the project is the canonical github.com/pydantic/pydantic.
 
 ### Pending Todos
 
@@ -220,6 +222,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-09T08:20:23.379Z
-Stopped at: Completed 08-02-PLAN.md
+Last session: 2026-09-09T08:51:59.120Z
+Stopped at: Completed 08-03-PLAN.md
 Resume file: None
