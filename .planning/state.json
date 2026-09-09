@@ -6,7 +6,7 @@
     {
       "number": "08",
       "name": "Carryover Gates and AGY Tracer",
-      "status": "pending"
+      "status": "completed"
     },
     {
       "number": "09",
@@ -35,9 +35,9 @@
     }
   ],
   "next": {
-    "command": "/gsd:progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 08 of 6 · 0% · executing"
+    "command": "/gsd:plan 09",
+    "label": "Plan Phase 09 (Vector PDF and XLSX Evidence)",
+    "reason": "Phase 08 complete (1/6 · 17%) · ready to plan Phase 09"
   },
-  "updated_at": "2026-09-09T08:02:03.708Z"
+  "updated_at": "2026-09-09T22:30:00.000Z"
 }
