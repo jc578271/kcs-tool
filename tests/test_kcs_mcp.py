@@ -284,6 +284,9 @@ INTEGRATE_TOOLS = {
     "pdf_volume",
     "pdf_join",
     "pdf_select_primary",
+    "pdf_reject",
+    "pending",
+    "host_probe",
 }
 
 PROPOSAL_APPROVE_NAMES = (
@@ -432,6 +435,30 @@ async def test_parity_volume(tmp_path):
     assert mcp_n["data"]["totals_displayed"] == expected
     # the core-direct driver rewrote volume.json to the identical bytes
     assert (run_dir / "volume.json").read_bytes() == cli_volume_bytes
+
+
+@pytest.mark.anyio
+async def test_host_probe_envelope_fail_closed(tmp_path):
+    """The in-memory client has no elicitation callback, so ctx.elicit errors:
+    host_probe must turn that into an honest probe record inside the five-key
+    envelope (status ok means RECORDED, not that a human confirmed anything —
+    D-02/T-08-01), with runs/<run>/host_probe.json carrying elicitation
+    "error" plus the captured error text and no traceback in the envelope."""
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    src = _combined_csv(tmp_path)
+    run_dir = start_run(tmp_path, [src])
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool("host_probe", {"run": str(run_dir)})
+    envelope = json.loads(result.content[0].text)
+    assert set(envelope) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    assert envelope["status"] == "ok", envelope
+    assert not any("Traceback" in str(e) for e in envelope["errors"])
+    stored = json.loads((run_dir / "host_probe.json").read_text(encoding="utf-8"))
+    assert stored["elicitation"] == "error"
+    assert stored["detail"]
+    assert "declared_by_client" in stored["client"]
 
 
 # --- ING-05 Wave 0: PDF/image MCP surface (07-01; tools landed in 07-02) ---

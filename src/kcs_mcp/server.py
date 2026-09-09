@@ -12,11 +12,19 @@ import json
 import logging
 import sys
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import Context, FastMCP
+from pydantic import BaseModel
 
 from kcs_core import ops
 
 mcp = FastMCP("kcs")
+
+
+class Probe(BaseModel):
+    """Elicitation schema for host_probe (D-02): one primitive ack field, the
+    minimal form an agent client could auto-answer and a human would see."""
+
+    ack: bool
 
 
 def _dumps(envelope: dict) -> str:
@@ -473,6 +481,56 @@ def pdf_select_primary(run: str, canonical_id: str, section: str) -> str:
     """Name the primary section among candidates sharing one canonical station;
     the others become excluded traceable references (D-04)."""
     return _dumps(ops.op_pdf_select_primary(run, canonical_id, section))
+
+
+# ---------------------------------------------------------------------------
+# decision ops (08-03/08-04: reject D-04, pending D-12/D-13, host probe D-02)
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def pdf_reject(run: str, section: str, reason: str, reviewer: str) -> str:
+    """Record one calibration-proposal rejection as an append-only
+    approvals.json decision row (official; explicit reviewer required,
+    driver=mcp, D-04/D-14)."""
+    return _dumps(ops.op_pdf_reject(run, section, reason, reviewer=reviewer, driver="mcp"))
+
+
+@mcp.tool()
+def pending(run: str) -> str:
+    """List decision gates awaiting a human decision, read from persisted run
+    artifacts only; a locked run reports the lock (D-12, D-13)."""
+    return _dumps(ops.op_pending(run))
+
+
+@mcp.tool()
+async def host_probe(run: str, ctx: Context, root: str | None = None) -> str:
+    """Probe the connected client for MCP elicitation support and record the
+    observation verbatim into runs/<run>/host_probe.json (MAP-07, D-02, D-11).
+    ok means the observation was RECORDED — never that a human confirmed
+    anything; an agent summary or a driver label is not host evidence (D-11)
+    and a missing elicitation channel stays human_needed with no local
+    fallback (D-02)."""
+    declared = None
+    if ctx.session is not None and ctx.session.client_params is not None:
+        declared = ctx.session.client_params.capabilities.elicitation is not None
+    try:
+        result = await ctx.elicit(
+            "Xác nhận con người: bạn có thấy biểu mẫu này không? / Human confirm: "
+            "do you see this form?",
+            Probe,
+        )
+        probe = {"elicitation": result.action, "client": {"declared_by_client": declared}}
+        data = getattr(result, "data", None)
+        if data is not None:
+            probe["ack"] = bool(getattr(data, "ack", None))
+    except Exception as e:  # e.g. "Method not found" from a client without elicitation
+        probe = {
+            "elicitation": "error",
+            "detail": str(e)[:500],
+            "client": {"declared_by_client": declared},
+        }
+    return _dumps(ops.op_host_probe(run, probe, root=root))
 
 
 def main() -> None:
