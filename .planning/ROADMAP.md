@@ -72,7 +72,7 @@ v1.1 đưa kỹ sư KCS từ PDF vector hoặc scan rõ đến bảng khối lư
   4. Kỹ sư nhận đề xuất bảng vector giữ đúng liên kết hàng–cột–tiêu đề–cấu kiện–đơn vị với locator từng ô, và đọc bảng cống XLSX phân biệt rõ giá trị, công thức và cached value kèm file/sheet/cell; bảng nhận nhầm khung tên hoặc cấu trúc chưa rõ phải chờ duyệt, và ô thiếu cache, lỗi công thức hay tham chiếu ngoài chưa kiểm chứng được bị gắn vấn đề thay vì bị coi là đáp án đã duyệt
   5. Kỹ sư xem bằng chứng nguồn cạnh từng đề xuất PDF/XLSX, sửa hoặc từ chối trường/lưới/toán hạng rồi xác nhận nội dung cụ thể; khi đổi nguồn, tập trang, toán hạng, đơn vị, quy tắc hay kết quả, hệ thống yêu cầu duyệt lại phần phụ thuộc, token cũ không cấp quyền cho nội dung mới và lịch sử quyết định không bị ghi đè
 
-**Plans:** 6 plans
+**Plans:** 7 plans
 
 **Wave 1**
 
@@ -96,7 +96,11 @@ v1.1 đưa kỹ sư KCS từ PDF vector hoặc scan rõ đến bảng khối lư
 
 **Wave 6** *(blocked on Wave 5 completion)*
 
-- [ ] 09-06-PLAN.md — Convention gate, extract vs operand, batch edit, eval prep, regression (PDF-06, MAP-05, MAP-06, D-13..D-16)
+- [ ] 09-06-PLAN.md — Convention gate, extract vs operand, batch edit (PDF-06, MAP-05, MAP-06, D-13..D-16)
+
+**Wave 7** *(blocked on Wave 6 completion)*
+
+- [ ] 09-07-PLAN.md — Eval-prep artifacts + full-suite golden regression (MAP-05, MAP-06)
 
 ### Phase 10: Clear-Scan OCR and Uncertainty
 
@@ -184,7 +188,7 @@ Phases execute in numeric order: 08 → 09 → 10 → 11 → 12 → 13. Phase 11
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 08. Carryover Gates and AGY Tracer | 5/5 | Complete   | 2026-09-09 |
-| 09. Vector PDF and XLSX Evidence | 0/6 | Planned | - |
+| 09. Vector PDF and XLSX Evidence | 0/7 | Planned | - |
 | 10. Clear-Scan OCR and Uncertainty | 0/TBD | Not started | - |
 | 11. Culvert Takeoff | 0/TBD | Not started | - |
 | 12. Reconciliation and Controlled Outputs | 0/TBD | Not started | - |
