@@ -200,13 +200,93 @@ def test_na_asbuilt_unavailable(tmp_path, tracer_summary):
     assert by_kind["existing-design"].total == Decimal(20)
 
 
+def _summary_with_two_lobe_k_region(tracer_summary):
+    """tracer_summary plus a k95 region whose open lines polygonize to TWO
+    polygons (two squares at y=10..12, clear of the tracer lines): each paid
+    component must keep its centroid-hash lobe id (WR-05, G-07-2)."""
+    s = dict(tracer_summary)
+    s["not_applicable"] = {}
+    handles: list[str] = []
+    ents = {}
+    for base, prefix in ((0, "A"), (10, "B")):
+        ring = [(base, 10), (base + 2, 10), (base + 2, 12), (base, 12)]
+        for i in range(4):
+            hid = f"{prefix}{i}"
+            handles.append(hid)
+            ents[hid] = _line_entity("K95", ring[i], ring[(i + 1) % 4])
+    s["entities"] = dict(s["entities"])
+    s["entities"].update(ents)
+    s["roles"] = dict(s["roles"])
+    s["roles"]["k-boundary"] = handles
+    s["k_regions"] = [
+        {
+            "class": "k95",
+            "region_id": "k95-30620-a",
+            "provenance_text": "K95",
+            "suggested_order": [],
+            "handles": handles,
+        }
+    ]
+    return s
+
+
+def test_k_region_keeps_lobe_component_id(tmp_path, tracer_summary):
+    """WR-05: a k-region polygonizing to MORE THAN ONE polygon keeps each
+    component's centroid-hash lobe id from _build_kind_geometry; region_id is a
+    separate field, never a rewritten component_id — preview names and the
+    areas.json audit identity stay the same ids (G-07-2, T-07-16)."""
+    from kcs_core.area import preview_lobe_candidates
+
+    run_dir = _setup_run(tmp_path)
+    s = _summary_with_two_lobe_k_region(tracer_summary)
+    cands = [c for c in preview_lobe_candidates(s) if c["kind"] == "k95"]
+    assert len(cands) == 2
+    s["lobes"] = [c["id"] for c in cands]
+    _confirm(run_dir, s)
+    areas = compute_section_areas(run_dir, "sec-30620")
+    k95 = [a for a in areas if a.kind == "k95"][0]
+    assert k95.status == "approved"
+    assert {c["component_id"] for c in k95.components} == {c["id"] for c in cands}
+    assert all(c["region_id"] == "k95-30620-a" for c in k95.components)
+    assert k95.total == Decimal(8)
+
+
+def test_calibration_row_does_not_shadow_geometry_token(tmp_path, tracer_summary):
+    """WR-04: a legal re-approve of an unchanged calibration appends a later
+    pdf_calibration row whose summary_hash covers only the calibration block.
+    Compute must keep resolving the standing confirm token (full-summary hash)
+    instead of the shadowing calibration row — the section must not pause."""
+    from kcs_core.profile import summary_hash
+    from kcs_core.result import write_approvals
+
+    run_dir = _setup_run(tmp_path)
+    _confirm(run_dir, tracer_summary)
+    cal_block = {"s_h": "0.1", "s_v": "0.1", "tim": ["0", "0"], "datum": ["0", "0"]}
+    write_approvals(
+        run_dir,
+        {
+            "section": tracer_summary["section_id"],
+            "summary_hash": summary_hash(cal_block),
+            "approved": True,
+            "gate": "pdf_calibration",
+            "reviewer": "Nguyen Van A",
+        },
+    )
+    areas = compute_section_areas(run_dir, "sec-30620")
+    ed = [a for a in areas if a.kind == "existing-design"][0]
+    assert ed.total == Decimal(20)
+
+
 def test_k_region_confirmed_class(tmp_path, tracer_summary):
     run_dir = _setup_run(tmp_path)
     _confirm(run_dir, _summary_with_k_region(tracer_summary))
     areas = compute_section_areas(run_dir, "sec-30620")
     k95 = [a for a in areas if a.kind == "k95"][0]
     assert k95.total == Decimal(4)
-    assert k95.components[0]["component_id"] == "k95-30620-a"
+    # WR-05: the preserved _build_kind_geometry id stays on the component and
+    # region_id rides as a separate field (never a rewritten component_id)
+    assert k95.components[0]["component_id"] == "k95-30620-0"
+    assert k95.components[0]["region_id"] == "k95-30620-a"
     assert k95.components[0]["provenance_text"] == "K95"
 
 
@@ -216,7 +296,8 @@ def test_k_suggested_order_not_identity(tmp_path, tracer_summary):
     areas = compute_section_areas(run_dir, "sec-30620")
     k95 = [a for a in areas if a.kind == "k95"][0]
     assert k95.components[0]["suggested_order"] == ["bottom", "top"]
-    assert k95.components[0]["component_id"] == "k95-30620-a"
+    assert k95.components[0]["component_id"] == "k95-30620-0"
+    assert k95.components[0]["region_id"] == "k95-30620-a"
 
 
 def test_disconnected_sum(tmp_path, tracer_summary):

@@ -308,8 +308,12 @@ def _compute_k_region(summary, region: dict) -> StationArea:
     components, exceptions, total = _build_kind_geometry(
         summary, kind, region.get("handles", [])
     )
-    for i, c in enumerate(components):
-        c["component_id"] = region_id if i == 0 else f"{region_id}-{i}"
+    # WR-05: keep the centroid-hash component_id _build_kind_geometry gave each
+    # component (the confirmed lobe id for multi-polygon regions) so preview
+    # names and the areas.json audit identity never diverge; region_id rides as
+    # a separate field. The unconfirmed-lobe exclusion already ran above.
+    for c in components:
+        c["region_id"] = region_id
         c["provenance_text"] = region.get("provenance_text")
         c["suggested_order"] = region.get("suggested_order")
     return StationArea(station, kind, "approved", components, total, exceptions)
@@ -322,9 +326,13 @@ def _unavailable(station: Station, kind: str, reason: str) -> StationArea:
 
 
 def _token(run_dir: Path, section_id: str) -> dict | None:
-    """Last approved ledger row for the section, or None (D-05, CR-01). The
-    ledger is append-only; a stale first token can never license compute after a
-    later re-confirm, so compute resolves to the most recent approved row."""
+    """Last approved ledger row for the section that can license compute, or
+    None (D-05, CR-01, WR-04). The ledger is append-only; a stale first token
+    can never license compute after a later re-confirm, so compute resolves to
+    the most recent approved row — but a pdf_calibration row hashes the
+    calibration block alone, never the full summary, so the gate filter skips
+    it: a legal calibration re-approve cannot shadow a standing pdf_geometry
+    or CAD confirm token and pause the section (WR-04)."""
     approvals_path = run_dir / "approvals.json"
     if not approvals_path.exists():
         return None
@@ -332,6 +340,8 @@ def _token(run_dir: Path, section_id: str) -> dict | None:
     match = None
     for token in approvals:
         if token.get("section") == section_id and token.get("approved") is True:
+            if token.get("gate") == "pdf_calibration":
+                continue  # WR-04: the calibration gate never licenses compute
             match = token
     return match
 
