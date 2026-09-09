@@ -2,6 +2,7 @@
 functions are wrapped by the MCP driver in Phase 6."""
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -27,6 +28,7 @@ from kcs_core.ops import (
     op_lift_approve_section,
     op_lift_commit,
     op_lift_preview,
+    op_pending,
     op_remaining,
     op_pdf_calibration_approve,
     op_pdf_calibration_propose,
@@ -35,6 +37,7 @@ from kcs_core.ops import (
     op_pdf_join,
     op_pdf_pages,
     op_pdf_paths,
+    op_pdf_reject,
     op_pdf_regions,
     op_pdf_raster_draft,
     op_pdf_select_primary,
@@ -86,6 +89,15 @@ def _cmd_parse_station(args: argparse.Namespace) -> int:
 
 def _cmd_check(args: argparse.Namespace) -> int:
     return render_envelope(op_check(args.run))
+
+
+def _cmd_pending(args: argparse.Namespace) -> int:
+    """kcs pending --run: the decision-gate lister (D-12, D-13). Prints the
+    full envelope JSON (the pending list is the payload); exit 0 ok, 1 error,
+    2 paused-or-locked — the same contract as kcs check."""
+    env = op_pending(args.run)
+    print(json.dumps(env, ensure_ascii=False, indent=2))
+    return _envelope_exit_code(env["status"])
 
 
 def render_envelope(env: dict) -> int:
@@ -273,6 +285,12 @@ def _cmd_pdf(args: argparse.Namespace) -> int:
     if args.approve_calibration:
         return render_envelope(
             op_pdf_calibration_approve(args.run, args.section, reviewer=args.reviewer)
+        )
+    if args.reject_calibration:
+        return render_envelope(
+            op_pdf_reject(
+                args.run, args.section, args.reason, reviewer=args.reviewer, driver="cli"
+            )
         )
     if args.paths:
         return render_envelope(op_pdf_paths(args.run, args.source, args.page, args.rect))
@@ -585,6 +603,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="approve the persisted calibration proposal (D-14 step 1)",
     )
     pdf_action.add_argument(
+        "--reject-calibration",
+        action="store_true",
+        help="record the rejection as an append-only decision row with --reason "
+        "and --reviewer (D-04)",
+    )
+    pdf_action.add_argument(
         "--paths", action="store_true", help="candidate vector paths in a region (D-09)"
     )
     pdf_action.add_argument(
@@ -645,7 +669,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_pdf.add_argument(
         "--reviewer", default=None, help="reviewer name for approval tokens (required)"
     )
+    p_pdf.add_argument(
+        "--reason", help="rejection reason (--reject-calibration; required, D-04)"
+    )
     p_pdf.set_defaults(func=_cmd_pdf)
+
+    p_pending = sub.add_parser(
+        "pending",
+        help="list decision gates awaiting a human from persisted artifacts "
+        "(D-12, D-13); locked runs report the lock",
+    )
+    p_pending.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_pending.set_defaults(func=_cmd_pending)
 
     return parser
 

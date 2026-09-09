@@ -406,3 +406,193 @@ def test_dossier_select_templates_root_default(tmp_path, monkeypatch):
     env = op_dossier_select(str(run_dir), "30620", "30800", "K95")
     assert env["status"] == "error"
     assert "no templates root found" in " ".join(env.get("errors", []))
+
+
+# ---------------------------------------------------------------------------
+# 08-03 decision ops (D-04 reject, D-12/D-13 pending, D-02 host probe)
+# ---------------------------------------------------------------------------
+
+PDF_RECT = (70, 380, 260, 520)
+
+
+def _ops_anchors(**overrides):
+    """The tracer calibration anchors as the ops anchors JSON argument
+    (mirror of test_pdf_calibration._ops_anchors — importlib mode cannot
+    import sibling test modules)."""
+    data = {
+        "h": [[100, 500], [200, 500]],
+        "real_distance": "10",
+        "v": [[80, 400], [80, 500]],
+        "real_delta": "10",
+        "tim": [100, 500],
+        "datum": [100, 500],
+        "datum_elev": "100",
+    }
+    data.update(overrides)
+    return json.dumps(data)
+
+
+def _synthetic_pdf(path, texts=("Km30+620", "Km30+640")):
+    """Two-page vector PDF with known geometry and station words (mirror of
+    test_pdf_calibration._synthetic_pdf)."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    for n in range(2):
+        page = doc.new_page(width=842, height=595)
+        shape = page.new_shape()
+        for a, b in (
+            ((100, 500), (200, 500)),
+            ((100, 480), (200, 480)),
+            ((100, 500), (100, 480)),
+            ((200, 500), (200, 480)),
+            ((80, 400), (80, 500)),
+        ):
+            shape.draw_line(pymupdf.Point(*a), pymupdf.Point(*b))
+            shape.finish(color=(0, 0, 0), width=1)
+            shape.commit()
+        page.insert_text((80, 395), texts[n], fontsize=10)
+    doc.save(path)
+    doc.close()
+    return path
+
+
+def _pdf_calibration_run(tmp_path, anchors=None):
+    """A run whose recorded source is the synthetic PDF, with one derived
+    calibration proposal via the real op flow."""
+    from kcs_core.ops import op_pdf_calibration_propose
+    from kcs_core.run import start_run
+
+    src = _synthetic_pdf(tmp_path / "sec.pdf")
+    run_dir = start_run(tmp_path, [src])
+    env = op_pdf_calibration_propose(
+        str(run_dir), str(src), 0, "30620", PDF_RECT, anchors=anchors or _ops_anchors()
+    )
+    assert env["status"] == "ok", env.get("errors")
+    return run_dir, src
+
+
+def test_pdf_reject_records_decision(tmp_path):
+    """D-04: op_pdf_reject appends a content-hash-bound approvals.json row with
+    approved=False + reason and the D-14 provenance block;
+    classify_decisions renders it 'rejected' with audit.py untouched; a later
+    propose+approve of NEW content still works (append-only ledger); a missing
+    reason and the generic 'human' reviewer each return an error envelope."""
+    from kcs_core.audit import classify_decisions
+    from kcs_core.ops import (
+        op_pdf_calibration_approve,
+        op_pdf_calibration_propose,
+        op_pdf_reject,
+    )
+    from kcs_core.profile import summary_hash
+
+    run_dir, src = _pdf_calibration_run(tmp_path)
+    env = op_pdf_reject(
+        str(run_dir), "pdf-p0-30620", "scales do not match the title block", reviewer="QC1"
+    )
+    assert env["status"] == "ok", env.get("errors")
+    ledger = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    row = next(r for r in ledger if r.get("gate") == "pdf_calibration")
+    assert row["approved"] is False
+    assert row["reason"] == "scales do not match the title block"
+    assert row["reviewer"] == "QC1"
+    assert row["section"] == "pdf-p0-30620"
+    assert row["summary_hash"] == summary_hash(row["canonical_payload"])
+    assert row["human_evidence"] == {"mechanism": "agent_param", "human_confirmed": False}
+    classified = classify_decisions(
+        {
+            "approvals": ledger,
+            "remaining_approvals": [],
+            "lift_approvals": [],
+            "dossier_approvals": [],
+        },
+        {},
+    )
+    assert next(r for r in classified if r.get("gate") == "pdf_calibration")["decision"] == (
+        "rejected"
+    )
+
+    # append-only: NEW calibration content for the same section can still be
+    # proposed and approved after the rejection
+    env = op_pdf_calibration_propose(
+        str(run_dir), str(src), 0, "30620", PDF_RECT, anchors=_ops_anchors(real_distance="20")
+    )
+    assert env["status"] == "ok", env.get("errors")
+    env = op_pdf_calibration_approve(str(run_dir), section="30620", reviewer="QC1")
+    assert env["status"] == "ok", env.get("errors")
+    ledger = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    approved = [
+        r for r in ledger if r.get("gate") == "pdf_calibration" and r.get("approved") is True
+    ]
+    assert len(approved) == 1
+    assert approved[0]["summary_hash"] != row["summary_hash"]
+
+    assert op_pdf_reject(str(run_dir), "pdf-p0-30620", None, reviewer="QC1")["status"] == "error"
+    assert op_pdf_reject(str(run_dir), "pdf-p0-30620", "r", reviewer="human")["status"] == "error"
+
+
+def test_op_pending_lists_awaiting_gates(tmp_path):
+    """D-12/D-13: after propose, pending lists the calibration gate with
+    pending_count 1 and the next action; after approve the run is ok with
+    nothing pending — read from persisted artifacts only, no state store."""
+    from kcs_core.ops import op_pdf_calibration_approve, op_pending
+
+    run_dir, _src = _pdf_calibration_run(tmp_path)
+    env = op_pending(str(run_dir))
+    assert env["status"] == "paused"
+    assert env["data"]["pending_count"] == 1
+    item = env["data"]["pending"][0]
+    assert item["gate"] == "pdf_calibration"
+    assert item["section_id"] == "pdf-p0-30620"
+    assert item["action"] == "approve or reject"
+    assert item["artifact"].endswith("pdf-p0-30620.json")
+
+    env = op_pdf_calibration_approve(str(run_dir), section="30620", reviewer="QC1")
+    assert env["status"] == "ok", env.get("errors")
+    env = op_pending(str(run_dir))
+    assert env["status"] == "ok"
+    assert env["data"] == {"pending_count": 0, "pending": []}
+
+
+def test_op_pending_locked_run_reports_lock(tmp_path):
+    """D-12/D-13: a locked run reports the lock and never a pending list. The
+    lock comes from a recorded source whose bytes changed — tabular.json is a
+    run artifact, not a recorded source, so tampering it cannot lock a run."""
+    from kcs_core.ops import op_pending
+
+    run_dir, src = _pdf_calibration_run(tmp_path)
+    src.write_bytes(b"%PDF-1.4 tampered")
+    env = op_pending(str(run_dir))
+    assert env["status"] == "paused"
+    assert env["data"] == "locked"
+    assert env["errors"], "the lock reason must be surfaced, never a pending list"
+
+
+def test_op_host_probe_writes_artifact(tmp_path):
+    """D-02/T-08-01: op_host_probe records the caller's honest observation as
+    runs/<run>/host_probe.json ({at, ...probe}) guarded by require_run_artifact
+    and never derives human_confirmed; an invalid elicitation value returns an
+    error envelope naming the allowed values."""
+    from kcs_core.ops import op_host_probe
+    from kcs_core.run import start_run
+
+    src = tmp_path / "doc.pdf"
+    src.write_bytes(b"%PDF-1.4 recorded")
+    run_dir = start_run(tmp_path, [src])
+
+    bad = op_host_probe(str(run_dir), {"elicitation": "maybe"})
+    assert bad["status"] == "error"
+    assert "accept, decline, cancel, error, not_probed" in " ".join(bad["errors"])
+    assert not (run_dir / "host_probe.json").exists()
+
+    env = op_host_probe(
+        str(run_dir),
+        {"elicitation": "error", "client": "antigravity", "detail": "Method not found"},
+    )
+    assert env["status"] == "ok"
+    assert set(env) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    stored = json.loads((run_dir / "host_probe.json").read_text(encoding="utf-8"))
+    assert stored["elicitation"] == "error"
+    assert stored["client"] == "antigravity"
+    assert stored["detail"] == "Method not found"
+    assert datetime.fromisoformat(stored["at"]).tzinfo is not None

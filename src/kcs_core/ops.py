@@ -9,6 +9,8 @@ the single home — no handler logic is duplicated in kcs_mcp."""
 import json
 import shutil
 import hashlib
+import re
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import SimpleNamespace
@@ -63,6 +65,7 @@ from kcs_core.profile import (
     confirm_section,
     effective_gap_tolerance,
     load_profile,
+    official_provenance,
     summary_hash,
     token_valid,
 )
@@ -1047,6 +1050,178 @@ def op_pdf_calibration_approve(
     except (OSError, ValueError) as e:
         return envelope("error", errors=[str(e)])
     return envelope("ok", artifacts=[str(run_dir / "approvals.json")])
+
+
+# ---------------------------------------------------------------------------
+# decision ops (08-03: reject D-04, pending D-12/D-13, host probe D-02)
+# ---------------------------------------------------------------------------
+
+
+def op_pdf_reject(
+    run: str, section: str | None = None, reason: str | None = None,
+    reviewer=None, driver: str = "cli",
+) -> dict:
+    """Record a calibration-proposal rejection as an append-only approvals.json
+    decision row (D-04), the argument-validation-then-ledger shape of
+    op_repair_reject. The row carries the D-14 provenance block, so
+    classify_decisions renders it 'rejected' with audit.py unchanged; a later
+    approve of new content stays valid (append-only ledger, D-04)."""
+    run_dir = resolve_run(run)
+    if not section:
+        return envelope("error", errors=["--section is required with --reject-calibration"])
+    if not reason:
+        return envelope("error", errors=["--reason is required with --reject-calibration"])
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
+    try:
+        path = pdfimg.resolve_calibration_path(run_dir, section)
+        proposal = _load_json(path)
+    except PdfImgError as e:
+        return _error_envelope(e)
+    if not proposal:
+        return envelope(
+            "error",
+            errors=[
+                f"no calibration proposal for section {section}; run kcs pdf --calibrate first"
+            ],
+        )
+    stored = str(proposal.get("section") or section)
+    payload = proposal.get("calibration") or {}
+    try:
+        write_approvals(
+            run_dir,
+            {
+                "section": stored,
+                "summary_hash": summary_hash(payload),
+                "approved": False,
+                "reason": reason,
+                "gate": "pdf_calibration",
+                **official_provenance(
+                    "pdf_calibration",
+                    "pdf_calibration_reject",
+                    f"calibration proposal for section {stored} rejected: {reason}",
+                    payload,
+                    reviewer,
+                    driver=driver,
+                ),
+            },
+        )
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", artifacts=[str(run_dir / "approvals.json")])
+
+
+def op_pending(run: str) -> dict:
+    """List decision gates awaiting a human, from persisted artifacts only
+    (D-12, D-13): each pdf/calibration proposal without a token_valid
+    pdf_calibration row, and each pdf geometry summary without a token_valid
+    pdf_geometry row. verify_sources runs FIRST — a locked run reports the lock
+    and never a pending list. No new state store; status paused (exit 2) when
+    items await a decision, ok when none."""
+    target = resolve_run(run)
+    try:
+        status = verify_sources(target)
+    except FileNotFoundError:
+        return envelope("error", errors=[f"no such run: {target}"])
+    if status != "active":
+        lock = (json.loads((target / "run.json").read_text(encoding="utf-8"))).get(
+            "lock"
+        ) or {}
+        detail = str(lock.get("reason") or "unknown reason")
+        if lock.get("path"):
+            detail += f" ({lock['path']})"
+        return envelope("paused", data="locked", errors=[f"run is locked: {detail}"])
+    rows = _load_json(target / "approvals.json") or []
+    items: list[dict] = []
+    cal_dir = target / "pdf" / "calibration"
+    if cal_dir.is_dir():
+        for path in sorted(cal_dir.glob("*.json")):
+            proposal = _load_json(path)
+            if not proposal:
+                continue
+            sid = str(proposal.get("section") or path.stem)
+            if not any(
+                r.get("gate") == "pdf_calibration"
+                and r.get("section") == sid
+                and token_valid(r, proposal.get("calibration") or {})
+                for r in rows
+            ):
+                items.append(
+                    {
+                        "gate": "pdf_calibration",
+                        "section_id": sid,
+                        "artifact": str(path),
+                        "action": "approve or reject",
+                    }
+                )
+    summaries = target / "summaries"
+    if summaries.is_dir():
+        for path in sorted(summaries.glob("*.json")):
+            summary = _load_json(path)
+            if not summary:
+                continue
+            sid = str(summary.get("section_id") or path.stem)
+            # CAD confirm rows never carry a pdf_geometry gate: only the
+            # derived pdf-p<page>- namespace is a decision gate (D-14).
+            if not re.match(r"pdf-p\d+-", sid):
+                continue
+            if not any(
+                r.get("gate") == "pdf_geometry"
+                and r.get("section") == sid
+                and token_valid(r, summary)
+                for r in rows
+            ):
+                items.append(
+                    {
+                        "gate": "pdf_geometry",
+                        "section_id": sid,
+                        "artifact": str(path),
+                        "action": "approve or reject",
+                    }
+                )
+    return envelope(
+        "paused" if items else "ok", data={"pending_count": len(items), "pending": items}
+    )
+
+
+def op_host_probe(run: str, probe, root=None) -> dict:
+    """Record one MCP host elicitation-probe observation verbatim (MAP-07,
+    D-02, T-08-01) as runs/<run>/host_probe.json. The host round-trip lives in
+    the MCP tool (08-04); this op records ONLY what the caller observed and
+    never derives human_confirmed (T-08-01). No CLI driver: the probe measures
+    an MCP host capability and a CLI driver has no host to probe — the op stays
+    in the shared core for the MCP tool and RUN-02 parity."""
+    run_dir = resolve_run(run)
+    if root is not None and not run_dir.exists():
+        run_dir = Path(root) / run
+    if not isinstance(probe, dict) or str(probe.get("elicitation") or "") not in (
+        "accept",
+        "decline",
+        "cancel",
+        "error",
+        "not_probed",
+    ):
+        return envelope(
+            "error",
+            errors=[
+                "probe.elicitation must be one of accept, decline, cancel, "
+                "error, not_probed (D-02)"
+            ],
+        )
+    target = run_dir / "host_probe.json"
+    try:
+        pdfimg.require_run_artifact(run_dir, target)
+    except PdfImgError as e:
+        return _error_envelope(e)
+    target.write_text(
+        json.dumps(
+            {"at": datetime.now().astimezone().isoformat(), **probe},
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return envelope("ok", artifacts=[str(target)])
 
 
 def op_pdf_paths(run: str, source, page: int, rect) -> dict:
