@@ -23,7 +23,7 @@ Mỗi ID dưới đây phải được ánh xạ đúng một phase bắt đầu
 ### A. Kế thừa nền đường và nghiệm thu còn mở
 
 - [ ] **BASE-01**: Kỹ sư vẫn nhận đúng kết quả golden K95/K98 sau làm tròn và giữ các bảo vệ nguồn/duyệt/xuất XLSM hiện có khi cài thêm chức năng cống; regression phải chạy lại trước nghiệm thu v1.1.
-- [ ] **PDF-01**: Kỹ sư dùng đường PDF/ảnh mặt cắt nền đã được làm vững: calibration suy biến, thiếu mốc hoặc hình học chưa hợp lệ bị chặn bằng lỗi có hành động tiếp theo, không tạo số được chấp thuận hoặc traceback thay cho checkpoint; không thay đổi phương pháp AEA đã duyệt.
+- [x] **PDF-01**: Kỹ sư dùng đường PDF/ảnh mặt cắt nền đã được làm vững: calibration suy biến, thiếu mốc hoặc hình học chưa hợp lệ bị chặn bằng lỗi có hành động tiếp theo, không tạo số được chấp thuận hoặc traceback thay cho checkpoint; không thay đổi phương pháp AEA đã duyệt.
 - [ ] **UAT-01**: Kỹ sư hoàn tất UAT D-16 trên cùng mặt cắt, cùng loại/phạm vi DWG–PDF và raster twin, xác nhận tỷ lệ/tim/cao độ/hình học và lưu đối chiếu cùng hash nguồn; thiếu duyệt người thật thì UAT giữ trạng thái `human_needed`, không được đóng bằng auto-run.
 
 ### B. Nguồn và bằng chứng PDF vector / Excel
@@ -151,7 +151,7 @@ Giữ backlog cũ, chưa ánh xạ vào roadmap v1.1. `PDF-01` đã được nâ
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | BASE-01 | Phase 08 | Pending |
-| PDF-01 | Phase 08 | Pending |
+| PDF-01 | Phase 08 | Complete |
 | UAT-01 | Phase 08 | Pending |
 | AGY-01 | Phase 08 | Pending |
 | MAP-07 | Phase 08 | Pending |
@@ -190,6 +190,7 @@ Giữ backlog cũ, chưa ánh xạ vào roadmap v1.1. `PDF-01` đã được nâ
 | RUN-02 | Phase 13 | Pending |
 
 **Coverage:**
+
 - v1.1 requirements: 38
 - Mapped to phases: 38 (Phase 08–13, đã duyệt)
 - Unmapped: 0

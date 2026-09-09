@@ -38,14 +38,14 @@ v1.1 đưa kỹ sư KCS từ PDF vector hoặc scan rõ đến bảng khối lư
   4. Kỹ sư thấy trong phiên AGY thật: danh sách tool KCS MCP được khám phá, và một luồng nhỏ tạo run → đọc nguồn/kiểm tra → checkpoint dừng có hành động tiếp theo chạy được, với bằng chứng (log/kết quả) xuất phát từ AGY và xử lý đúng đường dẫn/tên tiếng Việt trên Windows; client stdio độc lập hoặc unit test không được tính là bằng chứng này
   5. Kỹ sư thấy mọi bằng chứng duyệt ghi nội dung/hash của nội dung được duyệt và hành động của người thật; agent tự gọi approve hoặc tự điền reviewer không được hệ thống chấp nhận làm xác nhận con người
 
-**Plans**: 1/5 plans executed
+**Plans**: 2/5 plans executed
 **Wave 1**
 
 - [x] 08-01-PLAN.md — Wave 1: baseline regression evidence (BASE-01) + CR-01 tracer: fail-closed calibration from MCP tool to core (PDF-01)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 08-02-PLAN.md — Wave 2: WR-01..WR-07 carryover fixes re-verified RED-first across area.py / pdfimg.py / ops.py (PDF-01)
+- [x] 08-02-PLAN.md — Wave 2: WR-01..WR-07 carryover fixes re-verified RED-first across area.py / pdfimg.py / ops.py (PDF-01)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
@@ -159,7 +159,7 @@ Phases execute in numeric order: 08 → 09 → 10 → 11 → 12 → 13. Phase 11
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 08. Carryover Gates and AGY Tracer | 1/5 | In Progress|  |
+| 08. Carryover Gates and AGY Tracer | 2/5 | In Progress|  |
 | 09. Vector PDF and XLSX Evidence | 0/TBD | Not started | - |
 | 10. Clear-Scan OCR and Uncertainty | 0/TBD | Not started | - |
 | 11. Culvert Takeoff | 0/TBD | Not started | - |

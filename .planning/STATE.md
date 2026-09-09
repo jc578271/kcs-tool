@@ -5,16 +5,16 @@ milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 08
 current_phase_name: Carryover Gates and AGY Tracer
 status: executing
-stopped_at: Completed 08-01-PLAN.md
-last_updated: "2026-09-09T08:02:15.802Z"
+stopped_at: Completed 08-02-PLAN.md
+last_updated: "2026-09-09T08:20:53.748Z"
 last_activity: 2026-09-09
 last_activity_desc: Phase 08 execution started
-state_head: 4975cce70417eaa02b1bd064abbe96cc944936a9
+state_head: "0b97c80a616ade3d64ec93867fb81abb8cd1a447"
 progress:
   total_phases: 6
   completed_phases: 0
   total_plans: 5
-  completed_plans: 1
+  completed_plans: 2
   percent: 0
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-09)
 ## Current Position
 
 Phase: 08 (Carryover Gates and AGY Tracer) — EXECUTING
-Plan: 2 of 5
+Plan: 3 of 5
 Status: Ready to execute
 Last activity: 2026-09-09 — Phase 08 execution started
 
@@ -104,6 +104,7 @@ Progress: [░░░░░░░░░░] 0% (milestone v1.1)
 | Phase 07 P08 | 17 min | 2 tasks | 5 files |
 | Phase 07 P09 | 8 | 2 tasks | 2 files |
 | Phase 08 P01 | 13 | 2 tasks | 4 files |
+| Phase 08 P02 | 11 | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -186,6 +187,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 07]: Range dash adjacency and split-label concat are evaluated per pymupdf (block, line) group in word_no order, not the flat (y0,x0) list (G-07-7 condition A) — A rotated range sharing one extracted line drops even when the sort interleaves other title-block words, because the flat sort destroyed dash adjacency on the live D-16 title block
 - [Phase 07]: Word-proposal identity keep-filter is local to pdfimg (_word_identity): Km-prefixed or compact 5-6 digits only; parse_station bare-int untouched so --station 1/NamedPeg/compact keep working (G-07-7 condition B, ING-02) — The plan forbids modifying station.py and --station must keep accepting bare-int/NamedPeg/compact metres, so the bare-int rejection cannot live in parse_station
 - [Phase 08]: BASE-01 answered by real run: baseline green on committed HEAD 4a260b7 (340 passed, 0 failed, 0 skipped, 0 xfail); evidence in 08 phase evidence/BASE-01-baseline.md — CR-01 fixed at the shared kcs_core per 07-REVIEW fix shape; CLI/MCP envelope parity is free; golden fixtures and AEA/rounding untouched
+- [Phase 08]: 08-02: WR-04 fixed as a gate filter inside area._token (skip pdf_calibration rows) — CAD confirm rows keep working and the calibration gate never licenses compute — Gate filter plus the standing geometry token is the whole fix; a second ledger was never needed, and goldens reference no k-region component ids (verified before adjusting the two single-polygon assertions)
+- [Phase 08]: 08-02: require_recorded_source guards every PDF/image document opener (7 call sites) and approval tokens splat official_provenance at row level like lift/dossier, so fresh PDF rows classify current with audit.py untouched — One shared guard and one row shape close WR-02/WR-01 for CLI and MCP at once; render_overlay was added beyond the plan's named call sites because it opens the source document itself (Rule 2)
+- [Phase 08]: 08-02: geometry approve/draft/edit resolve a bare canonical --section through resolve_pdf_section_id and refuse traversal sections before any summaries/ read; --lobes validates against the live preview only — One resolver helper plus resolve_calibration_path keeps every op on the same artifacts (WR-03); live-preview-first (WR-07a) makes a stale stored lobe list a last-resort fallback only when the summary has no entities
 
 ### Pending Todos
 
@@ -216,6 +220,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-09T08:02:09.097Z
-Stopped at: Completed 08-01-PLAN.md
+Last session: 2026-09-09T08:20:23.379Z
+Stopped at: Completed 08-02-PLAN.md
 Resume file: None
