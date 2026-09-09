@@ -1,48 +1,43 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v1.1",
+  "milestone": "v1.1 — Khối lượng cống & PDF kiểm chứng",
   "phases": [
     {
-      "number": "1",
-      "name": "Immutable KCS Run",
-      "status": "complete"
+      "number": "08",
+      "name": "Carryover Gates and AGY Tracer",
+      "status": "pending"
     },
     {
-      "number": "2",
-      "name": "Golden AEA Quantities",
-      "status": "complete"
+      "number": "09",
+      "name": "Vector PDF and XLSX Evidence",
+      "status": "pending"
     },
     {
-      "number": "3",
-      "name": "Confirmed DWG Geometry",
-      "status": "complete"
+      "number": "10",
+      "name": "Clear-Scan OCR and Uncertainty",
+      "status": "pending"
     },
     {
-      "number": "4",
-      "name": "Remaining Quantities and Lift Cut",
-      "status": "complete"
+      "number": "11",
+      "name": "Culvert Takeoff",
+      "status": "pending"
     },
     {
-      "number": "5",
-      "name": "KCS Dossier Export",
-      "status": "complete"
+      "number": "12",
+      "name": "Reconciliation and Controlled Outputs",
+      "status": "pending"
     },
     {
-      "number": "6",
-      "name": "Audit Pack and One Core",
-      "status": "in_progress"
-    },
-    {
-      "number": "7",
-      "name": "Confirmed PDF/Image Ingest",
-      "status": "in_progress"
+      "number": "13",
+      "name": "Independent Acceptance and AGY E2E",
+      "status": "pending"
     }
   ],
   "next": {
-    "command": "/gsd:discuss-phase",
-    "label": "Discuss the first phase",
-    "reason": "Project initialized — plan your first phase"
+    "command": "/gsd:progress --next",
+    "label": "Advance to the next step (plan phase 8)",
+    "reason": "Phase 8 of 6 — needs a plan"
   },
-  "updated_at": "2026-09-08T15:07:45.062Z"
+  "updated_at": "2026-09-09T02:20:07.170Z"
 }

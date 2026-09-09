@@ -3,7 +3,7 @@
 **Defined:** 2026-09-09
 **Milestone:** v1.1 — Khối lượng cống & PDF kiểm chứng
 **Core Value:** Tạo ra số liệu khối lượng nền đường và vật liệu cống có thể kiểm chứng tới nguồn đầu vào, khớp bộ số mẫu đã duyệt sau quy tắc làm tròn tương ứng.
-**Status:** Người dùng đã xác nhận tiếp tục sau khi xem đầy đủ 38 yêu cầu (2026-09-09). Danh sách yêu cầu đã chốt; roadmap và ánh xạ phase đang được lập, chưa được duyệt.
+**Status:** Người dùng đã duyệt danh sách 38 yêu cầu và roadmap v1.1 (Phase 08–13), gồm ánh xạ phase bên dưới, ngày 2026-09-09. Chưa có yêu cầu nào được triển khai/nghiệm thu trong milestone này.
 
 ## Scope and acceptance decisions
 
@@ -146,17 +146,55 @@ Giữ backlog cũ, chưa ánh xạ vào roadmap v1.1. `PDF-01` đã được nâ
 
 ## Traceability
 
-Chờ roadmapper sau khi danh sách yêu cầu được xác nhận. Mỗi ID v1.1 có đúng một phase chủ trì; các kiểm thử regression xuyên phase không tạo ánh xạ trùng.
+Ánh xạ được người dùng duyệt ngày 2026-09-09 theo `.planning/ROADMAP.md` (Phase 08–13). Mỗi ID v1.1 có đúng một phase chủ trì; các kiểm thử regression xuyên phase (nền K95/K98) không tạo ánh xạ trùng. Pending là chưa triển khai/nghiệm thu, không phải chưa duyệt planning.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
+| BASE-01 | Phase 08 | Pending |
+| PDF-01 | Phase 08 | Pending |
+| UAT-01 | Phase 08 | Pending |
+| AGY-01 | Phase 08 | Pending |
+| MAP-07 | Phase 08 | Pending |
+| ING-07 | Phase 09 | Pending |
+| PDF-02 | Phase 09 | Pending |
+| PDF-03 | Phase 09 | Pending |
+| PDF-04 | Phase 09 | Pending |
+| PDF-05 | Phase 09 | Pending |
+| ING-08 | Phase 09 | Pending |
+| PDF-06 | Phase 09 | Pending |
+| MAP-05 | Phase 09 | Pending |
+| MAP-06 | Phase 09 | Pending |
+| PDF-07 | Phase 10 | Pending |
+| PDF-08 | Phase 10 | Pending |
+| PDF-09 | Phase 10 | Pending |
+| CUL-01 | Phase 11 | Pending |
+| CUL-02 | Phase 11 | Pending |
+| CUL-03 | Phase 11 | Pending |
+| CUL-04 | Phase 11 | Pending |
+| CUL-05 | Phase 11 | Pending |
+| CUL-06 | Phase 11 | Pending |
+| CUL-07 | Phase 11 | Pending |
+| CUL-08 | Phase 11 | Pending |
+| REC-01 | Phase 12 | Pending |
+| REC-02 | Phase 12 | Pending |
+| REC-03 | Phase 12 | Pending |
+| DOC-04 | Phase 12 | Pending |
+| DOC-05 | Phase 12 | Pending |
+| DOC-06 | Phase 12 | Pending |
+| DOC-07 | Phase 12 | Pending |
+| AUD-03 | Phase 12 | Pending |
+| EVAL-01 | Phase 13 | Pending |
+| EVAL-02 | Phase 13 | Pending |
+| EVAL-03 | Phase 13 | Pending |
+| AGY-02 | Phase 13 | Pending |
+| RUN-02 | Phase 13 | Pending |
 
 **Coverage:**
 - v1.1 requirements: 38
-- Mapped to phases: 0 (roadmap pending)
-- Unmapped: 38 (roadmap pending)
+- Mapped to phases: 38 (Phase 08–13, đã duyệt)
+- Unmapped: 0
 - Implemented/accepted in this milestone: 0
 
 ---
 *Requirements defined: 2026-09-09 from confirmed scope and acceptance choices.*
-*Detailed list approved: 2026-09-09. Roadmap approval pending; research findings are evidence/recommendations, not engineering sign-off.*
+*Detailed list and roadmap approved: 2026-09-09 (Phase 08–13); research findings are evidence/recommendations, not engineering sign-off.*

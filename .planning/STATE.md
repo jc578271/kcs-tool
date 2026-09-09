@@ -2,11 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
+current_phase: 08
+current_phase_name: Carryover Gates and AGY Tracer
 status: planning
-last_updated: "2026-09-08T15:07:45.059Z"
-last_activity: 2026-09-08
+stopped_at: "Milestone v1.1 requirements and roadmap approved; next: /gsd-plan-phase 08. No implementation or engineering acceptance performed."
+last_updated: "2026-09-09T02:46:36.608Z"
+last_activity: 2026-09-09
+last_activity_desc: Người dùng duyệt roadmap v1.1 (Phase 08–13, 38/38 yêu cầu); sẵn sàng lập plan Phase 08, chưa triển khai/nghiệm thu
+state_head: f0a22fee0ad3fa0c3cda5f5c994fab7617c72df5
 progress:
-  total_phases: 0
+  total_phases: 6
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -17,27 +22,35 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-09-04)
+See: .planning/PROJECT.md (updated 2026-09-09)
 
-**Core value:** Tạo ra số liệu diện tích và khối lượng K95/K98 có thể kiểm chứng, khớp hồ sơ mẫu đã duyệt sau cùng quy tắc làm tròn.
-**Current focus:** Phase 07 — Confirmed PDF/Image Ingest
+**Core value:** Tạo ra số liệu khối lượng nền đường và vật liệu cống có thể kiểm chứng tới nguồn đầu vào, khớp bộ số mẫu đã duyệt sau quy tắc làm tròn tương ứng.
+**Current focus:** Phase 08 — Carryover Gates and AGY Tracer (roadmap v1.1 đã duyệt; chưa bắt đầu thực thi)
 
 ## Current Position
 
-Phase: Not started (defining requirements)
-Plan: —
-Status: Defining requirements
-Last activity: 2026-09-08 — Milestone v1.1 started
+Phase: 08 — Carryover Gates and AGY Tracer (1 of 6 phases trong milestone v1.1)
+Plan: — (chưa có plan nào được lập)
+Status: Ready to plan
+Last activity: 2026-09-09 — Người dùng duyệt roadmap v1.1 (Phase 08–13, 38/38 yêu cầu); sẵn sàng lập plan Phase 08, chưa triển khai/nghiệm thu
+
+Progress: [░░░░░░░░░░] 0% (milestone v1.1)
+
+## Milestone Context
+
+- **v1.1 đang hoạt động:** PDF vector + scan rõ, khối lượng cống/vật tư, AGY thật, CLI/MCP một lõi. Roadmap: Phase 08–13.
+- **v1 (lịch sử):** Phase 01–07 đã lưu trữ nguyên trạng tại `.planning/milestones/` ngày 2026-09-08. v1 **chưa nghiệm thu đầy đủ, chưa shipped** — không tag, không release. Việc còn mở: CARRY-01 (UAT D-16 `human_needed`), CARRY-02 (MCP stdio ≠ AGY thật), CARRY-03 (lỗi calibration PDF nền cần kiểm lại), CARRY-04 (bộ cống chưa phải golden đã duyệt).
+- Các trạng thái kế thừa của Phase 01–07 (hoàn thành phần kỹ thuật, verification còn `human_needed`) là lịch sử lưu trữ, không tuyên bố nghiệm thu.
 
 ## Performance Metrics
 
-**Velocity:**
+**Velocity (v1 — lịch sử, chưa nghiệm thu):**
 
 - Total plans completed: 30
 - Average duration: —
 - Total execution time: 0 hours
 
-**By Phase:**
+**By Phase (v1):**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
@@ -47,13 +60,15 @@ Last activity: 2026-09-08 — Milestone v1.1 started
 | 04 | 5 | - | - |
 | 05 | 10 | - | - |
 
+**v1.1:** 0 phases hoàn thành, 0 plans — roadmap đã được duyệt, chưa có plan file nào.
+
 **Recent Trend:**
 
 - Last 5 plans: —
 - Trend: —
 
 *Updated after each plan completion*
-**Per-Plan Metrics:**
+**Per-Plan Metrics (v1 — lịch sử):**
 
 | Plan | Duration | Tasks | Files |
 |------|----------|-------|-------|
@@ -94,7 +109,18 @@ Last activity: 2026-09-08 — Milestone v1.1 started
 ### Decisions
 
 Decisions are logged in PROJECT.md Key Decisions table.
-Recent decisions affecting current work:
+
+**Decisions v1.1 planning (2026-09-09):**
+
+- Người dùng duyệt roadmap v1.1 ngày 2026-09-09: 6 phase (08 Carryover Gates and AGY Tracer, 09 Vector PDF and XLSX Evidence, 10 Clear-Scan OCR and Uncertainty, 11 Culvert Takeoff, 12 Reconciliation and Controlled Outputs, 13 Independent Acceptance and AGY E2E); 38/38 yêu cầu ánh xạ đúng một phase. Sẵn sàng lập plan Phase 08; đây là duyệt planning, không phải duyệt số liệu hay nghiệm thu.
+- Người dùng chọn (2026-09-09): chặn OFFICIAL khi còn critical chưa giải; DRAFT được phép có watermark + danh sách chưa giải; extractor trước duyệt mục tiêu ≥98%/≥95% exactness, ≥80%/≥70% coverage (ngưỡng nghiệm thu, chưa đo); sau duyệt 100% trên bộ đối chứng đã duyệt — không phải cam kết mọi PDF tương lai.
+- Thiếu hold-out độc lập ⇒ `accuracy_not_demonstrated`; không đóng EVAL-01/02/03 hay nghiệm thu milestone. Mốc thu thập ≥2 vector độc lập + ≥2 scan rõ thật là khuyến nghị, chưa phải dữ liệu đã giao.
+- M100 và móng giật cấp C25 chỉ `observed_out_of_scope`; không tính trong v1.1.
+- AGY tracer và chính sách bằng chứng duyệt người thật đặt từ Phase 08, không đợi cuối milestone; client stdio/unit test không phải bằng chứng AGY. Không hard-code tên reviewer — vấn đề là agent tự điền danh tính thay quyết định người.
+- Quyết định dữ liệu KM122 (C30 1043.150/886.076/346.055; đá dăm 83.190/83.20; C25 một/cả hai đầu; kg/m; tập trang) là của kỹ sư — roadmap không chọn; chưa giải thì không OFFICIAL.
+- Culvert không dùng AEA nền; bằng chứng bảng không phải calibration tim/cao độ; cổng xuất/audit theo domain cống nhưng giữ kiểm tra an toàn dùng chung; không kernel thứ hai, không nested MCP, không cloud OCR.
+
+**v1 decisions (lịch sử, giữ nguyên từ Phase 01–07):**
 
 - v1 is K95/K98 only; C3D-01, PAY-01, BAT-01, CAT-* stay out of this roadmap
 - One `kcs_core` behind CLI and MCP; AutoCAD MCP is the DWG host (not ODA)
@@ -165,6 +191,17 @@ None yet.
 
 ### Blockers/Concerns
 
+**v1.1 blockers (hiện hành):**
+
+- ⚠️ D-16/UAT-01 chưa có duyệt nghiệp vụ của kỹ sư (CARRY-01); auto-run có agent tự điền reviewer không phải sign-off. Phase 08 nhận diện lại; thiếu duyệt người thật thì milestone chưa nghiệm thu.
+- ⚠️ Bằng chứng AGY thật chưa có (CARRY-02): chỉ có MCP stdio; Phase 08 tracer và Phase 13 E2E phải đến từ host AGY thật.
+- ⚠️ Lỗi calibration PDF nền còn tồn đọng cần kiểm lại trên code hiện hành (CARRY-03, ví dụ hai mốc cùng y có thể ghi s_v="None" rồi hỏng normalize) trước khi mở rộng.
+- ⚠️ Bộ tham chiếu cống chưa duyệt (CARRY-04): mâu thuẫn KM122 (C30 1043.150/886.076/346.055; đá dăm 83.190/83.20; C25 một/cả hai đầu; kg/m; tập trang) chờ kỹ sư quyết; chưa quyết thì không OFFICIAL.
+- ⚠️ Chưa có hold-out độc lập được duyệt ⇒ EVAL-01/02 ghi `accuracy_not_demonstrated`; Phase 13 chưa hoàn thành. Mốc thu thập 2 vector + 2 scan rõ thật là khuyến nghị, không phải cam kết giao mẫu của người dùng.
+- ⚠️ OCR host (Tesseract + tessdata vie/eng) chưa có trên máy ⇒ các thao tác scan bị chặn cho đến khi kiểm chứng; vector-only vẫn chạy.
+
+**v1 (lịch sử, giữ nguyên):**
+
 - ⚠️ [Phase 5, deferred] 05-REVIEW warnings: failed `--pdf` leaves staged PDF and `--approve-pdf` picks newest by mtime (WR-04); D-07 `--template` explicit path keeps donor data in unmapped regions (WR-03); non-numeric remaining fields raise raw exceptions. Documented as accepted risks in 05-SECURITY.md.
 
 ## Deferred Items
@@ -177,6 +214,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-07T03:34:42.609Z
-Stopped at: Completed 07-09-PLAN.md
+Last session: 2026-09-09T02:46:36.593Z
+Stopped at: Milestone v1.1 requirements and roadmap approved; next: /gsd-plan-phase 08. No implementation or engineering acceptance performed.
 Resume file: None

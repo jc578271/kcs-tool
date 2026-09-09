@@ -12,7 +12,7 @@ Chưa có milestone được ghi nhận đã nghiệm thu đầy đủ và phát
 
 ## Current milestone
 
-- **v1.1 — Khối lượng cống & PDF kiểm chứng:** phạm vi được người dùng duyệt ngày 2026-09-08; đang xác định yêu cầu/roadmap, chưa triển khai.
+- **v1.1 — Khối lượng cống & PDF kiểm chứng:** phạm vi được duyệt ngày 2026-09-08; 38 yêu cầu và roadmap 6 phase (08–13) được người dùng duyệt ngày 2026-09-09. Sẵn sàng lập plan Phase 08, chưa triển khai/nghiệm thu. Tài liệu: [REQUIREMENTS](REQUIREMENTS.md), [ROADMAP](ROADMAP.md).
 - PDF vector + scan rõ; khối lượng bê tông/cốt thép/đá dăm/vật liệu mối nối; bảng khối lượng và vật tư, chưa gồm bộ biểu mẫu nghiệm thu cống.
 - AGY (Antigravity) phải kết nối và sử dụng KCS MCP thật từ PDF tới đầu ra có duyệt; CLI/MCP cùng lõi và cùng số.
 - Tiếp số từ **Phase 08**. Kế thừa UAT PDF nền còn mở và bổ sung bằng chứng sử dụng thật trong AGY; không tuyên bố hoàn thành v1 bằng việc chuyển milestone.
