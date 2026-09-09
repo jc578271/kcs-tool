@@ -3,7 +3,7 @@ status: partial
 phase: 08-carryover-gates-and-agy-tracer
 source: [08-VERIFICATION.md]
 started: 2026-09-09T11:47:00Z
-updated: 2026-09-09T13:16:37Z
+updated: 2026-09-09T13:37:28Z
 ---
 
 ## Current Test
@@ -20,7 +20,7 @@ expected: |
   Save đối chiếu numbers as path+sha256 (the 28.021 vs 608.26 m² note is transcript-only).
   Keep source hashes 6c5dad9e… / 5d928826….
 result: issue
-reported: "User delegated station/role decision to the agent. Agent HOLD 2026-09-09 (evidence/D-16-agent-HOLD.md, sha256 f1e987cf947ffda79e35ed10e1ad9d30495a197d1680df4a70e69f14708763b5): do not propose/approve geometry, do not compute areas. Named missing: (1) station Km30+660 is agent-supplied with no stamp↔handle binding; lbl_r1c1.png reads Cọc:31-4 / Km:31+080.00 as a conflicting lead not assigned as alternate; (2) page rotated 90°, H far-anchor historically assumed isotropic; (3) color-longest candidates retracted (unsupported concatenations); (4) 28.021 vs 608.26 is Pitfall-5, not a match. D-06 preview persisted then guesses retracted. Ledger unchanged: one pdf_calibration row, agent_param / human_confirmed false. Source hashes 6c5dad9e… / 5d928826… intact. This HOLD is not human geometry confirmation (MAP-07 Branch A). UAT-01 stays human_needed."
+reported: "Agent CHỐT 2026-09-09 (evidence/D-16-identity-CHOT.md): S1 on this plot = Km31+080 / Cọc 31-4 (lbl_r1c1.png), not Km30+660. Discard pdf-p0-30660 calibration. CAD roles from layers not RGB. UAT-01 still needs Hướng 2 — re-plot the 30+660 section window; this file cannot close D-16/golden 608.26. HOLD stands: no geometry approve, no area. Forensic claim that handle 1704A0 sits in S1 is rejected (TEXT at X=451351 outside plot window 452850–453460). Ledger/source hashes unchanged."
 severity: major
 
 ### 2. AGY-01 host session confirmation (AGY-01)
