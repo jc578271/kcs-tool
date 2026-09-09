@@ -411,13 +411,17 @@ ElicitationResult = AcceptedElicitation[ElicitSchemaModelT] | DeclinedElicitatio
    - What we know: gemini-cli OSS does not (issue closed not-planned 2026-09-06); Antigravity docs never mention elicitation; SDK supports it server-side.
    - What's unclear: Antigravity 2.0 is a fork; its MCP client capabilities are only knowable from a live session.
    - Recommendation: make the `host_probe` live check an early execution task; record `host_probe.json`; branch the plan on its outcome (supported → elicitation-backed approvals possible; unsupported → D-02 fail-closed, `human_needed` documented).
+   - RESOLVED: gated by 08-04 — Task 1 wires the `host_probe` MCP tool (fail-closed in-memory test), Task 2's live AGY session records the observed outcome in `runs/<run>/host_probe.json`, Task 3 writes the MAP-07 branch into `evidence/AGY-01-tracer-record.md`. Both outcomes are planned and valid (D-02).
 2. **Will AGY's `/mcp` overlay show the kcs server connected on first use?**
    - What we know: kcs is in the global config; `~/.gemini/antigravity/mcp/` has no kcs cache dir (unlike autocad/excel/word/civil3d).
    - Recommendation: verify connection + tool discovery in the same live session; do not assert a count.
+   - RESOLVED: gated by 08-04 Task 2 — the session checklist's first step verifies the `/mcp` connection and screenshots the discovered tool list; the LIVE count is recorded from the host, never asserted.
 3. **Do the D-16 historical artifacts satisfy D-05 identity/scope?**
    - Recommendation: first UAT-prep task: hash + region/anchor coverage check on `plot-30620.pdf` / `BVHC_work.dwg` / raster twin; report gaps; export fresh artifacts from the work copy only where missing.
+   - RESOLVED: gated by 08-05 Task 1 — `evidence/UAT-D16-prep.md` records existence/sha256/identity/coverage verdicts (reusable / gap / missing) per lead; gap or missing triggers a fresh work-copy export per D-05, never fabrication.
 4. **Is the current suite green?** (A4)
    - Recommendation: run `uv run pytest` (or `.venv/Scripts/python.exe -m pytest`) as the first BASE-01 task; record counts and 0-skip proof.
+   - RESOLVED: gated by 08-01 Task 1 — `evidence/BASE-01-baseline.md` records command, counts, skip audit, and HEAD sha; a RED baseline is recorded honestly, escalated, and stops before Task 2 with zero test edits.
 
 ## Environment Availability
 
