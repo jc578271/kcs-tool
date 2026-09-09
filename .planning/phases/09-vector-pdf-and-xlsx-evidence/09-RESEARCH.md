@@ -448,29 +448,34 @@ drw   = page.get_drawings()              # only for classification count / later
 | A6 | The one missing-cache cell in `(1).xlsx` is `O8` and the cached-empty-string vs absent-cache distinction does not change D-09 status semantics (verified raw XML; interpretation is design judgment) | Pitfalls | If the planner wants distinct statuses, raw-XML read is required |
 | A7 | Full pytest suite runtime stays within the per-wave budget after adding culvert tests (~370 today; Phase 08 ended at 360 passed) | Validation Architecture | Slower waves; mitigation is targeted quick runs per task |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Exact page-set identity basis for KM122+000 (D-01)**
+1. **Exact page-set identity basis for KM122+000 (D-01)** — RESOLVED
    - What we know: labels exist (p2 `TIM TUYỄN`, `CỐNG HỘP BXH=2x(4.0X4.0)-KM 122+000.00` readable; DG122 marks on p20/p42/p50–56; p41 no text).
    - What's unclear: the user must confirm the actual set; no tool default is allowed ("Không chọn sẵn trang 1–20").
    - Recommendation: inventory proposes per-page identity evidence + labels; scope confirm is an approval gate per component group (D-02/D-04).
+   - Resolution: 09-02 `inventory_pages` / `propose_scope` / `op_culvert_scope_approve` implement that recommendation. Confirmed scope is a per-component gate; filename and pages 1–20 never pre-fill include_ids; suspect/foreign labels stay listed with basis (D-01, D-02, D-04). The live KM122 page set remains a human confirm, not a planner default.
 
-2. **How much of the BOQ tables live only in the 1-bit images**
+2. **How much of the BOQ tables live only in the 1-bit images** — RESOLVED
    - What we know: ~27 pages embed large 1-bit images; p10/p13/p16/p17/p18/p19/p31/p32/p37/p40/p41 confirmed with image dims; those are Phase 10 (OCR) territory.
    - What's unclear: exact per-page split between "vector table exists" and "table is the image".
    - Recommendation: classification must be per-region (mixed pages); Phase 09 only flags `image_table` regions — never reads them.
+   - Resolution: 09-02 `classify_page` assigns class `image_table` when words coexist with a large 1-bit/DeviceGray embedded image (title-frame + BOQ raster); smaller/color image + words stays `mixed`; `image_table_read` stays false on `image_table`/`mixed`/`image_or_scan`. Inventory may also record those rasters as `image_table` regions. Phase 09 never reads them; Phase 10 OCR does. The exact live split is inventory output, not a baked page list.
 
-3. **Gate/ledger naming (planner discretion)**
+3. **Gate/ledger naming (planner discretion)** — RESOLVED
    - What we know: two viable shapes — single `approvals.json` with new `_decision_key` branches (recommended, smallest diff, Phase 08 pattern) vs a fifth ledger `culvert_approvals.json` (ARCHITECTURE suggestion; needs `audit.LEDGERS` + writer changes).
    - Recommendation: single ledger + registered gates; but either way `_decision_key`/`_current_hashes`/`op_pending` must know the new gates, and culvert ids must never enter `sections.json`/`summaries/*.json`.
+   - Resolution: 09-01 uses the existing `approvals.json` ledger. Gates: `culvert_extract`, `culvert_operand`, `culvert_scope`, `culvert_convention`. Content keys: `culvert:extract:{id}`, `culvert:operand:{id}`, `culvert:scope:{component}`, `culvert:convention:{region_id}`. `_decision_key` / `_current_hashes` / `op_pending` register them so they cannot fall through to `areas:confirm`. Culvert ids never enter `sections.json` / `summaries/`.
 
-4. **D-16 two-confirmation modeling**
+4. **D-16 two-confirmation modeling** — RESOLVED
    - What we know: "đã trích đúng" vs "đủ điều kiện làm toán hạng" are distinct approvals on the same evidence; a value can be extraction-confirmed while disputed between PDF/Excel (D-16 keeps both).
    - Recommendation: two distinct actions/gates (or two confirmed fields on the evidence record); operand-eligible requires the D-13 convention confirm first. Naming is the planner's.
+   - Resolution: two distinct gates (09-01 keys, 09-06 ops): `op_culvert_extract_approve` vs `op_culvert_operand_approve`. Operand requires a token_valid `culvert_convention` row first (D-13/PDF-06). `conflict_group` is a production field written via `op_culvert_edit` / `apply_batch_edits` (`set_conflict_group`); operand-approve refuses while the group still disagrees; both values and locators remain (D-16).
 
-5. **Development set / field definitions / hold-out plan artifacts (inherited contract)**
+5. **Development set / field definitions / hold-out plan artifacts (inherited contract)** — RESOLVED
    - What we know: Phase 09 must prepare the critical-field list, matching rules, development set, and hold-out collection plan per ROADMAP cross-phase constraint — without assigning approved answers.
    - Recommendation: produce them as planning/evidence artifacts this phase (definitions + plan documents), no gold data.
+   - Resolution: 09-06 Task 3 writes `eval/DEV-SET.md`, `eval/MATCHING-RULES.md`, and `eval/HOLD-OUT-PLAN.md`. KM122 is development-only; milestone status is `accuracy_not_demonstrated`; no approved answers assigned.
 
 ## Environment Availability
 
