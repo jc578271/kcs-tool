@@ -497,12 +497,25 @@ def derive_calibration(
     s_h = s_v = None
     if h and rd is not None:
         page_dist = _distance(h[0], h[1])  # Euclidean pair distance (RESEARCH Q3)
-        if page_dist != 0:
+        if page_dist == 0:
+            errors.append(
+                "horizontal page distance is zero; no scale may be invented (D-05)"
+            )
+        else:
             s_h = rd / page_dist
     if v and rdl is not None:
         page_dy = abs(v[1][1] - v[0][1])
-        if page_dy != 0:
+        if page_dy == 0:
+            errors.append(
+                "vertical page delta is zero; no scale may be invented (D-05)"
+            )
+        else:
             s_v = rdl / page_dy
+    if s_h is None or s_v is None or s_h <= 0 or s_v <= 0:
+        errors.append(
+            "s_h and s_v must be positive Decimal scales derived from marked "
+            "anchors (D-05)"
+        )
     if errors:
         raise PdfImgError(errors)
 
