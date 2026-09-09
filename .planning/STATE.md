@@ -5,16 +5,16 @@ milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 08
 current_phase_name: Carryover Gates and AGY Tracer
 status: executing
-stopped_at: "Phase 8 context gathered; next: /gsd-plan-phase 8. Planning decisions only; no implementation or engineering acceptance performed."
-last_updated: "2026-09-09T07:43:46.480Z"
+stopped_at: Completed 08-01-PLAN.md
+last_updated: "2026-09-09T08:02:15.802Z"
 last_activity: 2026-09-09
-last_activity_desc: Người dùng duyệt roadmap v1.1 (Phase 08–13, 38/38 yêu cầu); sẵn sàng lập plan Phase 08, chưa triển khai/nghiệm thu
-state_head: c8d001855dcc282d931683632e1f377572de2913
+last_activity_desc: Phase 08 execution started
+state_head: 4975cce70417eaa02b1bd064abbe96cc944936a9
 progress:
   total_phases: 6
   completed_phases: 0
   total_plans: 5
-  completed_plans: 0
+  completed_plans: 1
   percent: 0
 ---
 
@@ -25,14 +25,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-09)
 
 **Core value:** Tạo ra số liệu khối lượng nền đường và vật liệu cống có thể kiểm chứng tới nguồn đầu vào, khớp bộ số mẫu đã duyệt sau quy tắc làm tròn tương ứng.
-**Current focus:** Phase 08 — Carryover Gates and AGY Tracer (roadmap v1.1 đã duyệt; chưa bắt đầu thực thi)
+**Current focus:** Phase 08 — Carryover Gates and AGY Tracer
 
 ## Current Position
 
-Phase: 08 (Carryover Gates and AGY Tracer) — READY TO EXECUTE
-Plan: — (chưa có plan nào được lập)
+Phase: 08 (Carryover Gates and AGY Tracer) — EXECUTING
+Plan: 2 of 5
 Status: Ready to execute
-Last activity: 2026-09-09 — Người dùng duyệt roadmap v1.1 (Phase 08–13, 38/38 yêu cầu); sẵn sàng lập plan Phase 08, chưa triển khai/nghiệm thu
+Last activity: 2026-09-09 — Phase 08 execution started
 
 Progress: [░░░░░░░░░░] 0% (milestone v1.1)
 
@@ -103,6 +103,7 @@ Progress: [░░░░░░░░░░] 0% (milestone v1.1)
 | Phase 07 P07 | 14 min | 2 tasks | 7 files |
 | Phase 07 P08 | 17 min | 2 tasks | 5 files |
 | Phase 07 P09 | 8 | 2 tasks | 2 files |
+| Phase 08 P01 | 13 | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -184,6 +185,7 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 07]: Lobe candidates are never auto-confirmed: a no-lobes approve keeps every lobe an unconfirmed-lobe exception out of totals, and a single closed polygon is a plain component needing no --lobes (GEO-02, D-12, T-07-01)
 - [Phase 07]: Range dash adjacency and split-label concat are evaluated per pymupdf (block, line) group in word_no order, not the flat (y0,x0) list (G-07-7 condition A) — A rotated range sharing one extracted line drops even when the sort interleaves other title-block words, because the flat sort destroyed dash adjacency on the live D-16 title block
 - [Phase 07]: Word-proposal identity keep-filter is local to pdfimg (_word_identity): Km-prefixed or compact 5-6 digits only; parse_station bare-int untouched so --station 1/NamedPeg/compact keep working (G-07-7 condition B, ING-02) — The plan forbids modifying station.py and --station must keep accepting bare-int/NamedPeg/compact metres, so the bare-int rejection cannot live in parse_station
+- [Phase 08]: BASE-01 answered by real run: baseline green on committed HEAD 4a260b7 (340 passed, 0 failed, 0 skipped, 0 xfail); evidence in 08 phase evidence/BASE-01-baseline.md — CR-01 fixed at the shared kcs_core per 07-REVIEW fix shape; CLI/MCP envelope parity is free; golden fixtures and AEA/rounding untouched
 
 ### Pending Todos
 
@@ -214,6 +216,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-09T05:32:20.562Z
-Stopped at: Phase 8 context gathered; next: /gsd-plan-phase 8. Planning decisions only; no implementation or engineering acceptance performed.
-Resume file: .planning/phases/08-carryover-gates-and-agy-tracer/08-CONTEXT.md
+Last session: 2026-09-09T08:02:09.097Z
+Stopped at: Completed 08-01-PLAN.md
+Resume file: None
