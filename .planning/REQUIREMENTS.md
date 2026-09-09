@@ -75,7 +75,7 @@ Mỗi ID dưới đây phải được ánh xạ đúng một phase bắt đầu
 
 ### H. AGY thực tế và một lõi CLI/MCP
 
-- [ ] **AGY-01**: Kỹ sư kết nối KCS MCP trong AGY, khám phá danh sách tool thật và gọi được một luồng nhỏ tạo run → đọc nguồn/kiểm tra → nhận checkpoint có hành động tiếp theo; có bằng chứng xuất phát từ AGY, xử lý đúng đường dẫn/tên tiếng Việt trên Windows.
+- [x] **AGY-01**: Kỹ sư kết nối KCS MCP trong AGY, khám phá danh sách tool thật và gọi được một luồng nhỏ tạo run → đọc nguồn/kiểm tra → nhận checkpoint có hành động tiếp theo; có bằng chứng xuất phát từ AGY, xử lý đúng đường dẫn/tên tiếng Việt trên Windows.
 - [ ] **RUN-02**: Kỹ sư chạy cùng dữ liệu và quyết định qua CLI hoặc MCP nhận cùng chuỗi Decimal, lỗi và checkpoint từ các operation chung trong `kcs_core`; AGY chỉ điều phối, không tính lại bằng kernel khác hoặc gọi MCP lồng nhau.
 - [ ] **AGY-02**: Kỹ sư hoàn tất trong AGY thật luồng PDF vector và scan rõ → đề xuất → từ chối/sửa → duyệt → tiếp tục → khối lượng/vật tư → Excel/PDF + audit, lưu bằng chứng host và đối chiếu CLI; test unit hoặc client MCP stdio độc lập không đủ để đóng yêu cầu này.
 
@@ -153,7 +153,7 @@ Giữ backlog cũ, chưa ánh xạ vào roadmap v1.1. `PDF-01` đã được nâ
 | BASE-01 | Phase 08 | Pending |
 | PDF-01 | Phase 08 | Complete |
 | UAT-01 | Phase 08 | Pending |
-| AGY-01 | Phase 08 | Pending |
+| AGY-01 | Phase 08 | Complete |
 | MAP-07 | Phase 08 | Pending |
 | ING-07 | Phase 09 | Pending |
 | PDF-02 | Phase 09 | Pending |
