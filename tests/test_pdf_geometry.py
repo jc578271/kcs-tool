@@ -871,6 +871,67 @@ def test_same_page_regions_distinct_handles_compute(tmp_path):
         assert ed.total == Decimal("20")
 
 
+def test_edit_overlay_named_by_section(tmp_path):
+    """WR-06: a D-11 edit renders the refreshed overlay under the section's own
+    name ({section_id}-overlay.png, same as propose) and the returned payload
+    names it — never a page-level page-{page}-overlay.png that a second section
+    on the same page would clobber. The overlay background stays the original
+    page render (D-14)."""
+    from kcs_core import pdfimg
+
+    src = _synthetic_pdf(tmp_path / "sec.pdf")
+    run_dir = start_run(tmp_path, [src])
+    sid, summary, paths = _confirm_pdf_section(run_dir, src, 0)
+    before = sha256_file(src)
+    section_overlay = run_dir / "pdf" / "overlays" / f"{sid}-overlay.png"
+    assert not section_overlay.exists()  # nothing rendered it yet
+    data2 = pdfimg.edit_line_points(run_dir, sid, "design", [(100, 470), (200, 470)])
+    assert section_overlay.is_file()  # refreshed under the section's own name
+    assert data2["overlay_png"] == str(section_overlay)
+    page_overlay = run_dir / "pdf" / "overlays" / "page-0-overlay.png"
+    assert not page_overlay.exists()  # no page-level clobber file
+    assert sha256_file(src) == before  # the source stays read-only (D-01)
+
+
+def test_edit_recomputes_lobe_candidates(tmp_path):
+    """WR-07 (edit half): after a collapsing edit the summary persists
+    lobe_candidates recomputed through the SAME polygonize path
+    preview_lobe_candidates uses, and the stale confirmed lobes list is dropped
+    — a fresh geometry approval re-confirms against the current geometry (D-11,
+    G-07-2)."""
+    from kcs_core import ops, pdfimg
+    from kcs_core.area import preview_lobe_candidates
+
+    src = _lobe_pdf(tmp_path / "lobes.pdf")
+    run_dir = start_run(tmp_path, [src])
+    sid = "pdf-p0-30620"
+    env = ops.op_pdf_calibration_propose(
+        str(run_dir), str(src), 0, sid, RECT, anchors=_TRACER_ANCHORS_JSON
+    )
+    assert env["status"] == "ok", env
+    assert ops.op_pdf_calibration_approve(str(run_dir), section=sid, reviewer=RV)["status"] == "ok"
+    paths = pdfimg.propose_paths(run_dir, src, 0, RECT)
+    prop = ops.op_pdf_geometry_propose(
+        str(run_dir), str(src), 0, RECT, _lobe_picks(paths), section=sid, station="Km30+620"
+    )
+    assert prop["status"] == "ok", prop
+    summary = json.loads((run_dir / "summaries" / f"{sid}.json").read_text(encoding="utf-8"))
+    assert len(summary["lobe_candidates"]) == 2
+    big = max(summary["lobe_candidates"], key=lambda c: Decimal(c["area"]))["id"]
+    appr = ops.op_pdf_geometry_approve(str(run_dir), section=sid, reviewer=RV, lobes=[big])
+    assert appr["status"] == "ok", appr
+
+    # a collapsing edit: design's first endpoint moves onto the existing line,
+    # so the bowtie polygonizes to ONE polygon
+    data2 = pdfimg.edit_line_points(run_dir, sid, "design", [(100, 500), (200, 520)])
+    assert data2["lobe_candidates"] == []  # a single polygon is a plain component (D-12)
+    assert data2["lobe_candidates"] == preview_lobe_candidates(data2)  # same polygonize path
+    assert data2["lobes"] == []  # the stale confirmed lobe list is dropped
+    on_disk = json.loads((run_dir / "summaries" / f"{sid}.json").read_text(encoding="utf-8"))
+    assert on_disk["lobe_candidates"] == []
+    assert on_disk["lobes"] == []
+
+
 def test_gapped_fragments_no_billed_edge(tmp_path):
     """G-07-6 (D-12): two fragments that do not meet stay open — the join
     reports the gaps and returns no concatenated polyline, a normalize pick of

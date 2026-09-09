@@ -374,6 +374,25 @@ def test_source_bytes_unchanged_after_pages(tmp_path):
     assert sha256_file(scan) == _manifest(run_dir2)["sources"][0]["sha256"]
 
 
+def test_unrecorded_source_refused(tmp_path):
+    """WR-02/T-08-02: a PDF ingest op refuses any existing-but-unrecorded path —
+    the aggregate PdfImgError names the path and the next action (register it
+    via kcs start); sources are hash-locked, so a file that never entered
+    run.json can never feed quantities."""
+    from kcs_core import pdfimg
+
+    src = _synthetic_pdf(tmp_path / "sec.pdf")
+    run_dir = start_run(tmp_path, [src])
+    stranger = _synthetic_pdf(tmp_path / "stranger.pdf")
+    with pytest.raises(pdfimg.PdfImgError) as ei:
+        pdfimg.list_pages(run_dir, stranger)
+    assert any("stranger.pdf" in e for e in ei.value.errors)
+    assert any("kcs start" in e for e in ei.value.errors)
+    # a recorded source still lists fine
+    pages = pdfimg.list_pages(run_dir, src)
+    assert [p["page"] for p in pages] == [0, 1]
+
+
 def test_pymupdf_runtime_import():
     """pymupdf is a runtime dependency (07-01 moved the pin); the installed
     distribution stays on the 1.28 line (T-07-SC)."""

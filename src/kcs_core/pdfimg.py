@@ -71,6 +71,30 @@ def require_run_artifact(run_dir: Path, path: Path) -> Path:
     return resolved
 
 
+def require_recorded_source(run_dir: Path, src) -> Path:
+    """A document opener may only touch a recorded run.json source (WR-02,
+    T-08-02): verify_sources must be active (same wording as
+    require_run_artifact), then the resolved, normcased path must be one of the
+    manifest's sources[].path. An unrecorded file can never feed quantities —
+    the aggregate error names the path and the next action. Returns the
+    resolved path every artifact "source" field stores."""
+    errors: list[str] = []
+    status = verify_sources(run_dir)
+    if status != "active":
+        errors.append(f"run is {status}; refusing to touch run artifacts")
+    resolved = Path(src).resolve()
+    manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    recorded = {os.path.normcase(str(rec.get("path"))) for rec in manifest.get("sources", [])}
+    if os.path.normcase(str(resolved)) not in recorded:
+        errors.append(
+            f"source {src} is not a recorded run source; register it with "
+            "kcs start (hash-guarded, read-only) first (D-08)"
+        )
+    if errors:
+        raise PdfImgError(errors)
+    return resolved
+
+
 def _dec(value, errors: list[str], label: str) -> Decimal | None:
     """Decimal(str(value)) or a named error — never Decimal(float) (D-05)."""
     try:
@@ -170,7 +194,7 @@ def list_pages(run_dir: Path, source_path: Path) -> list[dict]:
     """One entry per page (index, page.rect size, word count) plus a thumbnail
     PNG under run/pdf/thumbs. Never calls get_drawings (D-01)."""
     run_dir = Path(run_dir)
-    src = Path(source_path)
+    src = require_recorded_source(run_dir, source_path)  # WR-02: recorded only
     thumbs_dir = run_dir / "pdf" / "thumbs"
     pages_json = run_dir / "pdf" / "pages.json"
     doc = pymupdf.open(src)
@@ -214,7 +238,7 @@ def mark_region(run_dir: Path, source_path: Path, page: int, rect) -> dict:
     shows the rectangle on a freshly opened copy of the page (D-02). The source
     file is never saved."""
     run_dir = Path(run_dir)
-    src = Path(source_path)
+    src = require_recorded_source(run_dir, source_path)  # WR-02: recorded only
     errors: list[str] = []
     r = _rect(rect, errors, "region rect")
     if errors:
@@ -261,7 +285,7 @@ def propose_station(run_dir: Path, source_path: Path, page: int, region: dict) -
     words — or a region holding only a range and numerals — leaves original
     None for the user to supply."""
     run_dir = Path(run_dir)
-    src = Path(source_path)
+    src = require_recorded_source(run_dir, source_path)  # WR-02: recorded only
     errors: list[str] = []
     rect = _rect((region or {}).get("rect"), errors, "region rect")
     if errors:
@@ -478,7 +502,7 @@ def derive_calibration(
     marked anchors — pixels, page points and DPI are never metres. Any problem
     aggregates into one PdfImgError and nothing is persisted (fail closed)."""
     errors: list[str] = []
-    src = Path(source_path)
+    src = require_recorded_source(run_dir, source_path)  # WR-02: recorded only
     rect = _rect(region, errors, "region rect")
     page_space = _page_space(src, page, errors)
 
@@ -631,19 +655,7 @@ def attach_external_measure(
     anchors_key, value_key, scale_key = spec
 
     run_dir = Path(run_dir)
-    src = Path(source_path)
-    status = verify_sources(run_dir)  # hash-guard every source BEFORE hashing (D-08)
-    if status != "active":
-        raise PdfImgError([f"run is {status}; refusing external measure evidence"])
-    manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
-    recorded = {os.path.normcase(str(rec.get("path"))) for rec in manifest.get("sources", [])}
-    if os.path.normcase(str(src.resolve())) not in recorded:
-        raise PdfImgError(
-            [
-                f"external source {src} is not a recorded run source; register it with "
-                "kcs start (hash-guarded, read-only) first (D-08)"
-            ]
-        )
+    src = require_recorded_source(run_dir, source_path)  # hash-guard BEFORE hashing (D-08)
     sha = sha256_file(src)
 
     cal = dict(calibration or {})
@@ -707,7 +719,7 @@ def propose_paths(run_dir: Path, source_path: Path, page: int, rect) -> list[dic
     propose_paths, normalize_to_engineering and render_overlay, so two regions
     on one page never share a handle in compute_section_areas (D-07, D-09).
     Stroke color/style is evidence, never a role (D-09)."""
-    src = Path(source_path)
+    src = require_recorded_source(run_dir, source_path)  # WR-02: recorded only
     errors: list[str] = []
     r = _rect(rect, errors, "region rect")
     if errors:
@@ -1075,7 +1087,7 @@ def normalize_to_engineering(
         "assignment": {},
         "blocked": blocked,
         "entities": entities,
-        "source": str(src),
+        "source": str(src.resolve()),  # WR-02: identity matches run.json
         "page": page,
         "region": {"rect": [str(x) for x in rect_list]},
         "calibration": calibration,
@@ -1240,7 +1252,7 @@ def render_overlay(
     source file is never saved. With a section_id the file is
     pdf/overlays/{section_id}-overlay.png; otherwise page-{page}-overlay.png."""
     run_dir = Path(run_dir)
-    src = Path(source_path)
+    src = require_recorded_source(run_dir, source_path)  # WR-02: recorded only
     out_dir = run_dir / "pdf" / "overlays"
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / (
@@ -1519,6 +1531,12 @@ def edit_line_points(run_dir: Path, section_id: str, role: str, points) -> dict:
     for row in summary.get("picks") or []:
         if row.get("path_id") == target:
             row["points"] = page_pts  # keep the pick's page-space evidence in sync
+    # WR-07: the edited geometry is a fresh proposal — recompute the lobe
+    # candidates through the SAME polygonize path the preview and the approve
+    # gate use, and drop the stale confirmed list, so a lobe id that no longer
+    # exists can never survive the rewrite into the next approval (D-11, G-07-2).
+    summary["lobe_candidates"] = preview_lobe_candidates(summary)
+    summary["lobes"] = []
     summary["status_table"] = _pdf_status_table(
         section_id,
         summary.get("source"),
@@ -1538,14 +1556,19 @@ def edit_line_points(run_dir: Path, section_id: str, role: str, points) -> dict:
     if draft and "raster_draft" not in summary:
         summary["raster_draft"] = _draft_provenance(draft.get("drafts"), draft.get("proposer"))
     write_summary(run_dir, section_id, summary)
-    render_overlay(
+    # WR-06: the refreshed overlay keeps the section's own name (same as the
+    # propose path), so two sections sharing one page never clobber each other
+    # and the section overlay from propose is not left stale (D-13).
+    overlay = render_overlay(
         run_dir,
         Path(summary["source"]),
         page=int(summary.get("page", 0)),
         region=rect,
         calibration=cal,
         picks=summary.get("picks"),
+        section_id=section_id,
     )
+    summary["overlay_png"] = str(overlay)
     return summary
 
 
@@ -1573,13 +1596,18 @@ def geometry_token(
 
 
 def _pdf_token(section: str, payload: dict, gate: str, reviewer: str, driver: str) -> dict:
+    """The row shape classify_decisions reads as current (WR-01): the D-14
+    provenance fields are splatted at ROW level exactly like
+    lift.section_approval_token / range_approval_token — never nested under an
+    official_provenance key. The splat's gate/reviewer overwrite the explicit
+    duplicates; PROVENANCE_FIELDS and the classifier are unchanged (D-14)."""
     return {
         "section": section,
         "summary_hash": summary_hash(payload),
         "approved": True,
         "gate": gate,
         "reviewer": reviewer,
-        "official_provenance": official_provenance(
+        **official_provenance(
             gate,
             f"{gate}_approve",
             f"{gate} approval for section {section}",

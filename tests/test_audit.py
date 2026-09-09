@@ -505,6 +505,36 @@ def test_pdf_decision_keys():
     assert cad["decision"] == "effective"
 
 
+def test_pdf_token_provenance_current():
+    """WR-01: a fresh PDF token carries the D-14 provenance fields at ROW level
+    (the lift/dossier splat shape), so classify_decisions marks it current with
+    no missing list — the nested official_provenance shape that classified every
+    PDF approval legacy is gone. PROVENANCE_FIELDS and the classifier are
+    unchanged."""
+    from kcs_core.audit import classify_decisions
+    from kcs_core.pdfimg import geometry_token
+    from kcs_core.profile import summary_hash
+
+    sid = "pdf-p0-30620"
+    payload = {"section_id": sid, "calibration": {"s_h": "0.1"}, "units_confirmed": True}
+    token = geometry_token(sid, payload, reviewer="Nguyen Van A", driver="mcp")
+    rows = classify_decisions(
+        {
+            "approvals": [token],
+            "remaining_approvals": [],
+            "lift_approvals": [],
+            "dossier_approvals": [],
+        },
+        {f"pdf:geometry:{sid}": summary_hash(payload)},
+    )
+    row = next(r for r in rows if r["gate"] == "pdf_geometry")
+    assert row["provenance"] == "current"
+    assert "missing" not in row
+    assert row["decision"] == "effective"
+    assert row["reviewer"] == "Nguyen Van A"
+    assert row["driver"] == "mcp"
+
+
 def test_pdf_only_run_stays_draft(tmp_path):
     """A run with confirmed PDF areas but no tabular.json writes
     audit-DRAFT.json and never audit.json; verify_golden still fails closed on
