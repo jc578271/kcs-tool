@@ -217,6 +217,28 @@ def test_fail_closed_coincident_anchors(tmp_path):
     assert not list(run_dir.rglob("calibration*.json"))
 
 
+def test_fail_closed_same_y_v_anchors(tmp_path):
+    """Two DISTINCT V anchors sharing one y give a zero vertical page delta:
+    PdfImgError names the zero delta and D-05 and nothing is persisted (D-05,
+    CR-01) — same-y does not escape the way identical points do not."""
+    from kcs_core import pdfimg
+    from kcs_core.pdfimg import PdfImgError
+
+    src = _synthetic_pdf(tmp_path / "sec.pdf")
+    run_dir = start_run(tmp_path, [src])
+    region = pdfimg.mark_region(run_dir, src, 0, RECT)
+    with pytest.raises(PdfImgError) as ei:
+        pdfimg.derive_calibration(
+            run_dir,
+            src,
+            **_cal_kwargs(region=region["rect"], v_anchors=[(80, 400), (81, 400)]),
+        )
+    assert ei.value.errors
+    assert any("vertical page delta is zero" in e for e in ei.value.errors)
+    assert any("D-05" in e for e in ei.value.errors)
+    assert not list(run_dir.rglob("calibration*.json"))
+
+
 def test_section_local_calibration(tmp_path):
     """Two regions on one page keep distinct s_h/s_v/tim/datum — appearance or
     placement never authorizes sharing a scale (D-07)."""

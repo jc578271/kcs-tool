@@ -635,3 +635,44 @@ async def test_pdf_proposal_approve_not_combined(tmp_path):
         envelope = json.loads(result.content[0].text)
     assert envelope["status"] == "ok", envelope
     assert {"summary", "canonical_payload", "payload_hash"} <= set(envelope["data"])
+
+
+@pytest.mark.anyio
+async def test_calibration_propose_same_y_v_anchors_error_envelope(tmp_path):
+    """The MCP pdf_calibration_propose tool fails closed on same-y distinct-x V
+    anchors: the five-key error envelope names the zero vertical page delta and
+    D-05 and no calibration artifact is persisted (CR-01, PDF-01, D-13)."""
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    src = _pdf_bytes(tmp_path / "sections.pdf")
+    run_dir = start_run(tmp_path, [src])
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "pdf_calibration_propose",
+            {
+                "run": str(run_dir),
+                "source": str(src),
+                "page": 0,
+                "section": "pdf-p0-30620",
+                "rect": "70,380,260,520",
+                "anchors": json.dumps(
+                    {
+                        "h": [[100, 500], [200, 500]],
+                        "real_distance": "10",
+                        "v": [[80, 400], [81, 400]],
+                        "real_delta": "10",
+                        "tim": [100, 500],
+                        "datum": [100, 500],
+                        "datum_elev": "100",
+                    }
+                ),
+            },
+        )
+        envelope = json.loads(result.content[0].text)
+    assert set(envelope) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    assert envelope["status"] == "error", envelope
+    assert any(
+        "vertical page delta is zero" in e and "D-05" in e for e in envelope["errors"]
+    )
+    assert not list(run_dir.rglob("calibration*.json"))
