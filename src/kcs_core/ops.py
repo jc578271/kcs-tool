@@ -1029,6 +1029,9 @@ def op_pdf_calibration_approve(
         return envelope("error", errors=errs)
     try:
         path = pdfimg.resolve_calibration_path(run_dir, section)
+        # WR-01: official decisions hash-guard the recorded sources the way
+        # op_pending does — a locked run never takes a new approval row.
+        pdfimg.require_run_artifact(run_dir, path)
         proposal = _load_json(path)
     except PdfImgError as e:
         return _error_envelope(e)
@@ -1075,6 +1078,9 @@ def op_pdf_reject(
         return envelope("error", errors=errs)
     try:
         path = pdfimg.resolve_calibration_path(run_dir, section)
+        # WR-01: a refusal row is an official decision too — hash-guard the
+        # recorded sources so a locked run never takes one.
+        pdfimg.require_run_artifact(run_dir, path)
         proposal = _load_json(path)
     except PdfImgError as e:
         return _error_envelope(e)

@@ -596,3 +596,21 @@ def test_op_host_probe_writes_artifact(tmp_path):
     assert stored["client"] == "antigravity"
     assert stored["detail"] == "Method not found"
     assert datetime.fromisoformat(stored["at"]).tzinfo is not None
+
+
+def test_official_pdf_decisions_refuse_locked_run(tmp_path):
+    """WR-01: op_pdf_calibration_approve and op_pdf_reject hash-guard the
+    recorded sources the way op_pending does — after a source tamper the
+    official decision row is refused and approvals.json never gains one."""
+    from kcs_core.ops import op_pdf_calibration_approve, op_pdf_reject
+
+    run_dir, src = _pdf_calibration_run(tmp_path)
+    src.write_bytes(b"%PDF-1.4 tampered")
+    for call in (
+        lambda: op_pdf_calibration_approve(str(run_dir), section="30620", reviewer="QC1"),
+        lambda: op_pdf_reject(str(run_dir), "30620", "reason", reviewer="QC1"),
+    ):
+        env = call()
+        assert env["status"] == "error"
+        assert env["errors"]
+    assert not (run_dir / "approvals.json").exists()
