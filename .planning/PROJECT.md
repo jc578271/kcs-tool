@@ -23,6 +23,8 @@ Tạo ra số liệu khối lượng nền đường và vật liệu cống có
 
 **Scope decisions confirmed by user (2026-09-08):** PDF vector và scan rõ; đầu ra khối lượng + vật tư, chưa gồm bộ biểu mẫu nghiệm thu cống đầy đủ; tiếp số từ Phase 8; mang phần v1 chưa nghiệm thu sang, không đánh dấu đã đạt. Yêu cầu AGY sử dụng tool thực tế được người dùng bổ sung và xác nhận riêng.
 
+**Acceptance choices recorded 2026-09-09:** Người dùng chọn chặn OFFICIAL khi còn vấn đề critical chưa giải nhưng cho DRAFT có watermark/danh sách chưa giải; extractor trước duyệt đạt ≥98% vector / ≥95% scan rõ với coverage ≥80% / ≥70%; số sau duyệt phải khớp 100% bộ đối chứng theo quy tắc đã duyệt. Đây là mục tiêu chưa đo, không phải cam kết đúng mọi PDF tương lai. Thiếu hold-out độc lập thì ghi `accuracy_not_demonstrated`, không đóng tiêu chí chất lượng. Vữa M100 và móng giật cấp C25 chỉ liệt kê, không tính trong v1.1. Chi tiết và mẫu số chấm điểm ở `.planning/REQUIREMENTS.md`. Người dùng xác nhận tiếp tục sau danh sách đầy đủ 38 yêu cầu ngày 2026-09-09; roadmap vẫn cần qua cổng duyệt riêng.
+
 **Baseline status:** v1 có triển khai Phase 1–7 nhưng chưa nghiệm thu đầy đủ. Snapshot nguyên trạng và các việc chuyển tiếp ở `.planning/milestones/v1.0-*`; xem `v1.0-CARRYOVER.md`. Nhãn lưu trữ v1.0 chỉ định danh chu kỳ v1 cũ, không tuyên bố đã phát hành.
 
 ## Requirements
@@ -147,4 +149,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-09-08 after user approval of milestone v1.1 scope and AGY acceptance criterion*
+*Last updated: 2026-09-09 after acceptance choices and the 38-requirement list were confirmed; roadmap approval pending.*
