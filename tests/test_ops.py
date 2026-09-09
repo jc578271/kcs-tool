@@ -614,3 +614,26 @@ def test_official_pdf_decisions_refuse_locked_run(tmp_path):
         assert env["status"] == "error"
         assert env["errors"]
     assert not (run_dir / "approvals.json").exists()
+
+
+def test_op_pending_rejected_calibration_says_repropose(tmp_path):
+    """WR-03/D-04: a recorded refusal resolves the current proposal — pending
+    offers re-propose, never a second approve/reject of the refused scales;
+    freshly proposed (undecided) content still says approve or reject."""
+    from kcs_core.ops import op_pdf_calibration_propose, op_pdf_reject, op_pending
+
+    run_dir, src = _pdf_calibration_run(tmp_path)
+    env = op_pdf_reject(str(run_dir), "pdf-p0-30620", "wrong scales", reviewer="QC1")
+    assert env["status"] == "ok", env.get("errors")
+    items = op_pending(str(run_dir))["data"]["pending"]
+    assert len(items) == 1
+    assert items[0]["gate"] == "pdf_calibration"
+    assert items[0]["action"] == "re-propose"
+
+    # NEW calibration content for the same section is undecided again
+    env = op_pdf_calibration_propose(
+        str(run_dir), str(src), 0, "30620", PDF_RECT, anchors=_ops_anchors(real_distance="25")
+    )
+    assert env["status"] == "ok", env.get("errors")
+    items = op_pending(str(run_dir))["data"]["pending"]
+    assert [i["action"] for i in items] == ["approve or reject"]

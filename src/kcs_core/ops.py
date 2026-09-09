@@ -1121,9 +1121,12 @@ def op_pending(run: str) -> dict:
     """List decision gates awaiting a human, from persisted artifacts only
     (D-12, D-13): each pdf/calibration proposal without a token_valid
     pdf_calibration row, and each pdf geometry summary without a token_valid
-    pdf_geometry row. verify_sources runs FIRST — a locked run reports the lock
-    and never a pending list. No new state store; status paused (exit 2) when
-    items await a decision, ok when none."""
+    pdf_geometry row. A calibration proposal whose exact content was refused
+    (WR-03) reports action re-propose, never a second approve/reject; geometry
+    items advertise approve only — there is no geometry reject (WR-04).
+    verify_sources runs FIRST — a locked run reports the lock and never a
+    pending list. No new state store; status paused (exit 2) when items await a
+    decision, ok when none."""
     target = resolve_run(run)
     try:
         status = verify_sources(target)
@@ -1146,20 +1149,29 @@ def op_pending(run: str) -> dict:
             if not proposal:
                 continue
             sid = str(proposal.get("section") or path.stem)
-            if not any(
-                r.get("gate") == "pdf_calibration"
-                and r.get("section") == sid
-                and token_valid(r, proposal.get("calibration") or {})
+            cal = proposal.get("calibration") or {}
+            decided = [
+                r
                 for r in rows
-            ):
-                items.append(
-                    {
-                        "gate": "pdf_calibration",
-                        "section_id": sid,
-                        "artifact": str(path),
-                        "action": "approve or reject",
-                    }
-                )
+                if r.get("gate") == "pdf_calibration" and r.get("section") == sid
+            ]
+            if any(token_valid(r, cal) for r in decided):
+                continue  # a currently approved token: nothing pending (D-14)
+            if any(r.get("summary_hash") == summary_hash(cal) for r in decided):
+                # WR-03/D-04: this exact content was refused — the ledger
+                # resolved the proposal. The next step is a NEW proposal, never
+                # a second approve/reject of the refused scales.
+                action = "re-propose"
+            else:
+                action = "approve or reject"
+            items.append(
+                {
+                    "gate": "pdf_calibration",
+                    "section_id": sid,
+                    "artifact": str(path),
+                    "action": action,
+                }
+            )
     summaries = target / "summaries"
     if summaries.is_dir():
         for path in sorted(summaries.glob("*.json")):
