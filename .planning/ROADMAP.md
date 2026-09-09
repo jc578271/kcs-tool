@@ -39,11 +39,24 @@ v1.1 đưa kỹ sư KCS từ PDF vector hoặc scan rõ đến bảng khối lư
   5. Kỹ sư thấy mọi bằng chứng duyệt ghi nội dung/hash của nội dung được duyệt và hành động của người thật; agent tự gọi approve hoặc tự điền reviewer không được hệ thống chấp nhận làm xác nhận con người
 
 **Plans**: 5 plans
+**Wave 1**
 
 - [ ] 08-01-PLAN.md — Wave 1: baseline regression evidence (BASE-01) + CR-01 tracer: fail-closed calibration from MCP tool to core (PDF-01)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
 - [ ] 08-02-PLAN.md — Wave 2: WR-01..WR-07 carryover fixes re-verified RED-first across area.py / pdfimg.py / ops.py (PDF-01)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
 - [ ] 08-03-PLAN.md — Wave 3: human_evidence mechanism on official_provenance + op_pdf_reject/op_pending/op_host_probe + CLI parity; blocking-human pydantic legitimacy gate (MAP-07)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
 - [ ] 08-04-PLAN.md — Wave 4: MCP tool wiring + stdio smoke + live AGY session to the checkpoint with honest host-probe evidence (AGY-01, MAP-07)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
 - [ ] 08-05-PLAN.md — Wave 5: D-05 identity-checked D-16 UAT session, honest UAT-01/MAP-07 close, final golden regression (UAT-01, BASE-01, MAP-07)
 
 ### Phase 09: Vector PDF and XLSX Evidence
