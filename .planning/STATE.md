@@ -4,17 +4,17 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 08
 current_phase_name: Carryover Gates and AGY Tracer
-status: executing
-stopped_at: Completed 08-04-PLAN.md
-last_updated: "2026-09-09T09:41:32.899Z"
+status: verifying
+stopped_at: Completed 08-05-PLAN.md
+last_updated: "2026-09-09T10:08:53.436Z"
 last_activity: 2026-09-09
 last_activity_desc: Phase 08 execution started
-state_head: af464fcc00675c07d862300e1f49fa571032b576
+state_head: 07069400b9cb27acbf00c5e146ea18352dccd997
 progress:
   total_phases: 6
   completed_phases: 0
   total_plans: 5
-  completed_plans: 4
+  completed_plans: 5
   percent: 0
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-09-09)
 
 Phase: 08 (Carryover Gates and AGY Tracer) — EXECUTING
 Plan: 5 of 5
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-09-09 — Phase 08 execution started
 
 Progress: [░░░░░░░░░░] 0% (milestone v1.1)
@@ -107,6 +107,7 @@ Progress: [░░░░░░░░░░] 0% (milestone v1.1)
 | Phase 08 P02 | 11 | 3 tasks | 7 files |
 | Phase 08 P03 | 10 | 3 tasks | 8 files |
 | Phase 08 P04 | 6 | 3 tasks | 5 files |
+| Phase 08 P05 | 8 | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -196,6 +197,10 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 08]: MAP-07 branch settled by live observation: AGY host declares elicitation support (declared_by_client true), host_probe call answered 'cancel' — approve-tool wiring via official_provenance(human_evidence=...) flagged as a FOLLOW-UP decision for the orchestrator, deliberately NOT built in 08-04; human_needed retained until a wired elicitation accept (D-02, A1 settled by probe not assumption) — D-02
 - [Phase 08]: Screenshot gap recorded honestly: evidence/screenshots/ is EMPTY; the 7 sha256-verified run artifacts under runs/20260909-162008-agy-01-tracer are the evidence of record; tool-output PNGs are never presented as host screenshots (D-11) — D-02/D-11
 - [Phase 08]: A2 (AGY Ask-mode card parameter visibility) remains unverified — not captured by the session report; recorded as an honest gap, not claimed either way — D-02
+- [Phase 08]: UAT-01 closed branch A (signed-off): engineer sign-off on Km30+660 bound to approvals.json summary_hash 03a4c837... + accepted reconciliation note; legacy 2026-09-07 auto-run rows never inherited — UAT-01 closed branch A (signed-off): engineer sign-off on Km30+660 bound to approvals.json summary_hash 03a4c837... + accepted reconciliation note; legacy 2026-09-07 auto-run rows never inherited
+- [Phase 08]: The approval row keeps mechanism agent_param / human_confirmed false (elicitation-accept wiring NOT built per 08-04); a driver='mcp' label is never sign-off evidence; wired elicitation accept remains the named follow-up (D-01/D-02) — The approval row keeps mechanism agent_param / human_confirmed false (elicitation-accept wiring NOT built per 08-04); a driver='mcp' label is never sign-off evidence; wired elicitation accept remains the named follow-up (D-01/D-02)
+- [Phase 08]: D-16-UAT-D06-preview.md claimed by the session does NOT exist on disk — recorded as a named gap; the 8 persisted run artifacts (incl. approvals.json 2816205e...) are the evidence of record; nothing fabricated (D-11) — D-16-UAT-D06-preview.md claimed by the session does NOT exist on disk — recorded as a named gap; the 8 persisted run artifacts (incl. approvals.json 2816205e...) are the evidence of record; nothing fabricated (D-11)
+- [Phase 08]: Final regression 360 passed at f29388d after all phase changes; tests/golden/ zero phase commits since 4a260b7, working-tree diff empty — golden baseline survived all five plans (BASE-01 closed) — Final regression 360 passed at f29388d after all phase changes; tests/golden/ zero phase commits since 4a260b7, working-tree diff empty — golden baseline survived all five plans (BASE-01 closed)
 
 ### Pending Todos
 
@@ -226,6 +231,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-09T09:41:32.875Z
-Stopped at: Completed 08-04-PLAN.md
+Last session: 2026-09-09T10:08:44.975Z
+Stopped at: Completed 08-05-PLAN.md
 Resume file: None

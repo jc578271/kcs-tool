@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 1
+open_count: 3
 waived_count: 0
 fixed_count: 0
-total_count: 1
-last_updated: 2026-09-01T07:33:18.073Z
+total_count: 3
+last_updated: 2026-09-09T10:09:10.545Z
 ---
 
 # Broken Windows Ledger
@@ -16,6 +16,8 @@ last_updated: 2026-09-01T07:33:18.073Z
 | id | phase | kind | file | line | description | status | reason | recorded_at | resolved_at |
 |----|-------|------|------|------|-------------|--------|--------|-------------|-------------|
 | 1 | 03 | lint-warning | tests/test_area.py | 4 | pre-existing ruff F401: unused 'import json' in test_area.py (predates 03-08; out of scope) | open |  | 2026-09-01T07:33:18.073Z |  |
+| 2 | 08 | deviation | .planning/phases/08-carryover-gates-and-agy-tracer/evidence/UAT-01-outcome.md | 104 | D-16-UAT-D06-preview.md claimed by the AGY session was never persisted on disk; sign-off bound to in-session review + hash-bound approvals row; gaps named not fabricated (UAT-01-outcome 7.1) | open |  | 2026-09-09T10:09:10.184Z |  |
+| 3 | 08 | deviation | .planning/phases/08-carryover-gates-and-agy-tracer/evidence/AGY-01-tracer-record.md | 119 | Session screenshots never saved to repo; evidence/screenshots/ empty — honest gap carried from 08-04 | open |  | 2026-09-09T10:09:10.545Z |  |
 
 ````json
 [
@@ -29,6 +31,30 @@ last_updated: 2026-09-01T07:33:18.073Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-01T07:33:18.073Z",
+    "resolved_at": null
+  },
+  {
+    "id": 2,
+    "kind": "deviation",
+    "phase": "08",
+    "file": ".planning/phases/08-carryover-gates-and-agy-tracer/evidence/UAT-01-outcome.md",
+    "line": 104,
+    "description": "D-16-UAT-D06-preview.md claimed by the AGY session was never persisted on disk; sign-off bound to in-session review + hash-bound approvals row; gaps named not fabricated (UAT-01-outcome 7.1)",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-09T10:09:10.184Z",
+    "resolved_at": null
+  },
+  {
+    "id": 3,
+    "kind": "deviation",
+    "phase": "08",
+    "file": ".planning/phases/08-carryover-gates-and-agy-tracer/evidence/AGY-01-tracer-record.md",
+    "line": 119,
+    "description": "Session screenshots never saved to repo; evidence/screenshots/ empty — honest gap carried from 08-04",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-09T10:09:10.545Z",
     "resolved_at": null
   }
 ]

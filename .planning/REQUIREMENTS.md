@@ -22,9 +22,9 @@ Mỗi ID dưới đây phải được ánh xạ đúng một phase bắt đầu
 
 ### A. Kế thừa nền đường và nghiệm thu còn mở
 
-- [ ] **BASE-01**: Kỹ sư vẫn nhận đúng kết quả golden K95/K98 sau làm tròn và giữ các bảo vệ nguồn/duyệt/xuất XLSM hiện có khi cài thêm chức năng cống; regression phải chạy lại trước nghiệm thu v1.1.
+- [x] **BASE-01**: Kỹ sư vẫn nhận đúng kết quả golden K95/K98 sau làm tròn và giữ các bảo vệ nguồn/duyệt/xuất XLSM hiện có khi cài thêm chức năng cống; regression phải chạy lại trước nghiệm thu v1.1.
 - [x] **PDF-01**: Kỹ sư dùng đường PDF/ảnh mặt cắt nền đã được làm vững: calibration suy biến, thiếu mốc hoặc hình học chưa hợp lệ bị chặn bằng lỗi có hành động tiếp theo, không tạo số được chấp thuận hoặc traceback thay cho checkpoint; không thay đổi phương pháp AEA đã duyệt.
-- [ ] **UAT-01**: Kỹ sư hoàn tất UAT D-16 trên cùng mặt cắt, cùng loại/phạm vi DWG–PDF và raster twin, xác nhận tỷ lệ/tim/cao độ/hình học và lưu đối chiếu cùng hash nguồn; thiếu duyệt người thật thì UAT giữ trạng thái `human_needed`, không được đóng bằng auto-run.
+- [x] **UAT-01**: Kỹ sư hoàn tất UAT D-16 trên cùng mặt cắt, cùng loại/phạm vi DWG–PDF và raster twin, xác nhận tỷ lệ/tim/cao độ/hình học và lưu đối chiếu cùng hash nguồn; thiếu duyệt người thật thì UAT giữ trạng thái `human_needed`, không được đóng bằng auto-run.
 
 ### B. Nguồn và bằng chứng PDF vector / Excel
 
@@ -46,7 +46,7 @@ Mỗi ID dưới đây phải được ánh xạ đúng một phase bắt đầu
 
 - [ ] **MAP-05**: Kỹ sư xem bằng chứng nguồn cạnh đề xuất PDF/XLSX, sửa hoặc từ chối các trường/lưới/toán hạng, rồi xác nhận nội dung cụ thể trước khi chúng được dùng cho khối lượng được chấp thuận.
 - [ ] **MAP-06**: Kỹ sư được yêu cầu duyệt lại phần phụ thuộc khi đổi nguồn, tập trang, toán hạng, đơn vị, quy tắc hay kết quả; token cũ không cấp quyền cho nội dung mới và lịch sử quyết định không bị ghi đè.
-- [ ] **MAP-07**: Kỹ sư thực sự quyết định các checkpoint nghiệp vụ trong luồng AGY; bằng chứng duyệt ghi nội dung/hash và hành động của người, không coi việc agent tự điền tên reviewer hoặc tự gọi approve là xác nhận con người.
+- [x] **MAP-07**: Kỹ sư thực sự quyết định các checkpoint nghiệp vụ trong luồng AGY; bằng chứng duyệt ghi nội dung/hash và hành động của người, không coi việc agent tự điền tên reviewer hoặc tự gọi approve là xác nhận con người.
 
 ### E. Khối lượng cống theo cấu kiện và vật liệu
 
@@ -150,11 +150,11 @@ Giữ backlog cũ, chưa ánh xạ vào roadmap v1.1. `PDF-01` đã được nâ
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| BASE-01 | Phase 08 | Pending |
+| BASE-01 | Phase 08 | Complete |
 | PDF-01 | Phase 08 | Complete |
-| UAT-01 | Phase 08 | Pending |
+| UAT-01 | Phase 08 | Complete |
 | AGY-01 | Phase 08 | Complete |
-| MAP-07 | Phase 08 | Pending |
+| MAP-07 | Phase 08 | Complete |
 | ING-07 | Phase 09 | Pending |
 | PDF-02 | Phase 09 | Pending |
 | PDF-03 | Phase 09 | Pending |
