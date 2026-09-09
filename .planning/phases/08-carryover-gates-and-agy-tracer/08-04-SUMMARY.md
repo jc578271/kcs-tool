@@ -23,7 +23,8 @@ affects: [08-05 UAT and AGY tracer evidence, MAP-07, AGY-02, approve-tool elicit
 actuals:
   tokens: 4542    # 18169 diff chars / 4 over the 5 files actually changed (Task 1 + Task 3 commits)
   tasks: 3
-  commits: 2      # MEASURED: git rev-list --count 4042f24..HEAD at SUMMARY write (bd541b4 + af464fc); plan-metadata commit follows
+  commits: 4      # MEASURED: git rev-list --count 4042f24..HEAD — bd541b4 (Task 1) + af464fc (Task 3) + 343f7a6 (plan metadata) + this self-check commit
+  plan_head_before: 4042f245d1f44aec22eacc5b55fa2f4f8b9545b4
 
 # Tech tracking
 tech-stack:
@@ -189,3 +190,11 @@ None - no external service configuration required (the host config entry was alr
 ---
 *Phase: 08-carryover-gates-and-agy-tracer*
 *Completed: 2026-09-09*
+
+## Self-Check: PASSED
+
+- FOUND: 08-04-SUMMARY.md (this file), evidence/AGY-01-tracer-record.md, scripts/mcp_stdio_smoke.py, evidence/AGY-session-checklist.md
+- FOUND: bd541b4 (Task 1), af464fc (Task 3), 343f7a6 (plan metadata)
+- commits measured from plan base 4042f24: 4 (Task 1 + Task 3 + plan metadata + this self-check commit)
+- Full suite re-verified by this executor: 360 passed, 0 failed, exit 0
+- STATE.md position advanced (plan 4 of 5 executed); AGY-01 marked Complete; MAP-07 stays Pending (shared with 08-05)
