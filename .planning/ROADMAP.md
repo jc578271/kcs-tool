@@ -38,7 +38,13 @@ v1.1 đưa kỹ sư KCS từ PDF vector hoặc scan rõ đến bảng khối lư
   4. Kỹ sư thấy trong phiên AGY thật: danh sách tool KCS MCP được khám phá, và một luồng nhỏ tạo run → đọc nguồn/kiểm tra → checkpoint dừng có hành động tiếp theo chạy được, với bằng chứng (log/kết quả) xuất phát từ AGY và xử lý đúng đường dẫn/tên tiếng Việt trên Windows; client stdio độc lập hoặc unit test không được tính là bằng chứng này
   5. Kỹ sư thấy mọi bằng chứng duyệt ghi nội dung/hash của nội dung được duyệt và hành động của người thật; agent tự gọi approve hoặc tự điền reviewer không được hệ thống chấp nhận làm xác nhận con người
 
-**Plans**: TBD
+**Plans**: 5 plans
+
+- [ ] 08-01-PLAN.md — Wave 1: baseline regression evidence (BASE-01) + CR-01 tracer: fail-closed calibration from MCP tool to core (PDF-01)
+- [ ] 08-02-PLAN.md — Wave 2: WR-01..WR-07 carryover fixes re-verified RED-first across area.py / pdfimg.py / ops.py (PDF-01)
+- [ ] 08-03-PLAN.md — Wave 3: human_evidence mechanism on official_provenance + op_pdf_reject/op_pending/op_host_probe + CLI parity; blocking-human pydantic legitimacy gate (MAP-07)
+- [ ] 08-04-PLAN.md — Wave 4: MCP tool wiring + stdio smoke + live AGY session to the checkpoint with honest host-probe evidence (AGY-01, MAP-07)
+- [ ] 08-05-PLAN.md — Wave 5: D-05 identity-checked D-16 UAT session, honest UAT-01/MAP-07 close, final golden regression (UAT-01, BASE-01, MAP-07)
 
 ### Phase 09: Vector PDF and XLSX Evidence
 
