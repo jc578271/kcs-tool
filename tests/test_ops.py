@@ -637,3 +637,99 @@ def test_op_pending_rejected_calibration_says_repropose(tmp_path):
     assert env["status"] == "ok", env.get("errors")
     items = op_pending(str(run_dir))["data"]["pending"]
     assert [i["action"] for i in items] == ["approve or reject"]
+
+
+def _pdf_geometry_run(tmp_path, approve: bool):
+    """A run with an approved calibration and a geometry proposal for the
+    synthetic tracer PDF section (through the real ops flow); with approve=True
+    the geometry token is written too (the D-14 two-step gate)."""
+    from kcs_core import pdfimg
+    from kcs_core.ops import (
+        op_pdf_calibration_approve,
+        op_pdf_calibration_propose,
+        op_pdf_geometry_approve,
+        op_pdf_geometry_propose,
+    )
+    from kcs_core.run import start_run
+
+    src = _synthetic_pdf(tmp_path / "sec.pdf")
+    run_dir = start_run(tmp_path, [src])
+    env = op_pdf_calibration_propose(
+        str(run_dir), str(src), 0, "30620", PDF_RECT, anchors=_ops_anchors()
+    )
+    assert env["status"] == "ok", env.get("errors")
+    env = op_pdf_calibration_approve(str(run_dir), section="30620", reviewer="QC1")
+    assert env["status"] == "ok", env.get("errors")
+    paths = pdfimg.propose_paths(run_dir, src, 0, PDF_RECT)
+    ids = {}
+    for p in paths:
+        pts = [(Decimal(str(x)), Decimal(str(y))) for x, y in p["points"]]
+        if not pts:
+            continue
+        if pts[0] == (Decimal(100), Decimal(500)) and pts[-1] == (Decimal(200), Decimal(500)):
+            ids["existing"] = p["id"]
+        elif pts[0] == (Decimal(100), Decimal(480)) and pts[-1] == (Decimal(200), Decimal(480)):
+            ids["design"] = p["id"]
+        elif pts[0] == (Decimal(100), Decimal(500)) and pts[-1] == (Decimal(100), Decimal(480)):
+            ids["c1"] = p["id"]
+        elif pts[0] == (Decimal(200), Decimal(500)) and pts[-1] == (Decimal(200), Decimal(480)):
+            ids["c2"] = p["id"]
+    assert len(ids) == 4, ids
+    picks = json.dumps(
+        [
+            {"path_id": ids["existing"], "role": "existing", "confidence": "high"},
+            {"path_id": ids["design"], "role": "design", "confidence": "high"},
+            {"path_id": ids["c1"], "role": "closure", "confidence": "high"},
+            {"path_id": ids["c2"], "role": "closure", "confidence": "high"},
+        ]
+    )
+    env = op_pdf_geometry_propose(str(run_dir), str(src), 0, PDF_RECT, picks, section="30620")
+    assert env["status"] == "ok", env.get("errors")
+    if approve:
+        env = op_pdf_geometry_approve(str(run_dir), section="30620", reviewer="QC1")
+        assert env["status"] == "ok", env.get("errors")
+    return run_dir, src
+
+
+def test_op_pending_geometry_action_is_approve(tmp_path):
+    """WR-04: pending advertises approve only for the pdf_geometry gate —
+    there is no geometry reject path to offer."""
+    from kcs_core.ops import op_pending
+
+    run_dir, _src = _pdf_geometry_run(tmp_path, approve=False)
+    env = op_pending(str(run_dir))
+    item = next(i for i in env["data"]["pending"] if i["gate"] == "pdf_geometry")
+    assert item["section_id"] == "pdf-p0-30620"
+    assert item["action"] == "approve"
+
+
+def test_pdf_reject_refuses_when_geometry_approved(tmp_path):
+    """WR-04/D-14: while an effective pdf_geometry token covers the section, a
+    calibration reject of the SAME approved content is refused and names both
+    gates — nothing is appended. NEW calibration content can still be refused
+    (D-04)."""
+    from kcs_core.ops import (
+        op_pdf_calibration_propose,
+        op_pdf_reject,
+        op_pending,
+    )
+
+    run_dir, src = _pdf_geometry_run(tmp_path, approve=True)
+    env = op_pdf_reject(str(run_dir), "30620", "scales wrong", reviewer="QC1")
+    assert env["status"] == "error"
+    errors = " ".join(env["errors"])
+    assert "pdf_geometry" in errors and "pdf_calibration" in errors
+    ledger = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    assert not any(
+        r.get("gate") == "pdf_calibration" and r.get("approved") is False for r in ledger
+    )
+
+    # NEW calibration content is a different hash: the refusal records freely
+    env = op_pdf_calibration_propose(
+        str(run_dir), str(src), 0, "30620", PDF_RECT, anchors=_ops_anchors(real_distance="25")
+    )
+    assert env["status"] == "ok", env.get("errors")
+    env = op_pdf_reject(str(run_dir), "30620", "still wrong", reviewer="QC1")
+    assert env["status"] == "ok", env.get("errors")
+    pending = op_pending(str(run_dir))["data"]["pending"]
+    assert [i["action"] for i in pending] == ["re-propose"]

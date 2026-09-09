@@ -1093,6 +1093,31 @@ def op_pdf_reject(
         )
     stored = str(proposal.get("section") or section)
     payload = proposal.get("calibration") or {}
+    # WR-04: a calibration refusal may never silently un-license approved
+    # geometry. While the section's live pdf_geometry token still validates and
+    # the proposal being rejected IS the calibration that geometry was approved
+    # on (same content hash), refuse and name both gates — geometry has no
+    # reject path; NEW calibration content can still be refused freely (D-04).
+    summary = _load_json(run_dir / "summaries" / f"{stored}.json")
+    rows = _load_json(run_dir / "approvals.json") or []
+    if (
+        summary
+        and summary_hash(payload) == summary_hash(summary.get("calibration") or {})
+        and any(
+            r.get("gate") == "pdf_geometry"
+            and r.get("section") == stored
+            and token_valid(r, summary)
+            for r in rows
+        )
+    ):
+        return envelope(
+            "error",
+            errors=[
+                f"section {stored} has an approved pdf_geometry token on this "
+                "calibration; a pdf_calibration reject would void approved geometry — "
+                "propose new calibration content instead (D-04, D-14)"
+            ],
+        )
     try:
         write_approvals(
             run_dir,
@@ -1189,12 +1214,15 @@ def op_pending(run: str) -> dict:
                 and token_valid(r, summary)
                 for r in rows
             ):
+                # WR-04: there is no pdf_geometry reject path — pending must
+                # never advertise one, or an agent would answer a geometry item
+                # with the calibration reject op.
                 items.append(
                     {
                         "gate": "pdf_geometry",
                         "section_id": sid,
                         "artifact": str(path),
-                        "action": "approve or reject",
+                        "action": "approve",
                     }
                 )
     return envelope(
