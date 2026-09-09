@@ -3,7 +3,7 @@ status: partial
 phase: 08-carryover-gates-and-agy-tracer
 source: [08-VERIFICATION.md]
 started: 2026-09-09T11:47:00Z
-updated: 2026-09-09T13:37:28Z
+updated: 2026-09-09T21:49:32+07:00
 ---
 
 ## Current Test
@@ -20,7 +20,7 @@ expected: |
   Save đối chiếu numbers as path+sha256 (the 28.021 vs 608.26 m² note is transcript-only).
   Keep source hashes 6c5dad9e… / 5d928826….
 result: issue
-reported: "Agent CHỐT 2026-09-09 (evidence/D-16-identity-CHOT.md): S1 on this plot = Km31+080 / Cọc 31-4 (lbl_r1c1.png), not Km30+660. Discard pdf-p0-30660 calibration. CAD roles from layers not RGB. UAT-01 still needs Hướng 2 — re-plot the 30+660 section window; this file cannot close D-16/golden 608.26. HOLD stands: no geometry approve, no area. Forensic claim that handle 1704A0 sits in S1 is rejected (TEXT at X=451351 outside plot window 452850–453460). Ledger/source hashes unchanged."
+reported: "Hướng 2 done on a new run (evidence/D-16-30660-CHOT.md, D-16-UAT-D06-preview-30660.md): plot-30660.pdf is Cọc 30-33 / Km 30+660 (on-page text). Measured cal s_h≈s_v≈0.1967. Unbridged picks cyan d629 existing / red d355 design. Overlay + areas.json persisted. existing-design 655.2313815213707 vs golden design 608.26 (Pitfall-5, not a match); k95 not computed (no k-boundary). Ledger agent_param / human_confirmed false. MAP-07 Branch A: this is not host elicitation, UAT-01 stays open. Old album S1=31+080 still discarded. DWG hash 5d928826… unchanged (no QSAVE)."
 severity: major
 
 ### 2. AGY-01 host session confirmation (AGY-01)
@@ -59,21 +59,22 @@ blocked: 1
 - gap_id: G-08-1
   truth: "D-16 walk exists: calibration and geometry confirmed on displayed content, preview persisted, đối chiếu saved as path+sha256, source hashes unchanged"
   status: failed
-  reason: "User delegated the decision; agent HOLD named the missing pieces instead of inventing geometry. Station identity unproven, calibration axes mismatch rotated page, line-role candidates retracted, no area computed."
+  reason: "Hướng 2 plot/cal/paths/overlay/areas are on disk for Km30+660, but confirmation is agent_param only. existing-design 655.2313815213707 ≠ golden design 608.26; k95 absent (no k-boundary). Host elicitation accept still missing (MAP-07 Branch A)."
   severity: major
   test: 1
-  root_cause: "No independent stamp↔viewport↔station-handle binding; historical Km30+660 was agent --station; H-anchor constructed from assumed isotropy; get_drawings longest-by-color concatenates unsupported bridges. Not a code defect in PDF-01/BASE-01. Closing UAT-01 needs a correctly identified stamp, oriented anchors, and entity picks — then a host-mediated elicitation accept (MAP-07 Branch A)."
+  root_cause: "UAT-01 requires a human host-mediated accept (D-02 / Branch A), not CLI reviewer. PDF walk has no closed k-boundary, so k95 cannot be licensed; existing-design from the full cyan+red pair is a different kind than golden dtich G77 608.26. Not a code defect in PDF-01/BASE-01."
   artifacts:
-    - path: "runs/20260909-162008-agy-01-tracer/approvals.json"
-      issue: "single calibration-only row, human_confirmed: false"
+    - path: "runs/20260909-214932-d16-30660/approvals.json"
+      issue: "two rows (cal+geometry), agent_param, human_confirmed: false"
+    - path: "runs/20260909-214932-d16-30660/areas.json"
+      issue: "existing-design 655.2313815213707 vs golden design 608.26; sha256 8789e11a3ea46ba21514df58f0d42f6a2ea03ab76515ed3ee16801c9ab5ff069"
+    - path: "evidence/D-16-30660-CHOT.md"
+      issue: "agent CHỐT; phase not closed"
     - path: "evidence/UAT-01-outcome.md"
-      issue: "verdict signed-off while ledger says agent_param / human_confirmed false"
-    - path: "evidence/D-16-agent-HOLD.md"
-      issue: "agent HOLD documenting named gaps; sha256 f1e987cf947ffda79e35ed10e1ad9d30495a197d1680df4a70e69f14708763b5"
+      issue: "historical signed-off claim still dishonest vs ledger"
   missing:
-    - "independent stamp to CAD station-handle binding (not agent --station, not filename)"
-    - "calibration with offset along page Y / elevation along page X, measured (not isotropic) anchors"
-    - "geometry picks from unbridged source segments with CAD-layer evidence, then host elicitation accept"
+    - "host-mediated elicitation accept on this run (MAP-07 Branch A)"
+    - "k-boundary pick if UAT-01 đối chiếu is meant to be golden design/K95 608.26 rather than existing-design"
   debug_session: ""
 - gap_id: G-08-3
   truth: "REQUIREMENTS.md checkboxes match the ledger (human_confirmed: false), agent approve never counts as human confirmation"
