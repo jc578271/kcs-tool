@@ -97,12 +97,40 @@ def official_provenance(
     canonical_payload: dict,
     reviewer: str,
     driver: str = "cli",
+    human_evidence: dict | None = None,
 ) -> dict:
     """D-14 provenance block every official approval token carries. The
     reviewer and driver come from the caller — never the OS account (T-06-11);
-    core_version imports lazily (golden_gate -> area -> profile cycle)."""
+    core_version imports lazily (golden_gate -> area -> profile cycle).
+
+    human_evidence (MAP-07, D-01, D-02): how the approval decision was actually
+    made. Default is the honest {"mechanism": "agent_param", "human_confirmed":
+    False} — a caller-typed reviewer is an agent parameter, never proof of a
+    human. human_confirmed=True is accepted ONLY with mechanism "elicitation"
+    AND an elicitation sub-block carrying action "accept" plus the message hash
+    and time of the host-rendered round-trip; anything else raises ValueError —
+    the core refuses to certify a human action it did not observe."""
     from kcs_core.golden_gate import CORE_VERSION
 
+    evidence = (
+        human_evidence
+        if human_evidence is not None
+        else {"mechanism": "agent_param", "human_confirmed": False}
+    )
+    if evidence.get("human_confirmed") is True:
+        elic = evidence.get("elicitation") or {}
+        if (
+            evidence.get("mechanism") != "elicitation"
+            or elic.get("action") != "accept"
+            or not str(elic.get("message_hash") or "").strip()
+            or not str(elic.get("at") or "").strip()
+        ):
+            raise ValueError(
+                "human_confirmed=true requires mechanism 'elicitation' with an "
+                "elicitation block recording action 'accept' plus the message "
+                "hash and time of the host round-trip; the core refuses to "
+                "certify a human action it did not observe (D-01, D-02)"
+            )
     return {
         "timestamp": datetime.now().astimezone().isoformat(),
         "driver": driver,
@@ -112,6 +140,7 @@ def official_provenance(
         "summary_text": summary_text,
         "canonical_payload": canonical_payload,
         "reviewer": reviewer,
+        "human_evidence": evidence,
     }
 
 

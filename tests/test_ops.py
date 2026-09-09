@@ -373,6 +373,12 @@ def test_official_token_provenance(tmp_path, monkeypatch):
     assert tok["canonical_payload"] and tok["summary_hash"] == summary_hash(
         tok["canonical_payload"]
     )
+    # MAP-07: every official token honestly records how the decision was made —
+    # a caller-typed reviewer is an agent parameter, never a human confirmation.
+    assert tok["human_evidence"] == {
+        "mechanism": "agent_param",
+        "human_confirmed": False,
+    }
 
 
 def test_cli_lift_approve_section_requires_reviewer(tmp_path, monkeypatch):

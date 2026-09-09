@@ -175,3 +175,49 @@ def test_effective_value_persisted(tmp_path, tracer_summary):
     eff, units = effective_gap_tolerance(run_dir)
     assert eff == Decimal("0.005")
     assert units == "metres"
+
+
+def test_human_evidence_refuses_unbacked_confirmation():
+    """MAP-07 / D-01 / D-02: official_provenance defaults to the honest
+    agent_param block, and human_confirmed=True is impossible without an
+    elicitation accept the host actually rendered — the core refuses to
+    certify a human action it did not observe."""
+    from kcs_core.profile import official_provenance
+
+    base = dict(
+        gate="pdf_calibration",
+        action="pdf_calibration_approve",
+        summary_text="s",
+        canonical_payload={},
+        reviewer="QC1",
+    )
+    default = official_provenance(**base)
+    assert default["human_evidence"] == {
+        "mechanism": "agent_param",
+        "human_confirmed": False,
+    }
+    # elicitation mechanism without the elicitation sub-block: refused
+    with pytest.raises(ValueError):
+        official_provenance(
+            **base, human_evidence={"mechanism": "elicitation", "human_confirmed": True}
+        )
+    # agent_param may never claim a human confirmation: refused
+    with pytest.raises(ValueError):
+        official_provenance(
+            **base, human_evidence={"mechanism": "agent_param", "human_confirmed": True}
+        )
+    # a full elicitation accept is the ONLY path to human_confirmed=True
+    backed = official_provenance(
+        **base,
+        human_evidence={
+            "mechanism": "elicitation",
+            "human_confirmed": True,
+            "elicitation": {
+                "message_hash": "a" * 64,
+                "action": "accept",
+                "at": "2026-09-09T00:00:00+00:00",
+            },
+        },
+    )
+    assert backed["human_evidence"]["human_confirmed"] is True
+    assert backed["human_evidence"]["mechanism"] == "elicitation"
