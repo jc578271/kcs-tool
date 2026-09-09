@@ -169,6 +169,14 @@ Phase complete, ready for next step. All five phase requirement IDs have evidenc
 
 Open items carried forward (not this plan's scope): elicitation-accept wiring decision; D-06 preview persistence practice for future sessions; screenshots capture discipline.
 
+## Self-Check: PASSED
+
+All claimed files exist and all commits exist in history:
+
+- Files: `evidence/UAT-D16-prep.md`, `evidence/UAT-01-outcome.md`, `evidence/BASE-01-final-regression.md`, `08-05-SUMMARY.md` — FOUND.
+- Commits: `bf08cc2` (Task 1), `f29388d` (Task 2 recording), `f2d712f` (Task 3), `0706940` (SUMMARY), `d9ea758` (STATE/ROADMAP/REQUIREMENTS/WINDOWS metadata) — FOUND.
+- STATE.md: Plan 5 of 5 (last plan — phase ready to verify); ROADMAP.md: 5/5 plans executed, 08-05 checked off; REQUIREMENTS.md: UAT-01, BASE-01, MAP-07 checked + traceability Complete.
+
 ---
 *Phase: 08-carryover-gates-and-agy-tracer*
 *Completed: 2026-09-09*
