@@ -3,19 +3,12 @@ status: partial
 phase: 08-carryover-gates-and-agy-tracer
 source: [08-VERIFICATION.md]
 started: 2026-09-09T11:47:00Z
-updated: 2026-09-09T12:39:39Z
+updated: 2026-09-09T13:16:37Z
 ---
 
 ## Current Test
 
-number: 1
-name: UAT D-16 completion — human confirm on displayed content (D-06 preview persisted)
-expected: |
-  D-06 preview persisted at evidence/D-16-UAT-D06-preview.md (panels A–D + parameter
-  table + geometry-pick candidates + hash table). Engineer confirms scale/tim/datum on
-  displayed content AND the color→role mapping for geometry picks; then picks → overlay →
-  --approve-geometry (agent_param, supporting evidence under Branch A) → đối chiếu saved.
-awaiting: user response
+[testing paused — 2 items outstanding: 1 issue + 1 blocked]
 
 ## Tests
 
@@ -27,7 +20,7 @@ expected: |
   Save đối chiếu numbers as path+sha256 (the 28.021 vs 608.26 m² note is transcript-only).
   Keep source hashes 6c5dad9e… / 5d928826….
 result: issue
-reported: "Auto-sweep confirms the walk does not exist on disk: no summaries/ dir, no geometry token (0 pdf_geometry rows in approvals.json), D-16-UAT-D06-preview.md absent, evidence/screenshots/ empty, đối chiếu 28.021 vs 608.26 m² appears only in PLAN/CONTEXT/SUMMARY prose (no path+sha256 artifact). approvals.json holds exactly one calibration-only row: gate pdf_calibration, reviewer jc578271, driver mcp, human_evidence agent_param / human_confirmed false; kcs pending → status ok, pending_count 0. Auto-verified intact: source PDF sha256 6c5dad9e… and DWG 5d928826… (both work copies byte-identical to the read-only template), run.json source binding, calibration pdf-p0-30660.json (station Km30+660/30660, positive s_h/s_v, tim/datum present), host_probe.json elicitation cancel + declared_by_client true. D-16 is NOT completed; per ROADMAP SC3 it stays human_needed."
+reported: "User delegated station/role decision to the agent. Agent HOLD 2026-09-09 (evidence/D-16-agent-HOLD.md, sha256 f1e987cf947ffda79e35ed10e1ad9d30495a197d1680df4a70e69f14708763b5): do not propose/approve geometry, do not compute areas. Named missing: (1) station Km30+660 is agent-supplied with no stamp↔handle binding; lbl_r1c1.png reads Cọc:31-4 / Km:31+080.00 as a conflicting lead not assigned as alternate; (2) page rotated 90°, H far-anchor historically assumed isotropic; (3) color-longest candidates retracted (unsupported concatenations); (4) 28.021 vs 608.26 is Pitfall-5, not a match. D-06 preview persisted then guesses retracted. Ledger unchanged: one pdf_calibration row, agent_param / human_confirmed false. Source hashes 6c5dad9e… / 5d928826… intact. This HOLD is not human geometry confirmation (MAP-07 Branch A). UAT-01 stays human_needed."
 severity: major
 
 ### 2. AGY-01 host session confirmation (AGY-01)
@@ -66,19 +59,21 @@ blocked: 1
 - gap_id: G-08-1
   truth: "D-16 walk exists: calibration and geometry confirmed on displayed content, preview persisted, đối chiếu saved as path+sha256, source hashes unchanged"
   status: failed
-  reason: "User requested auto-test; sweep found the walk absent — geometry never proposed (no summaries/, no geometry token), D-16-UAT-D06-preview.md missing, đối chiếu transcript-only; only a calibration-only agent_param row (human_confirmed: false) with pending_count 0 exists. Source hashes and calibration JSON verified intact."
+  reason: "User delegated the decision; agent HOLD named the missing pieces instead of inventing geometry. Station identity unproven, calibration axes mismatch rotated page, line-role candidates retracted, no area computed."
   severity: major
   test: 1
-  root_cause: "Human D-16 walkthrough was never performed; the session approved calibration only and its outcome file claims signed-off contrary to D-02/ROADMAP SC3. Not a code defect — verifier holds PDF-01/BASE-01 verified at HEAD 468b132 and names no code gap."
+  root_cause: "No independent stamp↔viewport↔station-handle binding; historical Km30+660 was agent --station; H-anchor constructed from assumed isotropy; get_drawings longest-by-color concatenates unsupported bridges. Not a code defect in PDF-01/BASE-01. Closing UAT-01 needs a correctly identified stamp, oriented anchors, and entity picks — then a host-mediated elicitation accept (MAP-07 Branch A)."
   artifacts:
     - path: "runs/20260909-162008-agy-01-tracer/approvals.json"
       issue: "single calibration-only row, human_confirmed: false"
     - path: "evidence/UAT-01-outcome.md"
       issue: "verdict signed-off while ledger says agent_param / human_confirmed false"
+    - path: "evidence/D-16-agent-HOLD.md"
+      issue: "agent HOLD documenting named gaps; sha256 f1e987cf947ffda79e35ed10e1ad9d30495a197d1680df4a70e69f14708763b5"
   missing:
-    - "geometry proposal + confirm on displayed content (D-06 side-by-side preview persisted)"
-    - "đối chiếu numbers saved as a run/repo artifact with path+sha256"
-    - "screenshots S1–S5 or the named gap kept"
+    - "independent stamp to CAD station-handle binding (not agent --station, not filename)"
+    - "calibration with offset along page Y / elevation along page X, measured (not isotropic) anchors"
+    - "geometry picks from unbridged source segments with CAD-layer evidence, then host elicitation accept"
   debug_session: ""
 - gap_id: G-08-3
   truth: "REQUIREMENTS.md checkboxes match the ledger (human_confirmed: false), agent approve never counts as human confirmation"

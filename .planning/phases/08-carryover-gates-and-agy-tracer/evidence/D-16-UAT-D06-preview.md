@@ -1,8 +1,9 @@
 # D-16 UAT — D-06 Side-by-Side Preview (Km30+660, section `pdf-p0-30660`)
 
 Persisted D-06 preview for the phase 08 UAT walk. Run: `runs/20260909-162008-agy-01-tracer`
-(source PDF recorded in `run.json`). Prepared by auto-test; human confirmation of
-scale/tim/datum **and** geometry is pending — see the checklist at the bottom.
+(source PDF recorded in `run.json`). Prepared by auto-test. **2026-09-09 agent HOLD** (see `evidence/D-16-agent-HOLD.md`):
+station identity, calibration axes, and line roles are **not** confirmed. Color→role
+guesses below are **retracted**. Do not use the annotated candidate overlays as picks.
 
 ## Displayed content (open side by side)
 
@@ -49,28 +50,33 @@ sample, not against this pair.
 Full hashes match `run.json` (`6c5dad9e47f0…`) and the template DWG (`5d92882653a169ab…`);
 both work copies hash identically to the template.
 
+## Annotated files (auto-generated 2026-09-09, walk session)
+
+| File | sha256 (first 16) | Content |
+|---|---|---|
+| `runs/20260909-162008-agy-01-tracer/pdf/annotated/page0-annotated.png` | `6b7ceb14313b5470` | Page 0 + stamp grid S1–S9 (magenta), region r1 (blue), h/v anchors 10.77 m / 2.80 m (orange), tim/datum 305.09 (red), candidate lines labeled |
+| `runs/20260909-162008-agy-01-tracer/pdf/annotated/region-r1-candidates.png` | `a5cbb1f53c13745d` | Region r1 crop zoom 3 with candidate polylines drawn thick + id labels |
+
+Source note: `plot-30620.pdf` is internally **XPS** (AutoCAD PDF reDirect), not a real
+PDF — annotation required converting to a fresh PDF copy; the recorded source is untouched
+(hash unchanged above). Page text contains **no `Km30+660` token** — all stamp labels read
+`kM30+087` + range `KM30+087-KM45+130`; the station identity of the calibrated stamp is a
+human confirm item (D-07).
+
 ## Geometry-pick candidates (page-0 strokes in region, for the confirm step)
 
-Longest stroke polylines per color — proposed roles are GUESSES for the engineer to
-confirm or correct on displayed content (D-13: reviewer sees picks on the original
-before approving):
-
-| Color (RGB) | n strokes | Longest | Candidate role (unconfirmed) |
-|---|---|---|---|
-| cyan (0,1,1) | 53 | 443.8 | layer boundary candidate |
-| yellow (1,1,0) | 13 | 530.3 | layer boundary candidate |
-| dark green (0,1,0.247) | 27 | 221.7 | layer boundary candidate |
-| black (0,0,0) | 52 | 233.0 | hiện trạng candidate |
-| gray (0.502,0.502,0.502) | 63 | 177.2 | frame/dim candidate |
-| green (0,1,0) | 109 | 76.8 | mostly short ticks |
+**RETRACTED 2026-09-09.** Longest-by-color lengths mixed unsupported concatenations
+(`d1812`, `d1995`, `d122`, `d203`, `d1601`) and a doubled-trace stroke (`d1889`).
+Color is evidence, never a role (D-09). Historical picks (investigation only, layer=null):
+`d1884` existing, `d1779` design, `d1893` closure — not confirmed for this walk.
 
 ## Human confirm checklist (what closes D-16, per ROADMAP SC3 / D-02)
 
-- [ ] Scale/tim/datum confirmed on displayed content (panels A–D agree)
-- [ ] Color → role mapping confirmed (which line is hiện trạng / K95 / K98 / ranh lớp K)
-- [ ] Geometry picks → proposal → overlay reviewed → `--approve-geometry` (recorded `agent_param`, supporting evidence only under MAP-07 Branch A)
-- [ ] Đối chiếu numbers computed after geometry approval and saved as path+sha256
-- [ ] Source hashes still `6c5dad9e…` / `5d928826…` after the walk
+- [x] Source hashes still `6c5dad9e…` / `5d928826…` after the walk
+- [ ] Scale/tim/datum **not** confirmed — page rotated 90°; H far-anchor historically assumed isotropic (`s_h := s_v`)
+- [ ] Color → role mapping **retracted** (see HOLD)
+- [ ] Geometry picks / overlay / `--approve-geometry` **not run** (HOLD)
+- [ ] Đối chiếu numbers **not computed** — named in `evidence/D-16-agent-HOLD.md` + this preview; 28.021 vs 608.26 is Pitfall-5, not a match
 
 Under MAP-07 **Branch A** (decided 2026-09-09): the approve row stays `agent_param` /
 `human_confirmed: false` — supporting evidence only; UAT-01/MAP-07 remain open until a
