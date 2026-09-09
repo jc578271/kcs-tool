@@ -8,7 +8,14 @@ updated: 2026-09-09T12:39:39Z
 
 ## Current Test
 
-[testing paused — 3 items outstanding: 2 issues + 1 blocked]
+number: 1
+name: UAT D-16 completion — human confirm on displayed content (D-06 preview persisted)
+expected: |
+  D-06 preview persisted at evidence/D-16-UAT-D06-preview.md (panels A–D + parameter
+  table + geometry-pick candidates + hash table). Engineer confirms scale/tim/datum on
+  displayed content AND the color→role mapping for geometry picks; then picks → overlay →
+  --approve-geometry (agent_param, supporting evidence under Branch A) → đối chiếu saved.
+awaiting: user response
 
 ## Tests
 
@@ -42,15 +49,14 @@ expected: |
   human confirmation. REQUIREMENTS.md checkboxes must match the ledger; official_provenance
   still raises on unbacked human_confirmed=true; no fallback UI. 08-05 judgment-tier
   prohibition resolved by a human.
-result: issue
-reported: "Auto-sweep found a concrete mismatch: .planning/REQUIREMENTS.md marks UAT-01 and MAP-07 as [x] and the traceability table lists all five Phase 08 IDs as Complete, while the ledger row is mechanism agent_param / human_confirmed false — checkboxes are ahead of the ledger (expected: they must match). Fail-closed behavior holds: test_human_evidence_refuses_unbacked_confirmation and test_calibration_row_does_not_shadow_geometry_token both pass; no fallback UI in src/. The close-rule decision itself (wire a host-mediated elicitation accept vs keep open with the named missing capability) remains a human decision and was not auto-resolved."
-severity: major
+result: pass
+note: "Human decision recorded 2026-09-09 (evidence/MAP-07-decision.md): Branch A — keep MAP-07/UAT-01 open until a host-mediated elicitation accept is wired and used; agent_param rows stay supporting evidence only. REQUIREMENTS.md aligned to the ledger (commit 837255f); official_provenance raises on unbacked human_confirmed=true (test passed); no fallback UI in src/."
 
 ## Summary
 
 total: 3
-passed: 0
-issues: 2
+passed: 1
+issues: 1
 pending: 0
 skipped: 0
 blocked: 1
@@ -76,14 +82,17 @@ blocked: 1
   debug_session: ""
 - gap_id: G-08-3
   truth: "REQUIREMENTS.md checkboxes match the ledger (human_confirmed: false), agent approve never counts as human confirmation"
-  status: failed
+  status: resolved
+  resolved_by: "inline doc fix + human decision (verify-work session, no gap plan)"
+  resolved_at: 2026-09-09
   reason: "Auto-test: REQUIREMENTS.md marks UAT-01/MAP-07 [x] Complete while approvals.json says agent_param / human_confirmed false. Fail-closed tests pass; no fallback UI."
   severity: major
   test: 3
-  root_cause: "Executor wrote Complete checkboxes ahead of verification; VERIFICATION.md explicitly does not accept them. MAP-07 close rule (elicitation-accept wiring vs named open capability) awaits a human decision."
+  root_cause: "Executor wrote Complete checkboxes ahead of verification; VERIFICATION.md explicitly does not accept them. MAP-07 close rule (elicitation-accept wiring vs named open capability) awaited a human decision."
   artifacts:
     - path: ".planning/REQUIREMENTS.md"
       issue: "UAT-01/MAP-07 checkboxes and traceability table say Complete, ahead of the ledger"
   missing:
     - "human MAP-07 branch decision; then align REQUIREMENTS.md checkboxes to the ledger"
   debug_session: ""
+  resolution: "Branch A decided (evidence/MAP-07-decision.md); REQUIREMENTS.md unchecked for UAT-01/AGY-01/MAP-07, traceability Human Needed (commit 837255f)."
