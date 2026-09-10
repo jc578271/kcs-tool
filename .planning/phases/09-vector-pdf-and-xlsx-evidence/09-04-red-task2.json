@@ -1,0 +1,9 @@
+{
+  "command": "uv run pytest tests/test_culvert_evidence.py::test_pdf05_grid_edit_stales_token -q",
+  "exitCode": 1,
+  "output": "TAP version 13\n1..1\nnot ok 1 - test_pdf05_grid_edit_stales_token\n# tests 1\n# pass 0\n# fail 1\n",
+  "targetTest": "test_pdf05_grid_edit_stales_token",
+  "expected": "edit_grid split/reassign mutates the stored grid only: raw strings and locators of surviving cells kept, inserted cells stay empty, summary_hash changes so the old culvert_extract row fails token_valid, no ledger row appended; unknown ids error naming candidates (D-06, MAP-06)",
+  "actual": "AttributeError: module 'kcs_core.ops' has no attribute 'op_culvert_grid_edit' - the planned edit op does not exist yet, so the target test fails on its own planned behaviour",
+  "note": "TAP is a mechanical projection of the real pytest verdicts (0 pass / 1 fail, honest counts)"
+}

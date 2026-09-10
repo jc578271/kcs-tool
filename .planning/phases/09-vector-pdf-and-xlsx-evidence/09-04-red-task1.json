@@ -1,0 +1,9 @@
+{
+  "command": "uv run pytest tests/test_culvert_evidence.py::test_pdf05_grid_keeps_row_col_title_unit tests/test_culvert_evidence.py::test_pdf05_unclear_grid_stays_pending -q",
+  "exitCode": 1,
+  "output": "TAP version 13\n1..2\nnot ok 1 - test_pdf05_grid_keeps_row_col_title_unit\nnot ok 2 - test_pdf05_unclear_grid_stays_pending\n# tests 2\n# pass 0\n# fail 2\n",
+  "targetTest": "test_pdf05_grid_keeps_row_col_title_unit",
+  "expected": "After decide_region keep on the _grid_pdf region, op_culvert_grid_propose stores a grid whose cells carry integer row/col, a raw string and a 4-value bbox, plus title_row and unit_row keys (PDF-05, D-05); a kept region with no inner rulings yields status pending that op_culvert_extract_approve refuses",
+  "actual": "AttributeError: module 'kcs_core.ops' has no attribute 'op_culvert_grid_propose' - both tests are 09-01 Wave 0 pinned bodies (commit b452ba9) that fail on exactly the missing 09-04 op entry point, which IS this plan's planned behaviour; the 09-03 summary confirms these two are 'OWNED BY 09-04'",
+  "note": "TAP is a mechanical projection of the real pytest verdicts (0 pass / 2 fail, honest counts); the RED phase commit is the 09-01 Wave 0 test pin, so no new test(09-04) commit is needed for these two"
+}
