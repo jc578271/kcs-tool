@@ -265,6 +265,22 @@ None - no external service configuration required.
   hold-out collection) remain open STATE.md blockers — completion of the
   Phase 09 evidence surface is not a claim of measured accuracy.
 
+## Self-Check: PASSED
+
+- Files verified on disk: eval/DEV-SET.md, eval/MATCHING-RULES.md,
+  eval/HOLD-OUT-PLAN.md, 09-07-SUMMARY.md
+- Commits verified: `2fa59d3` (docs 09-07 eval-prep artifacts),
+  `3602221` (docs 09-07 metadata: SUMMARY + STATE + ROADMAP + REQUIREMENTS)
+- Commits measured from ledger gsd-plan-head-before-09-07 (base `b1bfe34`):
+  1 production commit at SUMMARY write (actuals.commits), 2 total on the
+  ledger after the metadata commit — both counts honest, plan_head_before
+  recorded for /gsd-verify-work
+- Task 2 acceptance re-verified: test_culvert_evidence.py 37 passed, full
+  suite 414 passed, `git diff --stat -- tests/golden/` empty,
+  accuracy_not_demonstrated present (4 occurrences)
+- STATE.md status advanced to `verifying` (last-plan edge case), ROADMAP
+  phase 09 row shows 7/7, REQUIREMENTS.md MAP-05/MAP-06 marked Complete
+
 ---
 *Phase: 09-vector-pdf-and-xlsx-evidence*
 *Completed: 2026-09-10*
