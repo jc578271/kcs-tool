@@ -95,22 +95,63 @@ def load_proposal(run_dir: Path, evidence_id: str) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def propose_fields(run_dir: Path, source, page: int, rect) -> list[dict]:
+def propose_fields(run_dir: Path, source, page: int = 0, rect=None, region_id=None) -> list[dict]:
     """One evidence proposal per pymupdf word contained in the caller rect
     (D-03): the raw token stays verbatim, numeric tokens also carry a Decimal
-    string, and the locator declares unrotated mediabox space. The source is
-    never saved and nothing is approved here (D-11)."""
+    string, and the locator declares unrotated mediabox space. A caller rect is
+    RENDER space and is always derotated first; a region_id (alternative to a
+    rect) loads a KEPT region's stored rect_unrotated — proposed, pending and
+    dropped regions refuse (D-03) — and every proposal then carries cluster_id
+    plus the preview_png path with the cluster view JSON written beside the
+    region (D-07). Missing rect AND region_id is a named CulvertError; an empty
+    contained-word list stays a valid proposal (fields []). The source is never
+    saved and nothing is approved here (D-11)."""
     run_dir = Path(run_dir)
-    src = pdfimg.require_recorded_source(run_dir, source)  # WR-02: recorded only
+    region = None
+    if region_id not in (None, ""):
+        region = load_region(run_dir, str(region_id))
+        status = str(region.get("status") or "proposed")
+        if status != "kept":
+            raise CulvertError(
+                [
+                    f"region {region_id} status is {status}; extract via region_id "
+                    "requires a kept region (D-03)"
+                ]
+            )
+        stored_src = Path(str(region.get("source") or ""))
+        if source is not None and Path(source).resolve() != stored_src.resolve():
+            raise CulvertError([f"region {region_id} belongs to {stored_src}, not {source}"])
+        source = stored_src
+        page = int(region.get("page") or 0)
+        rect = region.get("rect_unrotated")
+        if not rect:
+            raise CulvertError([f"region {region_id} has no rect_unrotated"])
+    elif rect is None:
+        raise CulvertError(
+            [
+                "missing rect and missing region_id: one of them is required to "
+                "propose culvert fields (D-03)"
+            ]
+        )
+    if source is None:
+        raise CulvertError(["missing source: a recorded PDF source path is required"])
+    src = pdfimg.require_recorded_source(run_dir, Path(source))  # WR-02: recorded only
     errors: list[str] = []
     r = pdfimg._rect(rect, errors, "culvert rect")
     if errors:
         raise PdfImgError(errors)
     sha = sha256_file(src)
+    from_region = region is not None
+    drawing_count = 0
     doc = pymupdf.open(src)
     try:
         pg = doc[page]
-        unrot = derotate_user_rect(pg, r)
+        if from_region:
+            # the stored rect_unrotated is already in word space (PDF-04):
+            # derotating a second time would move it
+            unrot = list(r)
+        else:
+            unrot = derotate_user_rect(pg, r)
         words = pg.get_text("words")
         mediabox = [
             str(Decimal(str(v)))
@@ -129,6 +170,17 @@ def propose_fields(run_dir: Path, source, page: int, rect) -> list[dict]:
             and unrot[1] <= Decimal(str(w[1]))
             and Decimal(str(w[3])) <= unrot[3]
         ]
+        if from_region:
+            # D-07: how much drawn content sits in the clip — the operator sees
+            # the region, not a glyph crop
+            drawing_count = sum(
+                1
+                for d in pg.get_drawings()
+                if unrot[0] <= Decimal(str(d["rect"].x0))
+                and Decimal(str(d["rect"].x1)) <= unrot[2]
+                and unrot[1] <= Decimal(str(d["rect"].y0))
+                and Decimal(str(d["rect"].y1)) <= unrot[3]
+            )
     finally:
         doc.close()
     records: list[dict] = []
@@ -158,12 +210,41 @@ def propose_fields(run_dir: Path, source, page: int, rect) -> list[dict]:
                 "locator": dict(locator),
             },
         }
+        if from_region:
+            record["cluster_id"] = region.get("region_id")
+            record["preview_png"] = region.get("preview_png")
         target = _proposal_path(run_dir, evidence_id)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(
             json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         records.append(record)
+    if from_region:
+        cluster = {
+            "cluster_id": region.get("region_id"),
+            "region_id": region.get("region_id"),
+            "preview_png": region.get("preview_png"),
+            "source": str(src),
+            "sha256": sha,
+            "page": page,
+            "space": LOCATOR_SPACE,
+            "drawing_count": drawing_count,
+            "words": [
+                {
+                    "field_id": rec["evidence_id"],
+                    "raw": rec["raw"],
+                    "value": rec["value"],
+                    "locator": rec["locator"],
+                    "cluster_id": rec["cluster_id"],
+                }
+                for rec in records
+            ],
+        }
+        cluster_path = run_dir / "culvert" / "regions" / f"{region.get('region_id')}.cluster.json"
+        pdfimg.require_run_artifact(run_dir, cluster_path)
+        cluster_path.write_text(
+            json.dumps(cluster, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
     return records
 
 
@@ -196,6 +277,184 @@ def edit_fields(run_dir: Path, evidence_id: str, patches) -> dict:
         json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     return record
+
+
+# ---------------------------------------------------------------------------
+# D-03/D-07 region proposals: the engineer marks a region on the RENDERED page,
+# keeps, edits or drops it, and detail extract via region_id runs only after
+# keep. Region artifacts live under run/culvert/regions beside the proposals.
+# ---------------------------------------------------------------------------
+
+
+def _region_json_path(run_dir: Path, region_id: str) -> Path:
+    """regions/<region_id>.json, refusing traversal-shaped ids before any path
+    is built and hash-guarding the run (T-09-06; pdfimg._valid_section_name)."""
+    if not pdfimg._valid_section_name(str(region_id)):
+        raise CulvertError(
+            [
+                f"invalid region id {region_id!r}: path separators and '.'/'..' "
+                "are refused before any write under regions/ (T-09-06)"
+            ]
+        )
+    path = Path(run_dir) / "culvert" / "regions" / f"{region_id}.json"
+    pdfimg.require_run_artifact(run_dir, path)
+    return path
+
+
+def _region_candidates(regions_dir: Path) -> list[str]:
+    """Sorted candidate region ids in the regions directory (cluster view
+    JSONs are excluded — they are not region records)."""
+    if not regions_dir.is_dir():
+        return []
+    return sorted(
+        p.stem for p in regions_dir.glob("*.json") if not p.name.endswith(".cluster.json")
+    )
+
+
+def load_region(run_dir: Path, region_id: str) -> dict:
+    """One persisted region record, refusing an unknown id by naming candidates
+    (load_proposal shape, T-09-06)."""
+    run_dir = Path(run_dir)
+    if not region_id:
+        raise CulvertError(["--region-id is required for culvert region ops"])
+    path = _region_json_path(run_dir, str(region_id))
+    if not path.exists():
+        raise CulvertError(
+            [
+                f"no culvert region {region_id}; regions: "
+                + (
+                    ", ".join(_region_candidates(path.parent))
+                    or "none"
+                )
+            ]
+        )
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def propose_region(run_dir: Path, source, page: int, rect, region_id=None) -> dict:
+    """Propose one culvert region (D-03): the caller rect is RENDER space —
+    stored verbatim as rect_render and derotated as rect_unrotated (the space
+    get_text/get_drawings report, RESEARCH Pattern 4). A rect covering the full
+    mediabox is status pending with a D-03 basis: the whole page or title block
+    is never a default quantity table. The preview PNG is drawn on a freshly
+    opened WORK COPY (the source is never saved) and both artifacts land under
+    run/culvert/regions through require_run_artifact (T-09-06). Re-calling with
+    an existing region_id and a new rect is the D-03 edit path: rect/preview are
+    overwritten and status returns to proposed (or pending for a whole-page
+    rect). Nothing is approved here (D-11)."""
+    run_dir = Path(run_dir)
+    src = pdfimg.require_recorded_source(run_dir, Path(source))  # WR-02
+    errors: list[str] = []
+    r = pdfimg._rect(rect, errors, "region rect")
+    if errors:
+        raise PdfImgError(errors)
+    if region_id in (None, ""):
+        existing = _region_candidates(run_dir / "culvert" / "regions")
+        region_id = f"p{page}-r{len(existing) + 1}"
+    else:
+        region_id = str(region_id)
+    region_json = _region_json_path(run_dir, region_id)
+    preview_png = region_json.with_name(f"{region_id}.png")
+    pdfimg.require_run_artifact(run_dir, preview_png)
+    sha = sha256_file(src)
+    doc = pymupdf.open(src)
+    try:
+        if page < 0 or page >= doc.page_count:
+            raise CulvertError(
+                [f"page {page} out of range: {src} has {doc.page_count} page(s)"]
+            )
+        pg = doc[page]
+        unrot = derotate_user_rect(pg, r)
+        mediabox = (
+            Decimal(str(pg.mediabox.x0)),
+            Decimal(str(pg.mediabox.y0)),
+            Decimal(str(pg.mediabox.x1)),
+            Decimal(str(pg.mediabox.y1)),
+        )
+        rotation = int(pg.rotation)
+        full_page = (
+            unrot[0] <= mediabox[0]
+            and unrot[1] <= mediabox[1]
+            and unrot[2] >= mediabox[2]
+            and unrot[3] >= mediabox[3]
+        )
+        # the overlay is drawn in the SAME space get_text/get_drawings report
+        # (unrotated mediabox), so the derotated rect lands exactly on the
+        # marked location of the rendered pixmap (RESEARCH Pattern 4)
+        with pdfimg._work_page(src, page) as (_wd, wpg):
+            shape = wpg.new_shape()
+            shape.draw_rect(
+                pymupdf.Rect(
+                    float(unrot[0]), float(unrot[1]), float(unrot[2]), float(unrot[3])
+                )
+            )
+            shape.finish(color=(1, 0, 0), width=1)
+            shape.commit(overlay=True)
+            pix = wpg.get_pixmap(matrix=pymupdf.Matrix(1, 1), alpha=False)
+    finally:
+        doc.close()
+    status = "pending" if full_page else "proposed"
+    record = {
+        "region_id": region_id,
+        "page": page,
+        "source": str(src),
+        "sha256": sha,
+        "rect_render": [str(v) for v in r],
+        "rect_unrotated": [str(v) for v in unrot],
+        "rotation": rotation,
+        "space": LOCATOR_SPACE,
+        "status": status,
+        "preview_png": str(preview_png),
+    }
+    if full_page:
+        record["basis"] = "full-page region is not a default quantity table (D-03)"
+    region_json.parent.mkdir(parents=True, exist_ok=True)
+    preview_png.write_bytes(pix.tobytes("png"))
+    region_json.write_text(
+        json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return record
+
+
+def decide_region(run_dir: Path, region_id: str, decision: str) -> dict:
+    """Write one region decision (D-03): keep is granted only from proposed (a
+    pending whole-page region must first be edited to a smaller rect and a
+    dropped region is edited back through propose_region); drop is granted from
+    proposed, pending or kept and deletes nothing — extractor_original
+    proposals already stored survive. Unknown ids error naming candidates."""
+    run_dir = Path(run_dir)
+    action = str(decision or "").strip().casefold()
+    if action not in ("keep", "drop"):
+        raise CulvertError(
+            [f"region decision must be keep or drop, not {decision!r} (D-03)"]
+        )
+    path = _region_json_path(run_dir, str(region_id))
+    if not path.exists():
+        raise CulvertError(
+            [
+                f"no culvert region {region_id}; regions: "
+                + (", ".join(_region_candidates(path.parent)) or "none")
+            ]
+        )
+    region = json.loads(path.read_text(encoding="utf-8"))
+    status = str(region.get("status") or "proposed")
+    if action == "keep":
+        if status != "proposed":
+            raise CulvertError(
+                [
+                    f"region {region_id} status is {status}; keep is granted only "
+                    "from proposed (edit the region first, D-03)"
+                ]
+            )
+        region["status"] = "kept"
+    else:
+        if status == "dropped":
+            raise CulvertError([f"region {region_id} is already dropped (D-03)"])
+        region["status"] = "dropped"
+    path.write_text(
+        json.dumps(region, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return region
 
 
 def _culvert_token(

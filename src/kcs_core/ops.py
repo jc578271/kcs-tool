@@ -1399,16 +1399,27 @@ def op_culvert_scope_approve(
     return envelope("ok", artifacts=[str(run_dir / "culvert" / "scope.json"), str(run_dir / "approvals.json")])
 
 
-def op_culvert_propose(run: str, source, page: int, rect, driver: str = "cli") -> dict:
+def op_culvert_propose(
+    run: str, source=None, page: int = 0, rect=None, driver: str = "cli", region_id=None
+) -> dict:
     """Propose culvert evidence fields from vector PDF words (D-03): raw token
     plus Decimal string, locator in unrotated mediabox space, nothing approved.
-    verify_sources runs first — a locked run refuses here (ING-07)."""
+    verify_sources runs first — a locked run refuses here (ING-07). One of rect
+    or region_id is required: a region_id loads the KEPT region's stored
+    rect_unrotated and any other status is refused (D-03); proposals then carry
+    the D-07 cluster_id/preview_png context."""
     run_dir = resolve_run(run)
     try:
         status = verify_sources(run_dir)
         if status != "active":
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
-        records = culvert.propose_fields(run_dir, Path(source), page, _pdf_rect(rect))
+        records = culvert.propose_fields(
+            run_dir,
+            Path(source) if source is not None else None,
+            page,
+            _pdf_rect(rect) if rect is not None else None,
+            region_id=region_id,
+        )
     except (CulvertError, PdfImgError) as e:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError, TypeError) as e:
@@ -1417,6 +1428,10 @@ def op_culvert_propose(run: str, source, page: int, rect, driver: str = "cli") -
         str(run_dir / "culvert" / "proposals" / f"{r['evidence_id']}.json")
         for r in records
     ]
+    if region_id not in (None, ""):
+        artifacts.append(
+            str(run_dir / "culvert" / "regions" / f"{region_id}.cluster.json")
+        )
     if not records:
         return envelope("ok", data={"evidence_ids": []}, artifacts=artifacts)
     first = records[0]
@@ -1436,6 +1451,78 @@ def op_culvert_propose(run: str, source, page: int, rect, driver: str = "cli") -
                 **triple,
             }
         ],
+    )
+
+
+def op_culvert_region_propose(
+    run: str, source, page: int, rect, region_id=None, driver: str = "cli"
+) -> dict:
+    """Propose one culvert region (D-03, D-07): the caller rect is render
+    space, stored as rect_render and derotated as rect_unrotated beside a
+    preview PNG under run/culvert/regions; a whole-page rect stays pending with
+    its D-03 basis. A proposal op: never appends approvals.json (D-11); the
+    region decision rides the checkpoint (keep/drop, D-03)."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        region = culvert.propose_region(
+            run_dir, Path(source), page, _pdf_rect(rect), region_id=region_id
+        )
+    except (CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    triple = _proposal_triple(
+        region,
+        f"culvert region proposal {region['region_id']}: status "
+        f"{region['status']} (keep/drop before extract, D-03)",
+    )
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=[
+            str(run_dir / "culvert" / "regions" / f"{region['region_id']}.json"),
+            str(region.get("preview_png")),
+        ],
+        checkpoints=[
+            {
+                "gate": "culvert_region",
+                "action": "decide",
+                "region_id": region["region_id"],
+                **triple,
+            }
+        ],
+    )
+
+
+def op_culvert_region_decide(run: str, region_id, decision: str) -> dict:
+    """Write one region decision keep/drop (D-03): keep is granted only from
+    proposed, drop from proposed/pending/kept; a locked run refuses here and an
+    unknown id errors naming the candidate regions. No approvals.json row: the
+    region status itself is the gate on extract via region_id."""
+    run_dir = resolve_run(run)
+    if not region_id:
+        return envelope(
+            "error",
+            errors=["--region-id is required with --keep-region/--drop-region (D-03)"],
+        )
+    if str(decision) not in ("keep", "drop"):
+        return envelope("error", errors=["decision must be keep or drop (D-03)"])
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        region = culvert.decide_region(run_dir, str(region_id), str(decision))
+    except (CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok",
+        data=region,
+        artifacts=[str(run_dir / "culvert" / "regions" / f"{region['region_id']}.json")],
     )
 
 
