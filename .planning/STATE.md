@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 09
 current_phase_name: Vector PDF and XLSX Evidence
-status: ready_to_plan
-stopped_at: Phase 9 context gathered
-last_updated: "2026-09-09T18:17:43.815Z"
-last_activity: 2026-09-09
-last_activity_desc: Phase 08 completed (human override applied per user direction)
-state_head: d579003bde8544c118e448a7a16847ea1e3c7413
+status: executing
+stopped_at: Completed 09-01-PLAN.md
+last_updated: "2026-09-10T04:42:20.775Z"
+last_activity: 2026-09-10
+last_activity_desc: Phase 09 execution started
+state_head: c1797ec5d6626f8a83ee10990a35d6738676c79d
 progress:
   total_phases: 6
-  completed_phases: 1
+  completed_phases: 0
   total_plans: 12
-  completed_plans: 5
-  percent: 17
+  completed_plans: 6
+  percent: 0
 ---
 
 # Project State
@@ -29,12 +29,12 @@ See: .planning/PROJECT.md (updated 2026-09-09)
 
 ## Current Position
 
-Phase: 9 (Vector PDF and XLSX Evidence) — READY TO EXECUTE
-Current Phase: 09 (Vector PDF and XLSX Evidence) — READY TO PLAN
-Status: Phase 08 verified & passed with applied human overrides; ready to plan Phase 09
-Last activity: 2026-09-09 — Phase 08 closed per human override ("bỏ qua human_needed")
+Phase: 09 (Vector PDF and XLSX Evidence) — EXECUTING
+Current Phase: 09
+Status: Executing Phase 09
+Last activity: 2026-09-10 — Phase 09 execution started
 
-Progress: [██░░░░░░░░] 17% (milestone v1.1)
+Progress: [░░░░░░░░░░] 0% (milestone v1.1)
 
 ## Milestone Context
 
@@ -108,6 +108,7 @@ Progress: [██░░░░░░░░] 17% (milestone v1.1)
 | Phase 08 P03 | 10 | 3 tasks | 8 files |
 | Phase 08 P04 | 6 | 3 tasks | 5 files |
 | Phase 08 P05 | 8 | 3 tasks | 3 files |
+| Phase 09-01 P01 | unknown (continued session) | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -201,6 +202,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 08]: The approval row keeps mechanism agent_param / human_confirmed false (elicitation-accept wiring NOT built per 08-04); a driver='mcp' label is never sign-off evidence; wired elicitation accept remains the named follow-up (D-01/D-02) — The approval row keeps mechanism agent_param / human_confirmed false (elicitation-accept wiring NOT built per 08-04); a driver='mcp' label is never sign-off evidence; wired elicitation accept remains the named follow-up (D-01/D-02)
 - [Phase 08]: D-16-UAT-D06-preview.md claimed by the session does NOT exist on disk — recorded as a named gap; the 8 persisted run artifacts (incl. approvals.json 2816205e...) are the evidence of record; nothing fabricated (D-11) — D-16-UAT-D06-preview.md claimed by the session does NOT exist on disk — recorded as a named gap; the 8 persisted run artifacts (incl. approvals.json 2816205e...) are the evidence of record; nothing fabricated (D-11)
 - [Phase 08]: Final regression 360 passed at f29388d after all phase changes; tests/golden/ zero phase commits since 4a260b7, working-tree diff empty — golden baseline survived all five plans (BASE-01 closed) — Final regression 360 passed at f29388d after all phase changes; tests/golden/ zero phase commits since 4a260b7, working-tree diff empty — golden baseline survived all five plans (BASE-01 closed)
+- [Phase 09]: Culvert evidence: one proposal JSON per contained word (evidence_id sha256[:8]-p{page}-{n}); approve does not rewrite proposal status - pending suppression is token_valid over the current content hash so edit alone stale-dates a token (MAP-06)
+- [Phase 09]: Culvert gate rows carry evidence_id instead of section; reject rows keep gate culvert_extract with approved False; audit keys culvert:extract:{id} registered before the areas:confirm fall-through (D-16)
+- [Phase 09]: Locator space unrotated_mediabox: every caller rect is treated as render space and derotated with page.derotation_matrix before get_text('words') containment (PDF-04)
 
 ### Pending Todos
 
@@ -231,6 +235,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-09T16:39:33.424Z
-Stopped at: Phase 9 context gathered
-Resume file: .planning/phases/09-vector-pdf-and-xlsx-evidence/09-CONTEXT.md
+Last session: 2026-09-10T04:42:13.328Z
+Stopped at: Completed 09-01-PLAN.md
+Resume file: None
