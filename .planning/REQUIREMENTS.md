@@ -32,7 +32,7 @@ Mỗi ID dưới đây phải được ánh xạ đúng một phase bắt đầu
 - [x] **PDF-02**: Kỹ sư xem inventory trang/vùng PDF phân biệt chữ vector, đường vector, bảng ảnh và scan/không có chữ đáng tin; trang có text không được báo là đã đọc thành công bảng ảnh trên trang đó.
 - [x] **PDF-03**: Kỹ sư xác nhận tập trang/vùng cùng danh tính công trình, lý trình và cấu kiện thuộc bài toán; trang/sheet khác cống hoặc bản vẽ lẫn phải được nêu rõ và không lọt vào tổng của KM122+000.
 - [x] **PDF-04**: Kỹ sư nhận đề xuất kích thước, ký hiệu thép và chú thích vật liệu từ PDF vector, kèm chuỗi gốc, giá trị chuẩn hóa và file/trang/bbox đủ để kiểm tra lại trên trang hiển thị đúng rotation/CropBox.
-- [ ] **PDF-05**: Kỹ sư nhận đề xuất bảng vector trong vùng đã chọn, giữ đúng liên kết hàng–cột–tiêu đề–cấu kiện–đơn vị và locator từng ô; bảng nhận nhầm khung tên hoặc cấu trúc chưa rõ phải chờ duyệt, không thành bảng số chính thức.
+- [x] **PDF-05**: Kỹ sư nhận đề xuất bảng vector trong vùng đã chọn, giữ đúng liên kết hàng–cột–tiêu đề–cấu kiện–đơn vị và locator từng ô; bảng nhận nhầm khung tên hoặc cấu trúc chưa rõ phải chờ duyệt, không thành bảng số chính thức.
 - [ ] **ING-08**: Kỹ sư đọc bảng cống XLSX với giá trị, công thức và cached value phân biệt rõ, kèm file/sheet/cell; ô thiếu cache, lỗi công thức hoặc tham chiếu ngoài chưa kiểm chứng được gắn vấn đề, không tự coi cached value là đáp án đã duyệt và không ghi lại nguồn.
 - [ ] **PDF-06**: Kỹ sư xác nhận đơn vị và cách diễn giải số theo vùng trước khi dùng làm toán hạng, gồm mm/m, dấu thập phân, đường kính và số đếm; nếu đo hình học từ trang phải xác nhận tỷ lệ, còn đọc số trong bảng không bị ép qua tim/cao độ hay AEA của mặt cắt nền.
 
@@ -159,7 +159,7 @@ Giữ backlog cũ, chưa ánh xạ vào roadmap v1.1. `PDF-01` đã được nâ
 | PDF-02 | Phase 09 | Complete |
 | PDF-03 | Phase 09 | Complete |
 | PDF-04 | Phase 09 | Complete |
-| PDF-05 | Phase 09 | Pending |
+| PDF-05 | Phase 09 | Complete |
 | ING-08 | Phase 09 | Pending |
 | PDF-06 | Phase 09 | Pending |
 | MAP-05 | Phase 09 | Pending |
