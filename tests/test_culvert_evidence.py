@@ -212,6 +212,27 @@ def _issue_xlsx(path: Path) -> Path:
     return path
 
 
+def _roles_xlsx(path: Path) -> Path:
+    """Header row carrying BVTC / order / unlabelled column text for the D-11
+    role test; the caller chooses a Chuan-style FILENAME and the roles must
+    still come from the headers only. Never read templates/ as answers."""
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Bang"
+    ws["A1"] = "STT"
+    ws["B1"] = "KL BVTC (m3)"
+    ws["C1"] = "Dat hang"
+    ws["D1"] = "Ghi chu"
+    ws["A2"] = 1
+    ws["B2"] = 12.5
+    ws["C2"] = 3
+    ws["D2"] = "note"
+    wb.save(path)
+    return path
+
+
 # ---------------------------------------------------------------------------
 # small readers
 # ---------------------------------------------------------------------------
@@ -835,6 +856,131 @@ def test_ing08_locked_run_refuses_xlsx_read(tmp_path):
     assert not (run_dir / "culvert" / "xlsx").exists() or not list(
         (run_dir / "culvert" / "xlsx").glob("*.json")
     )
+
+
+def test_ing08_roles_not_from_filename(tmp_path):
+    """Column roles are proposed from header text only: a BVTC header proposes
+    bvtc and an order header proposes order while an unlabelled column stays
+    unclear, so a Chuan-style FILENAME carrying BVTC can never force a
+    workbook-wide authority role (D-11, T-09-03)."""
+    from kcs_core import ops
+
+    src = tmp_path / "Chuan_KM122_BVTC.xlsx"
+    _roles_xlsx(src)
+    run_dir = start_run(tmp_path, [src])
+    env = ops.op_culvert_xlsx_read(str(run_dir), str(src))
+    assert env["status"] == "ok", env
+    roles = env["data"]["roles"]
+    by_column = {r["column"]: r for r in roles}
+    assert by_column["B"]["header"] == "KL BVTC (m3)"
+    assert by_column["B"]["role"] == "bvtc" and by_column["B"]["status"] == "proposed"
+    assert by_column["C"]["role"] == "order" and by_column["C"]["status"] == "proposed"
+    assert by_column["D"]["role"] == "unclear" and by_column["D"]["status"] == "unclear"
+    assert not all(r["role"] == "bvtc" for r in roles)
+
+
+def test_ing08_issue_group_does_not_bulk_approve(tmp_path):
+    """group_issues writes one work item per cause naming every affected cell;
+    supplementing ONE cell leaves its sibling cells in the same cause open and
+    the group still waiting (D-12, D-09)."""
+    from kcs_core import ops
+
+    src = _issue_xlsx(tmp_path / "cul.xlsx")
+    run_dir = start_run(tmp_path, [src])
+    env = ops.op_culvert_xlsx_read(str(run_dir), str(src))
+    assert env["status"] == "ok", env
+    issues = json.loads((run_dir / "culvert" / "issues.json").read_text(encoding="utf-8"))
+    cache = next(i for i in issues["items"] if i["cause"] == "no_numeric_cache")
+    addresses = {c["address"] for c in cache["cells"]}
+    assert {"B3", "B4", "B5"} <= addresses, cache
+    assert all(c["sheet"] == "Ket qua" for c in cache["cells"])
+    assert cache["status"] == "waiting"
+    target = next(c for c in cache["cells"] if c["address"] == "B3")
+    assert target["id"], cache
+    ok = ops.op_culvert_edit(
+        str(run_dir),
+        target["id"],
+        {
+            "value": "521",
+            "origin": "human_supplement",
+            "source_locator": "Ket qua!B2",
+            "source_sha256": sha256_file(src),
+        },
+    )
+    assert ok["status"] == "ok", ok
+    issues_after = json.loads(
+        (run_dir / "culvert" / "issues.json").read_text(encoding="utf-8")
+    )
+    cache_after = next(
+        i for i in issues_after["items"] if i["cause"] == "no_numeric_cache"
+    )
+    left = {c["address"] for c in cache_after["cells"]}
+    assert "B3" not in left and {"B4", "B5"} <= left, cache_after
+    assert cache_after["status"] == "waiting"
+
+
+def test_ing08_supplement_requires_recorded_hash(tmp_path):
+    """A human_supplement patch must cite source_locator plus a recorded
+    run.json source sha256 or a same-run evidence_id; an unrecorded hash or a
+    missing citation is refused, an accepted patch stores origin
+    human_supplement, cache_missing_original True and the cited sha256, and
+    cached stays None — never relabelled as the original cache (D-09,
+    ING-07)."""
+    from kcs_core import ops
+
+    src = _issue_xlsx(tmp_path / "cul.xlsx")
+    pdf = _plain_pdf(tmp_path / "cul.pdf")
+    run_dir = start_run(tmp_path, [src, pdf])
+    env = ops.op_culvert_xlsx_read(str(run_dir), str(src))
+    assert env["status"] == "ok", env
+    assert ops.op_culvert_propose(str(run_dir), str(pdf), 0, RECT)["status"] == "ok"
+    eid = _first_evidence_id(run_dir)
+    b3 = next(c for c in env["data"]["cells"] if c["sheet"] == "Ket qua" and c["address"] == "B3")
+    b4 = next(c for c in env["data"]["cells"] if c["sheet"] == "Ket qua" and c["address"] == "B4")
+    missing_citation = ops.op_culvert_edit(
+        str(run_dir), b3["id"], {"value": "521", "origin": "human_supplement", "source_locator": "Ket qua!B2"}
+    )
+    assert missing_citation["status"] == "error", missing_citation
+    unrecorded = ops.op_culvert_edit(
+        str(run_dir), b3["id"], {"value": "521", "origin": "human_supplement", "source_locator": "Ket qua!B2", "source_sha256": "0" * 64}
+    )
+    assert unrecorded["status"] == "error", unrecorded
+    bad_origin = ops.op_culvert_edit(str(run_dir), b3["id"], {"value": "521"})
+    assert bad_origin["status"] == "error", bad_origin
+    ghost = ops.op_culvert_edit(
+        str(run_dir), b4["id"], {"value": "7", "origin": "human_supplement", "source_locator": "cul.pdf p0", "evidence_id": "no-such-id"}
+    )
+    assert ghost["status"] == "error", ghost
+    ok = ops.op_culvert_edit(
+        str(run_dir),
+        b3["id"],
+        {
+            "value": "521",
+            "origin": "human_supplement",
+            "source_locator": "Ket qua!B2",
+            "source_sha256": sha256_file(src),
+        },
+    )
+    assert ok["status"] == "ok", ok
+    ok2 = ops.op_culvert_edit(
+        str(run_dir),
+        b4["id"],
+        {"value": "7", "origin": "human_supplement", "source_locator": "cul.pdf p0", "evidence_id": eid},
+    )
+    assert ok2["status"] == "ok", ok2
+    cells = _culvert_cells(run_dir)
+    b3_after = next(c for c in cells if c["sheet"] == "Ket qua" and c["address"] == "B3")
+    b4_after = next(c for c in cells if c["sheet"] == "Ket qua" and c["address"] == "B4")
+    assert b3_after["origin"] == "human_supplement"
+    assert b3_after["cache_missing_original"] is True
+    assert b3_after["source_sha256"] == sha256_file(src)
+    assert b3_after["value"] == "521"
+    assert b3_after["issue"] is None
+    assert b3_after["cached"] is None
+    assert b4_after["origin"] == "human_supplement"
+    assert b4_after["cache_missing_original"] is True
+    assert b4_after["source_sha256"] == sha256_file(pdf)
+    assert b4_after["evidence_id"] == eid
 
 
 # ---------------------------------------------------------------------------
