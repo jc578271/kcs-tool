@@ -636,11 +636,48 @@ def culvert_reject(run: str, evidence_id: str, reason: str, reviewer: str) -> st
 
 
 @mcp.tool()
-def culvert_edit(run: str, evidence_id: str, patches: dict) -> str:
-    """Rewrite one culvert proposal in place (patches keys value/raw/status):
-    the content hash changes so prior tokens go stale, no ledger row is
-    appended — edit is not an approve (MAP-06)."""
+def culvert_edit(run: str, evidence_id: str, patches: dict | list[dict]) -> str:
+    """Rewrite one culvert proposal in place (patches keys value/raw/status/
+    conflict_group) or — when patches is a LIST of {id, op, payload} — run the
+    D-15 batch edit: every id is validated before anything is applied, a
+    before/after preview rides the envelope and the artifact is rewritten so
+    prior tokens go stale; no ledger row is appended — edit is not an approve
+    (MAP-06, D-15, D-16)."""
     return _dumps(ops.op_culvert_edit(run, evidence_id, patches, driver="mcp"))
+
+
+@mcp.tool()
+def culvert_convention_propose(run: str, region_id: str) -> str:
+    """Propose the per-region/column convention table (unit, decimal mark,
+    grouping, diameter symbol) for one culvert evidence record: units are
+    CONFIRMED by a later approve, never values (PDF-06, D-13, D-11)."""
+    return _dumps(ops.op_culvert_convention_propose(run, region_id))
+
+
+@mcp.tool()
+def culvert_convention_approve(run: str, region_id: str, reviewer: str) -> str:
+    """Approve one convention table (official; explicit reviewer required,
+    driver=mcp, MAP-05): approving conventions approves NO value and writes no
+    extract or operand row (PDF-06, D-13, T-09-01)."""
+    return _dumps(
+        ops.op_culvert_convention_approve(run, region_id, reviewer, driver="mcp")
+    )
+
+
+@mcp.tool()
+def culvert_operand_approve(
+    run: str, evidence_id: str, reviewer: str, field_ids: list[str]
+) -> str:
+    """Approve the operand reading of extract-confirmed fields of one evidence
+    record (official; driver=mcp, MAP-05): gated on a token_valid
+    culvert_convention row for the same region (PDF-06, D-13) and refused while
+    the record's conflict_group still disagrees — both values stay stored
+    (D-14, D-16, T-09-05)."""
+    return _dumps(
+        ops.op_culvert_operand_approve(
+            run, evidence_id, reviewer, field_ids=field_ids, driver="mcp"
+        )
+    )
 
 
 @mcp.tool()

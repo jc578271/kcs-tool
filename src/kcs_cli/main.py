@@ -14,8 +14,11 @@ from kcs_core.ops import (
     op_areas,
     op_audit_export,
     op_check,
+    op_culvert_convention_approve,
+    op_culvert_convention_propose,
     op_culvert_edit,
     op_culvert_extract_approve,
+    op_culvert_operand_approve,
     op_culvert_grid_edit,
     op_culvert_grid_propose,
     op_culvert_inventory,
@@ -386,6 +389,20 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
     if args.reject:
         return render_envelope(
             op_culvert_reject(args.run, args.evidence_id, args.reason, reviewer=args.reviewer)
+        )
+    if args.batch_edit:
+        return render_envelope(op_culvert_edit(args.run, args.evidence_id, args.patches))
+    if args.propose_convention:
+        return render_envelope(op_culvert_convention_propose(args.run, args.evidence_id))
+    if args.approve_convention:
+        return render_envelope(
+            op_culvert_convention_approve(args.run, args.evidence_id, args.reviewer)
+        )
+    if args.approve_operand:
+        return render_envelope(
+            op_culvert_operand_approve(
+                args.run, args.evidence_id, args.reviewer, field_ids=args.field_ids
+            )
         )
     return render_envelope(op_culvert_edit(args.run, args.evidence_id, args.patches))
 
@@ -824,8 +841,34 @@ def build_parser() -> argparse.ArgumentParser:
     culvert_action.add_argument(
         "--edit",
         action="store_true",
-        help="rewrite --patches (JSON object, keys value/raw/status) on --evidence-id; "
-        "no token, stale-dates prior ones (MAP-06)",
+        help="rewrite --patches (JSON object, keys value/raw/status/conflict_group) "
+        "on --evidence-id; no token, stale-dates prior ones (MAP-06, D-16)",
+    )
+    culvert_action.add_argument(
+        "--batch-edit",
+        action="store_true",
+        help="apply --patches (JSON LIST of {id, op: set_value|set_raw|drop|"
+        "set_conflict_group, payload}) to --evidence-id: every id validated "
+        "first, before/after preview, no token (D-15, D-16, MAP-06)",
+    )
+    culvert_action.add_argument(
+        "--propose-convention",
+        action="store_true",
+        help="propose the per-region/column convention table for --evidence-id: "
+        "unit, decimal/grouping marks, diameter symbol (PDF-06, D-13)",
+    )
+    culvert_action.add_argument(
+        "--approve-convention",
+        action="store_true",
+        help="confirm the convention table with --reviewer: approves NO value, "
+        "no extract/operand row (PDF-06, D-13, MAP-05)",
+    )
+    culvert_action.add_argument(
+        "--approve-operand",
+        action="store_true",
+        help="approve operand reading of --field-ids on an extract-confirmed "
+        "--evidence-id with --reviewer; gated on a confirmed convention "
+        "(PDF-06, D-14, D-16)",
     )
     p_culvert.add_argument(
         "--source",
@@ -874,7 +917,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_culvert.add_argument(
         "--patches",
-        help="patches JSON object string with keys value/raw/status (--edit; MAP-06)",
+        help="patches JSON string: object with keys value/raw/status/conflict_group "
+        "(--edit) or list of {id, op, payload} (--batch-edit; MAP-06, D-15, D-16)",
     )
     p_culvert.add_argument(
         "--reviewer", default=None, help="reviewer name for approval tokens (required)"

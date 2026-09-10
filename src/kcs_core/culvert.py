@@ -2175,12 +2175,15 @@ def apply_batch_edits(run_dir: Path, evidence_id: str, patches) -> dict:
         found = _find_cell(run_dir, str(evidence_id))
         cell_artifact, record, payload = found
         targets = {str(record.get("id") or ""): record}
+        artifact = cell_artifact  # the whole xlsx evidence file is rewritten
     elif kind == "grid":
         payload = record
         targets = {str(c.get("id") or ""): c for c in (record.get("cells") or [])}
+        artifact = path
     else:
         payload = record
         targets = {str(record.get("evidence_id") or ""): record}
+        artifact = path
     errors: list[str] = []
     for patch in patches:
         if not isinstance(patch, dict) or str(patch.get("op") or "") not in _BATCH_OPS:
@@ -2230,7 +2233,7 @@ def apply_batch_edits(run_dir: Path, evidence_id: str, patches) -> dict:
                 "after": dict(target),
             }
         )
-    cell_artifact.write_text(
+    artifact.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     return {
@@ -2238,5 +2241,5 @@ def apply_batch_edits(run_dir: Path, evidence_id: str, patches) -> dict:
         "kind": kind,
         "preview": preview,
         "new_hash": summary_hash(payload),
-        "artifact": str(cell_artifact),
+        "artifact": str(artifact),
     }

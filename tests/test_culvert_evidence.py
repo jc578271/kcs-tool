@@ -1193,8 +1193,8 @@ def test_d15_batch_preview_stales_token(tmp_path):
     c0 = next(c for c in after["cells"] if c["id"] == "c0")
     c1 = next(c for c in after["cells"] if c["id"] == "c1")
     assert c0["raw"] == "12.5" and c1["value"] == "3.25"
-    assert payload["payload_hash"] == culvert.summary_hash(after)
-    assert payload["payload_hash"] != culvert.summary_hash(before)
+    assert payload["new_hash"] == culvert.summary_hash(after)
+    assert payload["new_hash"] != culvert.summary_hash(before)
     rows = _approvals(run_dir)
     assert len(rows) == 1  # the batch appends no token (MAP-06)
     assert token_valid(rows[0], after) is False  # prior token went stale
