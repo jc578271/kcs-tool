@@ -1,0 +1,9 @@
+{
+  "command": "uv run pytest tests/test_culvert_evidence.py::test_pdf04_region_preview_written tests/test_culvert_evidence.py::test_pdf04_region_keep_required_before_extract -q",
+  "exitCode": 1,
+  "output": "TAP version 13\n1..2\nnot ok 1 - test_pdf04_region_preview_written\nnot ok 2 - test_pdf04_region_keep_required_before_extract\n# tests 2\n# pass 0\n# fail 2\n",
+  "targetTest": "test_pdf04_region_keep_required_before_extract",
+  "expected": "culvert.propose_region writes run/culvert/regions/{region_id}.json + a non-empty preview PNG (proposed, whole-page pending) and op_culvert_propose via region_id runs only after decide_region keep (D-03, D-07)",
+  "actual": "AttributeError: module 'kcs_core.culvert' has no attribute 'propose_region' - the planned region API does not exist yet, so both NEW tests fail on their own target behaviour (neither is a 09-01-stubbed body)",
+  "note": "TAP is a mechanical projection of the real pytest -v verdicts (0 pass / 2 fail, honest counts)"
+}

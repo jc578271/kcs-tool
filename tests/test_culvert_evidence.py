@@ -586,6 +586,81 @@ def test_pdf04_locked_run_refuses_propose(tmp_path):
     assert not _approvals(run_dir)
 
 
+def test_pdf04_region_preview_written(tmp_path):
+    """propose_region writes the region JSON plus a non-empty preview PNG under
+    run/culvert/regions; a normal rect is status proposed, a whole-page rect is
+    pending — the page is never a default quantity table (D-03)."""
+    import pymupdf
+
+    from kcs_core import culvert
+
+    src = _plain_pdf(tmp_path / "cul.pdf")
+    run_dir = start_run(tmp_path, [src])
+    region = culvert.propose_region(run_dir, src, 0, RECT)
+    assert region["status"] == "proposed"
+    assert region["region_id"]
+    png = Path(region["preview_png"])
+    assert png.exists() and png.stat().st_size > 0
+    stored = json.loads(
+        (run_dir / "culvert" / "regions" / f"{region['region_id']}.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert stored["status"] == "proposed"
+    assert stored["rect_unrotated"] and stored["rect_render"]
+    assert stored["space"] == "unrotated_mediabox"
+    doc = pymupdf.open(src)
+    try:
+        pr = doc[0].rect
+    finally:
+        doc.close()
+    whole = culvert.propose_region(
+        run_dir, src, 0, [pr.x0, pr.y0, pr.x1, pr.y1], region_id=region["region_id"]
+    )
+    assert whole["status"] == "pending"
+    assert "D-03" in str(whole.get("basis") or "")
+
+
+def test_pdf04_region_keep_required_before_extract(tmp_path):
+    """Extract via region_id refuses until the region is kept: proposed, pending
+    and dropped statuses all refuse naming the region_id and status; after keep
+    the same propose succeeds and after drop it refuses again — proposals
+    already stored survive the drop (D-03, D-07)."""
+    from kcs_core import culvert, ops
+
+    src = _plain_pdf(tmp_path / "cul.pdf")
+    run_dir = start_run(tmp_path, [src])
+    region = culvert.propose_region(run_dir, src, 0, RECT)
+    rid = region["region_id"]
+    refused = ops.op_culvert_propose(str(run_dir), region_id=rid)
+    assert refused["status"] == "error", refused
+    assert any(rid in e and "proposed" in e for e in refused["errors"])
+    unknown = ops.op_culvert_region_decide(str(run_dir), "no-such-region", "keep")
+    assert unknown["status"] == "error", unknown
+    assert any("no-such-region" in e and rid in e for e in unknown["errors"])
+    pending_region = culvert.propose_region(run_dir, src, 0, [0, 0, 842, 595])
+    assert pending_region["status"] == "pending"
+    pend = ops.op_culvert_propose(str(run_dir), region_id=pending_region["region_id"])
+    assert pend["status"] == "error", pend
+    assert any("pending" in e for e in pend["errors"])
+    assert ops.op_culvert_region_decide(str(run_dir), rid, "keep")["status"] == "ok"
+    ok = ops.op_culvert_propose(str(run_dir), region_id=rid)
+    assert ok["status"] == "ok", ok
+    stored = json.loads(_proposals(run_dir)[0].read_text(encoding="utf-8"))
+    assert stored["cluster_id"] == rid and stored.get("preview_png")
+    cluster = json.loads(
+        (run_dir / "culvert" / "regions" / f"{rid}.cluster.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert [w["field_id"] for w in cluster["words"]] == [stored["evidence_id"]]
+    assert ops.op_culvert_region_decide(str(run_dir), rid, "drop")["status"] == "ok"
+    after = ops.op_culvert_propose(str(run_dir), region_id=rid)
+    assert after["status"] == "error", after
+    assert any(rid in e and "dropped" in e for e in after["errors"])
+    assert _proposals(run_dir)  # the drop deletes nothing already stored (D-03)
+
+
 # ---------------------------------------------------------------------------
 # PDF-05: grid proposal keeps structure (green in 09-04)
 # ---------------------------------------------------------------------------
