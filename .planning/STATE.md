@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 09
 current_phase_name: Vector PDF and XLSX Evidence
-current_plan: 6
+current_plan: 7
 status: executing
-stopped_at: Completed 09-05-PLAN.md
-last_updated: "2026-09-10T06:24:08.592Z"
+stopped_at: Completed 09-06-PLAN.md
+last_updated: "2026-09-10T06:57:57.400Z"
 last_activity: 2026-09-10
 last_activity_desc: Phase 09 execution started
-state_head: 809e0ca73b68ede90564dd5c7f6c12fba114990e
+state_head: 2366a1be17aa10584a12a232de33b3f5e8250eeb
 progress:
   total_phases: 6
   completed_phases: 0
   total_plans: 12
-  completed_plans: 10
+  completed_plans: 11
   percent: 0
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-09-09)
 ## Current Position
 
 Phase: 09 (Vector PDF and XLSX Evidence) — EXECUTING
-Current Plan: 6
+Current Plan: 7
 Total Plans in Phase: 7
 Current Phase: 09
 Status: Ready to execute
@@ -116,6 +116,7 @@ Progress: [░░░░░░░░░░] 0% (milestone v1.1)
 | Phase 09-03 P03 | 20 | 3 tasks | 6 files |
 | Phase 09-04 P04 | 17 | 3 tasks | 7 files |
 | Phase 09-05 P05 | 23min | 3 tasks | 7 files |
+| Phase 09-06 P06 | 26min | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -217,6 +218,8 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 09-03]: The D-07 cluster view is written by propose_fields (field_id=evidence_id) with drawing_count in-clip, not by propose_region
 - [Phase 09]: [Phase 09-05]: XLSX evidence is per-cell, never fail-all: issue precedence formula_unclear > external_ref_unverified ([n] refs and unresolved sheets) > no_numeric_cache > array_formula; supplements are accepted only on no_numeric_cache cells with origin human_supplement + source_locator + a recorded run.json sha256 or same-run evidence_id, cache_missing_original True, cached stays None (D-09/D-10/D-11/D-12)
 - [Phase 09]: [Phase 09-05]: Cell ids resolve by scanning run/culvert/xlsx artifacts ({sha8}-x-{sheet}-{address}); the workbook filename is never read — propose_roles reads row-1 header text only, so a Chuan-style name can never set a role (T-09-03)
+- [Phase 09]: Approving a convention table writes only a culvert_convention token over the stored table and approves no value; operand approve requires that row plus explicit extract-confirmed field_ids, and a disagreeing conflict_group blocks operand with both values stored (PDF-06, D-13, D-14, D-16) — Approving a convention table writes only a culvert_convention token over the stored table and approves no value; operand approve requires that row plus explicit extract-confirmed field_ids, and a disagreeing conflict_group blocks operand with both values stored (PDF-06, D-13, D-14, D-16)
+- [Phase 09]: Operand license scope is persisted in run/culvert/operands/{eid}.json with field_ids; audit recomputes hashes over current content with the stored field list so edits stale-date the token without ledger circularity (D-14, T-09-07) — Operand license scope is persisted in run/culvert/operands/{eid}.json with field_ids; audit recomputes hashes over current content with the stored field list so edits stale-date the token without ledger circularity (D-14, T-09-07)
 
 ### Pending Todos
 
@@ -247,6 +250,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-10T06:24:08.546Z
-Stopped at: Completed 09-05-PLAN.md
+Last session: 2026-09-10T06:57:39.751Z
+Stopped at: Completed 09-06-PLAN.md
 Resume file: None
