@@ -297,6 +297,9 @@ INTEGRATE_TOOLS = {
     "culvert_region_decide",
     "culvert_grid_propose",
     "culvert_grid_edit",
+    "culvert_convention_propose",
+    "culvert_convention_approve",
+    "culvert_operand_approve",
     "pending",
     "host_probe",
 }
@@ -323,6 +326,9 @@ PROPOSAL_APPROVE_NAMES = (
     "culvert_scope_approve",
     "culvert_region_propose",
     "culvert_grid_propose",
+    "culvert_convention_propose",
+    "culvert_convention_approve",
+    "culvert_operand_approve",
 )
 
 
@@ -683,6 +689,89 @@ async def test_culvert_propose_extract_approve_envelope(tmp_path):
         "mechanism": "agent_param",
         "human_confirmed": False,
     }
+
+
+@pytest.mark.anyio
+async def test_culvert_operand_requires_convention_envelope(tmp_path):
+    """culvert_operand_approve is a typed MCP tool gated on a token_valid
+    culvert_convention row for the same region: before any convention is
+    confirmed the tool returns an error envelope naming the convention, after
+    culvert_convention_propose + culvert_convention_approve the operand approve
+    of an extract-confirmed field succeeds with driver=mcp and its own
+    culvert_operand ledger row — never culvert:extract or areas:confirm
+    (PDF-06, D-13, MAP-05, T-09-07)."""
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    src = _culvert_bytes(tmp_path / "culvert.pdf")
+    run_dir = start_run(tmp_path, [src])
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "culvert_propose",
+            {"run": str(run_dir), "source": str(src), "page": 0, "rect": CULVERT_RECT},
+        )
+        propose = json.loads(result.content[0].text)
+        assert propose["status"] == "ok", propose
+        eid = json.loads(Path(propose["artifacts"][0]).read_text(encoding="utf-8"))[
+            "evidence_id"
+        ]
+        extract = await session.call_tool(
+            "culvert_extract_approve",
+            {
+                "run": str(run_dir),
+                "evidence_id": eid,
+                "reviewer": "Lan",
+                "field_ids": [eid],
+            },
+        )
+        assert json.loads(extract.content[0].text)["status"] == "ok"
+        # gate first: no convention row yet -> the operand tool refuses (PDF-06)
+        early = await session.call_tool(
+            "culvert_operand_approve",
+            {
+                "run": str(run_dir),
+                "evidence_id": eid,
+                "reviewer": "Lan",
+                "field_ids": [eid],
+            },
+        )
+        refused = json.loads(early.content[0].text)
+        assert set(refused) == {"status", "data", "artifacts", "checkpoints", "errors"}
+        assert refused["status"] == "error", refused
+        assert any("convention" in e.lower() for e in refused["errors"])
+        # per-region convention: propose then approve, still no value approved
+        cp = await session.call_tool(
+            "culvert_convention_propose", {"run": str(run_dir), "region_id": eid}
+        )
+        proposed = json.loads(cp.content[0].text)
+        assert proposed["status"] == "ok", proposed
+        ca = await session.call_tool(
+            "culvert_convention_approve",
+            {"run": str(run_dir), "region_id": eid, "reviewer": "Lan"},
+        )
+        assert json.loads(ca.content[0].text)["status"] == "ok", ca
+        final = await session.call_tool(
+            "culvert_operand_approve",
+            {
+                "run": str(run_dir),
+                "evidence_id": eid,
+                "reviewer": "Lan",
+                "field_ids": [eid],
+            },
+        )
+        granted = json.loads(final.content[0].text)
+        assert granted["status"] == "ok", granted
+    rows = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    assert [r["gate"] for r in rows] == [
+        "culvert_extract",
+        "culvert_convention",
+        "culvert_operand",
+    ], rows
+    operand_row = rows[-1]
+    assert operand_row["driver"] == "mcp"
+    assert operand_row["reviewer"] == "Lan"
+    assert operand_row["human_evidence"]["mechanism"] == "agent_param"
+    assert operand_row["human_evidence"]["human_confirmed"] is False
 
 
 @pytest.mark.anyio

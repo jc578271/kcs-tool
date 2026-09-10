@@ -1119,6 +1119,87 @@ def test_d16_extract_not_operand_on_conflict(tmp_path):
     assert cell_after["conflict_group"] == "cg-1"
 
 
+def test_d15_batch_unknown_id_refused(tmp_path):
+    """A batch edit carrying one unknown id errors naming the known candidates
+    and applies NOTHING: the artifact is byte-identical before and after the
+    refused call and no ledger row is appended (D-15)."""
+    from kcs_core import culvert, ops
+
+    src = _grid_pdf(tmp_path / "grid.pdf")
+    run_dir = start_run(tmp_path, [src])
+    region = culvert.propose_region(run_dir, src, 0, GRID_RECT)
+    assert (
+        ops.op_culvert_region_decide(str(run_dir), region["region_id"], "keep")["status"]
+        == "ok"
+    )
+    gid = region["region_id"]
+    env = ops.op_culvert_grid_propose(str(run_dir), gid)
+    assert env["status"] == "ok", env
+    grid_path = run_dir / "culvert" / "grids" / f"{gid}.json"
+    before_text = grid_path.read_text(encoding="utf-8")
+    batch = ops.op_culvert_edit(
+        str(run_dir),
+        gid,
+        [
+            {"id": "c0", "op": "set_raw", "payload": "42"},
+            {"id": "c99", "op": "set_value", "payload": "7"},
+        ],
+    )
+    assert batch["status"] == "error", batch
+    assert any("c99" in e and "c0" in e for e in batch["errors"])  # candidates named
+    assert grid_path.read_text(encoding="utf-8") == before_text  # nothing applied
+    assert not _approvals(run_dir)  # a refused batch appends nothing
+
+
+def test_d15_batch_preview_stales_token(tmp_path):
+    """A batch of known-id patches applies in order with one before/after
+    preview per patch, rewrites the stored grid (new hash), appends no ledger
+    row and stale-dates a prior extract token — edit is not an approve
+    (D-15, MAP-06)."""
+    from kcs_core import culvert, ops
+    from kcs_core.profile import token_valid
+
+    src = _grid_pdf(tmp_path / "grid.pdf")
+    run_dir = start_run(tmp_path, [src])
+    region = culvert.propose_region(run_dir, src, 0, GRID_RECT)
+    assert (
+        ops.op_culvert_region_decide(str(run_dir), region["region_id"], "keep")["status"]
+        == "ok"
+    )
+    gid = region["region_id"]
+    assert ops.op_culvert_grid_propose(str(run_dir), gid)["status"] == "ok"
+    approved = ops.op_culvert_extract_approve(str(run_dir), gid, "Lan", ["c0"])
+    assert approved["status"] == "ok", approved
+    grid_path = run_dir / "culvert" / "grids" / f"{gid}.json"
+    before = json.loads(grid_path.read_text(encoding="utf-8"))
+    c0_before = next(c for c in before["cells"] if c["id"] == "c0")
+    batch = ops.op_culvert_edit(
+        str(run_dir),
+        gid,
+        [
+            {"id": "c0", "op": "set_raw", "payload": "12.5"},
+            {"id": "c1", "op": "set_value", "payload": "3.25"},
+        ],
+    )
+    assert batch["status"] == "ok", batch
+    assert str(batch["artifacts"][0]) == str(grid_path)
+    payload = batch["data"]["canonical_payload"]
+    preview = payload["preview"]
+    assert [p["id"] for p in preview] == ["c0", "c1"]
+    assert preview[0]["before"] == c0_before  # captured before mutation
+    assert preview[0]["after"]["raw"] == "12.5"
+    assert preview[1]["after"]["value"] == "3.25"
+    after = json.loads(grid_path.read_text(encoding="utf-8"))
+    c0 = next(c for c in after["cells"] if c["id"] == "c0")
+    c1 = next(c for c in after["cells"] if c["id"] == "c1")
+    assert c0["raw"] == "12.5" and c1["value"] == "3.25"
+    assert payload["payload_hash"] == culvert.summary_hash(after)
+    assert payload["payload_hash"] != culvert.summary_hash(before)
+    rows = _approvals(run_dir)
+    assert len(rows) == 1  # the batch appends no token (MAP-06)
+    assert token_valid(rows[0], after) is False  # prior token went stale
+
+
 # ---------------------------------------------------------------------------
 # MAP-05: propose / extract-approve / reject (tracer green in 09-01 Task 2)
 # ---------------------------------------------------------------------------
