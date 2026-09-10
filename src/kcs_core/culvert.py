@@ -16,7 +16,7 @@ from openpyxl.formula.tokenizer import Tokenizer
 
 from kcs_core import pdfimg
 from kcs_core.pdfimg import PdfImgError
-from kcs_core.profile import official_provenance, summary_hash
+from kcs_core.profile import official_provenance, summary_hash, token_valid
 from kcs_core.run import sha256_file
 
 LOCATOR_SPACE = "unrotated_mediabox"
@@ -39,7 +39,10 @@ _COMPONENT_KEYWORDS = {
 _FOREIGN_MARKERS = ("dg122", "2x2x2")
 
 _NUMERIC = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?")
-_PATCH_KEYS = ("value", "raw", "status")
+# D-16: conflict_group is an engineer-written production key on evidence
+# records (a pdf field and an xlsx cell may share one id); it is never an
+# approval and never chooses a winner between the two values.
+_PATCH_KEYS = ("value", "raw", "status", "conflict_group")
 
 
 class CulvertError(Exception):
@@ -251,11 +254,13 @@ def propose_fields(run_dir: Path, source, page: int = 0, rect=None, region_id=No
 
 
 def edit_fields(run_dir: Path, evidence_id: str, patches) -> dict:
-    """Rewrite only the named keys (value/raw/status) of one proposal, or —
-    when the id is a per-cell xlsx record id ({sha8}-x-{sheet}-{address}) —
-    apply the D-09 human_supplement patch to that cell. Either way the target
-    JSON is rewritten (prior tokens go stale), the ledger is untouched and
-    extractor_original survives (edit is not an approve, MAP-06, D-15)."""
+    """Rewrite only the named keys (value/raw/status/conflict_group) of one
+    proposal, or — when the id is a per-cell xlsx record id
+    ({sha8}-x-{sheet}-{address}) — apply the D-09 human_supplement patch to that
+    cell, or a conflict_group-only patch grouping it with another record (D-16).
+    Either way the target JSON is rewritten (prior tokens go stale), the ledger
+    is untouched and extractor_original survives (edit is not an approve,
+    MAP-06, D-15)."""
     run_dir = Path(run_dir)
     if not isinstance(patches, dict) or not patches:
         raise CulvertError(
@@ -276,6 +281,8 @@ def edit_fields(run_dir: Path, evidence_id: str, patches) -> dict:
     for key in _PATCH_KEYS:
         if key in patches:
             record[key] = patches[key]
+    if "conflict_group" in patches and not str(patches.get("conflict_group") or "").strip():
+        raise CulvertError(["conflict_group must be a non-empty group id (D-16)"])
     if "raw" in patches and "value" not in patches:
         # the extractor's own mechanical normalisation, not a convention (D-13)
         record["value"] = _decimal_str(record.get("raw"))
@@ -847,10 +854,12 @@ def _culvert_token(
     driver: str,
     approved: bool = True,
     reason: str | None = None,
+    field_ids=None,
 ) -> dict:
     """The row shape classify_decisions reads as current: D-14 provenance
     splatted at ROW level exactly like pdfimg._pdf_token, with evidence_id
-    instead of section (MAP-05)."""
+    instead of section (MAP-05). field_ids (D-14) records exactly the field
+    list the approve named — it rides the row, never the hashed payload."""
     row = {
         "evidence_id": evidence_id,
         "summary_hash": summary_hash(payload),
@@ -858,6 +867,8 @@ def _culvert_token(
         "gate": gate,
         "reviewer": reviewer,
     }
+    if field_ids is not None:
+        row["field_ids"] = [str(f) for f in field_ids]
     if reason:
         row["reason"] = reason
     row.update(
@@ -1462,6 +1473,10 @@ def read_xlsx_evidence(run_dir: Path, source, sheet=None) -> dict:
                         continue
                     record = cell_record(ws_cached, ws_formula, c.coordinate, name)
                     old = prior.get(record["address"])
+                    if old and old.get("conflict_group"):
+                        # an engineer-written conflict grouping is a run fact
+                        # over the unchanged source, not session state (D-16)
+                        record["conflict_group"] = old["conflict_group"]
                     if old and old.get("origin") == "human_supplement":
                         # the supplement is a run fact over the unchanged
                         # source, not session state (D-09)
@@ -1579,6 +1594,27 @@ def _apply_cell_patch(run_dir: Path, found, patches: dict) -> dict:
     stay open (D-12)."""
     run_dir = Path(run_dir)
     path, cell, payload = found
+    if "conflict_group" in patches and set(patches) != {"conflict_group"}:
+        raise CulvertError(
+            [
+                "conflict_group is its own cell patch: send it as the ONLY patch "
+                "key, not mixed with a D-09 supplement (D-16)"
+            ]
+        )
+    if set(patches) == {"conflict_group"}:
+        # D-16: an engineer groups this cell with another record's evidence;
+        # the grouping is a production note, not a supplement and not an
+        # approval — the issue and cached columns are left exactly as they are.
+        group = str(patches.get("conflict_group") or "").strip()
+        if not group:
+            raise CulvertError(["conflict_group must be a non-empty group id (D-16)"])
+        cell["conflict_group"] = group
+        path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        group_issues(run_dir)
+        cell["artifact"] = str(path)
+        return cell
     unknown = [k for k in patches if k not in _SUPPLEMENT_KEYS]
     if unknown:
         raise CulvertError(
@@ -1704,3 +1740,503 @@ def group_issues(run_dir: Path, cells=None) -> dict:
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     return payload
+
+
+# ---------------------------------------------------------------------------
+# PDF-06/D-13 convention tables + D-14/D-16 operand licensing. One evidence
+# record — a pdf field proposal, a grid or an xlsx cell — carries a per-region/
+# column convention table whose numbers are PROPOSED, never auto-applied, and a
+# culvert_operand token licenses exactly the extract-confirmed fields listed at
+# approve time. Table numbers never touch tim/datum/AEA helpers (PDF-06).
+# ---------------------------------------------------------------------------
+
+
+def load_evidence(run_dir: Path, evidence_id: str) -> tuple[dict, str, Path]:
+    """One evidence record by id (D-16 shared id space): a pdf proposal (kind
+    field), a grid (kind grid) or a per-cell xlsx record (kind cell), returned
+    with its artifact path. The id is resolved against the run artifacts —
+    never by parsing the id or a filename (T-09-03) — and an unknown id errors
+    naming the candidates from every store."""
+    run_dir = Path(run_dir)
+    if not evidence_id:
+        raise CulvertError(["--evidence-id is required for culvert evidence ops"])
+    eid = str(evidence_id)
+    if pdfimg._valid_section_name(eid):
+        for kind, sub in (("field", "proposals"), ("grid", "grids")):
+            path = run_dir / "culvert" / sub / f"{eid}.json"
+            if path.exists():
+                pdfimg.require_run_artifact(run_dir, path)
+                return json.loads(path.read_text(encoding="utf-8")), kind, path
+    found = _find_cell(run_dir, eid)
+    if found is not None:
+        path, cell, _payload = found
+        return cell, "cell", path
+    props = (
+        sorted(p.stem for p in (run_dir / "culvert" / "proposals").glob("*.json"))
+        if (run_dir / "culvert" / "proposals").is_dir()
+        else []
+    )
+    grids = (
+        sorted(p.stem for p in (run_dir / "culvert" / "grids").glob("*.json"))
+        if (run_dir / "culvert" / "grids").is_dir()
+        else []
+    )
+    cells: list[str] = []
+    for path in sorted((run_dir / "culvert" / "xlsx").glob("*.json")) if (
+        run_dir / "culvert" / "xlsx"
+    ).is_dir() else []:
+        pdfimg.require_run_artifact(run_dir, path)
+        for c in json.loads(path.read_text(encoding="utf-8")).get("cells") or []:
+            cells.append(str(c.get("id") or ""))
+    raise CulvertError(
+        [
+            f"no culvert evidence {eid}; proposals: " + (", ".join(props) or "none")
+            + "; grids: " + (", ".join(grids) or "none")
+            + "; cells: " + (", ".join(cells[:20]) or "none")
+            + (f" (+{len(cells) - 20} more)" if len(cells) > 20 else "")
+        ]
+    )
+
+
+def evidence_field_ids(record: dict, kind: str) -> list[str]:
+    """The explicit field list of one evidence record (D-14): a field proposal
+    carries its own evidence_id (or a stored fields list), a grid its cell ids,
+    an xlsx cell its own id."""
+    if kind == "grid":
+        return [str(c.get("id") or "") for c in (record.get("cells") or []) if c.get("id")]
+    if kind == "field":
+        return [str(f) for f in (record.get("fields") or [record.get("evidence_id")])]
+    return [str(record.get("id") or "")]
+
+
+def extract_confirmed_fields(run_dir: Path, evidence_id: str, record: dict) -> set[str]:
+    """Field ids of one evidence currently covered by a token_valid
+    culvert_extract row (D-14): only the listed fields are approved, and fields
+    extract-confirmed after an operand approve never widen that license."""
+    run_dir = Path(run_dir)
+    path = run_dir / "approvals.json"
+    rows = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    confirmed: set[str] = set()
+    for row in rows or []:
+        if (
+            row.get("gate") == "culvert_extract"
+            and str(row.get("evidence_id") or "") == str(evidence_id)
+            and row.get("approved") is True
+            and token_valid(row, record)
+        ):
+            confirmed.update(str(f) for f in (row.get("field_ids") or []))
+    return confirmed
+
+
+def conflict_state(run_dir: Path, group_id: str) -> dict:
+    """Every record carrying conflict_group == group_id across the pdf
+    proposals and the xlsx cells, with the disagreement verdict (D-16): the
+    group disagrees when any member still has an open issue or the members hold
+    two different normalized values. Both values, raws and locators stay
+    stored — this never rewrites, merges or picks a winner."""
+    run_dir = Path(run_dir)
+    members: list[dict] = []
+    proposals = run_dir / "culvert" / "proposals"
+    if proposals.is_dir():
+        for path in sorted(proposals.glob("*.json")):
+            pdfimg.require_run_artifact(run_dir, path)
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if str(data.get("conflict_group") or "") == group_id:
+                members.append(
+                    {
+                        "kind": "field",
+                        "id": str(data.get("evidence_id") or path.stem),
+                        "raw": data.get("raw"),
+                        "value": data.get("value"),
+                        "issue": None,
+                        "artifact": str(path),
+                    }
+                )
+    xlsx_dir = run_dir / "culvert" / "xlsx"
+    if xlsx_dir.is_dir():
+        for path in sorted(xlsx_dir.glob("*.json")):
+            pdfimg.require_run_artifact(run_dir, path)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            for cell in payload.get("cells") or []:
+                if str(cell.get("conflict_group") or "") == group_id:
+                    members.append(
+                        {
+                            "kind": "cell",
+                            "id": str(cell.get("id") or ""),
+                            "raw": cell.get("raw"),
+                            "value": cell.get("value"),
+                            "issue": cell.get("issue"),
+                            "artifact": str(path),
+                        }
+                    )
+    values = {str(m["value"]) for m in members if m.get("value") is not None}
+    reasons: list[str] = []
+    if len(values) > 1:
+        reasons.append("normalized values differ: " + ", ".join(sorted(values)))
+    open_issues = [m for m in members if m.get("issue")]
+    if open_issues:
+        reasons.append(
+            "open issue(s): "
+            + ", ".join(f"{m['id']} ({m['issue']})" for m in open_issues)
+        )
+    return {
+        "group": group_id,
+        "members": members,
+        "disagrees": bool(reasons),
+        "reasons": reasons,
+    }
+
+
+def _convention_json_path(run_dir: Path, region_id: str) -> Path:
+    """conventions/<region_id>.json, refusing traversal-shaped ids before any
+    path is built (T-09-06; _region_json_path shape)."""
+    if not pdfimg._valid_section_name(str(region_id)):
+        raise CulvertError(
+            [
+                f"invalid region id {region_id!r}: path separators and '.'/'..' "
+                "are refused before any write under conventions/ (T-09-06)"
+            ]
+        )
+    path = Path(run_dir) / "culvert" / "conventions" / f"{region_id}.json"
+    pdfimg.require_run_artifact(run_dir, path)
+    return path
+
+
+def load_convention(run_dir: Path, region_id: str) -> dict:
+    """One stored convention table, refusing an unknown region by naming the
+    candidates (load_region shape)."""
+    run_dir = Path(run_dir)
+    if not region_id:
+        raise CulvertError(["--region-id is required for culvert convention ops"])
+    path = _convention_json_path(run_dir, str(region_id))
+    if not path.exists():
+        candidates = (
+            sorted(p.stem for p in path.parent.glob("*.json"))
+            if path.parent.is_dir()
+            else []
+        )
+        raise CulvertError(
+            [
+                f"no culvert convention table for region {region_id}; conventions: "
+                + (", ".join(candidates) or "none")
+            ]
+        )
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+_GROUPING_MARK = re.compile(r"\d{1,3}([.,\s]\d{3})+")
+_DIAMETER_SYMBOLS = ("⌀", "Ø", "ø", "Φ", "φ", "∅", "D")
+
+
+def _propose_column(column_id: str, title, raws: list[str], unit: str) -> dict:
+    """One PROPOSED column of the convention table (D-13): unit, decimal/grouping
+    marks, diameter symbol and a count flag are proposals for the engineer to
+    confirm — every example shows raw -> PROPOSED interpretation and nothing is
+    auto-applied to any value."""
+    non_empty = [str(r) for r in raws if str(r or "").strip()]
+    numeric = [r for r in non_empty if _decimal_str(r) is not None]
+    decimal_mark = "unknown"
+    for r in numeric:
+        if "." in r:
+            decimal_mark = "."
+            break
+    else:
+        for r in numeric:
+            if "," in r:
+                decimal_mark = ","
+                break
+    grouping = "none"
+    for r in numeric:
+        match = _GROUPING_MARK.search(r)
+        if match:
+            grouping = match.group(1)
+            break
+    diameter = None
+    for r in non_empty:
+        for symbol in _DIAMETER_SYMBOLS:
+            if symbol in r:
+                diameter = symbol
+                break
+        if diameter:
+            break
+    column = {
+        "id": column_id,
+        "unit": unit,
+        "decimal_mark": decimal_mark,
+        "grouping": grouping,
+        "diameter_symbol": diameter,
+        "count": False,  # a count field is the engineer's call, never auto-set
+        "examples": [
+            {"raw": r, "interpretation": _decimal_str(r)} for r in non_empty[:6]
+        ],
+    }
+    if title:
+        column["label"] = str(title)
+    return column
+
+
+def _convention_columns(record: dict, kind: str) -> list[dict]:
+    """The proposed columns of one evidence record's convention table: a grid
+    proposes one column per table column (title/unit rows kept verbatim), a
+    field proposal or an xlsx cell proposes its single column."""
+    if kind == "grid":
+        title_row = record.get("title_row") or []
+        unit_row = record.get("unit_row") or []
+        by_col: dict[int, list[str]] = {}
+        for cell in record.get("cells") or []:
+            by_col.setdefault(int(cell.get("col") or 0), []).append(
+                str(cell.get("raw") or "")
+            )
+        columns = []
+        for col in sorted(by_col):
+            unit_raw = unit_row[col].strip() if col < len(unit_row) else ""
+            if str(unit_raw or "").strip() in ("mm", "m"):
+                unit = str(unit_raw).strip()
+            else:
+                unit = "unknown"  # only the engineer widens this (D-13)
+            columns.append(
+                _propose_column(
+                    f"col-{col}",
+                    title_row[col] if col < len(title_row) else None,
+                    by_col[col],
+                    unit,
+                )
+            )
+        return columns
+    raw = record.get("raw")
+    if raw is None and kind == "cell":
+        raw = record.get("formula")
+    non_empty = [str(raw)] if raw is not None and str(raw).strip() else []
+    return [_propose_column("col-1", raw, non_empty, "unknown")]
+
+
+def propose_conventions(run_dir: Path, region_id: str) -> dict:
+    """Propose the per-region/column convention table (PDF-06, D-13) at
+    run/culvert/conventions/{region_id}.json: one column per table column (or
+    the single field/cell column) with unit in {mm, m, unknown}, decimal/grouping
+    marks, a diameter symbol, a count flag and raw -> PROPOSED interpretation
+    examples. Nothing is auto-applied, nothing is approved here (D-11) and a
+    convention confirm never writes a culvert_extract or culvert_operand row."""
+    run_dir = Path(run_dir)
+    record, kind, path = load_evidence(run_dir, str(region_id))
+    payload = {
+        "region_id": str(region_id),
+        "kind": kind,
+        "columns": _convention_columns(record, kind),
+        "exceptions": [],
+        "status": "proposed",
+        "note": (
+            "per-region/column convention proposal (PDF-06, D-13): unit, "
+            "decimal/grouping marks, diameter symbol and count are PROPOSED and "
+            "examples show raw -> proposed interpretation; confirming this table "
+            "approves no value and writes no extract/operand row"
+        ),
+    }
+    target = _convention_json_path(run_dir, str(region_id))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return payload
+
+
+def approve_conventions(run_dir: Path, region_id: str, reviewer: str, driver: str = "cli") -> dict:
+    """The culvert_convention token over the stored convention table (D-13): the
+    convention JSON is NOT rewritten — approve does not change content, so
+    token_valid keeps checking the current table and a re-proposal alone
+    stale-dates the token (MAP-06). No culvert_extract or culvert_operand row is
+    written: confirming conventions approves no value (PDF-06)."""
+    conv = load_convention(run_dir, str(region_id))
+    row = {
+        "region_id": str(region_id),
+        "summary_hash": summary_hash(conv),
+        "approved": True,
+        "gate": "culvert_convention",
+        "reviewer": reviewer,
+    }
+    row.update(
+        official_provenance(
+            "culvert_convention",
+            "culvert_convention_approve",
+            (
+                f"culvert convention table for region {region_id} confirmed; "
+                "units/interpretation confirmed, values not approved (D-13)"
+            ),
+            conv,
+            reviewer,
+            driver=driver,
+        )
+    )
+    return row
+
+
+def _operand_view_path(run_dir: Path, evidence_id: str) -> Path:
+    """operands/<evidence_id>.json — the persisted operand-eligible view the
+    audit hashes as culvert:operand:{id} (traversal-shaped ids refused,
+    T-09-06)."""
+    if not pdfimg._valid_section_name(str(evidence_id)):
+        raise CulvertError(
+            [
+                f"invalid evidence id {evidence_id!r} for an operand view path "
+                "(T-09-06)"
+            ]
+        )
+    path = Path(run_dir) / "culvert" / "operands" / f"{evidence_id}.json"
+    pdfimg.require_run_artifact(run_dir, path)
+    return path
+
+
+def operand_view(run_dir: Path, evidence_id: str, field_ids=None) -> dict:
+    """The culvert_operand content binding (D-14/D-16): the CURRENT evidence
+    content hash, the CURRENT convention content hash and the explicit field
+    list. field_ids=None re-reads the stored view's list, so an audit can
+    recompute the hash over today's content and any later edit or re-proposal
+    stale-dates the token (MAP-06)."""
+    run_dir = Path(run_dir)
+    record, kind, path = load_evidence(run_dir, str(evidence_id))
+    conv = load_convention(run_dir, str(evidence_id))
+    if field_ids is None:
+        stored_path = _operand_view_path(run_dir, str(evidence_id))
+        stored = (
+            json.loads(stored_path.read_text(encoding="utf-8"))
+            if stored_path.exists()
+            else {}
+        )
+        field_ids = (stored or {}).get("field_ids") or []
+    return {
+        "evidence_id": str(evidence_id),
+        "evidence_hash": summary_hash(record),
+        "convention_hash": summary_hash(conv),
+        "field_ids": sorted(str(f) for f in field_ids),
+    }
+
+
+def write_operand_view(run_dir: Path, view: dict) -> Path:
+    """Persist the operand-eligible view hashed by the culvert_operand token."""
+    path = _operand_view_path(run_dir, str(view.get("evidence_id") or ""))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(view, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return path
+
+
+def _operand_token(evidence_id: str, view: dict, reviewer: str, driver: str) -> dict:
+    """The culvert_operand row shape audit._decision_key reads as
+    culvert:operand:{id}, hashed on {evidence, convention, field_ids} — distinct
+    from culvert:extract:{id} and areas:confirm (T-09-07)."""
+    row = {
+        "evidence_id": evidence_id,
+        "field_ids": list(view.get("field_ids") or []),
+        "summary_hash": summary_hash(view),
+        "approved": True,
+        "gate": "culvert_operand",
+        "reviewer": reviewer,
+    }
+    row.update(
+        official_provenance(
+            "culvert_operand",
+            "culvert_operand_approve",
+            (
+                f"culvert operand approval for evidence {evidence_id}: fields "
+                f"{', '.join(view.get('field_ids') or [])}"
+            ),
+            view,
+            reviewer,
+            driver=driver,
+        )
+    )
+    return row
+
+
+_BATCH_OPS = ("set_value", "set_raw", "drop", "set_conflict_group")
+
+
+def apply_batch_edits(run_dir: Path, evidence_id: str, patches) -> dict:
+    """D-15 batch edit on ONE evidence record: every patch
+    {id, op, payload} is validated FIRST — unknown ids or unknown ops error
+    naming the candidates and NOTHING is applied — then the patches are applied
+    in order to a pdf proposal field, a grid cell or an xlsx cell record, the
+    artifact is rewritten (prior tokens go stale, MAP-06) and no ledger row is
+    appended: an edit is not an approval. Returns {preview, new_hash, artifact}
+    with one before/after entry per patch. Cell values are NOT editable here: a
+    cell number change is a D-09 human_supplement with its own citation."""
+    run_dir = Path(run_dir)
+    if not isinstance(patches, list) or not patches:
+        raise CulvertError(
+            [
+                "--patches batch must be a non-empty JSON list of "
+                "{id, op: set_value|set_raw|drop|set_conflict_group, payload} (D-15)"
+            ]
+        )
+    record, kind, path = load_evidence(run_dir, str(evidence_id))
+    cell_artifact = None
+    if kind == "cell":
+        found = _find_cell(run_dir, str(evidence_id))
+        cell_artifact, record, payload = found
+        targets = {str(record.get("id") or ""): record}
+    elif kind == "grid":
+        payload = record
+        targets = {str(c.get("id") or ""): c for c in (record.get("cells") or [])}
+    else:
+        payload = record
+        targets = {str(record.get("evidence_id") or ""): record}
+    errors: list[str] = []
+    for patch in patches:
+        if not isinstance(patch, dict) or str(patch.get("op") or "") not in _BATCH_OPS:
+            errors.append(
+                f"each patch needs op one of {', '.join(_BATCH_OPS)} (D-15)"
+            )
+            continue
+        patch_id = str(patch.get("id") or "")
+        if patch_id not in targets:
+            errors.append(
+                f"unknown field/cell id {patch_id}; known ids: "
+                + (", ".join(sorted(k for k in targets if k)) or "none")
+                + " (D-15)"
+            )
+        elif kind == "cell" and str(patch.get("op")) in ("set_value", "set_raw"):
+            errors.append(
+                f"cell {patch_id} cannot take {patch.get('op')} in a batch: a cell "
+                "number change is a D-09 human_supplement via culvert_edit with "
+                "its citation (D-09)"
+            )
+    if errors:
+        raise CulvertError(errors)
+    preview: list[dict] = []
+    for patch in patches:
+        op = str(patch["op"])
+        target = targets[str(patch["id"])]
+        before = dict(target)
+        if op == "set_value":
+            target["value"] = str(patch.get("payload"))
+        elif op == "set_raw":
+            target["raw"] = str(patch.get("payload"))
+            target["value"] = _decimal_str(target.get("raw"))
+        elif op == "drop":
+            target["status"] = "dropped"
+        else:  # set_conflict_group
+            group = str(patch.get("payload") or "").strip()
+            if not group:
+                raise CulvertError(
+                    [f"set_conflict_group on {patch.get('id')} needs a non-empty group id (D-16)"]
+                )
+            target["conflict_group"] = group
+        preview.append(
+            {
+                "id": str(patch.get("id")),
+                "op": op,
+                "before": before,
+                "after": dict(target),
+            }
+        )
+    cell_artifact.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return {
+        "evidence_id": str(evidence_id),
+        "kind": kind,
+        "preview": preview,
+        "new_hash": summary_hash(payload),
+        "artifact": str(cell_artifact),
+    }

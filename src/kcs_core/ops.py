@@ -1316,6 +1316,29 @@ def op_pending(run: str) -> dict:
                     "action": action,
                 }
             )
+    conventions_dir = target / "culvert" / "conventions"
+    if conventions_dir.is_dir():
+        for path in sorted(conventions_dir.glob("*.json")):
+            conv = _load_json(path)
+            if not conv:
+                continue
+            rid = str(conv.get("region_id") or path.stem)
+            decided = [
+                r
+                for r in rows
+                if r.get("gate") == "culvert_convention"
+                and str(r.get("region_id") or "") == rid
+            ]
+            if any(token_valid(r, conv) for r in decided):
+                continue  # a currently approved convention: nothing pending (D-14)
+            items.append(
+                {
+                    "gate": "culvert_convention",
+                    "region_id": rid,
+                    "artifact": str(path),
+                    "action": "approve",
+                }
+            )
     issues_path = target / "culvert" / "issues.json"
     if issues_path.exists():
         issues = _load_json(issues_path)
@@ -1618,8 +1641,11 @@ def op_culvert_extract_approve(
 ) -> dict:
     """Approve one culvert extract proposal (MAP-05, D-14): the official
     reviewer gate runs first, then field_ids must be a non-empty subset of the
-    proposal's field ids — unknown ids error naming candidates and omitted
-    fields stay proposed. The token is append-only (MAP-06)."""
+    evidence's field ids — unknown ids error naming candidates and omitted
+    fields stay unapproved (D-14); the row records exactly the named list and
+    nothing is written onto the record. One approve path per evidence kind
+    (D-16): a pdf proposal (its own evidence_id), a grid (cell ids, PDF-05) or
+    an xlsx cell record (its own id). The token is append-only (MAP-06)."""
     run_dir = resolve_run(run)
     if not evidence_id:
         return envelope("error", errors=["--evidence-id is required with --approve-extract"])
@@ -1632,23 +1658,19 @@ def op_culvert_extract_approve(
             errors=["--field-ids is required with --approve-extract (D-14 explicit field list)"],
         )
     try:
-        record = culvert.load_proposal(run_dir, evidence_id)
-        allowed = record.get("fields") or [record.get("evidence_id")]
-    except (CulvertError, PdfImgError):
-        # PDF-05/MAP-05 one approve path: a grid_id (one grid per kept region,
-        # grid_id == region_id) approves through the same culvert_extract gate
-        # with the cell ids as the explicit field list; a pending grid refuses.
-        record = culvert.load_grid(run_dir, evidence_id)
-        if str(record.get("status") or "") == "pending":
-            return envelope(
-                "error",
-                errors=[
-                    f"grid {evidence_id} status is pending; unclear structure "
-                    "waits and cannot be extract-approved (PDF-05)"
-                ],
-            )
-        allowed = [str(c.get("id")) for c in (record.get("cells") or [])]
-    unknown = [str(i) for i in ids if i not in allowed]
+        record, kind, _path = culvert.load_evidence(run_dir, str(evidence_id))
+    except (CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    if kind == "grid" and str(record.get("status") or "") == "pending":
+        return envelope(
+            "error",
+            errors=[
+                f"grid {evidence_id} status is pending; unclear structure "
+                "waits and cannot be extract-approved (PDF-05)"
+            ],
+        )
+    allowed = culvert.evidence_field_ids(record, kind)
+    unknown = [str(i) for i in ids if str(i) not in allowed]
     if unknown:
         return envelope(
             "error",
@@ -1661,7 +1683,14 @@ def op_culvert_extract_approve(
     try:
         write_approvals(
             run_dir,
-            culvert._culvert_token(evidence_id, record, "culvert_extract", reviewer, driver),
+            culvert._culvert_token(
+                str(evidence_id),
+                record,
+                "culvert_extract",
+                reviewer,
+                driver,
+                field_ids=[str(i) for i in ids],
+            ),
         )
     except (OSError, ValueError) as e:
         return envelope("error", errors=[str(e)])
@@ -1704,20 +1733,32 @@ def op_culvert_reject(
 
 
 def op_culvert_edit(run: str, evidence_id, patches, driver: str = "cli") -> dict:
-    """Rewrite one proposal in place (value/raw/status), or apply the D-09
-    human_supplement patch to one per-cell xlsx record by id: the content hash
-    changes so prior tokens go stale, no ledger row is appended (edit is not an
-    approve, MAP-06). A cell supplement refreshes the issue queue and the group
-    stays waiting — sibling cells of the same cause are not approved by it
-    (D-12)."""
+    """Rewrite one proposal in place (value/raw/status/conflict_group), apply
+    the D-09 human_supplement patch to one per-cell xlsx record by id, or — when
+    patches is a LIST of {id, op, payload} — run the D-15 batch edit: every id
+    is validated before anything is applied, a before/after preview rides the
+    envelope, the artifact is rewritten so prior tokens go stale and no ledger
+    row is appended (edit is not an approve, MAP-06). A cell supplement
+    refreshes the issue queue and the group stays waiting — sibling cells of the
+    same cause are not approved by it (D-12)."""
     run_dir = resolve_run(run)
     if not evidence_id:
         return envelope("error", errors=["--evidence-id is required with --edit"])
     try:
-        record = culvert.edit_fields(run_dir, evidence_id, _json_arg(patches))
+        parsed = _json_arg(patches)
+        if isinstance(parsed, list):
+            batch = culvert.apply_batch_edits(run_dir, str(evidence_id), parsed)
+            triple = _proposal_triple(
+                batch,
+                f"culvert batch edit on {evidence_id}: {len(batch['preview'])} "
+                "patch(es) applied with before/after preview; re-approve before "
+                "use (D-15, MAP-06)",
+            )
+            return envelope("ok", data=triple, artifacts=[batch["artifact"]])
+        record = culvert.edit_fields(run_dir, evidence_id, parsed)
     except (CulvertError, PdfImgError) as e:
         return _error_envelope(e)
-    except (OSError, ValueError, TypeError) as e:
+    except (OSError, ValueError, TypeError, json.JSONDecodeError) as e:
         return envelope("error", errors=[str(e)])
     cell_artifact = record.pop("artifact", None) if isinstance(record, dict) else None
     if cell_artifact:
@@ -1767,6 +1808,196 @@ def op_culvert_grid_edit(run: str, grid_id, edits, driver: str = "cli") -> dict:
         artifacts=[
             str(run_dir / "culvert" / "grids" / f"{grid['grid_id']}.json")
         ],
+    )
+
+
+def op_culvert_convention_propose(run: str, region_id) -> dict:
+    """Propose the per-region/column convention table (PDF-06, D-13) for one
+    culvert evidence record (a pdf proposal, a grid or an xlsx cell): one
+    column per table column with unit in {mm, m, unknown}, decimal/grouping
+    marks, a diameter symbol, a count flag and raw -> PROPOSED interpretation
+    examples. Nothing is auto-applied; a proposal op never appends
+    approvals.json (D-11) and the culvert_convention gate rides the
+    checkpoint."""
+    run_dir = resolve_run(run)
+    if not region_id:
+        return envelope(
+            "error",
+            errors=["--evidence-id is required with --propose-convention (D-13 region)"],
+        )
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        conv = culvert.propose_conventions(run_dir, str(region_id))
+    except (CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    triple = _proposal_triple(
+        conv,
+        f"culvert convention proposal for region {region_id}: "
+        f"{len(conv.get('columns') or [])} column(s) proposed, nothing auto-applied "
+        "(PDF-06, D-13)",
+    )
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=[str(run_dir / "culvert" / "conventions" / f"{region_id}.json")],
+        checkpoints=[
+            {
+                "gate": "culvert_convention",
+                "action": "approve",
+                "region_id": str(region_id),
+                **triple,
+            }
+        ],
+    )
+
+
+def op_culvert_convention_approve(
+    run: str, region_id, reviewer=None, driver: str = "cli"
+) -> dict:
+    """Confirm one culvert convention table (PDF-06, D-13): the official
+    reviewer gate runs first, then the culvert_convention token hashes the
+    STORED table (approve rewrites nothing, MAP-06). Confirming conventions
+    approves no value — no culvert_extract and no culvert_operand row is
+    written here."""
+    run_dir = resolve_run(run)
+    if not region_id:
+        return envelope(
+            "error",
+            errors=["--evidence-id is required with --approve-convention (D-13 region)"],
+        )
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        token = culvert.approve_conventions(run_dir, str(region_id), reviewer, driver=driver)
+    except (CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    try:
+        write_approvals(run_dir, token)
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok",
+        artifacts=[
+            str(run_dir / "culvert" / "conventions" / f"{region_id}.json"),
+            str(run_dir / "approvals.json"),
+        ],
+    )
+
+
+def op_culvert_operand_approve(
+    run: str, evidence_id, reviewer=None, field_ids=None, driver: str = "cli"
+) -> dict:
+    """Approve named fields of one extract-confirmed evidence as operand-eligible
+    (PDF-06, D-13, D-14, D-16): the official reviewer gate runs first, then a
+    token_valid culvert_convention row must cover the region (units are
+    confirmed before any number becomes an operand and a missing convention is
+    an error naming it), every requested field must already be extract-confirmed
+    (an unlisted field is never covered retroactively, D-14), and a
+    conflict_group that still disagrees refuses the approve while both values
+    stay stored (D-16). The culvert_operand token hashes
+    {evidence, convention, field_ids} — distinct from culvert:extract and
+    areas:confirm (T-09-07) — and Phase 11 consumes the persisted operand view
+    under run/culvert/operands/."""
+    run_dir = resolve_run(run)
+    if not evidence_id:
+        return envelope("error", errors=["--evidence-id is required with --approve-operand"])
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
+    ids = field_ids if isinstance(field_ids, list) else _lobe_ids(field_ids)
+    if not ids:
+        return envelope(
+            "error",
+            errors=["--field-ids is required with --approve-operand (D-14 explicit field list)"],
+        )
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        record, kind, _path = culvert.load_evidence(run_dir, str(evidence_id))
+        conv_path = run_dir / "culvert" / "conventions" / f"{evidence_id}.json"
+        if not conv_path.exists():
+            return envelope(
+                "error",
+                errors=[
+                    f"no culvert convention table for region {evidence_id}: confirm the "
+                    "per-region/column convention before any operand approve "
+                    "(PDF-06, D-13)"
+                ],
+            )
+        conv = culvert.load_convention(run_dir, str(evidence_id))
+        rows = _load_json(run_dir / "approvals.json") or []
+        if not any(
+            r.get("gate") == "culvert_convention"
+            and str(r.get("region_id") or "") == str(evidence_id)
+            and token_valid(r, conv)
+            for r in rows
+        ):
+            return envelope(
+                "error",
+                errors=[
+                    f"region {evidence_id} has no token_valid culvert_convention row: "
+                    "confirm the convention table before any operand approve "
+                    "(PDF-06, D-13)"
+                ],
+            )
+        allowed = culvert.evidence_field_ids(record, kind)
+        unknown = [str(i) for i in ids if str(i) not in allowed]
+        if unknown:
+            return envelope(
+                "error",
+                errors=[
+                    f"unknown field ids: {', '.join(unknown)}; fields: "
+                    + (", ".join(allowed) or "none")
+                    + " (D-14)"
+                ],
+            )
+        confirmed = culvert.extract_confirmed_fields(run_dir, str(evidence_id), record)
+        missing = [str(i) for i in ids if str(i) not in confirmed]
+        if missing:
+            return envelope(
+                "error",
+                errors=[
+                    "field(s) not extract-confirmed: "
+                    + ", ".join(missing)
+                    + "; approve the extract first (D-14, D-16)"
+                ],
+            )
+        group = record.get("conflict_group")
+        if group:
+            state = culvert.conflict_state(run_dir, str(group))
+            if state["disagrees"]:
+                return envelope(
+                    "error",
+                    errors=[
+                        f"conflict_group {group} still disagrees: "
+                        + "; ".join(state["reasons"])
+                        + " - operand approval refused, both values stay stored (D-16)"
+                    ],
+                )
+        view = culvert.operand_view(
+            run_dir, str(evidence_id), field_ids=[str(i) for i in ids]
+        )
+        view_path = culvert.write_operand_view(run_dir, view)
+        write_approvals(
+            run_dir,
+            culvert._operand_token(str(evidence_id), view, reviewer, driver),
+        )
+    except (CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok",
+        artifacts=[str(view_path), str(run_dir / "approvals.json")],
     )
 
 

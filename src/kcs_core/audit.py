@@ -422,6 +422,44 @@ def _current_hashes(run_dir: Path) -> dict[str, str]:
             data = _load(f)
             gid = (data or {}).get("grid_id") or f.stem
             current[f"culvert:extract:{gid}"] = summary_hash(data)
+    # D-16: an xlsx cell record approved through the same culvert_extract gate
+    # matches its own cell dict now on disk (the id space is shared with the
+    # pdf proposals and the grid cells).
+    culvert_xlsx = run_dir / "culvert" / "xlsx"
+    if culvert_xlsx.is_dir():
+        for f in sorted(culvert_xlsx.glob("*.json")):
+            payload = _load(f)
+            for cell in (payload or {}).get("cells") or []:
+                cid = str(cell.get("id") or "")
+                if cid:
+                    current[f"culvert:extract:{cid}"] = summary_hash(cell)
+    # PDF-06/D-13: a convention token matches its stored convention table; a
+    # re-proposal rewrites it so the token classifies as edited (D-14).
+    conventions_dir = run_dir / "culvert" / "conventions"
+    if conventions_dir.is_dir():
+        for f in sorted(conventions_dir.glob("*.json")):
+            data = _load(f)
+            rid = (data or {}).get("region_id") or f.stem
+            current[f"culvert:convention:{rid}"] = summary_hash(data)
+    # D-14/D-16: a culvert_operand token matches the operand-eligible view
+    # recomputed over the CURRENT evidence and convention content with the
+    # stored field list — any later edit or re-proposal stale-dates it (T-09-07).
+    operands_dir = run_dir / "culvert" / "operands"
+    if operands_dir.is_dir():
+        from kcs_core.culvert import operand_view
+
+        for f in sorted(operands_dir.glob("*.json")):
+            stored = _load(f)
+            if not isinstance(stored, dict):
+                continue
+            eid = str(stored.get("evidence_id") or f.stem)
+            try:
+                view = operand_view(
+                    run_dir, eid, field_ids=list(stored.get("field_ids") or [])
+                )
+            except Exception:
+                continue  # evidence or convention gone: no current hash, stale
+            current[f"culvert:operand:{eid}"] = summary_hash(view)
     # PDF-03/D-04: a culvert_scope token matches its component's slice of
     # scope.json, so approving one component never stale-dates another's token.
     from kcs_core.culvert import SCOPE_COMPONENTS

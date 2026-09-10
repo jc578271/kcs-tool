@@ -1062,9 +1062,10 @@ def test_d14_partial_field_list(tmp_path):
     second = ops.op_culvert_extract_approve(str(run_dir), gid, "Lan", ["c1"])
     assert second["status"] == "ok", second
     rows_after = _approvals(run_dir)
-    assert rows_after[0]["field_ids"] == ["c0"]
-    assert rows_after[1]["field_ids"] == ["c0", "c1"]
-    assert rows_after[2]["field_ids"] == ["c1"]
+    extract_rows = [r for r in rows_after if r.get("gate") == "culvert_extract"]
+    operand_rows = [r for r in rows_after if r.get("gate") == "culvert_operand"]
+    assert [r["field_ids"] for r in extract_rows] == [["c0"], ["c1"]]
+    assert [r["field_ids"] for r in operand_rows] == [["c0"]]
     view = json.loads(
         (run_dir / "culvert" / "operands" / f"{gid}.json").read_text(encoding="utf-8")
     )
