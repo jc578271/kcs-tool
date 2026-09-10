@@ -240,3 +240,13 @@ None - no external service configuration required.
 ---
 *Phase: 09-vector-pdf-and-xlsx-evidence*
 *Completed: 2026-09-10*
+## Self-Check: PASSED
+
+- Created files verified on disk: src/kcs_core/culvert.py,
+  tests/test_culvert_evidence.py, 09-01-SUMMARY.md, 09-01-red-task1.json
+- Commits verified: b452ba9 (test 09-01), 94ea06f (feat 09-01 tracer),
+  c1797ec (feat 09-01 CLI/MCP), 3511adf (docs 09-01)
+- Commits measured from ledger gsd-plan-head-before-09-01 (base 8a3a5eb): 3 task
+  commits + 1 docs commit
+- Full suite excluding Wave 0 RED bodies: 371 passed; git diff --stat tests/golden/
+  empty
