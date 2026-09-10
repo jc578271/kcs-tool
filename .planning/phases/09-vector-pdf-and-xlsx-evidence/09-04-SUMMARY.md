@@ -46,6 +46,7 @@ actuals:
   tokens: 7700
   tasks: 3
   commits: 4
+  plan_head_before: 37dc64415f4ffd922b02a5bb394395666aab9f3d
 
 # Tech tracking
 tech-stack:
@@ -322,7 +323,8 @@ None - no external service configuration required.
 - Commits verified: e87abaa (feat grid propose), 7b31e8b (test RED),
   1e6c282 (feat grid edit + pending/audit), 1b7ea3e (feat CLI/MCP)
 - Commits measured from ledger gsd-plan-head-before-09-04 (base 37dc644): 4
-  production commits (3 task commits incl. the Task 2 RED test + 0 docs);
-  the docs metadata commit follows this self-check, taking the ledger count
-  to 5
+  production commits (3 task commits incl. the Task 2 RED test + 0 docs) —
+  actuals.commits records exactly those 4 measured at SUMMARY write; docs
+  commits (7c1e0e5 plan metadata, e0241eb RED evidence, this self-check
+  record) ride the same ledger afterwards
 - Full non-culvert suite 375 passed; git diff --stat tests/golden/ empty
