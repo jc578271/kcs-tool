@@ -653,6 +653,185 @@ def propose_grid(run_dir: Path, region_id: str) -> dict:
     return record
 
 
+_EDIT_OPS = ("split", "merge", "reassign")
+
+
+def _cell_id(cell) -> int:
+    try:
+        return int(str(cell.get("id") or "")[1:])
+    except ValueError:
+        return -1
+
+
+def _require_cell_ids(cells, ids) -> None:
+    """Unknown cell ids error naming the candidates and never guess (D-06,
+    D-15 analog)."""
+    known = [str(c.get("id")) for c in cells]
+    unknown = [i for i in ids if i not in known]
+    if unknown:
+        raise CulvertError(
+            [
+                f"unknown cell id(s): {', '.join(unknown)}; cell ids: "
+                + ", ".join(known)
+                + " (D-06)"
+            ]
+        )
+
+
+def _require_index(cells, axis: str, target: int) -> None:
+    """One existing row/col index, else an error naming the candidates."""
+    existing = sorted({int(c[axis]) for c in cells})
+    if target not in existing:
+        raise CulvertError(
+            [
+                f"unknown {axis} {target}; existing {axis}s: "
+                + ", ".join(str(v) for v in existing)
+                + " (D-06)"
+            ]
+        )
+
+
+def _int_targets(edit: dict, key: str) -> list[int]:
+    try:
+        return [int(v) for v in (edit.get(key) or [])]
+    except (TypeError, ValueError):
+        raise CulvertError([f"{key} must be integers (D-06)"])
+
+
+def _insert_empty(cells: list[dict], axis: str, index: int) -> list[dict]:
+    """split: insert one EMPTY duplicate after the named row/col — the copy
+    inherits the detected cell region as its locator but keeps raw '', value
+    None, status empty: no value is ever invented (D-06)."""
+    other = "col" if axis == "row" else "row"
+    out: list[dict] = []
+    next_id = max((_cell_id(c) for c in cells), default=-1) + 1
+    for c in cells:
+        idx = int(c[axis])
+        out.append({**c, axis: idx + 1} if idx > index else c)
+        if idx == index:
+            out.append(
+                {
+                    **c,
+                    "id": f"c{next_id}",
+                    "raw": "",
+                    "value": None,
+                    "status": "empty",
+                    "component": None,
+                }
+            )
+            next_id += 1
+    out.sort(key=lambda c: (int(c[axis]), int(c[other])))
+    return out
+
+
+def _merge_pair(cells: list[dict], axis: str, a: int, b: int) -> list[dict]:
+    """Collapse two adjacent rows/cols: every surviving cell keeps its OWN raw
+    string and locator; a position holding text in BOTH merged rows/cols is
+    refused (never guessed), an empty survivor stays empty (D-06)."""
+    other = "col" if axis == "row" else "row"
+    firsts = {int(c[other]): c for c in cells if int(c[axis]) == a}
+    seconds = {int(c[other]): c for c in cells if int(c[axis]) == b}
+    merged: list[dict] = []
+    for k in sorted(set(firsts) | set(seconds)):
+        ca, cb = firsts.get(k), seconds.get(k)
+        pair = [c for c in (ca, cb) if c is not None]
+        non_empty = [c for c in pair if str(c.get("raw") or "").strip()]
+        if len(non_empty) == 2:
+            raise CulvertError(
+                [
+                    f"merge would discard cell values: {axis} {a} {other} {k} "
+                    f"({ca['raw']!r}) and {axis} {b} {other} {k} ({cb['raw']!r}) "
+                    "both hold text; reassign first (D-06)"
+                ]
+            )
+        keep = dict(non_empty[0] if non_empty else pair[0])
+        keep[axis] = a
+        merged.append(keep)
+    out = merged + [{**c, axis: int(c[axis]) - 1} for c in cells if int(c[axis]) not in (a, b)]
+    out.sort(key=lambda c: (int(c[axis]), int(c[other])))
+    return out
+
+
+def edit_grid(run_dir: Path, grid_id: str, edits) -> dict:
+    """Apply D-06 structure edits to ONE stored grid: reassign sets/clears the
+    component of named cell ids; split inserts an EMPTY row/col after the named
+    index (inheriting the detected cell region as its locator, never a value);
+    merge collapses two adjacent rows/cols keeping every surviving cell's raw
+    string and locator. Unknown ids error naming the candidates, a pending grid
+    is refused (its only fix is a smaller region re-proposal), no cell is ever
+    filled from a neighbour, and the source PDF is never touched (D-06,
+    T-09-02). The grid JSON is rewritten — a new hash stale-dates any prior
+    extract token (MAP-06) — and NO ledger row is appended: edit is not an
+    approve."""
+    run_dir = Path(run_dir)
+    if not isinstance(edits, list) or not edits:
+        raise CulvertError(
+            [
+                "--edits must be a non-empty JSON list of "
+                "{op: split|merge|reassign, rows?/cols?/cells?/component?} (D-06)"
+            ]
+        )
+    grid = load_grid(run_dir, str(grid_id))
+    if str(grid.get("status") or "") == "pending":
+        raise CulvertError(
+            [
+                f"grid {grid_id} status is pending: edit the region rect and "
+                "re-propose instead — edits never clear a pending structure (PDF-05)"
+            ]
+        )
+    for edit in edits:
+        if not isinstance(edit, dict) or str(edit.get("op") or "") not in _EDIT_OPS:
+            raise CulvertError(
+                [f"each edit needs op one of {', '.join(_EDIT_OPS)} (D-06)"]
+            )
+        op = str(edit["op"])
+        if op == "reassign":
+            component = edit.get("component")
+            if component is not None and component not in SCOPE_COMPONENTS:
+                raise CulvertError(
+                    [
+                        f"unknown component {component!r}; components: "
+                        + ", ".join(SCOPE_COMPONENTS)
+                    ]
+                )
+            ids = [str(i) for i in (edit.get("cells") or [])]
+            if not ids:
+                raise CulvertError(["reassign names cell ids (D-06)"])
+            _require_cell_ids(grid.get("cells") or [], ids)
+            wanted = set(ids)
+            grid["cells"] = [
+                {**c, "component": component} if str(c.get("id")) in wanted else c
+                for c in (grid.get("cells") or [])
+            ]
+            continue
+        if (edit.get("rows") is None) == (edit.get("cols") is None):
+            raise CulvertError([f"{op} names exactly one of rows or cols (D-06)"])
+        axis = "row" if edit.get("rows") is not None else "col"
+        cells = [dict(c) for c in (grid.get("cells") or [])]
+        if op == "split":
+            targets = _int_targets(edit, "rows" if axis == "row" else "cols")
+            for t in targets:
+                _require_index(cells, axis, t)
+            for t in sorted(targets, reverse=True):  # stable shifts
+                cells = _insert_empty(cells, axis, t)
+        else:  # merge
+            targets = _int_targets(edit, "rows" if axis == "row" else "cols")
+            if len(targets) != 2:
+                raise CulvertError([f"merge names exactly two adjacent {axis}s (D-06)"])
+            a, b = sorted(targets)
+            for t in (a, b):
+                _require_index(cells, axis, t)
+            if b != a + 1:
+                raise CulvertError(
+                    [f"merge {axis}s {a} and {b} are not adjacent (D-06)"]
+                )
+            cells = _merge_pair(cells, axis, a, b)
+        grid["cells"] = cells
+    path = _grid_json_path(run_dir, str(grid_id))
+    path.write_text(json.dumps(grid, ensure_ascii=False, indent=2), encoding="utf-8")
+    return grid
+
+
 def _culvert_token(
     evidence_id: str,
     payload: dict,

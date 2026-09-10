@@ -1285,6 +1285,37 @@ def op_pending(run: str) -> dict:
                     "action": action,
                 }
             )
+    grids_dir = target / "culvert" / "grids"
+    if grids_dir.is_dir():
+        for path in sorted(grids_dir.glob("*.json")):
+            grid = _load_json(path)
+            if not grid:
+                continue
+            gid = str(grid.get("grid_id") or path.stem)
+            decided = [
+                r
+                for r in rows
+                if r.get("gate") == "culvert_extract" and r.get("evidence_id") == gid
+            ]
+            if any(token_valid(r, grid) for r in decided):
+                continue  # a currently approved token: nothing pending (D-14)
+            if str(grid.get("status") or "") == "pending" or any(
+                r.get("summary_hash") == summary_hash(grid) for r in decided
+            ):
+                # PDF-05: an unclear structure can never be approved — the next
+                # step is editing the region and re-proposing, never a second
+                # approve of refused content (D-04).
+                action = "re-propose"
+            else:
+                action = "approve"
+            items.append(
+                {
+                    "gate": "culvert_extract",
+                    "evidence_id": gid,
+                    "artifact": str(path),
+                    "action": action,
+                }
+            )
     return envelope(
         "paused" if items else "ok", data={"pending_count": len(items), "pending": items}
     )
@@ -1671,6 +1702,37 @@ def op_culvert_edit(run: str, evidence_id, patches, driver: str = "cli") -> dict
         "ok",
         data=triple,
         artifacts=[str(run_dir / "culvert" / "proposals" / f"{evidence_id}.json")],
+    )
+
+
+def op_culvert_grid_edit(run: str, grid_id, edits, driver: str = "cli") -> dict:
+    """Apply D-06 structure edits (split/merge/reassign) to one stored grid:
+    the grid JSON is rewritten — a new hash stale-dates any prior extract token
+    (MAP-06) — no ledger row is appended, no empty cell is filled and the
+    source PDF is never touched (T-09-02). A pending grid is refused: its only
+    fix is a smaller region re-proposal (PDF-05)."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        grid = culvert.edit_grid(
+            run_dir, str(grid_id) if grid_id else "", _json_arg(edits)
+        )
+    except (CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, ValueError, TypeError, json.JSONDecodeError) as e:
+        return envelope("error", errors=[str(e)])
+    triple = _proposal_triple(
+        grid,
+        f"culvert grid {grid['grid_id']} edited (D-06); re-approve before use (MAP-06)",
+    )
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=[
+            str(run_dir / "culvert" / "grids" / f"{grid['grid_id']}.json")
+        ],
     )
 
 

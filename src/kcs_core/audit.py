@@ -413,6 +413,15 @@ def _current_hashes(run_dir: Path) -> dict[str, str]:
             data = _load(f)
             eid = (data or {}).get("evidence_id") or f.stem
             current[f"culvert:extract:{eid}"] = summary_hash(data)
+    # PDF-05/D-06: a grid approved through the same culvert_extract gate
+    # matches its grid JSON now on disk; edit_grid rewrites it so a stale row
+    # classifies as edited, never effective.
+    culvert_grids = run_dir / "culvert" / "grids"
+    if culvert_grids.is_dir():
+        for f in sorted(culvert_grids.glob("*.json")):
+            data = _load(f)
+            gid = (data or {}).get("grid_id") or f.stem
+            current[f"culvert:extract:{gid}"] = summary_hash(data)
     # PDF-03/D-04: a culvert_scope token matches its component's slice of
     # scope.json, so approving one component never stale-dates another's token.
     from kcs_core.culvert import SCOPE_COMPONENTS
