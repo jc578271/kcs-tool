@@ -305,3 +305,14 @@ None - no external service configuration required.
 ---
 *Phase: 09-vector-pdf-and-xlsx-evidence*
 *Completed: 2026-09-10*
+
+## Self-Check: PASSED
+
+- Created files verified on disk: src/kcs_core/culvert.py, src/kcs_core/ops.py,
+  src/kcs_core/audit.py, src/kcs_cli/main.py, src/kcs_mcp/server.py,
+  tests/test_culvert_evidence.py, tests/test_kcs_mcp.py,
+  09-02-SUMMARY.md, 09-02-red-task2.json
+- Commits verified: dcfa7a5 (feat PDF-02), c3adf24 (test RED), 8c62ba5
+  (feat scope gate), dd9648c (feat CLI/MCP), b3930bb (docs)
+- Commits measured from ledger gsd-plan-head-before-09-02 (base 609dd10): 5
+- Non-culvert suite 372 passed; git diff --stat tests/golden/ empty
