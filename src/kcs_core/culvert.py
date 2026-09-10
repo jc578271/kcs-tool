@@ -457,6 +457,202 @@ def decide_region(run_dir: Path, region_id: str, decision: str) -> dict:
     return region
 
 
+# ---------------------------------------------------------------------------
+# PDF-05/D-05/D-06 grid proposals: find_tables clipped to a KEPT region's
+# unrotated rect proposes a row/col grid under run/culvert/grids. One grid per
+# region (grid_id == region_id) so the MAP-05 extract-approve path keys the
+# grid by the same evidence_id.
+# ---------------------------------------------------------------------------
+
+
+def _grid_json_path(run_dir: Path, grid_id: str) -> Path:
+    """grids/<grid_id>.json, refusing traversal-shaped ids before any path is
+    built (T-09-06; _region_json_path shape)."""
+    if not pdfimg._valid_section_name(str(grid_id)):
+        raise CulvertError(
+            [
+                f"invalid grid id {grid_id!r}: path separators and '.'/'..' "
+                "are refused before any write under grids/ (T-09-06)"
+            ]
+        )
+    path = Path(run_dir) / "culvert" / "grids" / f"{grid_id}.json"
+    pdfimg.require_run_artifact(run_dir, path)
+    return path
+
+
+def load_grid(run_dir: Path, grid_id: str) -> dict:
+    """One persisted grid proposal, refusing an unknown id by naming
+    candidates (load_region shape, T-09-06)."""
+    run_dir = Path(run_dir)
+    if not grid_id:
+        raise CulvertError(["--grid-id is required for culvert grid ops"])
+    path = _grid_json_path(run_dir, str(grid_id))
+    if not path.exists():
+        candidates = (
+            sorted(p.stem for p in path.parent.glob("*.json"))
+            if path.parent.is_dir()
+            else []
+        )
+        raise CulvertError(
+            [f"no culvert grid {grid_id}; grids: " + (", ".join(candidates) or "none")]
+        )
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+_UNIT_TOKENS = (
+    "mm",
+    "cm",
+    "m",
+    "m2",
+    "m3",
+    "kg",
+    "t",
+    "ton",
+    "%",
+    "cai",
+    "cái",
+    "con",
+    "bo",
+    "bộ",
+)
+
+
+def _unit_like_row(values) -> bool:
+    """One extract row whose every non-empty raw is a bare unit token — the
+    proposal nominates it as the unit row (the engineer confirms, D-05)."""
+    raws = [str(v or "").strip().casefold() for v in values if str(v or "").strip()]
+    return bool(raws) and all(r in _UNIT_TOKENS for r in raws)
+
+
+def _cell_text(raw) -> str:
+    """An extract hole is an EMPTY cell: '' (None or blank never becomes a
+    filled value, D-05)."""
+    return str(raw) if raw is not None and str(raw).strip() else ""
+
+
+def propose_grid(run_dir: Path, region_id: str) -> dict:
+    """Propose one vector table grid from a KEPT region (PDF-05, D-05):
+    find_tables(clip=region rect_unrotated, strategy='lines') + Table.extract()
+    as a PROPOSAL only — never an official quantity table. pymupdf's detected
+    header row is stored verbatim as title_row (raw or null per name) and an
+    all-unit-like first extract row is nominated as unit_row, otherwise [].
+    Every extract hole stays an empty cell (raw '', value None, status empty):
+    no neighbour fill, no zero, no re-extract that invents values (D-05, D-06).
+    No table, or a table bbox covering >=90 percent of the page mediabox (a
+    page frame or title block), stays status pending with a basis and can never
+    be extract-approved (PDF-05). Re-proposing the same region_id is the edit
+    path: the JSON is overwritten. The source is never saved; nothing is
+    approved here (D-11)."""
+    run_dir = Path(run_dir)
+    region = load_region(run_dir, str(region_id))
+    status = str(region.get("status") or "proposed")
+    if status != "kept":
+        raise CulvertError(
+            [
+                f"region {region_id} status is {status}; grid propose requires a "
+                "kept region (D-03 — grid extract is detail extract)"
+            ]
+        )
+    src = pdfimg.require_recorded_source(run_dir, Path(str(region.get("source") or "")))
+    page = int(region.get("page") or 0)
+    clip = region.get("rect_unrotated")
+    if not clip or len(clip) != 4:
+        raise CulvertError([f"region {region_id} has no rect_unrotated"])
+    sha = sha256_file(src)
+    grid_id = str(region_id)
+    doc = pymupdf.open(src)
+    cells: list[dict] = []
+    title_row: list = []
+    unit_row: list = []
+    basis = ""
+    try:
+        if page < 0 or page >= doc.page_count:
+            raise CulvertError(
+                [f"page {page} out of range: {src} has {doc.page_count} page(s)"]
+            )
+        pg = doc[page]
+        clip_rect = pymupdf.Rect(
+            float(clip[0]), float(clip[1]), float(clip[2]), float(clip[3])
+        )
+        # clip is mandatory (T-09-05, RESEARCH Pitfall 6): an unclipped CAD
+        # sheet detects its page frame as a table
+        tables = pg.find_tables(clip=clip_rect, strategy="lines").tables
+        mediabox = [
+            Decimal(str(v))
+            for v in (pg.mediabox.x0, pg.mediabox.y0, pg.mediabox.x1, pg.mediabox.y1)
+        ]
+        rotation = int(pg.rotation)
+        table = tables[0] if tables else None
+        if table is None:
+            basis = "no table detected in the kept region (PDF-05)"
+        else:
+            page_area = (mediabox[2] - mediabox[0]) * (mediabox[3] - mediabox[1])
+            tx0, ty0, tx1, ty1 = (Decimal(str(v)) for v in table.bbox)
+            table_area = (tx1 - tx0) * (ty1 - ty0)
+            if page_area and table_area / page_area >= Decimal("0.9"):
+                basis = (
+                    "table bbox covers >=90 percent of the page mediabox: a page "
+                    "frame or title block is not a quantity grid (PDF-05)"
+                )
+        if not basis:
+            extract = table.extract() or []
+            title_row = [
+                str(n) if str(n or "").strip() else None
+                for n in (table.header.names or [])
+            ]
+            if extract and _unit_like_row(extract[0]):
+                unit_row = [_cell_text(v) or None for v in extract[0]]
+            for r_idx, t_row in enumerate(table.rows):
+                raws = extract[r_idx] if r_idx < len(extract) else []
+                for c_idx, cell_rect in enumerate(t_row.cells):
+                    rect = pymupdf.Rect(cell_rect)
+                    bbox = [
+                        str(Decimal(str(v)))
+                        for v in (rect.x0, rect.y0, rect.x1, rect.y1)
+                    ]
+                    text = _cell_text(raws[c_idx] if c_idx < len(raws) else "")
+                    comp = _component_for(text)
+                    cells.append(
+                        {
+                            "id": f"c{len(cells)}",
+                            "row": r_idx,
+                            "col": c_idx,
+                            "raw": text,
+                            "value": _decimal_str(text),
+                            "bbox": bbox,
+                            "locator": {
+                                "space": LOCATOR_SPACE,
+                                "page": page,
+                                "bbox": bbox,
+                            },
+                            "status": "ok" if text else "empty",
+                            "component": None if comp == "unclassified" else comp,
+                        }
+                    )
+    finally:
+        doc.close()
+    record = {
+        "grid_id": grid_id,
+        "region_id": grid_id,
+        "source": str(src),
+        "sha256": sha,
+        "page": page,
+        "space": LOCATOR_SPACE,
+        "rotation": rotation,
+        "title_row": title_row,
+        "unit_row": unit_row,
+        "cells": cells,
+        "status": "pending" if basis else "proposed",
+        "preview_png": region.get("preview_png"),
+    }
+    if basis:
+        record["basis"] = basis
+    path = _grid_json_path(run_dir, grid_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    return record
+
+
 def _culvert_token(
     evidence_id: str,
     payload: dict,

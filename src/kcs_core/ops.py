@@ -1526,6 +1526,43 @@ def op_culvert_region_decide(run: str, region_id, decision: str) -> dict:
     )
 
 
+def op_culvert_grid_propose(run: str, region_id, driver: str = "cli") -> dict:
+    """Propose one vector table grid from a kept culvert region (PDF-05, D-05):
+    find_tables clipped to the region's unrotated rect proposes row/col cells
+    with per-cell locators plus the title/unit rows; unclear structure (no
+    table, or a page-frame/title-block table) stays status pending and cannot
+    be extract-approved. A proposal op: never appends approvals.json (D-11);
+    the culvert_extract gate rides the checkpoint for a proposed grid."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        grid = culvert.propose_grid(run_dir, str(region_id) if region_id else "")
+    except (CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    triple = _proposal_triple(
+        grid,
+        f"culvert grid proposal {grid['grid_id']}: status {grid['status']}, "
+        f"{len(grid.get('cells') or [])} cell(s) (PDF-05, D-05)",
+    )
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=[str(run_dir / "culvert" / "grids" / f"{grid['grid_id']}.json")],
+        checkpoints=[
+            {
+                "gate": "culvert_extract",
+                "action": "approve" if grid["status"] == "proposed" else "re-propose",
+                "evidence_id": grid["grid_id"],
+                **triple,
+            }
+        ],
+    )
+
+
 def op_culvert_extract_approve(
     run: str, evidence_id, reviewer=None, field_ids=None, driver: str = "cli"
 ) -> dict:
@@ -1546,9 +1583,21 @@ def op_culvert_extract_approve(
         )
     try:
         record = culvert.load_proposal(run_dir, evidence_id)
-    except (CulvertError, PdfImgError) as e:
-        return _error_envelope(e)
-    allowed = record.get("fields") or [record.get("evidence_id")]
+        allowed = record.get("fields") or [record.get("evidence_id")]
+    except (CulvertError, PdfImgError):
+        # PDF-05/MAP-05 one approve path: a grid_id (one grid per kept region,
+        # grid_id == region_id) approves through the same culvert_extract gate
+        # with the cell ids as the explicit field list; a pending grid refuses.
+        record = culvert.load_grid(run_dir, evidence_id)
+        if str(record.get("status") or "") == "pending":
+            return envelope(
+                "error",
+                errors=[
+                    f"grid {evidence_id} status is pending; unclear structure "
+                    "waits and cannot be extract-approved (PDF-05)"
+                ],
+            )
+        allowed = [str(c.get("id")) for c in (record.get("cells") or [])]
     unknown = [str(i) for i in ids if i not in allowed]
     if unknown:
         return envelope(
