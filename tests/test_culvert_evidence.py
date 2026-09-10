@@ -1023,6 +1023,101 @@ def test_pdf06_table_numbers_not_forced_through_tim(tmp_path):
     assert not present, present
 
 
+def test_d14_partial_field_list(tmp_path):
+    """extract_approve with an explicit field list covers ONLY the named
+    fields: the ledger row records exactly those ids, no approval status is
+    written onto any cell, and an omitted field is not covered by the earlier
+    approve — an operand approve naming it is refused until that field is
+    extract-confirmed itself (D-14)."""
+    from kcs_core import culvert, ops
+
+    src = _grid_pdf(tmp_path / "grid.pdf")
+    run_dir = start_run(tmp_path, [src])
+    region = culvert.propose_region(run_dir, src, 0, GRID_RECT)
+    assert (
+        ops.op_culvert_region_decide(str(run_dir), region["region_id"], "keep")["status"]
+        == "ok"
+    )
+    gid = region["region_id"]
+    env = ops.op_culvert_grid_propose(str(run_dir), gid)
+    assert env["status"] == "ok", env
+    approved = ops.op_culvert_extract_approve(str(run_dir), gid, "Lan", ["c0"])
+    assert approved["status"] == "ok", approved
+    rows = _approvals(run_dir)
+    assert rows[-1]["field_ids"] == ["c0"]  # exactly the named list (D-14)
+    grid = json.loads(
+        (run_dir / "culvert" / "grids" / f"{gid}.json").read_text(encoding="utf-8")
+    )
+    assert all(c["status"] != "approved" for c in grid["cells"])  # no status write
+    # gate first: the convention table is confirmed before any operand approve
+    assert ops.op_culvert_convention_propose(str(run_dir), gid)["status"] == "ok"
+    assert ops.op_culvert_convention_approve(str(run_dir), gid, "Lan")["status"] == "ok"
+    widened = ops.op_culvert_operand_approve(str(run_dir), gid, "Lan", ["c0", "c1"])
+    assert widened["status"] == "error", widened
+    assert any("c1" in e and "extract" in e.lower() for e in widened["errors"])
+    granted = ops.op_culvert_operand_approve(str(run_dir), gid, "Lan", ["c0"])
+    assert granted["status"] == "ok", granted
+    # a later approve of the omitted field is a NEW explicit list; the first
+    # rows are untouched and the earlier operand list was never widened (D-14)
+    second = ops.op_culvert_extract_approve(str(run_dir), gid, "Lan", ["c1"])
+    assert second["status"] == "ok", second
+    rows_after = _approvals(run_dir)
+    assert rows_after[0]["field_ids"] == ["c0"]
+    assert rows_after[1]["field_ids"] == ["c0", "c1"]
+    assert rows_after[2]["field_ids"] == ["c1"]
+    view = json.loads(
+        (run_dir / "culvert" / "operands" / f"{gid}.json").read_text(encoding="utf-8")
+    )
+    assert view["field_ids"] == ["c0"]  # later fields never join an old license
+
+
+def test_d16_extract_not_operand_on_conflict(tmp_path):
+    """Two evidence records sharing a conflict_group id written through
+    op_culvert_edit (never by editing fixtures) can each extract-approve
+    independently, but operand approve is refused while their values differ and
+    both raw values stay stored — no winner is chosen (D-16)."""
+    from kcs_core import ops
+
+    pdf = _plain_pdf(tmp_path / "cul.pdf", text="12.5")
+    xlsx = _issue_xlsx(tmp_path / "cul.xlsx")
+    run_dir = start_run(tmp_path, [pdf, xlsx])
+    assert ops.op_culvert_propose(str(run_dir), str(pdf), 0, RECT)["status"] == "ok"
+    read = ops.op_culvert_xlsx_read(str(run_dir), str(xlsx), sheet="Ket qua")
+    assert read["status"] == "ok", read
+    eid = _first_evidence_id(run_dir)
+    b2 = next(
+        c for c in _culvert_cells(run_dir) if c["sheet"] == "Ket qua" and c["address"] == "B2"
+    )
+    grouped_pdf = ops.op_culvert_edit(str(run_dir), eid, {"conflict_group": "cg-1"})
+    assert grouped_pdf["status"] == "ok", grouped_pdf
+    grouped_cell = ops.op_culvert_edit(str(run_dir), b2["id"], {"conflict_group": "cg-1"})
+    assert grouped_cell["status"] == "ok", grouped_cell
+    # extract-approve runs independently on each side of the contradiction
+    assert ops.op_culvert_extract_approve(str(run_dir), eid, "Lan", [eid])["status"] == "ok"
+    assert ops.op_culvert_extract_approve(str(run_dir), b2["id"], "Lan", [b2["id"]])["status"] == "ok"
+    # conventions confirmed per region: units confirmed, no value approved
+    assert ops.op_culvert_convention_propose(str(run_dir), eid)["status"] == "ok"
+    assert ops.op_culvert_convention_approve(str(run_dir), eid, "Lan")["status"] == "ok"
+    assert ops.op_culvert_convention_propose(str(run_dir), b2["id"])["status"] == "ok"
+    assert ops.op_culvert_convention_approve(str(run_dir), b2["id"], "Lan")["status"] == "ok"
+    rows_before = _approvals(run_dir)
+    refused_pdf = ops.op_culvert_operand_approve(str(run_dir), eid, "Lan", [eid])
+    assert refused_pdf["status"] == "error", refused_pdf
+    assert any("cg-1" in e and "disagree" in e.lower() for e in refused_pdf["errors"])
+    refused_cell = ops.op_culvert_operand_approve(str(run_dir), b2["id"], "Lan", [b2["id"]])
+    assert refused_cell["status"] == "error", refused_cell
+    assert _approvals(run_dir) == rows_before  # a refusal writes nothing
+    # both values stay stored: the conflict keeps every side (D-16)
+    proposal = json.loads(
+        (run_dir / "culvert" / "proposals" / f"{eid}.json").read_text(encoding="utf-8")
+    )
+    assert proposal["raw"] == "12.5" and proposal["value"] == "12.5"
+    assert proposal["conflict_group"] == "cg-1"
+    cell_after = next(c for c in _culvert_cells(run_dir) if c["id"] == b2["id"])
+    assert cell_after["value"] == "1043.15"
+    assert cell_after["conflict_group"] == "cg-1"
+
+
 # ---------------------------------------------------------------------------
 # MAP-05: propose / extract-approve / reject (tracer green in 09-01 Task 2)
 # ---------------------------------------------------------------------------
