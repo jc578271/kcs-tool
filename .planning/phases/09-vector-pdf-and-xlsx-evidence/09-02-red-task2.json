@@ -1,0 +1,9 @@
+{
+  "command": "uv run pytest tests/test_culvert_evidence.py::test_pdf03_scope_lists_foreign_identity_and_waits tests/test_culvert_evidence.py::test_pdf03_filename_is_not_confirmed_scope tests/test_culvert_evidence.py::test_pdf03_xlsx_leftover_identity_in_suspect tests/test_culvert_evidence.py::test_d04_component_approve_leaves_others_unconfirmed -q",
+  "exitCode": 1,
+  "output": "TAP version 13\n1..4\nnot ok 1 - test_pdf03_scope_lists_foreign_identity_and_waits\nnot ok 2 - test_pdf03_filename_is_not_confirmed_scope\nnot ok 3 - test_pdf03_xlsx_leftover_identity_in_suspect\nnot ok 4 - test_d04_component_approve_leaves_others_unconfirmed\n# tests 4\n# pass 0\n# fail 4\n",
+  "targetTest": "test_pdf03_xlsx_leftover_identity_in_suspect",
+  "expected": "op_culvert_scope_propose proposes run/culvert/scope.json whose suspect[] keeps the recorded workbook's leftover 2x2x2 sheet identity with sheet+cell locators, per-component confirmed False and no totals",
+  "actual": "AttributeError: module 'kcs_core.ops' has no attribute 'op_culvert_scope_propose' - the planned op does not exist yet, so the new test fails on its own target behaviour (not a 09-01-stubbed body)",
+  "note": "TAP is a mechanical projection of the real pytest -v verdicts (0 pass / 4 fail, honest counts)"
+}

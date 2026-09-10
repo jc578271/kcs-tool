@@ -152,6 +152,23 @@ def _grid_pdf(path: Path) -> Path:
     return path
 
 
+def _scope_xlsx(path: Path) -> Path:
+    """Two sheets for the PDF-03 scope test: a KM122-like body label header and
+    a leftover-identity header ("2x2x2"). Never read templates/ as answers."""
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Than cong"
+    ws["A1"] = "Than cong KM122+000"
+    ws["A2"] = 12.5
+    ws2 = wb.create_sheet("Moi noi")
+    ws2["A1"] = "Moi noi 2x2x2 (cu)"
+    ws2["B2"] = "=A1"
+    wb.save(path)
+    return path
+
+
 def _add_cached(path: Path, cell_ref: str, cached: str) -> None:
     """Fill the empty <v/> of the FIRST sheet's formula cell so data_only=True
     returns a number (copied from tests/test_tabular.py:147-161)."""
@@ -404,6 +421,80 @@ def test_pdf03_filename_is_not_confirmed_scope(tmp_path):
     assert confirmed and all(flag is False for flag in confirmed)
     include_ids = list(_walk(scope, "include_ids"))
     assert all(not ids or len(ids) < 20 for ids in include_ids)
+
+
+def test_pdf03_xlsx_leftover_identity_in_suspect(tmp_path):
+    """A recorded workbook's leftover 2x2x2 sheet identity stays in suspect[]
+    with a sheet+cell locator; a PDF page item and an xlsx sheet item share the
+    body component while each keeps its own file/page or file/sheet locator;
+    scope has no totals and a Chuan/KM122 filename never confirms (PDF-03,
+    D-01, D-02)."""
+    from kcs_core import ops
+
+    src = tmp_path / "Than_cong_KM122+000.pdf"
+    _plain_pdf(src, text="Than cong KM122+000")
+    xlsx = tmp_path / "Chuan_KM122.xlsx"
+    _scope_xlsx(xlsx)
+    run_dir = start_run(tmp_path, [src, xlsx])
+    assert ops.op_culvert_inventory(str(run_dir), str(src))["status"] == "ok"
+    env = ops.op_culvert_scope_propose(str(run_dir))
+    assert env["status"] == "ok", env
+    scope = json.loads(
+        (run_dir / "culvert" / "scope.json").read_text(encoding="utf-8")
+    )
+    assert "totals" not in scope
+    hit = next(s for s in scope["suspect"] if "2x2x2" in str(s.get("text") or ""))
+    assert hit.get("sheet"), hit
+    assert hit.get("cell"), hit
+    body_items = scope["body"]["items"]
+    assert any("page" in item for item in body_items), body_items
+    assert any("sheet" in item for item in body_items), body_items
+
+    def _walk(node, key):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k == key:
+                    yield v
+                else:
+                    yield from _walk(v, key)
+        elif isinstance(node, list):
+            for item in node:
+                yield from _walk(item, key)
+
+    assert all(flag is False for flag in _walk(scope, "confirmed"))
+
+
+def test_d04_component_approve_leaves_others_unconfirmed(tmp_path):
+    """op_culvert_scope_approve of component body with an explicit include id
+    list confirms ONLY body; headwall/lining/joint/unclassified stay
+    unconfirmed with their items, suspect keeps its basis, and the run is not
+    marked complete (D-04)."""
+    from kcs_core import ops
+
+    src = _plain_pdf(tmp_path / "cul.pdf")
+    xlsx = _scope_xlsx(tmp_path / "cul.xlsx")
+    run_dir = start_run(tmp_path, [src, xlsx])
+    assert ops.op_culvert_inventory(str(run_dir), str(src))["status"] == "ok"
+    assert ops.op_culvert_scope_propose(str(run_dir))["status"] == "ok"
+    scope = json.loads(
+        (run_dir / "culvert" / "scope.json").read_text(encoding="utf-8")
+    )
+    ids = [item["id"] for item in scope["body"]["items"]]
+    assert ids, "no body item proposed"
+    env = ops.op_culvert_scope_approve(str(run_dir), "Lan", "body", ids, [])
+    assert env["status"] == "ok", env
+    after = json.loads(
+        (run_dir / "culvert" / "scope.json").read_text(encoding="utf-8")
+    )
+    assert after["body"]["confirmed"] is True
+    assert after["body"]["include_ids"] == ids
+    for comp in ("headwall", "lining", "joint", "unclassified"):
+        assert after[comp]["confirmed"] is False, comp
+        assert after[comp]["items"], comp
+    assert after["suspect"] and all(s.get("basis") for s in after["suspect"])
+    assert after["confirmed"] is not True
+    scope_rows = [r for r in _approvals(run_dir) if r.get("gate") == "culvert_scope"]
+    assert [r.get("component") for r in scope_rows] == ["body"]
 
 
 # ---------------------------------------------------------------------------
