@@ -1316,6 +1316,28 @@ def test_map06_edit_stales_token(tmp_path):
     assert token_valid(rows_after[0], record) is False
 
 
+def test_cr01_evidence_id_traversal_refused(tmp_path):
+    """CR-01: an evidence id carrying a path separator or `..` would resolve
+    outside culvert/proposals/ — ../../approvals lands on run/approvals.json,
+    and edit_fields would read, patch and rewrite the approve ledger. The
+    guard refuses before any read or write and the ledger stays untouched
+    (T-09-06)."""
+    from kcs_core import ops
+
+    src = _plain_pdf(tmp_path / "cul.pdf")
+    run_dir = start_run(tmp_path, [src])
+    env = ops.op_culvert_propose(str(run_dir), str(src), 0, RECT)
+    assert env["status"] == "ok", env
+    eid = _first_evidence_id(run_dir)
+    assert ops.op_culvert_extract_approve(str(run_dir), eid, "Lan", [eid])["status"] == "ok"
+    ledger_before = (run_dir / "approvals.json").read_text(encoding="utf-8")
+    for bad in ("../../approvals", "../run", "a/b"):
+        env = ops.op_culvert_edit(str(run_dir), bad, {"value": "999"})
+        assert env["status"] == "error", env
+        assert any("invalid evidence id" in e for e in env["errors"])
+    assert (run_dir / "approvals.json").read_text(encoding="utf-8") == ledger_before
+
+
 def test_map06_append_only_history(tmp_path):
     """After approve then edit then reject, approvals.json keeps the original
     approve row and the ledger grew only by the reject (MAP-06)."""

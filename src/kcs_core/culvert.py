@@ -78,6 +78,13 @@ def _decimal_str(token) -> str | None:
 
 
 def _proposal_path(run_dir: Path, evidence_id: str) -> Path:
+    if not pdfimg._valid_section_name(str(evidence_id)):
+        raise CulvertError(
+            [
+                f"invalid evidence id {evidence_id!r}: path separators and '.'/'..' "
+                "are refused before any write under proposals/ (T-09-06)"
+            ]
+        )
     path = Path(run_dir) / "culvert" / "proposals" / f"{evidence_id}.json"
     pdfimg.require_run_artifact(run_dir, path)
     return path
