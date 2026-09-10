@@ -1,12 +1,12 @@
 ---
-phase: "9"
+phase: "09"
 slug: "vector-pdf-and-xlsx-evidence"
 # status lifecycle: draft (seeded by plan-phase) → validated (set by validate-phase §6)
 # audit-milestone §5.5 distinguishes NOT-VALIDATED (draft) from PARTIAL (validated + nyquist_compliant: false) (#2117)
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
-created: "2026-09-09"
+status: validated
+nyquist_compliant: true
+wave_0_complete: true
+created: "2026-09-10"
 ---
 
 # Phase 9 — Validation Strategy
@@ -19,40 +19,42 @@ created: "2026-09-09"
 
 | Property | Value |
 |----------|-------|
-| **Framework** | pytest 9.x (`>=8,<10`), `pythonpath = ["src"]`, `--import-mode=importlib` |
-| **Config file** | `pyproject.toml` `[tool.pytest.ini_options]` (existing — no Wave 0 install) |
-| **Quick run command** | `PYTHONUTF8=1 uv run pytest tests/test_culvert_evidence.py -x -q` |
-| **Full suite command** | `PYTHONUTF8=1 uv run pytest -q` |
-| **Estimated runtime** | ~20 s quick (new file) / ~90 s full (~370 tests; Phase 08 ended 360 passed) |
+| **Framework** | pytest 9.1.1 |
+| **Config file** | `pyproject.toml` (`pythonpath = ["src"]`, `--import-mode=importlib`) |
+| **Quick run command** | `uv run pytest --ignore=tests/test_culvert_evidence.py -q` |
+| **Full suite command** | `uv run pytest -q` |
+| **Estimated runtime** | ~90 seconds |
 
 ---
 
 ## Sampling Rate
 
-- **After every task commit:** Run the task's named `<automated>` tests; if `src/kcs_core/` was touched, also the quick run command
-- **After every plan wave:** Run `PYTHONUTF8=1 uv run pytest -q`
-- **Before `/gsd-verify-work`:** Full suite green + `git log --oneline <baseline>..HEAD -- tests/golden/` empty
-- **Max feedback latency:** ~90 seconds (full suite); named-test verifies <20 s
+- **After every task commit:** Run `uv run pytest tests/test_culvert_evidence.py -q -k "<owned requirement>"`
+- **After every plan wave:** Run `uv run pytest -q` (post-merge gate used `--ignore=tests/test_culvert_evidence.py` while Wave-0 pins were intentionally RED; from 09-06 onward the full suite runs)
+- **Before `/gsd-verify-work`:** Full suite must be green
+- **Max feedback latency:** 90 seconds
 
 ---
 
 ## Per-Task Verification Map
 
-Plan/wave/task IDs are filled by the planner. Seed rows are the phase requirements from RESEARCH Validation Architecture.
-
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| TBD | TBD | TBD | ING-07 | T-09-02 | Culvert run over recorded PDF+XLSX; tamper/missing source locks dependents, never re-baselines | unit | `uv run pytest tests/test_culvert_evidence.py -k ing07 -x -q` | ❌ W0 | ⬜ pending |
-| TBD | TBD | TBD | PDF-02 | T-09-05 | Inventory classes vector_text / vector_path / image_table / mixed / image_or_scan; a page with text is never reported as a successfully-read image table | unit (synthetic PDF w/ embedded image) | `uv run pytest tests/test_culvert_evidence.py -k pdf02 -x -q` | ❌ W0 | ⬜ pending |
-| TBD | TBD | TBD | PDF-03 | T-09-03 | Scope proposals name foreign sheets/mixed identity; confirmed scope is a gate, not a filename default | unit | `uv run pytest tests/test_culvert_evidence.py -k pdf03 -x -q` | ❌ W0 | ⬜ pending |
-| TBD | TBD | TBD | PDF-04 | T-09-05 | Rendered-view rect maps through derotation before containment; raw string + normalized value + rotation/CropBox locator | unit (rotated synthetic PDF) | `uv run pytest tests/test_culvert_evidence.py -k pdf04 -x -q` | ❌ W0 | ⬜ pending |
-| TBD | TBD | TBD | PDF-05 | T-09-05 | Grid proposal keeps row/col/title/unit links + per-cell locator; unclear structure stays pending | unit | `uv run pytest tests/test_culvert_evidence.py -k pdf05 -x -q` | ❌ W0 | ⬜ pending |
-| TBD | TBD | TBD | ING-08 | T-09-05 | Per-cell value/formula/cached + issues (missing cache, ArrayFormula, unverified external ref); fixture copies, not live workbooks as answers | unit | `uv run pytest tests/test_culvert_evidence.py -k ing08 -x -q` | ❌ W0 | ⬜ pending |
-| TBD | TBD | TBD | PDF-06 | T-09-05 | Convention table per region confirmed before value approvals; table numbers never forced through tim/AEA | unit | `uv run pytest tests/test_culvert_evidence.py -k pdf06 -x -q` | ❌ W0 | ⬜ pending |
-| TBD | TBD | TBD | MAP-05 | T-09-01 | Edit/reject/confirm ops; per-field approval list; agent param never self-certifies | unit | `uv run pytest tests/test_culvert_evidence.py -k map05 -x -q` | ❌ W0 | ⬜ pending |
-| TBD | TBD | TBD | MAP-06 | T-09-01, T-09-02 | Edit → stale token; source change → lock; append-only history | unit | `uv run pytest tests/test_culvert_evidence.py -k map06 -x -q` | ❌ W0 | ⬜ pending |
-| TBD | TBD | TBD | MCP parity | T-09-04 | New tools in `INTEGRATE_TOOLS`; envelope parity; no traceback | unit | `uv run pytest tests/test_kcs_mcp.py -x -q` | ✅ extend | ⬜ pending |
-| TBD | TBD | TBD | Regression | T-09-02 | K95/K98 goldens untouched | suite | `PYTHONUTF8=1 uv run pytest -q` + golden git-log empty | ✅ | ⬜ pending |
+| 09-01 (tracer core) | 01 | 1 | ING-07 | — | run records PDF/XLSX hashes; tamper locks run | unit | `uv run pytest tests/test_culvert_evidence.py -k ing07` | ✅ | ✅ green |
+| 09-01 (Wave 0 pins) | 01 | 1 | PDF-02..06, MAP-05/06 | — | 25 pinned RED tests define contracts before impl | unit | `uv run pytest tests/test_culvert_evidence.py -q` | ✅ | ✅ green |
+| 09-02 (scope gate) | 02 | 2 | PDF-03 | — | foreign identity listed and awaited; filename never confirms scope | unit | `uv run pytest tests/test_culvert_evidence.py -k pdf03` | ✅ | ✅ green |
+| 09-02 (inventory + tokens) | 02 | 2 | PDF-02 | — | vector/text/image/table/mixed classes; text page never reports image-table read | unit | `uv run pytest tests/test_culvert_evidence.py -k pdf02` | ✅ | ✅ green |
+| 09-03 (derotated locators) | 03 | 3 | PDF-04 | — | locators correct on rotation-270 pages; rotation+space recorded | unit | `uv run pytest tests/test_culvert_evidence.py -k pdf04` | ✅ | ✅ green |
+| 09-03 (region propose/decide) | 03 | 3 | PDF-04 | — | preview PNG beside source; keep required before extract | unit | `uv run pytest tests/test_culvert_evidence.py -k "region_preview or region_keep"` | ✅ | ✅ green |
+| 09-04 (grid proposals) | 04 | 4 | PDF-05 | — | clipped grid keeps row/col/title/unit links; unclear grid stays pending | unit | `uv run pytest tests/test_culvert_evidence.py -k pdf05` | ✅ | ✅ green |
+| 09-04 (structure edits) | 04 | 4 | PDF-05, MAP-06 | — | grid structure edits stale prior tokens | unit | `uv run pytest tests/test_culvert_evidence.py -k "grid_edit or map06_edit"` | ✅ | ✅ green |
+| 09-05 (per-cell XLSX) | 05 | 5 | ING-08 | — | per-cell formula/cached evidence; missing cache is an issue, not bulk failure; locked run refuses xlsx read | unit | `uv run pytest tests/test_culvert_evidence.py -k ing08` | ✅ | ✅ green |
+| 09-05 (roles/issues) | 05 | 5 | ING-08 | — | roles not inferred from filename; issues never bulk-approve; supplements require recorded hash | unit | `uv run pytest tests/test_culvert_evidence.py -k "roles or issue_group or supplement"` | ✅ | ✅ green |
+| 09-06 (convention gate) | 06 | 6 | PDF-06 | — | convention confirmed before operand approve; table numbers never forced through tim | unit | `uv run pytest tests/test_culvert_evidence.py -k pdf06` | ✅ | ✅ green |
+| 09-06 (field lists + batch) | 06 | 6 | MAP-05, MAP-06 | — | field-list approve; batch edits with before/after preview; conflict groups store both values | unit | `uv run pytest tests/test_culvert_evidence.py -k "field or batch or conflict"` | ✅ | ✅ green |
+| 09-07 (MAP approve history) | 07 | 7 | MAP-05, MAP-06 | — | propose/approve/reject lifecycle; append-only history; tokens not areas-confirm | unit | `uv run pytest tests/test_culvert_evidence.py -k map0` | ✅ | ✅ green |
+| 09-07 (golden regression) | 07 | 7 | MAP-05, MAP-06 | — | K95/K98 goldens byte-identical after phase changes | integration | `uv run pytest -q` + `git diff --stat tests/golden/` | ✅ | ✅ green |
+| 09-07 (MCP envelopes) | 01–07 | 1–7 | ING-07, ING-08 | — | typed MCP tools route culvert ops | unit | `uv run pytest tests/test_kcs_mcp.py -k culvert` | ✅ | ✅ green |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -60,10 +62,11 @@ Plan/wave/task IDs are filled by the planner. Seed rows are the phase requiremen
 
 ## Wave 0 Requirements
 
-- [ ] `tests/test_culvert_evidence.py` — stubs for ING-07, PDF-02..06, MAP-05/06; synthetic rotated PDF with embedded-image fixture (copy `_synthetic_pdf` scaffold from `tests/test_pdf_calibration.py`)
-- [ ] In-test XLSX fixture: missing-cache formula, ArrayFormula, sheet-qualified ref — do **not** read live `templates/` as expected answers
-- [ ] Extend `tests/test_kcs_mcp.py` `INTEGRATE_TOOLS` list for new culvert tools
-- [ ] Framework install: none — pytest already configured
+- [x] `tests/test_culvert_evidence.py` — 25 Wave-0 tests pinned RED by plan 09-01; all flipped green by plans 09-02..09-06 (each plan owned its pins)
+- [x] `tests/conftest.py` — shared fixtures (pre-existing)
+- [x] pytest via `pyproject.toml` — pre-existing
+
+*Existing infrastructure covers all phase requirements; Wave 0 was executed inside 09-01 as the pinned-RED contract.*
 
 ---
 
@@ -71,20 +74,19 @@ Plan/wave/task IDs are filled by the planner. Seed rows are the phase requiremen
 
 | Behavior | Requirement | Why Manual | Test Instructions |
 |----------|-------------|------------|-------------------|
-| Confirm page/sheet set for KM122+000 vs mixed-identity pages (DG122 marks, leftover sheets) | PDF-03, D-01 | Scope confirmation is a human decision; tool only proposes evidence | After inventory exists: engineer confirms/rejects proposed pages/sheets; pending list remains visible |
-| Confirm region convention table (mm/m, decimal, diameter, counts) with raw→interpretation examples | PDF-06, D-13 | Number interpretation is a human convention, not an extractor default | After convention proposal: engineer confirms per region/column; unconfirmed values stay blocked |
-| Dual confirmation: extracted-correctly vs fit-as-operand when PDF/XLSX contradict | MAP-05, D-16 | Choosing a winner is out of Phase 09; both sides stay with locators | After both sources are extracted: confirm each source independently; conflicting operands stay pending |
-| Evaluation prep artifacts (dev set, matching rules, hold-out plan) without assigning approved answers | ROADMAP eval prep | Assigning KM122 as golden/hold-out is forbidden | Artifacts exist and say `accuracy_not_demonstrated`; no approved-answer files |
+| Region/cluster preview PNG visual correctness | PDF-04 | Pixel-level plausibility of the proposed region against the source page is a human judgment | Open `run/culvert/regions/<id>/preview.png` beside the source PDF page; confirm the rect covers the intended region |
+| Vector-PDF table numbers match template dossier values | PDF-05, ING-08 | Cross-document numeric agreement needs the approved sample for judgment | Compare a filled dossier cell value with the grid cell evidence token path recorded in audit JSON |
+| EVAL accuracy status | — (DEV-SET/HOLD-OUT-PLAN) | Held out by design; `accuracy_not_demonstrated` until an eval run is performed | Do not infer accuracy from tests; EVAL phase owns it |
 
 ---
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 90s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] Feedback latency < 90s
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** approved 2026-09-10
