@@ -16,8 +16,11 @@ from kcs_core.ops import (
     op_check,
     op_culvert_edit,
     op_culvert_extract_approve,
+    op_culvert_inventory,
     op_culvert_propose,
     op_culvert_reject,
+    op_culvert_scope_approve,
+    op_culvert_scope_propose,
     op_confirm,
     op_discover,
     op_dossier_approve_manifest,
@@ -326,7 +329,21 @@ def _cmd_confirm(args: argparse.Namespace) -> int:
 
 def _cmd_culvert(args: argparse.Namespace) -> int:
     """kcs culvert: route to exactly one culvert evidence op (Phase 09,
-    MAP-05, MAP-06)."""
+    MAP-05, MAP-06, PDF-02, PDF-03)."""
+    if args.inventory:
+        return render_envelope(op_culvert_inventory(args.run, args.source))
+    if args.propose_scope:
+        return render_envelope(op_culvert_scope_propose(args.run))
+    if args.approve_scope:
+        return render_envelope(
+            op_culvert_scope_approve(
+                args.run,
+                args.reviewer,
+                args.component,
+                include_ids=args.include_ids,
+                exclude_ids=args.exclude_ids,
+            )
+        )
     if args.propose:
         return render_envelope(
             op_culvert_propose(args.run, args.source, args.page, args.rect)
@@ -705,6 +722,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_culvert.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
     culvert_action = p_culvert.add_mutually_exclusive_group(required=True)
     culvert_action.add_argument(
+        "--inventory",
+        action="store_true",
+        help="classify every page of --source into run/culvert/pages.json "
+        "(vector_text/vector_path/image_table/mixed/image_or_scan/empty, PDF-02)",
+    )
+    culvert_action.add_argument(
+        "--propose-scope",
+        action="store_true",
+        help="propose the per-component scope from pages.json and recorded "
+        "xlsx/xlsm sheets; foreign identity stays suspect (PDF-03, D-01, D-02)",
+    )
+    culvert_action.add_argument(
+        "--approve-scope",
+        action="store_true",
+        help="confirm ONE component (--component) with --reviewer and explicit "
+        "--include-ids/--exclude-ids; other components stay unconfirmed (D-04)",
+    )
+    culvert_action.add_argument(
         "--propose",
         action="store_true",
         help="propose evidence fields from vector PDF words in --rect (D-03)",
@@ -726,7 +761,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="rewrite --patches (JSON object, keys value/raw/status) on --evidence-id; "
         "no token, stale-dates prior ones (MAP-06)",
     )
-    p_culvert.add_argument("--source", type=Path, help="PDF source path (read-only, --propose)")
+    p_culvert.add_argument("--source", type=Path, help="PDF source path (read-only, --propose/--inventory)")
+    p_culvert.add_argument(
+        "--component",
+        choices=["body", "headwall", "lining", "joint", "unclassified"],
+        help="scope component (--approve-scope; required, D-04)",
+    )
+    p_culvert.add_argument(
+        "--include-ids",
+        help="comma-separated scope item ids to include (--approve-scope; D-14 explicit list)",
+    )
+    p_culvert.add_argument(
+        "--exclude-ids",
+        help="comma-separated scope item ids to exclude (--approve-scope)",
+    )
     p_culvert.add_argument("--page", type=int, default=0, help="page index, 0-based (--propose)")
     p_culvert.add_argument(
         "--rect", help="render-space rect xmin,ymin,xmax,ymax (--propose; derotated before use)"

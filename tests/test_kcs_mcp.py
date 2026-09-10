@@ -289,6 +289,9 @@ INTEGRATE_TOOLS = {
     "culvert_extract_approve",
     "culvert_reject",
     "culvert_edit",
+    "culvert_inventory",
+    "culvert_scope_propose",
+    "culvert_scope_approve",
     "pending",
     "host_probe",
 }
@@ -311,6 +314,8 @@ PROPOSAL_APPROVE_NAMES = (
     "pdf_geometry_approve",
     "culvert_propose",
     "culvert_extract_approve",
+    "culvert_scope_propose",
+    "culvert_scope_approve",
 )
 
 
@@ -602,6 +607,21 @@ def _culvert_bytes(path):
     return path
 
 
+def _culvert_mixed_bytes(path):
+    """Body text plus a SMALL colour pixmap: class mixed, never a read table
+    (PDF-02; same shape as tests/test_culvert_evidence._mixed_pdf)."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=842, height=595)
+    page.insert_text((80, 395), "KM122+000", fontsize=10)
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 32, 32))
+    page.insert_image(pymupdf.Rect(300, 300, 332, 332), pixmap=pix)
+    doc.save(path)
+    doc.close()
+    return path
+
+
 @pytest.mark.anyio
 async def test_culvert_propose_extract_approve_envelope(tmp_path):
     """The culvert tools return the five D-10 envelope keys; extract-approve
@@ -656,6 +676,30 @@ async def test_culvert_propose_extract_approve_envelope(tmp_path):
         "mechanism": "agent_param",
         "human_confirmed": False,
     }
+
+
+@pytest.mark.anyio
+async def test_culvert_inventory_envelope(tmp_path):
+    """culvert_inventory returns the five D-10 envelope keys and the mixed
+    fixture (words + small colour pixmap) is never reported as a read image
+    table (PDF-02)."""
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    src = _culvert_mixed_bytes(tmp_path / "mixed.pdf")
+    run_dir = start_run(tmp_path, [src])
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "culvert_inventory", {"run": str(run_dir), "source": str(src)}
+        )
+        envelope = json.loads(result.content[0].text)
+        assert set(envelope) == {"status", "data", "artifacts", "checkpoints", "errors"}
+        assert envelope["status"] == "ok", envelope
+        page = envelope["data"]["pages"][0]
+        assert page["class"] == "mixed"
+        assert page["ocr_needed"] is True
+        assert page.get("image_table_read") is not True
+        assert page.get("status") != "read"
 
 
 @pytest.mark.anyio

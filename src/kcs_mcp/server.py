@@ -509,6 +509,42 @@ def pending(run: str) -> str:
 
 
 @mcp.tool()
+def culvert_inventory(run: str, source: str) -> str:
+    """Classify every page of a recorded PDF source into run/culvert/pages.json
+    (PDF-02): vector_text/vector_path/image_table/mixed/image_or_scan/empty
+    classes, ocr_needed flags, raw identity labels and BOQ-raster region
+    records; an image table is never reported as read."""
+    return _dumps(ops.op_culvert_inventory(run, source))
+
+
+@mcp.tool()
+def culvert_scope_propose(run: str) -> str:
+    """Propose the culvert scope (PDF-03, D-01, D-02): PDF page items plus one
+    item per recorded xlsx/xlsm sheet, grouped by component with foreign/
+    leftover identity kept in suspect[]; nothing is confirmed."""
+    return _dumps(ops.op_culvert_scope_propose(run))
+
+
+@mcp.tool()
+def culvert_scope_approve(
+    run: str, reviewer: str, component: str, include_ids: list[str], exclude_ids: list[str]
+) -> str:
+    """Confirm one culvert scope component (official; explicit reviewer
+    required, driver=mcp, D-04): only that component's confirmed/include/exclude
+    are rewritten and the token hashes that component's slice of scope.json."""
+    return _dumps(
+        ops.op_culvert_scope_approve(
+            run,
+            reviewer,
+            component,
+            include_ids=include_ids,
+            exclude_ids=exclude_ids,
+            driver="mcp",
+        )
+    )
+
+
+@mcp.tool()
 def culvert_propose(run: str, source: str, page: int, rect: str) -> str:
     """Propose culvert evidence fields from vector PDF words inside a
     render-space rect ("xmin,ymin,xmax,ymax", derotated before use): one
