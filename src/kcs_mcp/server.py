@@ -503,6 +503,51 @@ def pending(run: str) -> str:
     return _dumps(ops.op_pending(run))
 
 
+# ---------------------------------------------------------------------------
+# culvert evidence (Phase 09, ING-07, MAP-05, MAP-06)
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def culvert_propose(run: str, source: str, page: int, rect: str) -> str:
+    """Propose culvert evidence fields from vector PDF words inside a
+    render-space rect ("xmin,ymin,xmax,ymax", derotated before use): one
+    proposal JSON per word with raw token, Decimal value when numeric and an
+    unrotated_mediabox locator; nothing is approved (D-03, D-11)."""
+    return _dumps(ops.op_culvert_propose(run, source, page, rect, driver="mcp"))
+
+
+@mcp.tool()
+def culvert_extract_approve(
+    run: str, evidence_id: str, reviewer: str, field_ids: list[str]
+) -> str:
+    """Approve one culvert extract proposal (official; explicit reviewer
+    required, driver=mcp, MAP-05). field_ids is the explicit field list (D-14):
+    unknown ids error naming candidates and omitted fields stay proposed."""
+    return _dumps(
+        ops.op_culvert_extract_approve(
+            run, evidence_id, reviewer, field_ids=field_ids, driver="mcp"
+        )
+    )
+
+
+@mcp.tool()
+def culvert_reject(run: str, evidence_id: str, reason: str, reviewer: str) -> str:
+    """Record one culvert extract refusal as an append-only approvals.json row
+    (official; explicit reviewer required, driver=mcp, MAP-05/D-04)."""
+    return _dumps(
+        ops.op_culvert_reject(run, evidence_id, reason, reviewer=reviewer, driver="mcp")
+    )
+
+
+@mcp.tool()
+def culvert_edit(run: str, evidence_id: str, patches: dict) -> str:
+    """Rewrite one culvert proposal in place (patches keys value/raw/status):
+    the content hash changes so prior tokens go stale, no ledger row is
+    appended — edit is not an approve (MAP-06)."""
+    return _dumps(ops.op_culvert_edit(run, evidence_id, patches, driver="mcp"))
+
+
 @mcp.tool()
 async def host_probe(run: str, ctx: Context, root: str | None = None) -> str:
     """Probe the connected client for MCP elicitation support and record the

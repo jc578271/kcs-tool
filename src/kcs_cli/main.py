@@ -14,6 +14,10 @@ from kcs_core.ops import (
     op_areas,
     op_audit_export,
     op_check,
+    op_culvert_edit,
+    op_culvert_extract_approve,
+    op_culvert_propose,
+    op_culvert_reject,
     op_confirm,
     op_discover,
     op_dossier_approve_manifest,
@@ -318,6 +322,26 @@ def _cmd_pdf(args: argparse.Namespace) -> int:
 
 def _cmd_confirm(args: argparse.Namespace) -> int:
     return render_envelope(op_confirm(args.run, args.summary))
+
+
+def _cmd_culvert(args: argparse.Namespace) -> int:
+    """kcs culvert: route to exactly one culvert evidence op (Phase 09,
+    MAP-05, MAP-06)."""
+    if args.propose:
+        return render_envelope(
+            op_culvert_propose(args.run, args.source, args.page, args.rect)
+        )
+    if args.approve_extract:
+        return render_envelope(
+            op_culvert_extract_approve(
+                args.run, args.evidence_id, args.reviewer, field_ids=args.field_ids
+            )
+        )
+    if args.reject:
+        return render_envelope(
+            op_culvert_reject(args.run, args.evidence_id, args.reason, reviewer=args.reviewer)
+        )
+    return render_envelope(op_culvert_edit(args.run, args.evidence_id, args.patches))
 
 
 def _cmd_areas(args: argparse.Namespace) -> int:
@@ -673,6 +697,54 @@ def build_parser() -> argparse.ArgumentParser:
         "--reason", help="rejection reason (--reject-calibration; required, D-04)"
     )
     p_pdf.set_defaults(func=_cmd_pdf)
+
+    p_culvert = sub.add_parser(
+        "culvert",
+        help="culvert evidence: propose fields, extract-approve, reject, edit (Phase 09)",
+    )
+    p_culvert.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    culvert_action = p_culvert.add_mutually_exclusive_group(required=True)
+    culvert_action.add_argument(
+        "--propose",
+        action="store_true",
+        help="propose evidence fields from vector PDF words in --rect (D-03)",
+    )
+    culvert_action.add_argument(
+        "--approve-extract",
+        action="store_true",
+        help="approve the persisted extract proposal with --reviewer and --field-ids "
+        "(MAP-05, D-14)",
+    )
+    culvert_action.add_argument(
+        "--reject",
+        action="store_true",
+        help="record the refusal with --reason and --reviewer (MAP-05, D-04)",
+    )
+    culvert_action.add_argument(
+        "--edit",
+        action="store_true",
+        help="rewrite --patches (JSON object, keys value/raw/status) on --evidence-id; "
+        "no token, stale-dates prior ones (MAP-06)",
+    )
+    p_culvert.add_argument("--source", type=Path, help="PDF source path (read-only, --propose)")
+    p_culvert.add_argument("--page", type=int, default=0, help="page index, 0-based (--propose)")
+    p_culvert.add_argument(
+        "--rect", help="render-space rect xmin,ymin,xmax,ymax (--propose; derotated before use)"
+    )
+    p_culvert.add_argument("--evidence-id", help="culvert evidence id (approve/reject/edit)")
+    p_culvert.add_argument(
+        "--field-ids",
+        help="comma-separated field ids to approve (--approve-extract; D-14 explicit list)",
+    )
+    p_culvert.add_argument(
+        "--patches",
+        help="patches JSON object string with keys value/raw/status (--edit; MAP-06)",
+    )
+    p_culvert.add_argument(
+        "--reviewer", default=None, help="reviewer name for approval tokens (required)"
+    )
+    p_culvert.add_argument("--reason", help="rejection reason (--reject; required, D-04)")
+    p_culvert.set_defaults(func=_cmd_culvert)
 
     p_pending = sub.add_parser(
         "pending",

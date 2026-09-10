@@ -285,6 +285,10 @@ INTEGRATE_TOOLS = {
     "pdf_join",
     "pdf_select_primary",
     "pdf_reject",
+    "culvert_propose",
+    "culvert_extract_approve",
+    "culvert_reject",
+    "culvert_edit",
     "pending",
     "host_probe",
 }
@@ -305,6 +309,8 @@ PROPOSAL_APPROVE_NAMES = (
     "pdf_calibration_approve",
     "pdf_geometry_propose",
     "pdf_geometry_approve",
+    "culvert_propose",
+    "culvert_extract_approve",
 )
 
 
@@ -578,6 +584,78 @@ async def test_mcp_pdf_pages_envelope(tmp_path):
     envelope = json.loads(result.content[0].text)
     assert set(envelope) == {"status", "data", "artifacts", "checkpoints", "errors"}
     assert envelope["status"] == "ok"
+
+
+CULVERT_RECT = "70,380,260,520"
+
+
+def _culvert_bytes(path):
+    """One vector page with the KM122 word inside CULVERT_RECT, rotation 0
+    (tracer fixture; no sample-DWG numbers, D-16)."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=842, height=595)
+    page.insert_text((80, 395), "KM122+000", fontsize=10)
+    doc.save(path)
+    doc.close()
+    return path
+
+
+@pytest.mark.anyio
+async def test_culvert_propose_extract_approve_envelope(tmp_path):
+    """The culvert tools return the five D-10 envelope keys; extract-approve
+    with reviewer 'human' is refused and 'Lan' appends the official token
+    (MAP-05, D-14)."""
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    src = _culvert_bytes(tmp_path / "culvert.pdf")
+    run_dir = start_run(tmp_path, [src])
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "culvert_propose",
+            {"run": str(run_dir), "source": str(src), "page": 0, "rect": CULVERT_RECT},
+        )
+        propose = json.loads(result.content[0].text)
+        assert set(propose) == {"status", "data", "artifacts", "checkpoints", "errors"}
+        assert propose["status"] == "ok", propose
+        eid = json.loads(Path(propose["artifacts"][0]).read_text(encoding="utf-8"))[
+            "evidence_id"
+        ]
+        bad = await session.call_tool(
+            "culvert_extract_approve",
+            {
+                "run": str(run_dir),
+                "evidence_id": eid,
+                "reviewer": "human",
+                "field_ids": [eid],
+            },
+        )
+        refused = json.loads(bad.content[0].text)
+        assert refused["status"] == "error", refused
+        ok = await session.call_tool(
+            "culvert_extract_approve",
+            {
+                "run": str(run_dir),
+                "evidence_id": eid,
+                "reviewer": "Lan",
+                "field_ids": [eid],
+            },
+        )
+        approved = json.loads(ok.content[0].text)
+        assert set(approved) == {"status", "data", "artifacts", "checkpoints", "errors"}
+        assert approved["status"] == "ok", approved
+    rows = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    assert len(rows) == 1
+    assert rows[0]["approved"] is True
+    assert rows[0]["reviewer"] == "Lan"
+    assert rows[0]["driver"] == "mcp"
+    assert rows[0]["gate"] == "culvert_extract"
+    assert rows[0]["human_evidence"] == {
+        "mechanism": "agent_param",
+        "human_confirmed": False,
+    }
 
 
 @pytest.mark.anyio
