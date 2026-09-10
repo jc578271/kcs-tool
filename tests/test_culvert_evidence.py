@@ -702,6 +702,68 @@ def test_pdf05_unclear_grid_stays_pending(tmp_path):
     assert any("pending" in e.lower() for e in refused["errors"])
 
 
+def test_pdf05_grid_edit_stales_token(tmp_path):
+    """edit_grid split/reassign rewrites the stored grid only: raw strings and
+    locators of surviving cells are kept, inserted cells stay empty (no value
+    is invented), the hash changes so the prior extract token no longer
+    validates, and no ledger row is appended (D-06, MAP-06)."""
+    from kcs_core import culvert, ops
+    from kcs_core.profile import token_valid
+
+    src = _grid_pdf(tmp_path / "grid.pdf")
+    run_dir = start_run(tmp_path, [src])
+    region = culvert.propose_region(run_dir, src, 0, GRID_RECT)
+    assert ops.op_culvert_region_decide(str(run_dir), region["region_id"], "keep")[
+        "status"
+    ] == "ok"
+    env = ops.op_culvert_grid_propose(str(run_dir), region["region_id"])
+    assert env["status"] == "ok", env
+    before = env["data"]["canonical_payload"]
+    assert not _approvals(run_dir)
+    approved = ops.op_culvert_extract_approve(
+        str(run_dir), region["region_id"], "Lan", ["c0"]
+    )
+    assert approved["status"] == "ok", approved
+    assert len(_approvals(run_dir)) == 1
+    edited = ops.op_culvert_grid_edit(
+        str(run_dir),
+        region["region_id"],
+        [
+            {"op": "reassign", "cells": ["c0"], "component": "body"},
+            {"op": "split", "rows": [0]},
+        ],
+    )
+    assert edited["status"] == "ok", edited
+    after = json.loads(
+        (run_dir / "culvert" / "grids" / f"{region['region_id']}.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    c0 = next(c for c in after["cells"] if c["id"] == "c0")
+    first = before["cells"][0]
+    assert c0["component"] == "body"
+    assert c0["raw"] == first["raw"] and c0["bbox"] == first["bbox"]  # kept (D-06)
+    assert after["title_row"] == before["title_row"]
+    assert after["unit_row"] == before["unit_row"]
+    known = {c["id"] for c in before["cells"]}
+    inserted = [c for c in after["cells"] if c["id"] not in known]
+    assert inserted and all(
+        c["raw"] == "" and c["value"] is None and c["status"] == "empty"
+        for c in inserted
+    )  # no value invented, empties stay empty (D-06)
+    rows_after = _approvals(run_dir)
+    assert len(rows_after) == 1  # the edit appends no token (MAP-06)
+    assert token_valid(rows_after[0], after) is False  # stale (MAP-06)
+    bad = ops.op_culvert_grid_edit(
+        str(run_dir),
+        region["region_id"],
+        [{"op": "reassign", "cells": ["c99"], "component": "body"}],
+    )
+    assert bad["status"] == "error", bad
+    assert any("c99" in e and "c0" in e for e in bad["errors"])  # names candidates
+    assert _approvals(run_dir) == rows_after
+
+
 # ---------------------------------------------------------------------------
 # ING-08: per-cell XLSX evidence (green in 09-05)
 # ---------------------------------------------------------------------------
