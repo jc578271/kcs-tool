@@ -4,17 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 09
 current_phase_name: Vector PDF and XLSX Evidence
+current_plan: 6
 status: executing
-stopped_at: Completed 09-04-PLAN.md
-last_updated: "2026-09-10T05:51:42.279Z"
+stopped_at: Completed 09-05-PLAN.md
+last_updated: "2026-09-10T06:24:08.592Z"
 last_activity: 2026-09-10
 last_activity_desc: Phase 09 execution started
-state_head: 1b7ea3e198c291e458a6d4f83b42f7aaa34ae485
+state_head: 809e0ca73b68ede90564dd5c7f6c12fba114990e
 progress:
   total_phases: 6
   completed_phases: 0
   total_plans: 12
-  completed_plans: 9
+  completed_plans: 10
   percent: 0
 ---
 
@@ -30,8 +31,10 @@ See: .planning/PROJECT.md (updated 2026-09-09)
 ## Current Position
 
 Phase: 09 (Vector PDF and XLSX Evidence) — EXECUTING
+Current Plan: 6
+Total Plans in Phase: 7
 Current Phase: 09
-Status: Executing Phase 09
+Status: Ready to execute
 Last activity: 2026-09-10 — Phase 09 execution started
 
 Progress: [░░░░░░░░░░] 0% (milestone v1.1)
@@ -112,6 +115,7 @@ Progress: [░░░░░░░░░░] 0% (milestone v1.1)
 | Phase 09-02 P02 | 13 | 3 tasks | 7 files |
 | Phase 09-03 P03 | 20 | 3 tasks | 6 files |
 | Phase 09-04 P04 | 17 | 3 tasks | 7 files |
+| Phase 09-05 P05 | 23min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -211,6 +215,8 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 09-02]: BOQ raster detection reaches DeviceGray through get_image_info cs-name: pymupdf embeds gray pixmaps as ICCBased(Gray, ...), so gray-ICC counts as DeviceGray while RGB ICC stays mixed (PDF-02) — scope.json keeps the five component dicts at top level beside suspect[]/excluded[]/global confirmed; a culvert_scope token hashes only its component slice so sibling approvals never stale-date (D-04)
 - [Phase 09-03]: Region gate is a status write, not a ledger row: decide_region keep is only-from-proposed while drop works from proposed/pending/kept (the plan's own keep-before-extract test drops a kept region), and extract via region_id requires kept (D-03) — The region preview draws the DEROTATED rect because pymupdf Shape/get_drawings/get_text share the unrotated mediabox space on rotation-270 pages (probe-verified), so the preview lands on the marked location (PDF-04)
 - [Phase 09-03]: The D-07 cluster view is written by propose_fields (field_id=evidence_id) with drawing_count in-clip, not by propose_region
+- [Phase 09]: [Phase 09-05]: XLSX evidence is per-cell, never fail-all: issue precedence formula_unclear > external_ref_unverified ([n] refs and unresolved sheets) > no_numeric_cache > array_formula; supplements are accepted only on no_numeric_cache cells with origin human_supplement + source_locator + a recorded run.json sha256 or same-run evidence_id, cache_missing_original True, cached stays None (D-09/D-10/D-11/D-12)
+- [Phase 09]: [Phase 09-05]: Cell ids resolve by scanning run/culvert/xlsx artifacts ({sha8}-x-{sheet}-{address}); the workbook filename is never read — propose_roles reads row-1 header text only, so a Chuan-style name can never set a role (T-09-03)
 
 ### Pending Todos
 
@@ -241,6 +247,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-10T05:51:42.233Z
-Stopped at: Completed 09-04-PLAN.md
+Last session: 2026-09-10T06:24:08.546Z
+Stopped at: Completed 09-05-PLAN.md
 Resume file: None

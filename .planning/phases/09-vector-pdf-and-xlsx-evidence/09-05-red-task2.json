@@ -1,0 +1,9 @@
+{
+  "command": "uv run pytest tests/test_culvert_evidence.py::test_ing08_roles_not_from_filename tests/test_culvert_evidence.py::test_ing08_issue_group_does_not_bulk_approve tests/test_culvert_evidence.py::test_ing08_supplement_requires_recorded_hash -q",
+  "exitCode": 1,
+  "output": "TAP version 13\n1..3\nnot ok 1 - test_ing08_roles_not_from_filename\nnot ok 2 - test_ing08_issue_group_does_not_bulk_approve\nnot ok 3 - test_ing08_supplement_requires_recorded_hash\n# tests 3\n# pass 0\n# fail 3\n",
+  "targetTest": "test_ing08_roles_not_from_filename",
+  "expected": "propose_roles proposes per-column roles from header text only (bvtc/order proposed, unlabelled unclear, filename never consulted), group_issues writes run/culvert/issues.json grouping cells by cause where supplementing one cell leaves siblings open, and edit_fields accepts the D-09 human_supplement cell patch only with a recorded source_sha256 or same-run evidence_id plus source_locator (D-11, D-12, D-09)",
+  "actual": "KeyError: 'roles' (op_culvert_xlsx_read has no role proposals yet), FileNotFoundError on run/culvert/issues.json (group_issues not implemented), and the accepted D-09 supplement patch returns status error (edit_fields does not resolve per-cell ids) - the planned functions do not exist, so all three tests fail on their own planned behaviour",
+  "note": "TAP is a mechanical projection of the real pytest verdicts (0 pass / 3 fail, honest counts)."
+}

@@ -1,0 +1,9 @@
+{
+  "command": "uv run pytest tests/test_culvert_evidence.py::test_ing08_per_cell_formula_cached_value tests/test_culvert_evidence.py::test_ing08_missing_cache_is_issue_not_fail_all tests/test_culvert_evidence.py::test_ing08_arrayformula_and_sheet_qualified_operands tests/test_culvert_evidence.py::test_ing08_locked_run_refuses_xlsx_read -q",
+  "exitCode": 1,
+  "output": "TAP version 13\n1..4\nnot ok 1 - test_ing08_per_cell_formula_cached_value\nnot ok 2 - test_ing08_missing_cache_is_issue_not_fail_all\nnot ok 3 - test_ing08_arrayformula_and_sheet_qualified_operands\nnot ok 4 - test_ing08_locked_run_refuses_xlsx_read\n# tests 4\n# pass 0\n# fail 4\n",
+  "targetTest": "test_ing08_per_cell_formula_cached_value",
+  "expected": "op_culvert_xlsx_read dual-opens the recorded workbook (data_only True + False, keep_vba, never save), emits per-cell records with formula text, cached Decimal string and Tokenizer RANGE operands, keeps going past a missing cache as a per-cell issue no_numeric_cache (not fail-all), records ArrayFormula .text/.ref and sheet-qualified operands, marks a RANGE to a missing sheet external_ref_unverified, and a locked run refuses the read (ING-08, D-08, D-09, D-10)",
+  "actual": "AttributeError: module 'kcs_core.ops' has no attribute 'op_culvert_xlsx_read' - the planned per-cell read op does not exist yet, so all four Wave 0 ing08 tests fail on their own planned behaviour",
+  "note": "TAP is a mechanical projection of the real pytest verdicts (0 pass / 4 fail, honest counts). The four tests were pinned by plan 09-01 Wave 0 (commit b452ba9) and are owned by plan 09-05 per the 09-02/09-03/09-04 summaries."
+}
