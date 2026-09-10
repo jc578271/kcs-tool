@@ -25,6 +25,7 @@ from kcs_core.ops import (
     op_culvert_reject,
     op_culvert_scope_approve,
     op_culvert_scope_propose,
+    op_culvert_xlsx_read,
     op_confirm,
     op_discover,
     op_dossier_approve_manifest,
@@ -336,6 +337,10 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
     MAP-05, MAP-06, PDF-02, PDF-03)."""
     if args.inventory:
         return render_envelope(op_culvert_inventory(args.run, args.source))
+    if args.xlsx:
+        return render_envelope(
+            op_culvert_xlsx_read(args.run, args.source, sheet=args.sheet)
+        )
     if args.propose_scope:
         return render_envelope(op_culvert_scope_propose(args.run))
     if args.approve_scope:
@@ -752,6 +757,14 @@ def build_parser() -> argparse.ArgumentParser:
         "(vector_text/vector_path/image_table/mixed/image_or_scan/empty, PDF-02)",
     )
     culvert_action.add_argument(
+        "--xlsx",
+        action="store_true",
+        help="read one recorded XLSX source (--source, optional --sheet) as "
+        "per-cell evidence: value/formula/cached distinguished, Tokenizer "
+        "operands, header role proposals and cause-grouped issues "
+        "(ING-08, D-08..D-12); never saves or recalculates (D-10)",
+    )
+    culvert_action.add_argument(
         "--propose-scope",
         action="store_true",
         help="propose the per-component scope from pages.json and recorded "
@@ -814,7 +827,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="rewrite --patches (JSON object, keys value/raw/status) on --evidence-id; "
         "no token, stale-dates prior ones (MAP-06)",
     )
-    p_culvert.add_argument("--source", type=Path, help="PDF source path (read-only, --propose/--inventory)")
+    p_culvert.add_argument(
+        "--source",
+        type=Path,
+        help="source path (read-only; --propose/--inventory PDF, --xlsx XLSX)",
+    )
+    p_culvert.add_argument(
+        "--sheet",
+        help="xlsx sheet name to read (--xlsx; every sheet when omitted, ING-08)",
+    )
     p_culvert.add_argument(
         "--component",
         choices=["body", "headwall", "lining", "joint", "unclassified"],

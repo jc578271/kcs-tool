@@ -518,6 +518,18 @@ def culvert_inventory(run: str, source: str) -> str:
 
 
 @mcp.tool()
+def culvert_xlsx_read(run: str, source: str, sheet: str | None = None) -> str:
+    """Read one recorded culvert XLSX source as per-cell evidence (ING-08,
+    D-08..D-12): dual-open with openpyxl distinguishes value/formula/cached,
+    the Tokenizer lists direct operands, column roles are proposed from header
+    text only (the filename is never consulted, D-11) and issue cells are
+    grouped by cause into run/culvert/issues.json (a supplement never approves
+    the group, D-12). The workbook is never saved, external links are never
+    updated and Excel COM is never called (D-10)."""
+    return _dumps(ops.op_culvert_xlsx_read(run, source, sheet=sheet))
+
+
+@mcp.tool()
 def culvert_scope_propose(run: str) -> str:
     """Propose the culvert scope (PDF-03, D-01, D-02): PDF page items plus one
     item per recorded xlsx/xlsm sheet, grouped by component with foreign/

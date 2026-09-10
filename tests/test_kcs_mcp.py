@@ -290,6 +290,7 @@ INTEGRATE_TOOLS = {
     "culvert_reject",
     "culvert_edit",
     "culvert_inventory",
+    "culvert_xlsx_read",
     "culvert_scope_propose",
     "culvert_scope_approve",
     "culvert_region_propose",
@@ -823,6 +824,45 @@ async def test_culvert_grid_propose_envelope(tmp_path):
     edit_env = json.loads(edited.content[0].text)
     assert set(edit_env) == {"status", "data", "artifacts", "checkpoints", "errors"}
     assert edit_env["status"] == "ok", edit_env
+
+
+def _culvert_xlsx_bytes(path):
+    """A numeric cell plus a formula WITHOUT a cached value (ING-08 missing
+    cache); openpyxl-written, never a copy of a template."""
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Ket qua"
+    ws["B2"] = 1043.15
+    ws["B3"] = "=ROUND(B2,2)"
+    wb.save(str(path))
+    return path
+
+
+@pytest.mark.anyio
+async def test_culvert_xlsx_read_envelope(tmp_path):
+    """culvert_xlsx_read returns the five D-10 envelope keys; a formula cell
+    without a cache stays the per-cell no_numeric_cache issue while the
+    numeric neighbour keeps reading - no fail-all (ING-08, D-09, D-10)."""
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    src = _culvert_xlsx_bytes(tmp_path / "cul.xlsx")
+    run_dir = start_run(tmp_path, [src])
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "culvert_xlsx_read", {"run": str(run_dir), "source": str(src)}
+        )
+    envelope = json.loads(result.content[0].text)
+    assert set(envelope) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    assert envelope["status"] == "ok", envelope
+    cells = envelope["data"]["cells"]
+    b3 = next(c for c in cells if c["address"] == "B3")
+    assert b3["issue"] == "no_numeric_cache" and b3["formula"] == "=ROUND(B2,2)"
+    assert next(c for c in cells if c["address"] == "B2")["value"] == "1043.15"
+    assert envelope["data"]["issue_count"] >= 1
+    assert any("issues.json" in str(a) for a in envelope["artifacts"])
 
 
 @pytest.mark.anyio
