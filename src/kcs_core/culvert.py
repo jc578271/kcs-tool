@@ -251,14 +251,19 @@ def propose_fields(run_dir: Path, source, page: int = 0, rect=None, region_id=No
 
 
 def edit_fields(run_dir: Path, evidence_id: str, patches) -> dict:
-    """Rewrite only the named keys (value/raw/status) of one proposal: the
-    proposal hash changes so prior tokens go stale, the ledger is untouched and
+    """Rewrite only the named keys (value/raw/status) of one proposal, or —
+    when the id is a per-cell xlsx record id ({sha8}-x-{sheet}-{address}) —
+    apply the D-09 human_supplement patch to that cell. Either way the target
+    JSON is rewritten (prior tokens go stale), the ledger is untouched and
     extractor_original survives (edit is not an approve, MAP-06, D-15)."""
     run_dir = Path(run_dir)
     if not isinstance(patches, dict) or not patches:
         raise CulvertError(
             ["--patches must be a JSON object with keys: " + ", ".join(_PATCH_KEYS)]
         )
+    cell = _find_cell(run_dir, str(evidence_id))
+    if cell is not None:
+        return _apply_cell_patch(run_dir, cell, patches)
     unknown = [k for k in patches if k not in _PATCH_KEYS]
     if unknown:
         raise CulvertError(
@@ -1489,3 +1494,213 @@ def read_xlsx_evidence(run_dir: Path, source, sheet=None) -> dict:
         "cells": cells,
         "artifacts": artifacts,
     }
+
+
+_CELL_ADDRESS = re.compile(r"^([A-Z]+)(\d+)$")
+_ROLE_KEYWORDS = (
+    ("bvtc", ("bvtc",)),
+    ("takeoff", ("bóc tách", "boc tach", "takeoff")),
+    ("order", ("đặt hàng", "dat hang", "order")),
+)
+
+
+def _role_for_header(header: str) -> str:
+    """bvtc / takeoff / order from casefolded header text, else unclear
+    (D-11)."""
+    folded = (header or "").casefold()
+    for role, keywords in _ROLE_KEYWORDS:
+        if any(keyword in folded for keyword in keywords):
+            return role
+    return "unclear"
+
+
+def propose_roles(run_dir: Path, xlsx_artifact) -> list[dict]:
+    """Propose one role per column from the ROW-1 header cells of one xlsx
+    evidence artifact (D-11): a BVTC header proposes bvtc, a bóc tách/takeoff
+    header proposes takeoff, a đặt hàng/order header proposes order, anything
+    else stays unclear and waits. The workbook FILENAME is never read — it can
+    never set a role, let alone a workbook-wide authority (D-11, T-09-03).
+    Roles are written back onto the artifact and returned."""
+    run_dir = Path(run_dir)
+    path = Path(xlsx_artifact)
+    pdfimg.require_run_artifact(run_dir, path)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    sheet = str(payload.get("sheet") or "")
+    headers: dict[str, str] = {}
+    for cell in payload.get("cells") or []:
+        match = _CELL_ADDRESS.match(str(cell.get("address") or ""))
+        if not match or match.group(2) != "1":
+            continue  # header text: row-1 cells only; the engineer can move roles later
+        raw = cell.get("raw")
+        headers[match.group(1)] = str(raw if raw is not None else cell.get("formula") or "")
+    roles = []
+    for column in sorted(headers, key=lambda c: (len(c), c)):
+        role = _role_for_header(headers[column])
+        roles.append(
+            {
+                "sheet": sheet,
+                "column": column,
+                "header": headers[column],
+                "role": role,
+                "status": "unclear" if role == "unclear" else "proposed",
+            }
+        )
+    payload["roles"] = roles
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return roles
+
+
+def _find_cell(run_dir: Path, cell_id: str):
+    """One per-cell xlsx record by id ({sha8}-x-{sheet}-{address}) with its
+    artifact path and payload, else None — the id is resolved by scanning the
+    run artifacts, never by parsing the id or a filename (D-09)."""
+    xlsx_dir = Path(run_dir) / "culvert" / "xlsx"
+    if not cell_id or not xlsx_dir.is_dir():
+        return None
+    for path in sorted(xlsx_dir.glob("*.json")):
+        pdfimg.require_run_artifact(run_dir, path)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        for cell in payload.get("cells") or []:
+            if str(cell.get("id") or "") == cell_id:
+                return path, cell, payload
+    return None
+
+
+def _apply_cell_patch(run_dir: Path, found, patches: dict) -> dict:
+    """The D-09 human_supplement patch on one per-cell record of a
+    no_numeric_cache cell: the human-supplied number is marked origin
+    human_supplement with cache_missing_original True and cached stays None —
+    never relabelled as the original cache — and it must cite source_locator
+    plus a recorded run.json source sha256 or an existing same-run evidence_id
+    (an unrecorded citation is a CulvertError, D-09, ING-07). The artifact is
+    rewritten and the issue queue refreshed; sibling cells of the same cause
+    stay open (D-12)."""
+    run_dir = Path(run_dir)
+    path, cell, payload = found
+    unknown = [k for k in patches if k not in _SUPPLEMENT_KEYS]
+    if unknown:
+        raise CulvertError(
+            [
+                f"unknown cell patch keys: {', '.join(sorted(unknown))}; allowed: "
+                + ", ".join(_SUPPLEMENT_KEYS)
+            ]
+        )
+    if patches.get("origin") != "human_supplement":
+        raise CulvertError(
+            ["a cell patch must carry origin human_supplement (D-09)"]
+        )
+    if cell.get("issue") != "no_numeric_cache":
+        raise CulvertError(
+            [
+                f"cell {cell.get('id')} has no no_numeric_cache issue to supplement (D-09)"
+            ]
+        )
+    value = _decimal_str(patches.get("value"))
+    if value is None:
+        raise CulvertError(
+            ["--patches.value must be the human-supplied number (D-09)"]
+        )
+    locator = str(patches.get("source_locator") or "").strip()
+    if not locator:
+        raise CulvertError(
+            ["--patches.source_locator is required for a human_supplement (D-09)"]
+        )
+    sha = str(patches.get("source_sha256") or "")
+    cited_evidence = str(patches.get("evidence_id") or "")
+    if sha:
+        manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        recorded = {str(r.get("sha256") or "") for r in manifest.get("sources") or []}
+        if sha not in recorded:
+            raise CulvertError(
+                [
+                    "source_sha256 "
+                    + sha
+                    + " is not a recorded run.json source hash; cite a recorded source or a same-run evidence_id (D-09, ING-07)"
+                ]
+            )
+    elif cited_evidence:
+        proposal = load_proposal(run_dir, cited_evidence)
+        sha = str((proposal.get("locator") or {}).get("sha256") or "")
+        if not sha:
+            raise CulvertError(
+                [
+                    f"proposal {cited_evidence} carries no locator sha256 to cite (D-09)"
+                ]
+            )
+    else:
+        raise CulvertError(
+            [
+                "a human_supplement patch cites source_sha256 or a same-run evidence_id (D-09)"
+            ]
+        )
+    cell["value"] = value
+    cell["issue"] = None
+    cell["origin"] = "human_supplement"
+    cell["cache_missing_original"] = True
+    cell["source_locator"] = locator
+    cell["source_sha256"] = sha
+    if cited_evidence:
+        cell["evidence_id"] = cited_evidence
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    group_issues(run_dir)
+    cell["artifact"] = str(path)
+    return cell
+
+
+def group_issues(run_dir: Path, cells=None) -> dict:
+    """Group issue cells into run/culvert/issues.json, one work item per cause
+    (D-12): external_ref_unverified groups per missing sheet (the recorded
+    missing_sheet), every other issue is one group; each affected cell is
+    listed with its own id/sheet/address/locator and status stays waiting —
+    resolving one cell (a supplement) re-groups and leaves its siblings open.
+    When cells is None the persisted run/culvert/xlsx/*.json artifacts are
+    re-read (a supplement edit refreshes this way)."""
+    run_dir = Path(run_dir)
+    if cells is None:
+        cells = []
+        for path in sorted((run_dir / "culvert" / "xlsx").glob("*.json")):
+            pdfimg.require_run_artifact(run_dir, path)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            cells.extend(payload.get("cells") or [])
+    groups: dict[str, list[dict]] = {}
+    for cell in cells:
+        issue = cell.get("issue")
+        if not issue:
+            continue
+        missing = str(cell.get("missing_sheet") or "")
+        cause = f"{issue}:{missing}" if issue == "external_ref_unverified" and missing else str(issue)
+        groups.setdefault(cause, []).append(cell)
+    items = []
+    for cause in sorted(groups):
+        members = sorted(groups[cause], key=lambda c: (str(c.get("sheet")), str(c.get("address"))))
+        items.append(
+            {
+                "cause": cause,
+                "cells": [
+                    {
+                        "id": str(c.get("id") or ""),
+                        "sheet": str(c.get("sheet") or ""),
+                        "address": str(c.get("address") or ""),
+                        "locator": dict(c.get("locator") or {}),
+                        "issue": str(c.get("issue") or ""),
+                    }
+                    for c in members
+                ],
+                "status": "waiting",
+            }
+        )
+    payload = {
+        "items": items,
+        "issue_count": sum(len(item["cells"]) for item in items),
+    }
+    target = Path(run_dir) / "culvert" / "issues.json"
+    pdfimg.require_run_artifact(run_dir, target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return payload

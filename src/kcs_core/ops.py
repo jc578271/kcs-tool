@@ -1316,6 +1316,25 @@ def op_pending(run: str) -> dict:
                     "action": action,
                 }
             )
+    issues_path = target / "culvert" / "issues.json"
+    if issues_path.exists():
+        issues = _load_json(issues_path)
+        if isinstance(issues, dict):
+            for item in issues.get("items") or []:
+                # ING-08/D-12: one work item per cause listing every affected
+                # cell; a supplement edit re-groups the queue, so a listed
+                # cause is still open and no single approval empties it.
+                items.append(
+                    {
+                        "gate": "culvert_extract",
+                        "cause": str(item.get("cause") or ""),
+                        "cells": [
+                            str(c.get("id") or "") for c in item.get("cells") or []
+                        ],
+                        "artifact": str(issues_path),
+                        "action": "approve or reject",
+                    }
+                )
     return envelope(
         "paused" if items else "ok", data={"pending_count": len(items), "pending": items}
     )
@@ -1685,9 +1704,12 @@ def op_culvert_reject(
 
 
 def op_culvert_edit(run: str, evidence_id, patches, driver: str = "cli") -> dict:
-    """Rewrite one proposal in place (value/raw/status): the content hash
+    """Rewrite one proposal in place (value/raw/status), or apply the D-09
+    human_supplement patch to one per-cell xlsx record by id: the content hash
     changes so prior tokens go stale, no ledger row is appended (edit is not an
-    approve, MAP-06)."""
+    approve, MAP-06). A cell supplement refreshes the issue queue and the group
+    stays waiting — sibling cells of the same cause are not approved by it
+    (D-12)."""
     run_dir = resolve_run(run)
     if not evidence_id:
         return envelope("error", errors=["--evidence-id is required with --edit"])
@@ -1697,6 +1719,18 @@ def op_culvert_edit(run: str, evidence_id, patches, driver: str = "cli") -> dict
         return _error_envelope(e)
     except (OSError, ValueError, TypeError) as e:
         return envelope("error", errors=[str(e)])
+    cell_artifact = record.pop("artifact", None) if isinstance(record, dict) else None
+    if cell_artifact:
+        triple = _proposal_triple(
+            record,
+            f"culvert cell {evidence_id} supplemented (D-09); the cause group stays "
+            "waiting until every cell resolves (D-12)",
+        )
+        return envelope(
+            "ok",
+            data=triple,
+            artifacts=[cell_artifact, str(run_dir / "culvert" / "issues.json")],
+        )
     triple = _proposal_triple(record, f"culvert proposal {evidence_id} edited")
     return envelope(
         "ok",
@@ -1741,27 +1775,49 @@ def op_culvert_xlsx_read(run: str, source, sheet=None) -> dict:
     D-08): dual-open with openpyxl distinguishes value/formula/cached, the
     Tokenizer lists direct operands, and a missing cache stays the per-cell
     issue no_numeric_cache while neighbouring cells keep reading (no fail-all,
-    D-09). verify_sources runs first — a locked run refuses here (ING-07).
-    Nothing is saved, recalculated or opened through Excel COM (D-10)."""
+    D-09). Column roles are proposed per sheet from header text only (D-11 —
+    the filename is never consulted), and the issue cells are grouped by cause
+    into run/culvert/issues.json with every affected cell listed; one
+    supplement never approves the group (D-12). verify_sources runs first — a
+    locked run refuses here (ING-07). Nothing is saved, recalculated or opened
+    through Excel COM (D-10)."""
     run_dir = resolve_run(run)
     try:
         status = verify_sources(run_dir)
         if status != "active":
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
         read = culvert.read_xlsx_evidence(run_dir, Path(source), sheet=sheet)
+        roles = []
+        for artifact in read["artifacts"]:
+            roles.extend(culvert.propose_roles(run_dir, artifact))
+        issues = culvert.group_issues(run_dir, read["cells"])
     except (CulvertError, PdfImgError) as e:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError, TypeError) as e:
         return envelope("error", errors=[str(e)])
+    checkpoints = [
+        {
+            "gate": "culvert_extract",
+            "action": "approve or reject",
+            "cause": item["cause"],
+            "addresses": [f"{c['sheet']}!{c['address']}" for c in item["cells"]],
+        }
+        for item in issues["items"]
+    ]
     return envelope(
         "ok",
         data={
+            "excerpt": "per-cell data excerpt (not an Excel screenshot; D-08)",
             "source": read["source"],
             "sha256": read["sha256"],
             "sheets": read["sheets"],
             "cells": read["cells"],
+            "roles": roles,
+            "issues": issues["items"],
+            "issue_count": issues["issue_count"],
         },
-        artifacts=read["artifacts"],
+        artifacts=read["artifacts"] + [str(run_dir / "culvert" / "issues.json")],
+        checkpoints=checkpoints,
     )
 
 
