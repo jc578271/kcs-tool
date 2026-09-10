@@ -545,12 +545,40 @@ def culvert_scope_approve(
 
 
 @mcp.tool()
-def culvert_propose(run: str, source: str, page: int, rect: str) -> str:
+def culvert_region_propose(
+    run: str, source: str, page: int, rect: str, region_id: str | None = None
+) -> str:
+    """Propose one culvert region (D-03, D-07): the render-space rect is stored
+    as rect_render and derotated as rect_unrotated beside a preview PNG under
+    run/culvert/regions; a whole-page rect stays pending — keep/drop the region
+    before extract (D-03)."""
+    return _dumps(
+        ops.op_culvert_region_propose(run, source, page, rect, region_id=region_id)
+    )
+
+
+@mcp.tool()
+def culvert_region_decide(run: str, region_id: str, decision: str) -> str:
+    """Write one culvert region decision keep/drop (D-03): keep is granted only
+    from proposed; drop from proposed/pending/kept deletes nothing — detail
+    extract via region_id then runs only on a kept region."""
+    return _dumps(ops.op_culvert_region_decide(run, region_id, decision))
+
+
+@mcp.tool()
+def culvert_propose(
+    run: str,
+    source: str | None = None,
+    page: int = 0,
+    rect: str | None = None,
+    region_id: str | None = None,
+) -> str:
     """Propose culvert evidence fields from vector PDF words inside a
-    render-space rect ("xmin,ymin,xmax,ymax", derotated before use): one
-    proposal JSON per word with raw token, Decimal value when numeric and an
-    unrotated_mediabox locator; nothing is approved (D-03, D-11)."""
-    return _dumps(ops.op_culvert_propose(run, source, page, rect, driver="mcp"))
+    render-space rect ("xmin,ymin,xmax,ymax", derotated before use), or through
+    a KEPT region_id: one proposal JSON per word with raw token, Decimal value
+    when numeric and an unrotated_mediabox locator; nothing is approved
+    (D-03, D-11). A region whose status is not kept is refused (D-03)."""
+    return _dumps(ops.op_culvert_propose(run, source, page, rect, driver="mcp", region_id=region_id))
 
 
 @mcp.tool()

@@ -18,6 +18,8 @@ from kcs_core.ops import (
     op_culvert_extract_approve,
     op_culvert_inventory,
     op_culvert_propose,
+    op_culvert_region_decide,
+    op_culvert_region_propose,
     op_culvert_reject,
     op_culvert_scope_approve,
     op_culvert_scope_propose,
@@ -344,9 +346,23 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
                 exclude_ids=args.exclude_ids,
             )
         )
+    if args.region:
+        return render_envelope(
+            op_culvert_region_propose(
+                args.run, args.source, args.page, args.rect, region_id=args.region_id
+            )
+        )
+    if args.keep_region or args.drop_region:
+        return render_envelope(
+            op_culvert_region_decide(
+                args.run, args.region_id, "keep" if args.keep_region else "drop"
+            )
+        )
     if args.propose:
         return render_envelope(
-            op_culvert_propose(args.run, args.source, args.page, args.rect)
+            op_culvert_propose(
+                args.run, args.source, args.page, args.rect, region_id=args.region_id
+            )
         )
     if args.approve_extract:
         return render_envelope(
@@ -742,7 +758,24 @@ def build_parser() -> argparse.ArgumentParser:
     culvert_action.add_argument(
         "--propose",
         action="store_true",
-        help="propose evidence fields from vector PDF words in --rect (D-03)",
+        help="propose evidence fields from vector PDF words in --rect, or through "
+        "a kept --region-id (D-03)",
+    )
+    culvert_action.add_argument(
+        "--region",
+        action="store_true",
+        help="propose one region from --rect (render space) with a preview PNG "
+        "under run/culvert/regions; a whole-page rect stays pending (D-03)",
+    )
+    culvert_action.add_argument(
+        "--keep-region",
+        action="store_true",
+        help="mark --region-id kept so detail extract may use it (D-03)",
+    )
+    culvert_action.add_argument(
+        "--drop-region",
+        action="store_true",
+        help="mark --region-id dropped; nothing already extracted is deleted (D-03)",
     )
     culvert_action.add_argument(
         "--approve-extract",
@@ -777,7 +810,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_culvert.add_argument("--page", type=int, default=0, help="page index, 0-based (--propose)")
     p_culvert.add_argument(
-        "--rect", help="render-space rect xmin,ymin,xmax,ymax (--propose; derotated before use)"
+        "--rect", help="render-space rect xmin,ymin,xmax,ymax (--propose/--region; derotated before use)"
+    )
+    p_culvert.add_argument(
+        "--region-id",
+        help="culvert region id (--region optional auto id; --keep-region/"
+        "--drop-region and --propose through a kept region require it, D-03)",
     )
     p_culvert.add_argument("--evidence-id", help="culvert evidence id (approve/reject/edit)")
     p_culvert.add_argument(

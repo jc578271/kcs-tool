@@ -292,6 +292,8 @@ INTEGRATE_TOOLS = {
     "culvert_inventory",
     "culvert_scope_propose",
     "culvert_scope_approve",
+    "culvert_region_propose",
+    "culvert_region_decide",
     "pending",
     "host_probe",
 }
@@ -316,6 +318,7 @@ PROPOSAL_APPROVE_NAMES = (
     "culvert_extract_approve",
     "culvert_scope_propose",
     "culvert_scope_approve",
+    "culvert_region_propose",
 )
 
 
@@ -700,6 +703,55 @@ async def test_culvert_inventory_envelope(tmp_path):
         assert page["ocr_needed"] is True
         assert page.get("image_table_read") is not True
         assert page.get("status") != "read"
+
+
+@pytest.mark.anyio
+async def test_culvert_region_propose_envelope(tmp_path):
+    """culvert_region_propose returns the five D-10 envelope keys and the
+    preview PNG path sits among the artifacts (D-03, D-07, D-10)."""
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    src = _culvert_bytes(tmp_path / "culvert.pdf")
+    run_dir = start_run(tmp_path, [src])
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "culvert_region_propose",
+            {"run": str(run_dir), "source": str(src), "page": 0, "rect": CULVERT_RECT},
+        )
+    envelope = json.loads(result.content[0].text)
+    assert set(envelope) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    assert envelope["status"] == "ok", envelope
+    assert any(
+        str(a).endswith(".png") for a in envelope["artifacts"]
+    ), envelope["artifacts"]
+
+
+@pytest.mark.anyio
+async def test_culvert_region_decide_envelope(tmp_path):
+    """culvert_region_decide after a propose returns the five D-10 envelope
+    keys with data.status kept (D-03)."""
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    src = _culvert_bytes(tmp_path / "culvert.pdf")
+    run_dir = start_run(tmp_path, [src])
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "culvert_region_propose",
+            {"run": str(run_dir), "source": str(src), "page": 0, "rect": CULVERT_RECT},
+        )
+        proposed = json.loads(result.content[0].text)
+        assert proposed["status"] == "ok", proposed
+        rid = proposed["data"]["canonical_payload"]["region_id"]
+        decided = await session.call_tool(
+            "culvert_region_decide",
+            {"run": str(run_dir), "region_id": rid, "decision": "keep"},
+        )
+    envelope = json.loads(decided.content[0].text)
+    assert set(envelope) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    assert envelope["status"] == "ok", envelope
+    assert envelope["data"]["status"] == "kept", envelope["data"]
 
 
 @pytest.mark.anyio
