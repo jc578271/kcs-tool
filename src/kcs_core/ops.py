@@ -1284,6 +1284,29 @@ def op_pending(run: str) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def op_culvert_inventory(run: str, source) -> dict:
+    """Classify every page of a recorded PDF source into run/culvert/pages.json
+    (PDF-02): vector_text/vector_path/image_table/mixed/image_or_scan/empty,
+    ocr_needed flags, raw identity labels, and one region record per BOQ
+    raster. Image tables are never reported as read (T-09-05); the source is
+    never saved and run/pdf/ is untouched."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        inventory = culvert.inventory_pages(run_dir, Path(source))
+    except (CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok",
+        data=inventory,
+        artifacts=[str(run_dir / "culvert" / "pages.json")],
+    )
+
+
 def op_culvert_propose(run: str, source, page: int, rect, driver: str = "cli") -> dict:
     """Propose culvert evidence fields from vector PDF words (D-03): raw token
     plus Decimal string, locator in unrotated mediabox space, nothing approved.

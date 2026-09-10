@@ -308,8 +308,9 @@ def test_pdf02_text_page_never_reports_image_table_read(tmp_path):
     (PDF-02)."""
     from kcs_core import ops
 
-    run_dir = start_run(tmp_path, [_mixed_pdf(tmp_path / "mixed.pdf")])
-    env = ops.op_culvert_inventory(str(run_dir), str(run_dir / ".." / "mixed.pdf"))
+    src = _mixed_pdf(tmp_path / "mixed.pdf")
+    run_dir = start_run(tmp_path, [src])
+    env = ops.op_culvert_inventory(str(run_dir), str(src))
     assert env["status"] == "ok", env
     page = env["data"]["pages"][0]
     assert page.get("image_table_read") is not True

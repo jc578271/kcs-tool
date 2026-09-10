@@ -19,6 +19,23 @@ from kcs_core.run import sha256_file
 
 LOCATOR_SPACE = "unrotated_mediabox"
 
+# scope.json component keys (D-02); audit.py hashes one token per component
+# slice and op_pending lists every unconfirmed component (D-04).
+SCOPE_COMPONENTS = ("body", "headwall", "lining", "joint", "unclassified")
+
+# Proposal-only bucketing keywords (D-02): grouping never sums, merges or
+# resolves contradictions — an unlabelled page/sheet lands in unclassified.
+_COMPONENT_KEYWORDS = {
+    "body": ("than cong", "thân cống", "body"),
+    "headwall": ("dau cong", "đầu cống", "headwall"),
+    "lining": ("gia co", "gia cố", "lop lot", "lớp lót", "lining"),
+    "joint": ("moi noi", "mối nối", "joint"),
+}
+# Foreign/leftover identity markers (D-01, PDF-03): evidence strings, never
+# auto-scope. "KM122" is this project's identity; DG122 marks and the 2x2x2
+# leftover sheet identity stay visible as suspect instead of being dropped.
+_FOREIGN_MARKERS = ("dg122", "2x2x2")
+
 _NUMERIC = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?")
 _PATCH_KEYS = ("value", "raw", "status")
 
@@ -212,6 +229,409 @@ def _culvert_token(
                 else f"{gate} refusal for evidence {evidence_id}: {reason}"
             ),
             payload,
+            reviewer,
+            driver=driver,
+        )
+    )
+    return row
+
+
+# ---------------------------------------------------------------------------
+# PDF-02 page inventory: classify each page from word/drawing/image counts
+# plus image metadata. An image table is NEVER reported as read because the
+# page also carries vector text (T-09-05, PDF-02).
+# ---------------------------------------------------------------------------
+
+
+def _boq_raster(image) -> bool:
+    """A BOQ-table raster: an embedded image with both pixel dimensions >= 256
+    and a 1-bit, DeviceGray or gray-ICC colourspace. `image` is a
+    get_images(full=True) tuple (xref, smask, width, height, bpc, colorspace,
+    ...) or a dict with width/height/colorspace and optional bpc. pymupdf
+    stores gray pixmaps as ICCBased(Gray, ...), so a gray-ICC name counts as
+    DeviceGray; an RGB ICC name never does."""
+    if isinstance(image, dict):
+        width, height = image.get("width"), image.get("height")
+        bpc, colorspace = image.get("bpc"), image.get("colorspace")
+    else:
+        width, height = image[2], image[3]
+        bpc, colorspace = image[4], image[5]
+    try:
+        big = int(width) >= 256 and int(height) >= 256
+    except (TypeError, ValueError):
+        return False
+    gray = bpc == 1 or colorspace in (1, "DeviceGray") or "gray" in str(colorspace).casefold()
+    return big and gray
+
+
+def classify_page(word_count: int, image_count: int, drawing_count: int, images=()):
+    """PDF-02 classification of one page. words==0 and images==0 and
+    drawings==0 -> empty; words==0 and images>0 -> image_or_scan; words==0 and
+    drawings>0 -> vector_path; words>0 plus a BOQ raster -> image_table;
+    words>0 and images>0 (no BOQ raster) -> mixed; else vector_text. Every
+    image-bearing class is ocr_needed and never a successful table read."""
+    boq = [im for im in (images or ()) if _boq_raster(im)]
+    if word_count == 0 and image_count == 0 and drawing_count == 0:
+        cls, ocr = "empty", False
+    elif word_count == 0 and image_count > 0:
+        cls, ocr = "image_or_scan", True
+    elif word_count == 0 and drawing_count > 0:
+        cls, ocr = "vector_path", False
+    elif word_count > 0 and boq:
+        cls, ocr = "image_table", True
+    elif word_count > 0 and image_count > 0:
+        cls, ocr = "mixed", True
+    else:
+        cls, ocr = "vector_text", False
+    return {"class": cls, "ocr_needed": ocr, "boq_rasters": boq}
+
+
+def _image_meta(image) -> dict:
+    """Traceable metadata for one embedded image (get_images(full=True) tuple
+    or dict) — dimensions, bit depth and colourspace only, never pixels."""
+    if isinstance(image, dict):
+        width, height = image.get("width"), image.get("height")
+        bpc, colorspace = image.get("bpc"), image.get("colorspace")
+    else:
+        width, height, bpc, colorspace = image[2], image[3], image[4], image[5]
+    return {
+        "width": width,
+        "height": height,
+        "bpc": bpc,
+        "colorspace": str(colorspace) if colorspace is not None else None,
+    }
+
+
+def _page_images(page) -> list[dict]:
+    """get_images(full=True) entries enriched with get_image_info(xrefs=True)
+    metadata so the colourspace name distinguishes gray ICC (a BOQ raster) from
+    RGB ICC — the live file reports numeric colorspace 1 for its gray tables
+    (PDF-02, RESEARCH probe). Falls back to the plain tuple on any
+    get_image_info failure."""
+    images = list(page.get_images(full=True))
+    try:
+        infos = {i.get("xref"): i for i in page.get_image_info(xrefs=True)}
+    except (RuntimeError, ValueError, TypeError):
+        infos = {}
+    enriched: list[dict] = []
+    for im in images:
+        info = infos.get(im[0]) or {}
+        enriched.append(
+            {
+                "xref": im[0],
+                "width": info.get("width", im[2]),
+                "height": info.get("height", im[3]),
+                "bpc": info.get("bpc", im[4]),
+                "colorspace": info.get("cs-name") or im[5],
+            }
+        )
+    return enriched
+
+
+def _identity_labels(page, index: int) -> list[dict]:
+    """Raw get_text("words") tokens with unrotated bboxes — Vietnamese is kept
+    verbatim, never "fixed" (D-01); labels are evidence strings, not scope."""
+    return [
+        {
+            "text": str(w[4]),
+            "bbox": [
+                str(Decimal(str(w[0]))),
+                str(Decimal(str(w[1]))),
+                str(Decimal(str(w[2]))),
+                str(Decimal(str(w[3]))),
+            ],
+            "page": index,
+        }
+        for w in page.get_text("words")
+    ]
+
+
+def inventory_pages(run_dir: Path, source) -> dict:
+    """Per-page classification into run/culvert/pages.json (PDF-02): rotation,
+    page.rect/mediabox/cropbox, word/drawing/image counts, class, ocr_needed,
+    raw identity labels, and one region record per BOQ raster. get_drawings is
+    used only as a count — no path payloads are persisted. The source is never
+    saved and no page ever reports a read image table."""
+    run_dir = Path(run_dir)
+    src = pdfimg.require_recorded_source(run_dir, Path(source))
+    sha = sha256_file(src)
+    doc = pymupdf.open(src)
+    pages: list[dict] = []
+    try:
+        for n, page in enumerate(doc):
+            words = page.get_text("words")
+            images = _page_images(page)
+            drawing_count = len(page.get_drawings())
+            verdict = classify_page(len(words), len(images), drawing_count, images)
+            record = {
+                "page": n,
+                "width": str(Decimal(str(page.rect.width))),
+                "height": str(Decimal(str(page.rect.height))),
+                "rotation": int(page.rotation),
+                "mediabox": [
+                    str(Decimal(str(v)))
+                    for v in (page.mediabox.x0, page.mediabox.y0, page.mediabox.x1, page.mediabox.y1)
+                ],
+                "cropbox": [
+                    str(Decimal(str(v)))
+                    for v in (page.cropbox.x0, page.cropbox.y0, page.cropbox.x1, page.cropbox.y1)
+                ],
+                "word_count": len(words),
+                "drawing_count": drawing_count,
+                "image_count": len(images),
+                "class": verdict["class"],
+                "ocr_needed": verdict["ocr_needed"],
+                "identity_labels": _identity_labels(page, n),
+                "text_encoding": "raw_unconfirmed",
+            }
+            if record["class"] == "vector_text" and drawing_count > 0:
+                record["vector_path_count"] = drawing_count
+            if images:
+                # an embedded image is never a read table: the flag stays False
+                # and image_table/mixed/image_or_scan pages stay ocr_needed.
+                record["image_table_read"] = False
+            for i, image in enumerate(verdict["boq_rasters"]):
+                record.setdefault("regions", []).append(
+                    {
+                        "class": "image_table",
+                        "ocr_needed": True,
+                        "image_table_read": False,
+                        "image_index": i,
+                        **_image_meta(image),
+                    }
+                )
+            pages.append(record)
+    finally:
+        doc.close()
+    target = run_dir / "culvert" / "pages.json"
+    pdfimg.require_run_artifact(run_dir, target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(
+            {"source": str(src), "sha256": sha, "pages": pages},
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return {"source": str(src), "sha256": sha, "pages": pages}
+
+
+def _component_for(text: str) -> str:
+    """Proposal-only component bucket by raw label keywords (D-02); anything
+    unlabelled stays unclassified."""
+    folded = (text or "").casefold()
+    for comp, keywords in _COMPONENT_KEYWORDS.items():
+        if any(k.casefold() in folded for k in keywords):
+            return comp
+    return "unclassified"
+
+
+def _foreign_token(text: str) -> bool:
+    folded = (text or "").casefold()
+    return any(marker in folded for marker in _FOREIGN_MARKERS)
+
+
+def propose_scope(run_dir: Path) -> dict:
+    """Propose the culvert scope (PDF-03, D-01, D-02): PDF page items from
+    pages.json plus one item per recorded xlsx/xlsm sheet, bucketed into
+    components by label keywords as a PROPOSAL only. Foreign/leftover identity
+    (DG122 marks, 2x2x2 sheet leftovers) is copied into suspect[] with locators
+    instead of being dropped. Nothing is confirmed here: confirmed starts False
+    and filename/page-count/sheet-count never pre-fill include_ids (D-01).
+    Grouping does not add numbers — there is no totals field (D-02)."""
+    run_dir = Path(run_dir)
+    pages_path = run_dir / "culvert" / "pages.json"
+    if not pages_path.exists():
+        raise CulvertError(
+            ["no culvert/pages.json; run the page inventory first (kcs culvert --inventory)"]
+        )
+    pdfimg.require_run_artifact(run_dir, pages_path)
+    inventory = json.loads(pages_path.read_text(encoding="utf-8"))
+    manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    scope: dict = {"confirmed": False}
+    for comp in SCOPE_COMPONENTS:
+        scope[comp] = {"confirmed": False, "items": [], "include_ids": [], "exclude_ids": []}
+    suspect: list[dict] = []
+
+    src = inventory.get("source")
+    sha = inventory.get("sha256")
+    for rec in inventory.get("pages") or []:
+        page_no = rec.get("page")
+        labels = rec.get("identity_labels") or []
+        page_text = " ".join(str(l.get("text") or "") for l in labels)
+        item = {
+            "id": f"{str(sha)[:8]}-p{page_no}",
+            "source": src,
+            "sha256": sha,
+            "page": page_no,
+            "class": rec.get("class"),
+            "ocr_needed": rec.get("ocr_needed"),
+            "label": page_text[:120],
+            "locator": {"page": page_no, "space": LOCATOR_SPACE},
+            "basis": f"pdf page {page_no} label {page_text[:120]!r}",
+        }
+        scope[_component_for(page_text)]["items"].append(item)
+        for label in labels:
+            text = str(label.get("text") or "")
+            if _foreign_token(text):
+                suspect.append(
+                    {
+                        "source": src,
+                        "sha256": sha,
+                        "page": page_no,
+                        "bbox": label.get("bbox"),
+                        "text": text,
+                        "basis": f"page {page_no} bbox {label.get('bbox')}",
+                        "reason": "identity token carries a foreign/leftover marker (DG122/2x2x2)",
+                    }
+                )
+
+    for rec in manifest.get("sources") or []:
+        path = Path(str(rec.get("path") or ""))
+        if path.suffix.lower() not in (".xlsx", ".xlsm"):
+            continue
+        workbook_src = pdfimg.require_recorded_source(run_dir, path)
+        recorded_sha = str(rec.get("sha256") or "")
+        try:
+            import openpyxl
+
+            wb = openpyxl.load_workbook(
+                workbook_src, read_only=True, data_only=True, keep_vba=True
+            )
+        except Exception as e:  # a recorded workbook that cannot be opened
+            raise CulvertError([f"cannot open recorded workbook {workbook_src}: {e}"])
+        try:
+            for index, name in enumerate(wb.sheetnames):
+                ws = wb[name]
+                label_text, label_cell, hits = "", None, []
+                for row in ws.iter_rows(min_row=1, max_row=10):
+                    for cell in row:
+                        value = cell.value
+                        if value is None:
+                            continue
+                        text = str(value)
+                        if not label_text:
+                            label_text, label_cell = text, cell.coordinate
+                        if _foreign_token(text):
+                            hits.append((cell.coordinate, text))
+                item = {
+                    "id": f"{recorded_sha[:8]}-s{index}",
+                    "source": str(workbook_src),
+                    "sha256": recorded_sha,
+                    "sheet": name,
+                    "label": label_text[:120],
+                    "locator": {"sheet": name, "cell": label_cell},
+                    "basis": f"sheet {name} cell {label_cell}",
+                }
+                scope[_component_for(label_text)]["items"].append(item)
+                for coordinate, text in hits:
+                    suspect.append(
+                        {
+                            "source": str(workbook_src),
+                            "sha256": recorded_sha,
+                            "sheet": name,
+                            "cell": coordinate,
+                            "text": text,
+                            "basis": f"sheet {name} cell {coordinate}",
+                            "reason": "sheet header carries a leftover identity (DG122/2x2x2)",
+                        }
+                    )
+        finally:
+            wb.close()
+
+    scope["suspect"] = suspect
+    scope["excluded"] = []
+    target = run_dir / "culvert" / "scope.json"
+    pdfimg.require_run_artifact(run_dir, target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(scope, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return scope
+
+
+def scope_component(run_dir: Path, component: str) -> dict:
+    """One component slice of scope.json, refusing unknown components."""
+    run_dir = Path(run_dir)
+    path = run_dir / "culvert" / "scope.json"
+    if not path.exists():
+        raise CulvertError(
+            ["no culvert/scope.json; run the scope proposal first (kcs culvert --propose-scope)"]
+        )
+    if component not in SCOPE_COMPONENTS:
+        raise CulvertError(
+            [
+                f"unknown component {component!r}; components: " + ", ".join(SCOPE_COMPONENTS)
+            ]
+        )
+    pdfimg.require_run_artifact(run_dir, path)
+    scope = json.loads(path.read_text(encoding="utf-8"))
+    block = scope.get(component)
+    if not isinstance(block, dict) or "confirmed" not in block:
+        raise CulvertError([f"scope.json has no {component} component slice"])
+    return block
+
+
+def approve_scope_component(
+    run_dir: Path,
+    component: str,
+    include_ids,
+    exclude_ids,
+    reviewer: str,
+    driver: str = "cli",
+) -> dict:
+    """Confirm ONE component (D-04): rewrite only that component's
+    confirmed/include_ids/exclude_ids, leave every other component untouched,
+    and append a culvert_scope token hashed on that component slice. The run
+    itself is never marked complete by one component approve."""
+    block = scope_component(run_dir, component)
+    known = {str(item.get("id")) for item in block.get("items") or []}
+    for key, ids in (("include_ids", include_ids), ("exclude_ids", exclude_ids)):
+        unknown = [str(i) for i in ids if str(i) not in known]
+        if unknown:
+            raise CulvertError(
+                [
+                    f"unknown {component} item id(s): {', '.join(unknown)}; proposed ids: "
+                    + (", ".join(sorted(known)) or "none")
+                    + " (D-14 explicit id list)"
+                ]
+            )
+    block["confirmed"] = True
+    block["include_ids"] = [str(i) for i in include_ids]
+    block["exclude_ids"] = [str(i) for i in exclude_ids]
+    scope_path = run_dir / "culvert" / "scope.json"
+    pdfimg.require_run_artifact(run_dir, scope_path)
+    scope = json.loads(scope_path.read_text(encoding="utf-8"))
+    scope[component] = block
+    scope["confirmed"] = all(
+        isinstance(scope.get(c), dict) and scope[c].get("confirmed") is True
+        for c in SCOPE_COMPONENTS
+    )
+    scope_path.write_text(
+        json.dumps(scope, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return _scope_token(component, block, reviewer, driver)
+
+
+def _scope_token(component: str, block: dict, reviewer: str, driver: str) -> dict:
+    """The culvert_scope row shape audit._decision_key reads as
+    culvert:scope:{component}: the hash covers that component's slice of
+    scope.json only, so approving another component never stale-dates this
+    token (D-04)."""
+    row = {
+        "component": component,
+        "summary_hash": summary_hash(block),
+        "approved": True,
+        "gate": "culvert_scope",
+        "reviewer": reviewer,
+    }
+    row.update(
+        official_provenance(
+            "culvert_scope",
+            "culvert_scope_approve",
+            f"culvert scope component {component} approved",
+            block,
             reviewer,
             driver=driver,
         )
