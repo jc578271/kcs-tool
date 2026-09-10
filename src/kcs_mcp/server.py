@@ -566,6 +566,25 @@ def culvert_region_decide(run: str, region_id: str, decision: str) -> str:
 
 
 @mcp.tool()
+def culvert_grid_propose(run: str, region_id: str) -> str:
+    """Propose one vector table grid from a kept region (PDF-05, D-05):
+    find_tables clipped to the region's unrotated rect proposes row/col cells
+    with per-cell locators plus the title/unit rows; unclear structure (no
+    table, or a page-frame/title-block table) stays status pending and cannot
+    be extract-approved. Nothing is approved (D-11)."""
+    return _dumps(ops.op_culvert_grid_propose(run, region_id, driver="mcp"))
+
+
+@mcp.tool()
+def culvert_grid_edit(run: str, grid_id: str, edits: list[dict]) -> str:
+    """Apply D-06 structure edits (split/merge/reassign) to one stored grid:
+    the grid JSON is rewritten so prior extract tokens go stale (MAP-06); no
+    ledger row is appended, no empty cell is filled and the source PDF is never
+    touched (T-09-02)."""
+    return _dumps(ops.op_culvert_grid_edit(run, grid_id, edits, driver="mcp"))
+
+
+@mcp.tool()
 def culvert_propose(
     run: str,
     source: str | None = None,

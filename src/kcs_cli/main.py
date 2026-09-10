@@ -16,6 +16,8 @@ from kcs_core.ops import (
     op_check,
     op_culvert_edit,
     op_culvert_extract_approve,
+    op_culvert_grid_edit,
+    op_culvert_grid_propose,
     op_culvert_inventory,
     op_culvert_propose,
     op_culvert_region_decide,
@@ -357,6 +359,12 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
             op_culvert_region_decide(
                 args.run, args.region_id, "keep" if args.keep_region else "drop"
             )
+        )
+    if args.propose_grid:
+        return render_envelope(op_culvert_grid_propose(args.run, args.region_id))
+    if args.edit_grid:
+        return render_envelope(
+            op_culvert_grid_edit(args.run, args.grid_id, args.edits)
         )
     if args.propose:
         return render_envelope(
@@ -781,7 +789,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--approve-extract",
         action="store_true",
         help="approve the persisted extract proposal with --reviewer and --field-ids "
-        "(MAP-05, D-14)",
+        "(MAP-05, D-14); a grid_id approves its cell ids (PDF-05)",
+    )
+    culvert_action.add_argument(
+        "--propose-grid",
+        action="store_true",
+        help="propose the vector table grid of a kept --region-id: row/col cells "
+        "with per-cell locators plus title/unit rows (PDF-05, D-05)",
+    )
+    culvert_action.add_argument(
+        "--edit-grid",
+        action="store_true",
+        help="apply --edits (JSON list: split/merge/reassign) to --grid-id; the "
+        "grid JSON is rewritten so prior tokens go stale (D-06, MAP-06)",
     )
     culvert_action.add_argument(
         "--reject",
@@ -816,6 +836,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--region-id",
         help="culvert region id (--region optional auto id; --keep-region/"
         "--drop-region and --propose through a kept region require it, D-03)",
+    )
+    p_culvert.add_argument(
+        "--grid-id",
+        help="culvert grid id, one grid per kept region (--edit-grid; PDF-05)",
+    )
+    p_culvert.add_argument(
+        "--edits",
+        help='edits JSON list string, e.g. \'[{"op":"split","rows":[0]}]\' '
+        "(--edit-grid; D-06)",
     )
     p_culvert.add_argument("--evidence-id", help="culvert evidence id (approve/reject/edit)")
     p_culvert.add_argument(

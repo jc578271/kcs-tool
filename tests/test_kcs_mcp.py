@@ -294,6 +294,8 @@ INTEGRATE_TOOLS = {
     "culvert_scope_approve",
     "culvert_region_propose",
     "culvert_region_decide",
+    "culvert_grid_propose",
+    "culvert_grid_edit",
     "pending",
     "host_probe",
 }
@@ -319,6 +321,7 @@ PROPOSAL_APPROVE_NAMES = (
     "culvert_scope_propose",
     "culvert_scope_approve",
     "culvert_region_propose",
+    "culvert_grid_propose",
 )
 
 
@@ -705,6 +708,29 @@ async def test_culvert_inventory_envelope(tmp_path):
         assert page.get("status") != "read"
 
 
+def _culvert_grid_bytes(path):
+    """A small ruled 2x2 table with title/unit cell words (PDF-05; same shape
+    as tests/test_culvert_evidence._grid_pdf)."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=842, height=595)
+    shape = page.new_shape()
+    for x in (100, 250, 400):
+        shape.draw_line(pymupdf.Point(x, 400), pymupdf.Point(x, 460))
+    for y in (400, 430, 460):
+        shape.draw_line(pymupdf.Point(100, y), pymupdf.Point(400, y))
+    shape.finish(color=(0, 0, 0), width=1)
+    shape.commit()
+    page.insert_text((100, 390), "A1", fontsize=10)
+    page.insert_text((210, 390), "mm", fontsize=10)
+    page.insert_text((110, 415), "12", fontsize=10)
+    page.insert_text((260, 415), "C30", fontsize=10)
+    doc.save(str(path))
+    doc.close()
+    return path
+
+
 @pytest.mark.anyio
 async def test_culvert_region_propose_envelope(tmp_path):
     """culvert_region_propose returns the five D-10 envelope keys and the
@@ -752,6 +778,51 @@ async def test_culvert_region_decide_envelope(tmp_path):
     assert set(envelope) == {"status", "data", "artifacts", "checkpoints", "errors"}
     assert envelope["status"] == "ok", envelope
     assert envelope["data"]["status"] == "kept", envelope["data"]
+
+
+@pytest.mark.anyio
+async def test_culvert_grid_propose_envelope(tmp_path):
+    """culvert_grid_propose on a kept ruled-table region returns the five D-10
+    envelope keys with the grid JSON under run/culvert/grids among the
+    artifacts, and culvert_grid_edit accepts the same tool set (D-05, D-06,
+    D-10)."""
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    src = _culvert_grid_bytes(tmp_path / "grid.pdf")
+    run_dir = start_run(tmp_path, [src])
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        region = await session.call_tool(
+            "culvert_region_propose",
+            {"run": str(run_dir), "source": str(src), "page": 0, "rect": "90,380,410,470"},
+        )
+        rid = json.loads(region.content[0].text)["data"]["canonical_payload"]["region_id"]
+        await session.call_tool(
+            "culvert_region_decide",
+            {"run": str(run_dir), "region_id": rid, "decision": "keep"},
+        )
+        result = await session.call_tool(
+            "culvert_grid_propose", {"run": str(run_dir), "region_id": rid}
+        )
+        edited = await session.call_tool(
+            "culvert_grid_edit",
+            {
+                "run": str(run_dir),
+                "grid_id": rid,
+                "edits": [{"op": "reassign", "cells": ["c0"], "component": "body"}],
+            },
+        )
+    envelope = json.loads(result.content[0].text)
+    assert set(envelope) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    assert envelope["status"] == "ok", envelope
+    assert any(
+        "culvert" in str(a) and "grids" in str(a) for a in envelope["artifacts"]
+    ), envelope["artifacts"]
+    grid = envelope["data"]["canonical_payload"]
+    assert grid["status"] == "proposed" and grid["cells"], grid
+    edit_env = json.loads(edited.content[0].text)
+    assert set(edit_env) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    assert edit_env["status"] == "ok", edit_env
 
 
 @pytest.mark.anyio
