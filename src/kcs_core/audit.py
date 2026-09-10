@@ -361,6 +361,21 @@ def _decision_key(ledger: str, row: dict) -> str:
             return f"pdf:calibration:{sid}" if sid else "pdf:calibration"
         if gate == "pdf_geometry":
             return f"pdf:geometry:{sid}" if sid else "pdf:geometry"
+        # Phase 09 (D-16 two content keys): culvert evidence gates are their
+        # own namespace — a culvert token must never fall through to the
+        # areas:confirm lookup, which would license the wrong domain (T-09-07).
+        if gate == "culvert_extract":
+            eid = row.get("evidence_id") or sid
+            return f"culvert:extract:{eid}" if eid else "culvert:extract"
+        if gate == "culvert_operand":
+            oid = row.get("evidence_id") or row.get("operand_id") or sid
+            return f"culvert:operand:{oid}" if oid else "culvert:operand"
+        if gate == "culvert_scope":
+            comp = row.get("component") or sid
+            return f"culvert:scope:{comp}" if comp else "culvert:scope"
+        if gate == "culvert_convention":
+            region = row.get("region_id") or sid
+            return f"culvert:convention:{region}" if region else "culvert:convention"
         return f"areas:confirm:{sid}" if sid else "areas:confirm"
     if ledger == "remaining_approvals":
         return "remaining:approve"
@@ -390,6 +405,14 @@ def _current_hashes(run_dir: Path) -> dict[str, str]:
             if isinstance(cal, dict):
                 current[f"pdf:calibration:{sid}"] = summary_hash(cal)
                 current[f"pdf:geometry:{sid}"] = summary_hash(data)
+    # Phase 09 (D-16): a culvert extract token matches its proposal JSON now on
+    # disk; operand hashes land with plan 09-06.
+    culvert_proposals = run_dir / "culvert" / "proposals"
+    if culvert_proposals.is_dir():
+        for f in sorted(culvert_proposals.glob("*.json")):
+            data = _load(f)
+            eid = (data or {}).get("evidence_id") or f.stem
+            current[f"culvert:extract:{eid}"] = summary_hash(data)
     remaining = _load(run_dir / "remaining.json")
     if remaining and remaining.get("remaining_payload_hash"):
         current["remaining:approve"] = remaining["remaining_payload_hash"]

@@ -433,13 +433,14 @@ def test_pdf04_derotated_rect_contains_words(tmp_path):
             and render.y0 <= w[1]
             and w[3] <= render.y1
         ]
+        # derotation needs a live page: stay inside the open document
+        unrot = culvert.derotate_user_rect(page, render_rect)
     finally:
         doc.close()
     # the raw render-space rect is not the success path against word bboxes
     assert "KM122+000" not in raw_inside
-    unrot = culvert.derotate_user_rect(page, render_rect)
-    assert RECT[0] <= unrot[0] and unrot[2] <= RECT[2]
-    assert RECT[1] <= unrot[1] and unrot[3] <= RECT[3]
+    for got, want in zip(unrot, RECT):
+        assert abs(got - Decimal(str(want))) <= Decimal("0.01")
     env = ops.op_culvert_propose(str(run_dir), str(src), 0, render_rect)
     assert env["status"] == "ok", env
     record = json.loads(_proposals(run_dir)[0].read_text(encoding="utf-8"))
@@ -449,11 +450,20 @@ def test_pdf04_derotated_rect_contains_words(tmp_path):
 def test_pdf04_locator_records_rotation_and_space(tmp_path):
     """Every proposal locator declares space unrotated_mediabox, the page
     rotation, and mediabox/cropbox/bbox as four Decimal strings (PDF-04)."""
+    import pymupdf
+
     from kcs_core import culvert, ops
 
     src = _rotated_pdf(tmp_path / "rot.pdf")
     run_dir = start_run(tmp_path, [src])
-    env = ops.op_culvert_propose(str(run_dir), str(src), 0, RECT)
+    # the op treats every caller rect as render space and derotates it
+    doc = pymupdf.open(src)
+    try:
+        render = pymupdf.Rect(*RECT) * doc[0].rotation_matrix
+    finally:
+        doc.close()
+    render_rect = [render.x0, render.y0, render.x1, render.y1]
+    env = ops.op_culvert_propose(str(run_dir), str(src), 0, render_rect)
     assert env["status"] == "ok", env
     record = json.loads(_proposals(run_dir)[0].read_text(encoding="utf-8"))
     loc = record["locator"]

@@ -17,9 +17,10 @@ from types import SimpleNamespace
 
 from shapely.geometry import Polygon
 
-from kcs_core import pdfimg, template_map
+from kcs_core import culvert, pdfimg, template_map
 from kcs_core.audit import AuditError, build_audit
 from kcs_core.area import AreaError, compute_areas, preview_lobe_candidates
+from kcs_core.culvert import CulvertError
 from kcs_core.cad import CadError, parse_dxf, require_working_dxf
 from kcs_core.calc import VolumeError, compute_aea
 from kcs_core.dossier import (
@@ -1240,8 +1241,185 @@ def op_pending(run: str) -> dict:
                         "action": "approve",
                     }
                 )
+    prop_dir = target / "culvert" / "proposals"
+    if prop_dir.is_dir():
+        for path in sorted(prop_dir.glob("*.json")):
+            proposal = _load_json(path)
+            if not proposal:
+                continue
+            eid = str(proposal.get("evidence_id") or path.stem)
+            decided = [
+                r
+                for r in rows
+                if r.get("gate") == "culvert_extract" and r.get("evidence_id") == eid
+            ]
+            if any(token_valid(r, proposal) for r in decided):
+                continue  # a currently approved token: nothing pending (D-14)
+            if any(r.get("summary_hash") == summary_hash(proposal) for r in decided):
+                # this exact content was refused — the ledger resolved the
+                # proposal; the next step is a NEW proposal, never a second
+                # approve/reject of the refused content (D-04).
+                action = "re-propose"
+            else:
+                action = "approve or reject"
+            items.append(
+                {
+                    "gate": "culvert_extract",
+                    "evidence_id": eid,
+                    "artifact": str(path),
+                    "action": action,
+                }
+            )
     return envelope(
         "paused" if items else "ok", data={"pending_count": len(items), "pending": items}
+    )
+
+
+# ---------------------------------------------------------------------------
+# culvert evidence (Phase 09, ING-07, MAP-05, MAP-06): one core for the CLI
+# culvert subcommand and the MCP culvert_* tools. A proposal op never appends
+# approvals.json (D-11); the culvert_extract gate rides the checkpoint and the
+# approve/reject ops write append-only rows (MAP-06). Culvert numbers never
+# touch the nền calibration/tim/AEA helpers (PDF-06, D-13).
+# ---------------------------------------------------------------------------
+
+
+def op_culvert_propose(run: str, source, page: int, rect, driver: str = "cli") -> dict:
+    """Propose culvert evidence fields from vector PDF words (D-03): raw token
+    plus Decimal string, locator in unrotated mediabox space, nothing approved.
+    verify_sources runs first — a locked run refuses here (ING-07)."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        records = culvert.propose_fields(run_dir, Path(source), page, _pdf_rect(rect))
+    except (CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    artifacts = [
+        str(run_dir / "culvert" / "proposals" / f"{r['evidence_id']}.json")
+        for r in records
+    ]
+    if not records:
+        return envelope("ok", data={"evidence_ids": []}, artifacts=artifacts)
+    first = records[0]
+    triple = _proposal_triple(
+        first,
+        f"culvert field proposal {first['evidence_id']}: raw={first['raw']!r}",
+    )
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=artifacts,
+        checkpoints=[
+            {
+                "gate": "culvert_extract",
+                "action": "approve",
+                "evidence_id": first["evidence_id"],
+                **triple,
+            }
+        ],
+    )
+
+
+def op_culvert_extract_approve(
+    run: str, evidence_id, reviewer=None, field_ids=None, driver: str = "cli"
+) -> dict:
+    """Approve one culvert extract proposal (MAP-05, D-14): the official
+    reviewer gate runs first, then field_ids must be a non-empty subset of the
+    proposal's field ids — unknown ids error naming candidates and omitted
+    fields stay proposed. The token is append-only (MAP-06)."""
+    run_dir = resolve_run(run)
+    if not evidence_id:
+        return envelope("error", errors=["--evidence-id is required with --approve-extract"])
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
+    ids = field_ids if isinstance(field_ids, list) else _lobe_ids(field_ids)
+    if not ids:
+        return envelope(
+            "error",
+            errors=["--field-ids is required with --approve-extract (D-14 explicit field list)"],
+        )
+    try:
+        record = culvert.load_proposal(run_dir, evidence_id)
+    except (CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    allowed = record.get("fields") or [record.get("evidence_id")]
+    unknown = [str(i) for i in ids if i not in allowed]
+    if unknown:
+        return envelope(
+            "error",
+            errors=[
+                f"unknown field ids: {', '.join(unknown)}; proposed fields: "
+                + ", ".join(str(a) for a in allowed)
+                + " (D-14)"
+            ],
+        )
+    try:
+        write_approvals(
+            run_dir,
+            culvert._culvert_token(evidence_id, record, "culvert_extract", reviewer, driver),
+        )
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", artifacts=[str(run_dir / "approvals.json")])
+
+
+def op_culvert_reject(
+    run: str, evidence_id, reason: str | None = None, reviewer=None, driver: str = "cli"
+) -> dict:
+    """Record a culvert extract refusal as an append-only approvals.json row
+    (MAP-05, D-04): reviewer gate and reason required, provenance splatted at
+    row level, the proposal itself unchanged."""
+    run_dir = resolve_run(run)
+    if not evidence_id:
+        return envelope("error", errors=["--evidence-id is required with --reject"])
+    if not reason:
+        return envelope("error", errors=["--reason is required with --reject"])
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
+    try:
+        record = culvert.load_proposal(run_dir, evidence_id)
+    except (CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    try:
+        write_approvals(
+            run_dir,
+            culvert._culvert_token(
+                evidence_id,
+                record,
+                "culvert_extract",
+                reviewer,
+                driver,
+                approved=False,
+                reason=reason,
+            ),
+        )
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", artifacts=[str(run_dir / "approvals.json")])
+
+
+def op_culvert_edit(run: str, evidence_id, patches, driver: str = "cli") -> dict:
+    """Rewrite one proposal in place (value/raw/status): the content hash
+    changes so prior tokens go stale, no ledger row is appended (edit is not an
+    approve, MAP-06)."""
+    run_dir = resolve_run(run)
+    if not evidence_id:
+        return envelope("error", errors=["--evidence-id is required with --edit"])
+    try:
+        record = culvert.edit_fields(run_dir, evidence_id, _json_arg(patches))
+    except (CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    triple = _proposal_triple(record, f"culvert proposal {evidence_id} edited")
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=[str(run_dir / "culvert" / "proposals" / f"{evidence_id}.json")],
     )
 
 
