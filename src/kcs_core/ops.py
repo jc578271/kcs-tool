@@ -1736,6 +1736,35 @@ def op_culvert_grid_edit(run: str, grid_id, edits, driver: str = "cli") -> dict:
     )
 
 
+def op_culvert_xlsx_read(run: str, source, sheet=None) -> dict:
+    """Read one recorded culvert XLSX source as per-cell evidence (ING-08,
+    D-08): dual-open with openpyxl distinguishes value/formula/cached, the
+    Tokenizer lists direct operands, and a missing cache stays the per-cell
+    issue no_numeric_cache while neighbouring cells keep reading (no fail-all,
+    D-09). verify_sources runs first — a locked run refuses here (ING-07).
+    Nothing is saved, recalculated or opened through Excel COM (D-10)."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        read = culvert.read_xlsx_evidence(run_dir, Path(source), sheet=sheet)
+    except (CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok",
+        data={
+            "source": read["source"],
+            "sha256": read["sha256"],
+            "sheets": read["sheets"],
+            "cells": read["cells"],
+        },
+        artifacts=read["artifacts"],
+    )
+
+
 def op_host_probe(run: str, probe, root=None) -> dict:
     """Record one MCP host elicitation-probe observation verbatim (MAP-07,
     D-02, T-08-01) as runs/<run>/host_probe.json. The host round-trip lives in

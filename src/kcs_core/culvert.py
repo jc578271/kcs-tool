@@ -10,7 +10,9 @@ import re
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+import openpyxl
 import pymupdf
+from openpyxl.formula.tokenizer import Tokenizer
 
 from kcs_core import pdfimg
 from kcs_core.pdfimg import PdfImgError
@@ -1271,3 +1273,219 @@ def _scope_token(component: str, block: dict, reviewer: str, driver: str) -> dic
         )
     )
     return row
+
+
+# ---------------------------------------------------------------------------
+# ING-08 per-cell XLSX evidence (D-08, D-09, D-10): openpyxl dual-open reads
+# the cached value and the formula text of every used cell, the Tokenizer
+# lists the direct RANGE operands, and every problem stays a PER-CELL issue —
+# no fail-all, no neighbour fill, no zero, no recalculation, no Excel COM.
+# ---------------------------------------------------------------------------
+
+_SHEET_QUALIFIED = re.compile(r"^(?:'((?:[^']|'')+)'|([^!\[\]]+))!(.+)$")
+_SUPPLEMENT_KEYS = (
+    "value",
+    "origin",
+    "cache_missing_original",
+    "source_locator",
+    "source_sha256",
+    "evidence_id",
+)
+
+
+def _operand_sheet(token: str) -> str | None:
+    """The sheet prefix of a RANGE token ('Data'!A1, Data!A1, 'My Sheet'!A1:A2),
+    else None for an unqualified operand ($W$4:$W$17, A1:A2). A workbook-level
+    external reference ([1]Sheet!A1) carries the [n] index into the sheet name
+    so the caller can refuse it."""
+    match = _SHEET_QUALIFIED.match(token)
+    if not match:
+        return None
+    quoted, plain = match.group(1), match.group(2)
+    sheet = quoted.replace("''", "'") if quoted is not None else plain
+    return sheet.strip() if sheet is not None else None
+
+
+def _unquote_operand(token: str) -> str:
+    """'Data'!A1 -> Data!A1: the sheet name is stored unquoted so the operand
+    list reads like the formula the engineer sees; $ markers and the spill
+    range stay verbatim (RESEARCH Pitfall 5)."""
+    match = _SHEET_QUALIFIED.match(token)
+    if match and match.group(1) is not None:
+        return f"{match.group(1).replace(chr(39) + chr(39), chr(39))}!{match.group(3)}"
+    return token
+
+
+def cell_record(ws_cached, ws_formula, coord: str, sheet: str) -> dict:
+    """One per-cell evidence record (ING-08, D-09, D-10): the raw literal, the
+    Decimal-normalised value, the formula text and the cached value stay
+    distinguished. Direct operands are the Tokenizer RANGE tokens (sheet-
+    qualified refs verbatim). A formula without a usable numeric cache stays
+    the per-cell issue no_numeric_cache while neighbouring cells keep reading
+    (no fail-all, D-09); a RANGE whose sheet does not resolve inside the
+    workbook is external_ref_unverified (never opened, D-10); an ArrayFormula
+    records formula from .text and spill_ref from .ref; a Tokenizer failure is
+    formula_unclear. Nothing is recalculated here (D-10)."""
+    fcell = ws_formula[coord]
+    record = {
+        "sheet": sheet,
+        "address": coord,
+        "locator": {"sheet": sheet, "address": coord},
+        "raw": None,
+        "value": None,
+        "formula": None,
+        "cached": None,
+        "operands": [],
+        "issue": None,
+    }
+    fval = fcell.value
+    cached = ws_cached[coord].value
+    if hasattr(fval, "text"):
+        # openpyxl.worksheet.formula.ArrayFormula: formula from .text, the
+        # spill range from .ref (RESEARCH Pitfall 4)
+        formula_text = str(fval.text)
+    elif fcell.data_type != "f":
+        raw = str(fval)
+        record["raw"] = raw
+        record["value"] = _decimal_str(raw)
+        return record
+    else:
+        formula_text = str(fval)
+    record["formula"] = formula_text
+    if cached is not None:
+        record["cached"] = str(cached)
+        record["value"] = _decimal_str(cached)
+    if hasattr(fval, "ref"):
+        record["spill_ref"] = str(fval.ref)
+    try:
+        tokens = Tokenizer(formula_text)
+        record["operands"] = [
+            _unquote_operand(t.value) for t in tokens.items if t.subtype == "RANGE"
+        ]
+    except Exception:
+        record["issue"] = "formula_unclear"
+        return record
+    sheet_names = {str(s).casefold() for s in ws_cached.parent.sheetnames}
+    for token in record["operands"]:
+        if token.startswith("["):
+            # a workbook-level external reference is never opened or updated
+            # (D-10, T-09-08)
+            record["issue"] = "external_ref_unverified"
+            record["missing_sheet"] = token
+            return record
+        ref = _operand_sheet(token)
+        if ref and ref.casefold() not in sheet_names:
+            # a sheet-qualified RANGE whose sheet is not in the workbook is
+            # never opened and never updated (D-10, T-09-08)
+            record["issue"] = "external_ref_unverified"
+            record["missing_sheet"] = ref
+            return record
+    if record["value"] is None:
+        # no usable numeric cache (missing OR cached text/empty, Pitfall 3):
+        # the issue stays and the human supplies the number later (D-09)
+        record["issue"] = "no_numeric_cache"
+    elif hasattr(fval, "ref"):
+        # a cached array formula still needs its spill reviewed (D-10)
+        record["issue"] = "array_formula"
+    return record
+
+
+def _xlsx_json_path(run_dir: Path, sha: str, sheet: str) -> Path:
+    """run/culvert/xlsx/{sha256[:8]}-{sheet}.json, refusing a traversal-shaped
+    sheet name before any path is built (T-09-06; _region_json_path shape)."""
+    name = f"{sha[:8]}-{sheet}"
+    if not pdfimg._valid_section_name(name):
+        raise CulvertError(
+            [f"invalid sheet name {sheet!r} for an xlsx artifact path (T-09-06)"]
+        )
+    path = Path(run_dir) / "culvert" / "xlsx" / f"{name}.json"
+    pdfimg.require_run_artifact(run_dir, path)
+    return path
+
+
+def _prior_cells(run_dir: Path, sha: str, sheet: str) -> dict:
+    """Existing cell records of this same artifact keyed by address — the
+    human_supplement facts a re-read of the unchanged source must carry
+    forward (D-09)."""
+    path = Path(run_dir) / "culvert" / "xlsx" / f"{sha[:8]}-{sheet}.json"
+    if not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(c.get("address")): dict(c) for c in payload.get("cells") or []}
+
+
+def read_xlsx_evidence(run_dir: Path, source, sheet=None) -> dict:
+    """Read one recorded XLSX source as per-cell evidence (ING-08, D-08):
+    dual-open data_only=True (cached numbers) and data_only=False (formula
+    text) with keep_vba, NEVER saving, never updating external links and never
+    calling Excel COM. Every used cell of the named sheet (or every sheet when
+    sheet is None) becomes a cell_record; a formula whose cache is missing
+    stays the per-cell issue no_numeric_cache and the neighbouring numeric
+    cells keep reading — the tabular fail-all contract is NOT copied here.
+    Artifacts land at run/culvert/xlsx/{sha256[:8]}-{sheet}.json through
+    require_run_artifact after require_recorded_source; a recorded
+    human_supplement on the same cell survives the re-read (D-09)."""
+    run_dir = Path(run_dir)
+    src = pdfimg.require_recorded_source(run_dir, Path(source))  # WR-02, T-09-02
+    sha = sha256_file(src)
+    wb_cached = openpyxl.load_workbook(src, data_only=True, keep_vba=True)
+    wb_formula = openpyxl.load_workbook(src, data_only=False, keep_vba=True)
+    cells: list[dict] = []
+    sheets: list[str] = []
+    artifacts: list[str] = []
+    try:
+        names = [str(s) for s in wb_cached.sheetnames]
+        if sheet is not None and str(sheet) not in names:
+            raise CulvertError(
+                [f"missing sheet {sheet}; sheets: " + ", ".join(names)]
+            )
+        sheets = [str(sheet)] if sheet is not None else names
+        for name in sheets:
+            path = _xlsx_json_path(run_dir, sha, name)
+            prior = _prior_cells(run_dir, sha, name)
+            ws_cached = wb_cached[name]
+            ws_formula = wb_formula[name]
+            records: list[dict] = []
+            for row in ws_formula.iter_rows():
+                for c in row:
+                    if c.value is None or (
+                        isinstance(c.value, str) and not c.value.strip()
+                    ):
+                        continue
+                    record = cell_record(ws_cached, ws_formula, c.coordinate, name)
+                    old = prior.get(record["address"])
+                    if old and old.get("origin") == "human_supplement":
+                        # the supplement is a run fact over the unchanged
+                        # source, not session state (D-09)
+                        for key in _SUPPLEMENT_KEYS:
+                            if key in old:
+                                record[key] = old[key]
+                        record["issue"] = None
+                    record["id"] = f"{sha[:8]}-x-{name}-{record['address']}"
+                    records.append(record)
+            payload = {
+                "source": str(src),
+                "sha256": sha,
+                "sheet": name,
+                "excerpt": "per-cell data excerpt (not an Excel screenshot; D-08)",
+                "cells": records,
+            }
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            artifacts.append(str(path))
+            cells.extend(records)
+    finally:
+        wb_cached.close()
+        wb_formula.close()
+    return {
+        "source": str(src),
+        "sha256": sha,
+        "sheets": sheets,
+        "cells": cells,
+        "artifacts": artifacts,
+    }
