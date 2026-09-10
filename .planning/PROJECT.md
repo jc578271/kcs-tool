@@ -130,6 +130,11 @@ Tạo ra số liệu khối lượng nền đường và vật liệu cống có
 | Preview overlay DXF là identity D-14 (envelope + upper reference); component_id là xdata appid-KCS + trong JSON hash | Nhãn D-15 (class/index/side/thickness); token gắn preview_canonical hash (D-15) | — Phase 4 (locked) |
 | Range gate là license commit duy nhất, gắn {section_id: preview_hash}; commit.json một output_path .dwg | Sequential preview không cross-invalidate; core không bao giờ mở/ghi DWG; host AutoCAD vẽ bản sao (D-16, T-04-01) | — Phase 4 (locked) |
 | Dossier chain clip→fill→cell_diff→manifest→PDF→promote; mọi bản sao là DIAGNOSTIC trước duyệt | Official XLSM/PDF chỉ được promote sau token nội dung (summary_hash + sha256); cell_diff bẩn từ chối export; template nguồn byte-identical (CR-01, D-05, D-09, D-13) | — Phase 5 (locked) |
+| Culvert proposal chỉ là bằng chứng, không phải khối lượng | Đề xuất từ PDF/XLSX không bao giờ đi qua helper tim/datum/AEA (PDF-06, D-13); số đề xuất phải được con người duyệt trước khi trở thành operand (Phase 9) | — Phase 9 (locked) |
+| conflict_group chỉ là khóa nhóm của kỹ sư, không phải phê duyệt | Đề xuất giá trị mâu thuẫn lưu cả hai dưới cùng group; approve từ chối khi group còn bất đồng — không chọn bên thắng (D-16, T-09-07) | — Phase 9 (locked) |
+| Evidence id được resolve ngược artifact run, không parse id | `_proposal_path` từ chối `/`, `\`, `.`/`..` trước mọi read/write (guard CR-01 dùng `_valid_section_name`); id ngoài proposals/ không thể chạm approvals.json (T-09-03, T-09-06) | — Phase 9 (locked) |
+| Không có hold-out đã khóa ⇒ `accuracy_not_demonstrated` | EVAL-01/02/03 không thể đóng khi thiếu mẫu độc lập; docs eval ghi nguồn development-only, không sao chép số đáp án (Phase 9-07) | — Phase 9 (locked) |
+| human_evidence mặc định trung thực `agent_param`/`human_confirmed: false` | Mỗi quyết định ghi đúng cơ chế thật; agent không thể tự xác nhận người (MAP-07, D-01, D-02) | — Phase 9 (locked) |
 
 ## Evolution
 
@@ -149,4 +154,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-09-09 after user approval of the 38-requirement list and six-phase v1.1 roadmap; ready to plan Phase 08, not implementation acceptance.*
+*Last updated: 2026-09-11 after Phase 9 (vector PDF and XLSX evidence) — verification passed 8/8, UAT 1/1, CR-01 patched; ready to plan Phase 10, not implementation acceptance.*
