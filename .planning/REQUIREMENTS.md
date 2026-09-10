@@ -44,8 +44,8 @@ Mỗi ID dưới đây phải được ánh xạ đúng một phase bắt đầu
 
 ### D. Sửa, duyệt và hiệu lực quyết định
 
-- [ ] **MAP-05**: Kỹ sư xem bằng chứng nguồn cạnh đề xuất PDF/XLSX, sửa hoặc từ chối các trường/lưới/toán hạng, rồi xác nhận nội dung cụ thể trước khi chúng được dùng cho khối lượng được chấp thuận.
-- [ ] **MAP-06**: Kỹ sư được yêu cầu duyệt lại phần phụ thuộc khi đổi nguồn, tập trang, toán hạng, đơn vị, quy tắc hay kết quả; token cũ không cấp quyền cho nội dung mới và lịch sử quyết định không bị ghi đè.
+- [x] **MAP-05**: Kỹ sư xem bằng chứng nguồn cạnh đề xuất PDF/XLSX, sửa hoặc từ chối các trường/lưới/toán hạng, rồi xác nhận nội dung cụ thể trước khi chúng được dùng cho khối lượng được chấp thuận.
+- [x] **MAP-06**: Kỹ sư được yêu cầu duyệt lại phần phụ thuộc khi đổi nguồn, tập trang, toán hạng, đơn vị, quy tắc hay kết quả; token cũ không cấp quyền cho nội dung mới và lịch sử quyết định không bị ghi đè.
 - [x] **MAP-07**: Kỹ sư thực sự quyết định các checkpoint nghiệp vụ trong luồng AGY; bằng chứng duyệt ghi nội dung/hash và hành động của người, không coi việc agent tự điền tên reviewer hoặc tự gọi approve là xác nhận con người; đóng Phase 08 qua human override "bỏ qua human_needed" (Branch A quyết định trước đó được miễn cưỡng đóng carryover; elicitation-accept đầy đủ thực hiện trong Phase 13 E2E).
 
 ### E. Khối lượng cống theo cấu kiện và vật liệu
@@ -162,8 +162,8 @@ Giữ backlog cũ, chưa ánh xạ vào roadmap v1.1. `PDF-01` đã được nâ
 | PDF-05 | Phase 09 | Complete |
 | ING-08 | Phase 09 | Complete |
 | PDF-06 | Phase 09 | Complete |
-| MAP-05 | Phase 09 | Pending |
-| MAP-06 | Phase 09 | Pending |
+| MAP-05 | Phase 09 | Complete |
+| MAP-06 | Phase 09 | Complete |
 | PDF-07 | Phase 10 | Pending |
 | PDF-08 | Phase 10 | Pending |
 | PDF-09 | Phase 10 | Pending |

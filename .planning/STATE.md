@@ -5,17 +5,17 @@ milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 09
 current_phase_name: Vector PDF and XLSX Evidence
 current_plan: 7
-status: executing
-stopped_at: Completed 09-06-PLAN.md
-last_updated: "2026-09-10T06:57:57.400Z"
+status: verifying
+stopped_at: Completed 09-07-PLAN.md
+last_updated: "2026-09-10T07:09:59.661Z"
 last_activity: 2026-09-10
 last_activity_desc: Phase 09 execution started
-state_head: 2366a1be17aa10584a12a232de33b3f5e8250eeb
+state_head: 2fa59d386423fe2327a722f25705e563f763e173
 progress:
   total_phases: 6
   completed_phases: 0
   total_plans: 12
-  completed_plans: 11
+  completed_plans: 12
   percent: 0
 ---
 
@@ -34,7 +34,7 @@ Phase: 09 (Vector PDF and XLSX Evidence) — EXECUTING
 Current Plan: 7
 Total Plans in Phase: 7
 Current Phase: 09
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-09-10 — Phase 09 execution started
 
 Progress: [░░░░░░░░░░] 0% (milestone v1.1)
@@ -117,6 +117,7 @@ Progress: [░░░░░░░░░░] 0% (milestone v1.1)
 | Phase 09-04 P04 | 17 | 3 tasks | 7 files |
 | Phase 09-05 P05 | 23min | 3 tasks | 7 files |
 | Phase 09-06 P06 | 26min | 2 tasks | 7 files |
+| Phase 09-07 P07 | 8min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -220,6 +221,8 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 09]: [Phase 09-05]: Cell ids resolve by scanning run/culvert/xlsx artifacts ({sha8}-x-{sheet}-{address}); the workbook filename is never read — propose_roles reads row-1 header text only, so a Chuan-style name can never set a role (T-09-03)
 - [Phase 09]: Approving a convention table writes only a culvert_convention token over the stored table and approves no value; operand approve requires that row plus explicit extract-confirmed field_ids, and a disagreeing conflict_group blocks operand with both values stored (PDF-06, D-13, D-14, D-16) — Approving a convention table writes only a culvert_convention token over the stored table and approves no value; operand approve requires that row plus explicit extract-confirmed field_ids, and a disagreeing conflict_group blocks operand with both values stored (PDF-06, D-13, D-14, D-16)
 - [Phase 09]: Operand license scope is persisted in run/culvert/operands/{eid}.json with field_ids; audit recomputes hashes over current content with the stored field list so edits stale-date the token without ledger circularity (D-14, T-09-07) — Operand license scope is persisted in run/culvert/operands/{eid}.json with field_ids; audit recomputes hashes over current content with the stored field list so edits stale-date the token without ledger circularity (D-14, T-09-07)
+- [Phase 09-07]: 09-07: Eval prep records KM122 (PDF + 3 XLSX) as development-only sources with RESEARCH sha256 prefixes and milestone status accuracy_not_demonstrated; no C30/crushed-stone digits copied into eval docs as expected values — MAP-05/MAP-06 close-out requires eval prep without assigned answers; REQUIREMENTS.md acceptance contract and T-09-09 mitigation
+- [Phase 09-07]: 09-07: Task 2 read-only regression produced no file change, so no separate task commit was made; evidence (37 + 414 passed, tests/golden byte-identical) recorded in 09-07-SUMMARY.md — An empty commit adds no audit value; the SUMMARY coverage block carries the regression evidence
 
 ### Pending Todos
 
@@ -250,6 +253,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-10T06:57:39.751Z
-Stopped at: Completed 09-06-PLAN.md
+Last session: 2026-09-10T07:09:59.616Z
+Stopped at: Completed 09-07-PLAN.md
 Resume file: None
