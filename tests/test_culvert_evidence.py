@@ -490,7 +490,9 @@ def test_d04_component_approve_leaves_others_unconfirmed(tmp_path):
     assert after["body"]["include_ids"] == ids
     for comp in ("headwall", "lining", "joint", "unclassified"):
         assert after[comp]["confirmed"] is False, comp
-        assert after[comp]["items"], comp
+        # the pending lists stay exactly as proposed, with their basis
+        assert after[comp]["items"] == scope[comp]["items"], comp
+        assert after[comp].get("include_ids") == scope[comp].get("include_ids"), comp
     assert after["suspect"] and all(s.get("basis") for s in after["suspect"])
     assert after["confirmed"] is not True
     scope_rows = [r for r in _approvals(run_dir) if r.get("gate") == "culvert_scope"]

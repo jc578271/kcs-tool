@@ -413,6 +413,16 @@ def _current_hashes(run_dir: Path) -> dict[str, str]:
             data = _load(f)
             eid = (data or {}).get("evidence_id") or f.stem
             current[f"culvert:extract:{eid}"] = summary_hash(data)
+    # PDF-03/D-04: a culvert_scope token matches its component's slice of
+    # scope.json, so approving one component never stale-dates another's token.
+    from kcs_core.culvert import SCOPE_COMPONENTS
+
+    scope = _load(run_dir / "culvert" / "scope.json")
+    if isinstance(scope, dict):
+        for comp in SCOPE_COMPONENTS:
+            block = scope.get(comp)
+            if isinstance(block, dict) and "confirmed" in block:
+                current[f"culvert:scope:{comp}"] = summary_hash(block)
     remaining = _load(run_dir / "remaining.json")
     if remaining and remaining.get("remaining_payload_hash"):
         current["remaining:approve"] = remaining["remaining_payload_hash"]

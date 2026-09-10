@@ -1241,6 +1241,21 @@ def op_pending(run: str) -> dict:
                         "action": "approve",
                     }
                 )
+    scope = _load_json(target / "culvert" / "scope.json")
+    if isinstance(scope, dict):
+        for comp in culvert.SCOPE_COMPONENTS:
+            block = scope.get(comp)
+            if isinstance(block, dict) and block.get("confirmed") is not True:
+                # D-04: every unconfirmed component stays a decision item until
+                # its own approve — one component's approve never empties this.
+                items.append(
+                    {
+                        "gate": "culvert_scope",
+                        "component": comp,
+                        "artifact": str(target / "culvert" / "scope.json"),
+                        "action": "approve",
+                    }
+                )
     prop_dir = target / "culvert" / "proposals"
     if prop_dir.is_dir():
         for path in sorted(prop_dir.glob("*.json")):
@@ -1305,6 +1320,83 @@ def op_culvert_inventory(run: str, source) -> dict:
         data=inventory,
         artifacts=[str(run_dir / "culvert" / "pages.json")],
     )
+
+
+def op_culvert_scope_propose(run: str) -> dict:
+    """Propose the culvert scope (PDF-03, D-01, D-02): PDF page items plus one
+    item per recorded xlsx/xlsm sheet, grouped by component as a PROPOSAL only.
+    Foreign/leftover identity (DG122 marks, 2x2x2 sheet headers) stays visible
+    in suspect[]; nothing is confirmed here — filename, page-count and
+    sheet-count never pre-fill include_ids (D-01). A proposal op: never appends
+    approvals.json (D-11); the culvert_scope gate rides the checkpoint."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        scope = culvert.propose_scope(run_dir)
+    except (CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    components = culvert.SCOPE_COMPONENTS
+    item_count = sum(len(scope[c].get("items") or []) for c in components)
+    triple = _proposal_triple(
+        scope,
+        f"culvert scope proposal: {item_count} item(s) across components, "
+        f"{len(scope.get('suspect') or [])} suspect; nothing confirmed (D-01)",
+    )
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=[str(run_dir / "culvert" / "scope.json")],
+        checkpoints=[{"gate": "culvert_scope", "action": "approve", **triple}],
+    )
+
+
+def op_culvert_scope_approve(
+    run: str,
+    reviewer=None,
+    component: str | None = None,
+    include_ids=None,
+    exclude_ids=None,
+    driver: str = "cli",
+) -> dict:
+    """Confirm ONE culvert scope component (D-04): the official reviewer gate
+    runs first, then only that component's confirmed/include_ids/exclude_ids
+    are rewritten and the culvert_scope token hashes that component's slice of
+    scope.json — every other component stays unconfirmed with its pending
+    lists, and the run is never marked complete by one approve (D-04)."""
+    run_dir = resolve_run(run)
+    if not component:
+        return envelope(
+            "error",
+            errors=[
+                "--component is required with --approve-scope; components: "
+                + ", ".join(culvert.SCOPE_COMPONENTS)
+            ],
+        )
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
+    ids = include_ids if isinstance(include_ids, list) else (_lobe_ids(include_ids) or [])
+    excl = exclude_ids if isinstance(exclude_ids, list) else (_lobe_ids(exclude_ids) or [])
+    try:
+        # WR-01: an official decision hash-guards the recorded sources first.
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        token = culvert.approve_scope_component(
+            run_dir, component, ids, excl, reviewer, driver=driver
+        )
+    except (CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    try:
+        write_approvals(run_dir, token)
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", artifacts=[str(run_dir / "culvert" / "scope.json"), str(run_dir / "approvals.json")])
 
 
 def op_culvert_propose(run: str, source, page: int, rect, driver: str = "cli") -> dict:
