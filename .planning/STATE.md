@@ -5,16 +5,16 @@ milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 09
 current_phase_name: Vector PDF and XLSX Evidence
 status: executing
-stopped_at: Completed 09-01-PLAN.md
-last_updated: "2026-09-10T04:42:20.775Z"
+stopped_at: Completed 09-02-PLAN.md
+last_updated: "2026-09-10T05:02:30.810Z"
 last_activity: 2026-09-10
 last_activity_desc: Phase 09 execution started
-state_head: c1797ec5d6626f8a83ee10990a35d6738676c79d
+state_head: dd9648c9e7af75bd69580eb8d195223a761d68f8
 progress:
   total_phases: 6
   completed_phases: 0
   total_plans: 12
-  completed_plans: 6
+  completed_plans: 7
   percent: 0
 ---
 
@@ -109,6 +109,7 @@ Progress: [░░░░░░░░░░] 0% (milestone v1.1)
 | Phase 08 P04 | 6 | 3 tasks | 5 files |
 | Phase 08 P05 | 8 | 3 tasks | 3 files |
 | Phase 09-01 P01 | unknown (continued session) | 3 tasks | 7 files |
+| Phase 09-02 P02 | 13 | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -205,6 +206,7 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 09]: Culvert evidence: one proposal JSON per contained word (evidence_id sha256[:8]-p{page}-{n}); approve does not rewrite proposal status - pending suppression is token_valid over the current content hash so edit alone stale-dates a token (MAP-06)
 - [Phase 09]: Culvert gate rows carry evidence_id instead of section; reject rows keep gate culvert_extract with approved False; audit keys culvert:extract:{id} registered before the areas:confirm fall-through (D-16)
 - [Phase 09]: Locator space unrotated_mediabox: every caller rect is treated as render space and derotated with page.derotation_matrix before get_text('words') containment (PDF-04)
+- [Phase 09-02]: BOQ raster detection reaches DeviceGray through get_image_info cs-name: pymupdf embeds gray pixmaps as ICCBased(Gray, ...), so gray-ICC counts as DeviceGray while RGB ICC stays mixed (PDF-02) — scope.json keeps the five component dicts at top level beside suspect[]/excluded[]/global confirmed; a culvert_scope token hashes only its component slice so sibling approvals never stale-date (D-04)
 
 ### Pending Todos
 
@@ -235,6 +237,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-10T04:42:13.328Z
-Stopped at: Completed 09-01-PLAN.md
+Last session: 2026-09-10T05:02:25.424Z
+Stopped at: Completed 09-02-PLAN.md
 Resume file: None

@@ -29,8 +29,8 @@ Mỗi ID dưới đây phải được ánh xạ đúng một phase bắt đầu
 ### B. Nguồn và bằng chứng PDF vector / Excel
 
 - [x] **ING-07**: Kỹ sư tạo run cống từ PDF/XLSX với manifest và hash nguồn; mọi ghi nằm ở bản sao/đầu ra mới, nguồn thay đổi hoặc mất phải khóa các bước phụ thuộc thay vì cập nhật lại hash để tiếp tục.
-- [ ] **PDF-02**: Kỹ sư xem inventory trang/vùng PDF phân biệt chữ vector, đường vector, bảng ảnh và scan/không có chữ đáng tin; trang có text không được báo là đã đọc thành công bảng ảnh trên trang đó.
-- [ ] **PDF-03**: Kỹ sư xác nhận tập trang/vùng cùng danh tính công trình, lý trình và cấu kiện thuộc bài toán; trang/sheet khác cống hoặc bản vẽ lẫn phải được nêu rõ và không lọt vào tổng của KM122+000.
+- [x] **PDF-02**: Kỹ sư xem inventory trang/vùng PDF phân biệt chữ vector, đường vector, bảng ảnh và scan/không có chữ đáng tin; trang có text không được báo là đã đọc thành công bảng ảnh trên trang đó.
+- [x] **PDF-03**: Kỹ sư xác nhận tập trang/vùng cùng danh tính công trình, lý trình và cấu kiện thuộc bài toán; trang/sheet khác cống hoặc bản vẽ lẫn phải được nêu rõ và không lọt vào tổng của KM122+000.
 - [ ] **PDF-04**: Kỹ sư nhận đề xuất kích thước, ký hiệu thép và chú thích vật liệu từ PDF vector, kèm chuỗi gốc, giá trị chuẩn hóa và file/trang/bbox đủ để kiểm tra lại trên trang hiển thị đúng rotation/CropBox.
 - [ ] **PDF-05**: Kỹ sư nhận đề xuất bảng vector trong vùng đã chọn, giữ đúng liên kết hàng–cột–tiêu đề–cấu kiện–đơn vị và locator từng ô; bảng nhận nhầm khung tên hoặc cấu trúc chưa rõ phải chờ duyệt, không thành bảng số chính thức.
 - [ ] **ING-08**: Kỹ sư đọc bảng cống XLSX với giá trị, công thức và cached value phân biệt rõ, kèm file/sheet/cell; ô thiếu cache, lỗi công thức hoặc tham chiếu ngoài chưa kiểm chứng được gắn vấn đề, không tự coi cached value là đáp án đã duyệt và không ghi lại nguồn.
@@ -156,8 +156,8 @@ Giữ backlog cũ, chưa ánh xạ vào roadmap v1.1. `PDF-01` đã được nâ
 | AGY-01 | Phase 08 | Complete |
 | MAP-07 | Phase 08 | Complete |
 | ING-07 | Phase 09 | Complete |
-| PDF-02 | Phase 09 | Pending |
-| PDF-03 | Phase 09 | Pending |
+| PDF-02 | Phase 09 | Complete |
+| PDF-03 | Phase 09 | Complete |
 | PDF-04 | Phase 09 | Pending |
 | PDF-05 | Phase 09 | Pending |
 | ING-08 | Phase 09 | Pending |
