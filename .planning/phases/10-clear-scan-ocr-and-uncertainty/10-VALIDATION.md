@@ -41,16 +41,18 @@ created: "2026-09-13"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| TBD | TBD | 0 | PDF-08 | T-10-01 | Diagnostic names missing tessdata component | unit | `uv run pytest tests/test_ocr_runtime.py -k missing -x` | ❌ W0 | ⬜ pending |
-| TBD | TBD | 0 | PDF-08 | T-10-01 | require_ocr blocks scan ops; vector ops unblocked | unit | `uv run pytest tests/test_ocr_runtime.py -k guard -x` | ❌ W0 | ⬜ pending |
-| TBD | TBD | 0 | PDF-08 | T-10-02 | Scan op does not auto-install (no network, no extra writes) | unit | `uv run pytest tests/test_ocr_runtime.py -k no_install -x` | ❌ W0 | ⬜ pending |
-| TBD | TBD | 1 | PDF-07 | T-10-03 | OCR bbox maps to unrotated space (rotation-270, known glyph) | unit (`requires_tessdata`) | `uv run pytest tests/test_ocr_runtime.py -k mapping -x` | ❌ W0 | ⬜ pending |
-| TBD | TBD | 1 | PDF-07 | T-10-04 | OCR proposal keeps extractor_original + method=ocr + observed readings | unit (`requires_tessdata`) | `uv run pytest tests/test_culvert_evidence.py -k ocr -x` | ❌ W0 | ⬜ pending |
-| TBD | TBD | 1 | PDF-07 | T-10-04 | Manual edit/unapproved is not extractor success; approve uses existing gate | unit | `uv run pytest tests/test_culvert_evidence.py -k extract_approve -x` | ❌ W0 | ⬜ pending |
-| TBD | TBD | 1 | PDF-09 | T-10-05 | Pass disagreement / U+FFFD / empty cell / missing unit → issue, never fill 0 or neighbor | unit | `uv run pytest tests/test_culvert_evidence.py -k uncertainty -x` | ❌ W0 | ⬜ pending |
-| TBD | TBD | 1 | PDF-09 | T-10-05 | group_issues clusters raster issues by cause | unit | `uv run pytest tests/test_culvert_evidence.py -k issues -x` | ❌ W0 | ⬜ pending |
-| TBD | TBD | 1 | RUN-02 | — | CLI/MCP envelope parity for new OCR ops | unit | `uv run pytest tests/test_kcs_mcp.py -k ocr -x` | ❌ W0 | ⬜ pending |
-| TBD | TBD | n | BASE-01 | — | K95/K98 + existing vector evidence stay green | regression | `uv run pytest` | ✅ | ⬜ pending |
+| 10-01-T1 | 10-01 | 1 | PDF-08 | T-10-01 | Wave 0 names collected (missing/guard/no_install/mapping/setup) | collect | `uv run pytest --collect-only tests/test_ocr_runtime.py tests/test_culvert_evidence.py -q` | ❌ W0 | ⬜ pending |
+| 10-01-T2 | 10-01 | 1 | PDF-08 | T-10-01 | Diagnostic names missing tessdata; require_ocr blocks scan; vector unblocked | unit | `uv run pytest tests/test_ocr_runtime.py::test_ocr_missing_names_component tests/test_ocr_runtime.py::test_ocr_guard_blocks_scan_ops tests/test_ocr_runtime.py::test_ocr_guard_leaves_vector_unblocked -q` | ❌ W0 | ⬜ pending |
+| 10-01-T2 | 10-01 | 1 | PDF-08 | T-10-02 | Scan op does not auto-install | unit | `uv run pytest tests/test_ocr_runtime.py::test_ocr_scan_op_no_install -q` | ❌ W0 | ⬜ pending |
+| 10-01-T2 | 10-01 | 1 | PDF-07 | T-10-04 | OCR proposal keeps extractor_original + method=ocr; edit/approve reuse existing gate | unit | `uv run pytest tests/test_culvert_evidence.py::test_ocr_proposal_method_extractor_original tests/test_culvert_evidence.py::test_ocr_manual_edit_not_extractor_success tests/test_culvert_evidence.py::test_ocr_extract_approve_existing_gate -q` | ❌ W0 | ⬜ pending |
+| 10-01-T2 | 10-01 | 1 | PDF-07 | T-10-03 | OCR bbox maps to unrotated space (rotation-270) | unit (`requires_tessdata`) | `uv run pytest tests/test_ocr_runtime.py::test_ocr_mapping_unrotated_rotation270 -q` | ❌ W0 | ⬜ pending |
+| 10-01-T3 | 10-01 | 1 | PDF-08 | — | CLI/MCP parity for ocr_status | unit | `uv run pytest tests/test_kcs_mcp.py::test_parity_ocr_status tests/test_kcs_mcp.py::test_typed_tools_not_dispatcher -q` | ❌ W0 | ⬜ pending |
+| 10-02-T1 | 10-02 | 2 | PDF-09 | T-10-05 | Pass disagreement / empty / no confidence / side-by-side PNGs | unit | `uv run pytest tests/test_culvert_evidence.py::test_ocr_uncertainty_no_zero_no_neighbor tests/test_culvert_evidence.py::test_ocr_light_pass_once tests/test_culvert_evidence.py::test_ocr_no_confidence_key tests/test_culvert_evidence.py::test_ocr_side_by_side_artifacts -q` | ❌ W0 | ⬜ pending |
+| 10-02-T2 | 10-02 | 2 | PDF-09 | T-10-D04 | Vector U+FFFD asks before OCR | unit | `uv run pytest tests/test_culvert_evidence.py::test_ocr_d04_switch_asks_first -q` | ❌ W0 | ⬜ pending |
+| 10-03-T1 | 10-03 | 3 | PDF-07 | T-10-04 | OCR grid extractor_original; empty cells stay empty | unit | `uv run pytest tests/test_culvert_evidence.py::test_ocr_grid_extractor_original tests/test_culvert_evidence.py::test_ocr_grid_empty_stays_empty -q` | ❌ W0 | ⬜ pending |
+| 10-03-T2 | 10-03 | 3 | PDF-09 | T-10-05 | group_issues clusters raster issues by cause; inventory bbox recorded | unit | `uv run pytest tests/test_culvert_evidence.py::test_ocr_group_issues_raster_causes tests/test_culvert_evidence.py::test_ocr_inventory_image_bbox -q` | ❌ W0 | ⬜ pending |
+| 10-04-T1 | 10-04 | 4 | PDF-08 | T-10-08 | Setup dry-run has no network; mocked confirm writes provenance; no setx | unit | `uv run pytest tests/test_ocr_runtime.py::test_ocr_setup_dry_run_no_network tests/test_ocr_runtime.py::test_ocr_setup_confirm_mocked tests/test_ocr_runtime.py::test_ocr_no_setx -q` | ❌ W0 | ⬜ pending |
+| 10-04-T1 | 10-04 | 4 | BASE-01 | — | K95/K98 + existing vector evidence stay green | regression | `uv run pytest -q` | ✅ | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 

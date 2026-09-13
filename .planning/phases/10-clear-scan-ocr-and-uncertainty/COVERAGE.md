@@ -1,0 +1,1 @@
+No external API integration: Phase 10 OCR is in-process PyMuPDF bundled Tesseract; MCP "wiring" rows are first-party kcs_mcp adapters over kcs_core, not a third-party service. tessdata_fast is a permissioned data-file fetch (D-09..D-11), not an API client.

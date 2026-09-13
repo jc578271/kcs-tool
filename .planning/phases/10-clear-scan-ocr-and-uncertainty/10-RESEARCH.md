@@ -398,14 +398,11 @@ Không phải phase rename/refactor/migration — nhưng phase cài asset runtim
 | A4 | Word-grouping hàng/cột đủ cho bảng BOQ raster của dev set (chưa chạy thử trên bảng thật vì chưa xin phép OCR) | Architecture Patterns | Có thể phải thêm heuristics cột; edit_grid split/merge đã che cấu trúc sai |
 | A5 | AGY trình được "ảnh gốc cạnh bản xử lý" bằng artifact PNG + JSON (không cần canvas) | Architecture | Fallback: người dùng mở PNG bằng viewer Windows — không chặn vì mọi artifact là file |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Chọn biến thể tessdata mặc định (fast vs standard)**
-   - What we know: cả hai đọc đúng tiếng Việt ở probe 200 dpi; fast nhẹ gấp ~14 lần (vie).
-   - What's unclear: chất lượng trên scan thật của bảng BOQ (chỉ benchmark sau D-10 permission, trên tập phát triển).
-   - Recommendation: mặc định `tessdata_fast` (đã probe), ghi decision; benchmark Phase 10 (sau xin phép) có quyền đổi — đó là tinh chỉnh trên tập phát triển, hợp lệ theo hợp đồng.
-2. **Tên op/tool cho D-04 (đề xuất chuyển vector→OCR)** — đề xuất `culvert_region_ocr_propose` / `--ocr-region`; planner chốt tên theo parity CLI/MCP.
-3. **Nơi ghi cấu hình tessdata đã cài** — đề xuất một file project-local (`kcs.ocr.json` ở repo root hoặc `.kcs/`) ghi {tessdata_dir, languages, source_url, version, checked_at}; planner chốt đường dẫn (không ghi vào run.json vì là asset máy, không phải nguồn).
+1. **Chọn biến thể tessdata mặc định (fast vs standard)** — RESOLVED (10-04): mặc định `tessdata_fast/main` URLs `https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/{lang}.traineddata`, tag `tessdata_fast/main`. Checkpoint may refuse a moved URL. Do not silently switch to tessdata standard (vie 7.4 MB) this phase; skip remains a valid PDF-08 close.
+2. **Tên op/tool cho D-04 (đề xuất chuyển vector→OCR)** — RESOLVED (10-02): core `propose_ocr_switch`; op `op_culvert_ocr_switch_propose`; CLI `kcs culvert --ocr-switch`; MCP `culvert_ocr_switch_propose`. Not the research sketch names `culvert_region_ocr_propose` / `--ocr-region`.
+3. **Nơi ghi cấu hình tessdata đã cài** — RESOLVED (10-04): `%LOCALAPPDATA%/kcs-tool/ocr.json` (parent of the tessdata dir). Machine asset — not `run.json`, not a repo file. Records url/tag/size/sha256/checked_at. TESSDATA_PREFIX is never persisted.
 
 ## Environment Availability
 
