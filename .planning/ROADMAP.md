@@ -113,7 +113,7 @@ v1.1 đưa kỹ sư KCS từ PDF vector hoặc scan rõ đến bảng khối lư
   2. Kỹ sư thấy trạng thái khả năng OCR trên máy; khi thiếu thành phần hoặc gói ngôn ngữ, thao tác scan báo lỗi chỉ rõ phần còn thiếu, vector-only vẫn hoạt động, và thiếu OCR không bao giờ biến thành kết quả scan thành công hay bỏ yêu cầu scan khỏi milestone
   3. Kỹ sư được chỉ ra vùng mờ/méo, chữ lỗi mã, số hoặc đơn vị mơ hồ và trường thiếu để sửa hoặc thay nguồn; không có trường hợp nào bị đoán, điền 0, lấy số bên cạnh hay âm thầm dùng giá trị kém tin cậy làm dữ liệu đã xác nhận
 
-**Plans:** 5/5 plans executed
+**Plans:** 5/5 plans complete
 
 Plans:
 **Wave 1**
@@ -210,7 +210,7 @@ Phases execute in numeric order: 08 → 09 → 10 → 11 → 12 → 13. Phase 11
 |-------|----------------|--------|-----------|
 | 08. Carryover Gates and AGY Tracer | 5/5 | Complete   | 2026-09-09 |
 | 09. Vector PDF and XLSX Evidence | 7/7 | Complete    | 2026-09-11 |
-| 10. Clear-Scan OCR and Uncertainty | 5/5 | In Progress|  |
+| 10. Clear-Scan OCR and Uncertainty | 5/5 | Complete    | 2026-09-14 |
 | 11. Culvert Takeoff | 0/TBD | Not started | - |
 | 12. Reconciliation and Controlled Outputs | 0/TBD | Not started | - |
 | 13. Independent Acceptance and AGY E2E | 0/TBD | Not started | - |
