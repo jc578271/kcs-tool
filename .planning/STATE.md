@@ -4,19 +4,19 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 10
 current_phase_name: Clear-Scan OCR and Uncertainty
-current_plan: 4 (10-01, 10-02, 10-03 complete — see 10-0{1,2,3}-SUMMARY.md)
+current_plan: 4 of 4 — Phase 10 COMPLETE (10-01..10-04 — see 10-0{1..4}-SUMMARY.md; next: plan Phase 11)
 status: executing
-stopped_at: Completed 10-03-PLAN.md (10-03-SUMMARY.md written; next plan 10-04)
-last_updated: "2026-09-14T06:06:30.000Z"
+stopped_at: Completed 10-04-PLAN.md (Phase 10 complete: PDF-07/PDF-08/PDF-09 closed; next step /gsd-plan-phase 11)
+last_updated: "2026-09-14T08:20:00.000Z"
 last_activity: 2026-09-14
-last_activity_desc: Completed Phase 10 plan 03 (OCR grid producer + extractor_original + group_issues raster + inventory image placement)
-state_head: "462adadb91cbdd3a33fd396053c7c4df60bef66c"
+last_activity_desc: Completed Phase 10 plan 04 (permissioned ocr_setup + approved live tessdata_fast install with provenance + rotated-page OCR fix) — Phase 10 4/4
+state_head: "9cd7a07d515fc5f629a4cdc89e1b4065ac74a68e"
 progress:
   total_phases: 6
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 16
-  completed_plans: 15
-  percent: 33
+  completed_plans: 16
+  percent: 50
 ---
 
 # Project State
@@ -26,18 +26,18 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-11)
 
 **Core value:** Tạo ra số liệu khối lượng nền đường và vật liệu cống có thể kiểm chứng tới nguồn đầu vào, khớp bộ số mẫu đã duyệt sau quy tắc làm tròn tương ứng.
-**Current focus:** Phase 10 — Clear-Scan OCR and Uncertainty (plan 04 next)
+**Current focus:** Phase 10 COMPLETE — kế tiếp: lập plan Phase 11 (Culvert Takeoff)
 
 ## Current Position
 
-Phase: 10 (Clear-Scan OCR and Uncertainty) — EXECUTING
-Current Plan: 4 (10-01, 10-02, 10-03 complete — see 10-0{1,2,3}-SUMMARY.md)
+Phase: 10 (Clear-Scan OCR and Uncertainty) — COMPLETE (4/4 plans)
+Current Plan: 4 of 4 (10-01..10-04 complete — see 10-0{1..4}-SUMMARY.md)
 Total Plans in Phase: 4
-Current Phase: 10
-Status: Executing Phase 10
-Last activity: 2026-09-14 — Completed Phase 10 plan 03 (OCR grid producer + extractor_original + group_issues raster + inventory image placement)
+Current Phase: 10 (done) — next: plan Phase 11
+Status: Phase 10 complete, PDF-07/PDF-08/PDF-09 closed
+Last activity: 2026-09-14 — Completed Phase 10 plan 04 (permissioned ocr_setup + approved live tessdata install with provenance + rotated-page OCR fix)
 
-Progress: [███░░░░░░░] 33% (milestone v1.1)
+Progress: [█████░░░░░] 50% (milestone v1.1)
 
 ## Milestone Context
 
@@ -122,6 +122,7 @@ Progress: [███░░░░░░░] 33% (milestone v1.1)
 | Phase 10 P01 | 10 | 3 tasks | 9 files |
 | Phase 10 P02 | 26 | 2 tasks | 8 files |
 | Phase 10 P03 | 16 | 2 tasks | 9 files |
+| Phase 10 P04 | 20min active | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -158,6 +159,28 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - 10-03: issues.json payload key renamed items -> groups per the pinned Wave-0 contract
   (ops readers + 2 evidence test bodies follow); PDF-07/PDF-09 marked complete at 10-03
   close, PDF-08 stays open for 10-04 per the shared-ID gate.
+
+- 10-04: Install support is a SEPARATE permission-gated op — op_ocr_setup(confirm,
+  tessdata_dir); the dry-run lists dest/official tessdata_fast URLs/dest paths behind an
+  ocr_setup checkpoint with no network and no writes, scan ops structurally cannot reach
+  it (sentinel test stays green) (PDF-08, D-09, T-10-02).
+- 10-04: confirm=True fetches ONLY vie+eng traineddata via stdlib urllib
+  (fetch-all-then-write, empty payloads refused before any byte), writes ocr.json
+  (url/tag/size/sha256/checked_at) BESIDE the dest, re-runs ocr_status, and carries the
+  ocr_trial invite — no page/file/run auto-picked (D-10/D-12); no subprocess, no setx,
+  no pip, no Tesseract installer; an unwritable dest raises a named D-11 stop with no
+  elevation or machine-wide fallback (D-11, T-10-11).
+- 10-04: The real download ran ONCE with explicit user approval at the blocking-human
+  checkpoint: %LOCALAPPDATA%/kcs-tool/tessdata holds vie.traineddata 531,275 B
+  (sha256 79df64ca...) + eng.traineddata 4,113,088 B (sha256 7d4322bd...) from
+  tesseract-ocr/tessdata_fast/main; ocr-status reports ready with a passing smoke;
+  PDF-08 marked complete (last declarer) — Phase 10 4/4.
+- 10-04: [Rule 1] Rotated-page clip OCR fix — the pymupdf remove_rotation formula probed
+  rendering the VIEW orientation (text sideways, OCR glyph garbage on first real run);
+  _clip_raster now forces rotation 0 WITHOUT baking (set_rotation(0) work copy) so the
+  clip raster is upright in unrotated_mediabox space and the derotation back-matrix is
+  deleted; the pinned requires_tessdata mapping test passes against the real engine
+  (full suite 443 passed / 0 failed / 0 skipped).
 
 **Decisions v1.1 planning (2026-09-09):**
 
@@ -271,7 +294,7 @@ None yet.
 - ~~Lỗi calibration PDF nền (CARRY-03)~~: Đã giải quyết trong Phase 08 (`require_recorded_source`, fail-closed calibration validation, s_h/s_v unreversed).
 - ⚠️ Bộ tham chiếu cống chưa duyệt (CARRY-04): mâu thuẫn KM122 (C30 1043.150/886.076/346.055; đá dăm 83.190/83.20; C25 một/cả hai đầu; kg/m; tập trang) chờ kỹ sư quyết; chưa quyết thì không OFFICIAL.
 - ⚠️ Chưa có hold-out độc lập được duyệt ⇒ EVAL-01/02 ghi `accuracy_not_demonstrated`; Phase 13 chưa hoàn thành. Mốc thu thập 2 vector + 2 scan rõ thật là khuyến nghị, không phải cam kết giao mẫu của người dùng.
-- ⚠️ OCR host (Tesseract + tessdata vie/eng) chưa có trên máy ⇒ các thao tác scan bị chặn cho đến khi kiểm chứng; vector-only vẫn chạy.
+- ~~OCR host (Tesseract + tessdata vie/eng) chưa có trên máy~~: Đã giải quyết trong Phase 10 (10-04) — engine Tesseract bundle trong wheel pymupdf; tessdata_fast vie/eng đã cài per-user qua `ocr --setup --confirm` có xin phép (provenance sha256 trong `%LOCALAPPDATA%/kcs-tool/ocr.json`); `ocr --status` ready + smoke ok. Việc còn mở: thử đọc OCR thật (D-12, kỹ sư chọn vùng nhỏ) và đo chất lượng grouping trên scan BOQ thật (Phase 13).
 
 **v1 (lịch sử, giữ nguyên):**
 
@@ -287,6 +310,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-14T06:06:30.000Z
-Stopped at: Completed 10-03-PLAN.md (10-03-SUMMARY.md written; next plan 10-04)
+Last session: 2026-09-14T08:20:00.000Z
+Stopped at: Completed 10-04-PLAN.md (Phase 10 complete: PDF-07/PDF-08/PDF-09 closed; next step /gsd-plan-phase 11)
 Resume file: None
