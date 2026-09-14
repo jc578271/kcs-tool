@@ -1,0 +1,9 @@
+{
+  "command": "uv run pytest tests/test_culvert_evidence.py::test_ocr_grid_missing_runtime_is_error tests/test_culvert_evidence.py::test_ocr_grid_extractor_original tests/test_culvert_evidence.py::test_ocr_grid_empty_stays_empty --tb=no -q -rf",
+  "exitCode": 1,
+  "output": "1..3\n# tests 3\n# pass 0\nnot ok 1 - test_ocr_grid_missing_runtime_is_error\nnot ok 2 - test_ocr_grid_extractor_original\nnot ok 3 - test_ocr_grid_empty_stays_empty\n# fail 3\n--- verbatim pytest tail ---\nFFF                                                                      [100%]\n=========================== short test summary info ===========================\nFAILED tests/test_culvert_evidence.py::test_ocr_grid_missing_runtime_is_error\nFAILED tests/test_culvert_evidence.py::test_ocr_grid_extractor_original - Att...\nFAILED tests/test_culvert_evidence.py::test_ocr_grid_empty_stays_empty - Attr...\n3 failed in 0.42s",
+  "targetTest": "test_ocr_grid_missing_runtime_is_error",
+  "targetFile": "tests/test_culvert_evidence.py",
+  "expected": "the target test fails before implementation on the planned behavior (missing op_culvert_ocr_grid_propose / grouping or bbox not yet implemented)",
+  "actual": "pytest exit 1: test_ocr_grid_missing_runtime_is_error, test_ocr_grid_extractor_original, test_ocr_grid_empty_stays_empty"
+}

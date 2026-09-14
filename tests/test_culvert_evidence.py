@@ -1640,6 +1640,26 @@ def test_ocr_grid_empty_stays_empty(tmp_path, monkeypatch):
             assert cell.get("value") in (None, "")
 
 
+def test_ocr_grid_missing_runtime_is_error(tmp_path):
+    """op_culvert_ocr_grid_propose without tessdata is a named error envelope
+    naming the missing traineddata — never ok with an empty grid (PDF-08,
+    Pitfall 4)."""
+    from kcs_core import culvert, ops
+
+    src = _plain_pdf(tmp_path / "cul.pdf")
+    run_dir = start_run(tmp_path, [src])
+    region = culvert.propose_region(run_dir, src, 0, RECT)
+    assert ops_decide(run_dir, region["region_id"]) == "ok"
+    empty = tmp_path / _TESS_EMPTY
+    empty.mkdir(exist_ok=True)
+    env = ops.op_culvert_ocr_grid_propose(
+        str(run_dir), region["region_id"], tessdata_dir=str(empty)
+    )
+    assert env["status"] == "error", env
+    assert any("traineddata" in e for e in env["errors"])
+    assert not (run_dir / "culvert" / "grids").exists(), "no grid without a runtime"
+
+
 def test_ocr_group_issues_raster_causes(tmp_path, monkeypatch):
     """Raster OCR issues are grouped by cause into the existing issues.json
     groups beside the xlsx causes (D-06, PDF-09)."""
