@@ -157,7 +157,7 @@ def test_ocr_scan_op_no_install(tmp_path, monkeypatch):
 
     for name in ("urlopen", "urlretrieve"):
         monkeypatch.setattr(urllib.request, name, _boom)
-    for name in ("run", "run_piped", "check_output", "check_call", "call", "Popen"):
+    for name in ("run", "check_output", "check_call", "call", "Popen"):
         monkeypatch.setattr(subprocess, name, _boom)
 
     src = _plain_pdf(tmp_path / "cul.pdf")
