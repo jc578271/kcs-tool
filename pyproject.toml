@@ -32,6 +32,7 @@ addopts = ["--import-mode=importlib"]
 testpaths = ["tests"]
 markers = [
     "requires_excel: needs Microsoft Excel and pywin32",
+    "requires_tessdata: needs vie/eng traineddata installed per-user (D-09..D-11)",
 ]
 
 [tool.ruff]

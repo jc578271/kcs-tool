@@ -1376,3 +1376,287 @@ def test_map06_culvert_token_not_areas_confirm(tmp_path):
     assert key.startswith("culvert:extract:")
     assert not key.startswith("areas:confirm")
     assert row["decision"] == "effective", row
+
+
+# ---------------------------------------------------------------------------
+# Phase 10 Wave 0: OCR label proposals (PDF-07) — tracer bodies green in
+# 10-01 Task 2; uncertainty (10-02) and grid (10-03) names stay RED here.
+# Every kcs_core.ocrimg import lives inside a test body so collection
+# succeeds while the module is unwritten; fixtures never read templates/ or
+# live scans as answers (D-16).
+# ---------------------------------------------------------------------------
+
+_TESS_EMPTY = "tessdata-empty"
+
+
+def _fake_tessdata(tmp_path) -> str:
+    """A tessdata dir whose vie/eng files EXIST (0-byte fakes): require_ocr
+    checks presence only — the OCR call itself is monkeypatched below."""
+    d = tmp_path / "tessdata-fake"
+    d.mkdir(exist_ok=True)
+    (d / "vie.traineddata").write_bytes(b"fake")
+    (d / "eng.traineddata").write_bytes(b"fake")
+    return str(d)
+
+
+def _ocr_chain(dpi: int = 300) -> dict:
+    """The locator.ocr chain recorded by ocr_region_words (RESEARCH Pattern 1)."""
+    return {
+        "dpi": dpi,
+        "clip_unrotated": ["70", "380", "260", "520"],
+        "view_rect": ["70", "380", "260", "520"],
+        "pixmap_px": [794, 584],
+        "language": "vie+eng",
+        "tessdata_dir": "tessdata",
+        "transform": "identity (rotation 0)",
+    }
+
+
+def ops_decide(run_dir, region_id, decision="keep") -> str:
+    """op_culvert_region_decide status helper (kept region for OCR extract)."""
+    from kcs_core import ops
+
+    return ops.op_culvert_region_decide(str(run_dir), region_id, decision)["status"]
+
+
+def _ocr_run(tmp_path, monkeypatch, text: str = "Đường kính 4OO"):
+    """A run with a KEPT region whose OCR pass is monkeypatched to ONE word —
+    the proposal-shape tests need no tessdata (PDF-07, D-05)."""
+    from kcs_core import culvert, ocrimg
+
+    src = _plain_pdf(tmp_path / "cul.pdf")
+    run_dir = start_run(tmp_path, [src])
+    region = culvert.propose_region(run_dir, src, 0, RECT)
+    assert ops_decide(run_dir, region["region_id"]) == "ok"
+    word = {"text": text, "bbox": ["80", "384", "134", "398"]}
+    monkeypatch.setattr(
+        ocrimg,
+        "ocr_region_words",
+        lambda page, clip, **kwargs: ([word], _ocr_chain()),
+    )
+    return run_dir, region["region_id"], _fake_tessdata(tmp_path)
+
+
+def test_ocr_proposal_method_extractor_original(tmp_path, monkeypatch):
+    """propose_fields_ocr writes the Phase 09 proposal record with method=ocr:
+    extractor_original.raw copies the OCR reading before any edit, the locator
+    stays in unrotated_mediabox space and carries the ocr chain, readings holds
+    the observed pass 1 only — and no confidence key exists (PDF-07, D-05)."""
+    from kcs_core import culvert
+
+    run_dir, rid, tess = _ocr_run(tmp_path, monkeypatch)
+    records = culvert.propose_fields_ocr(run_dir, rid, tessdata_dir=tess)
+    assert records, "no OCR proposal written"
+    stored = json.loads(
+        (
+            run_dir / "culvert" / "proposals" / f"{records[0]['evidence_id']}.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert stored["method"] == "ocr"
+    assert stored["raw"] == "Đường kính 4OO"
+    assert stored["extractor_original"]["raw"] == "Đường kính 4OO"
+    assert stored["locator"]["space"] == "unrotated_mediabox"
+    assert stored["locator"]["ocr"]["dpi"] == 300
+    assert stored["readings"] == [
+        {"pass": 1, "text": "Đường kính 4OO", "config": {"dpi": 300, "ops": []}}
+    ]
+
+
+def test_ocr_manual_edit_not_extractor_success(tmp_path, monkeypatch):
+    """op_culvert_edit on an OCR proposal rewrites raw and keeps
+    extractor_original unchanged — a typed correction is an edit with a
+    source, never an extractor success (PDF-07, D-08, MAP-06)."""
+    from kcs_core import culvert, ops
+
+    run_dir, rid, tess = _ocr_run(tmp_path, monkeypatch)
+    records = culvert.propose_fields_ocr(run_dir, rid, tessdata_dir=tess)
+    eid = records[0]["evidence_id"]
+    edited = ops.op_culvert_edit(str(run_dir), eid, {"raw": "Đường kính 400"})
+    assert edited["status"] == "ok", edited
+    stored = culvert.load_proposal(run_dir, eid)
+    assert stored["raw"] == "Đường kính 400"
+    assert stored["extractor_original"]["raw"] == "Đường kính 4OO"
+    assert stored["method"] == "ocr"
+
+
+def test_ocr_extract_approve_existing_gate(tmp_path, monkeypatch):
+    """Approving an OCR proposal rides the existing culvert_extract gate with
+    an explicit reviewer and field_ids — no second OCR approve gate exists
+    (PDF-07, D-08, MAP-05)."""
+    from kcs_core import culvert, ops
+
+    run_dir, rid, tess = _ocr_run(tmp_path, monkeypatch)
+    records = culvert.propose_fields_ocr(run_dir, rid, tessdata_dir=tess)
+    eid = records[0]["evidence_id"]
+    env = ops.op_culvert_extract_approve(str(run_dir), eid, RV, field_ids=[eid])
+    assert env["status"] == "ok", env
+    rows = _approvals(run_dir)
+    assert rows[-1]["gate"] == "culvert_extract"
+    assert rows[-1]["evidence_id"] == eid
+    assert rows[-1]["field_ids"] == [eid]
+
+
+def test_ocr_empty_runtime_is_error_not_ok(tmp_path):
+    """A missing OCR runtime is a named error envelope from
+    op_culvert_ocr_propose — never ok with an empty evidence list (PDF-08,
+    Pitfall 4)."""
+    from kcs_core import culvert, ops
+
+    src = _plain_pdf(tmp_path / "cul.pdf")
+    run_dir = start_run(tmp_path, [src])
+    region = culvert.propose_region(run_dir, src, 0, RECT)
+    assert ops_decide(run_dir, region["region_id"]) == "ok"
+    empty = tmp_path / _TESS_EMPTY
+    empty.mkdir(exist_ok=True)
+    env = ops.op_culvert_ocr_propose(
+        str(run_dir), region["region_id"], tessdata_dir=str(empty)
+    )
+    assert env["status"] == "error", env
+    assert any("traineddata" in e for e in env["errors"])
+
+
+def test_ocr_no_confidence_key(tmp_path, monkeypatch):
+    """No OCR artifact ever carries a confidence field — the pymupdf/Tesseract
+    binding exposes no per-word score and inventing one is forbidden (D-07,
+    Pitfall 5)."""
+    from kcs_core import culvert
+
+    run_dir, rid, tess = _ocr_run(tmp_path, monkeypatch)
+    culvert.propose_fields_ocr(run_dir, rid, tessdata_dir=tess)
+    for path in _proposals(run_dir):
+        assert "confidence" not in json.dumps(
+            json.loads(path.read_text(encoding="utf-8"))
+        )
+
+
+# -- 10-02: uncertainty + light pass (RED here; bodies call the intended API) --
+
+
+def test_ocr_uncertainty_no_zero_no_neighbor(tmp_path, monkeypatch):
+    """A light second pass that disagrees with pass 1 is recorded as two
+    observed readings plus an uncertainty reason; no value is zero-filled or
+    taken from a neighbour (D-05, D-07, PDF-09)."""
+    from kcs_core import culvert, ocrimg
+
+    run_dir, rid, tess = _ocr_run(tmp_path, monkeypatch)
+    calls = {"n": 0}
+
+    def _two_reads(page, clip, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return (
+                [{"text": "Đường kính 4OO", "bbox": ["80", "384", "134", "398"]}],
+                _ocr_chain(),
+            )
+        return (
+            [{"text": "Đường kính 400", "bbox": ["80", "384", "134", "398"]}],
+            _ocr_chain(),
+        )
+
+    monkeypatch.setattr(ocrimg, "ocr_region_words", _two_reads)
+    records = culvert.propose_fields_ocr(run_dir, rid, tessdata_dir=tess, light=True)
+    rec = records[0]
+    assert len(rec["readings"]) == 2
+    assert rec["uncertainty"] and "pass1_pass2_differ" in rec["uncertainty"]
+    assert rec["raw"] in ("Đường kính 4OO", "Đường kính 400")
+
+
+def test_ocr_light_pass_once(tmp_path, monkeypatch):
+    """The D-01 light processing runs exactly ONE extra OCR pass on a copy of
+    the clip — never a loop (D-01, D-02)."""
+    from kcs_core import culvert, ocrimg
+
+    run_dir, rid, tess = _ocr_run(tmp_path, monkeypatch)
+    calls = {"n": 0}
+
+    def _count(page, clip, **kwargs):
+        calls["n"] += 1
+        return (
+            [{"text": "Đường kính 4OO", "bbox": ["80", "384", "134", "398"]}],
+            _ocr_chain(),
+        )
+
+    monkeypatch.setattr(ocrimg, "ocr_region_words", _count)
+    culvert.propose_fields_ocr(run_dir, rid, tessdata_dir=tess, light=True)
+    assert calls["n"] == 2
+
+
+def test_ocr_d04_switch_asks_first(tmp_path):
+    """A vector region carrying U+FFFD is proposed for an OCR switch — the
+    tool asks first and changes nothing by itself (D-04)."""
+    from kcs_core import culvert, ops
+
+    src = _plain_pdf(tmp_path / "cul.pdf")
+    run_dir = start_run(tmp_path, [src])
+    region = culvert.propose_region(run_dir, src, 0, RECT)
+    assert ops_decide(run_dir, region["region_id"]) == "ok"
+    env = ops.op_culvert_ocr_switch_propose(str(run_dir), region["region_id"])
+    assert env["status"] == "ok", env
+    assert env["checkpoints"], "the switch is a proposal riding a checkpoint"
+
+
+# -- 10-03: grids + inventory/side-by-side (RED here) ------------------------
+
+
+def test_ocr_grid_extractor_original(tmp_path, monkeypatch):
+    """An OCR grid proposal snapshots extractor_original for the WHOLE cells
+    payload before any edit (PDF-07, D-08)."""
+    from kcs_core import ops
+
+    run_dir, rid, tess = _ocr_run(tmp_path, monkeypatch)
+    env = ops.op_culvert_ocr_grid_propose(str(run_dir), rid, tessdata_dir=tess)
+    assert env["status"] == "ok", env
+    grid = env["data"]["canonical_payload"]
+    assert grid["method"] == "ocr"
+    assert grid["extractor_original"]["cells"] == grid["cells"]
+
+
+def test_ocr_grid_empty_stays_empty(tmp_path, monkeypatch):
+    """An OCR grid cell the engine cannot read stays empty — never 0, never a
+    neighbour value (PDF-09, D-05)."""
+    from kcs_core import ops
+
+    run_dir, rid, tess = _ocr_run(tmp_path, monkeypatch)
+    env = ops.op_culvert_ocr_grid_propose(str(run_dir), rid, tessdata_dir=tess)
+    grid = env["data"]["canonical_payload"]
+    for cell in grid["cells"]:
+        if cell.get("raw") in (None, ""):
+            assert cell.get("value") in (None, "")
+
+
+def test_ocr_group_issues_raster_causes(tmp_path, monkeypatch):
+    """Raster OCR issues are grouped by cause into the existing issues.json
+    groups beside the xlsx causes (D-06, PDF-09)."""
+    from kcs_core import culvert
+
+    run_dir, rid, tess = _ocr_run(tmp_path, monkeypatch)
+    culvert.propose_fields_ocr(run_dir, rid, tessdata_dir=tess)
+    groups = culvert.group_issues(run_dir)
+    assert any(g.get("cause") == "ocr_uncertain" for g in groups.get("groups", []))
+
+
+def test_ocr_inventory_image_bbox(tmp_path):
+    """inventory records the page-space bbox of each embedded image so a scan
+    region can be located back on the source page (PDF-07)."""
+    from kcs_core import ops
+
+    src = _image_table_pdf(tmp_path / "table.pdf")
+    run_dir = start_run(tmp_path, [src])
+    env = ops.op_culvert_inventory(str(run_dir), str(src))
+    assert env["status"] == "ok", env
+    page = next(p for p in env["data"]["pages"] if p.get("regions"))
+    assert page["regions"][0]["bbox"]
+
+
+def test_ocr_side_by_side_artifacts(tmp_path, monkeypatch):
+    """The checking sheet artifact pair keeps the ORIGINAL region image beside
+    the processed one plus the applied ops — the source is never replaced
+    (D-03)."""
+    from kcs_core import culvert, ops
+
+    run_dir, rid, tess = _ocr_run(tmp_path, monkeypatch)
+    culvert.propose_fields_ocr(run_dir, rid, tessdata_dir=tess, light=True)
+    env = ops.op_culvert_ocr_propose(str(run_dir), rid)
+    artifacts = env["artifacts"]
+    assert any("original" in a for a in artifacts)
+    assert any("processed" in a for a in artifacts)
