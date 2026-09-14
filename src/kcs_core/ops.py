@@ -1650,6 +1650,10 @@ def op_culvert_ocr_propose(
         return env
     except (OSError, RuntimeError, ValueError, TypeError) as e:
         return envelope("error", errors=[str(e)], artifacts=previews)
+    # D-03: re-collect AFTER the producer — write_region_previews just wrote
+    # the clips, so the first ok envelope lists them (the before-producer
+    # collection stays on the except branches only; no paths are invented).
+    previews = _ocr_region_artifacts(run_dir, region_id)
     artifacts = [
         str(run_dir / "culvert" / "proposals" / f"{r['evidence_id']}.json")
         for r in records
