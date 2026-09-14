@@ -1687,12 +1687,16 @@ def test_ocr_inventory_image_bbox(tmp_path):
 def test_ocr_side_by_side_artifacts(tmp_path, monkeypatch):
     """The checking sheet artifact pair keeps the ORIGINAL region image beside
     the processed one plus the applied ops — the source is never replaced
-    (D-03)."""
-    from kcs_core import culvert, ops
+    (D-03). Cold first success: the op itself is the only producer, so the ok
+    envelope must list the freshly written D-03 ocr/ artifacts (no pre-call of
+    propose_fields_ocr — the before-producer collection is the error path)."""
+    from kcs_core import ops
 
     run_dir, rid, tess = _ocr_run(tmp_path, monkeypatch)
-    culvert.propose_fields_ocr(run_dir, rid, tessdata_dir=tess, light=True)
-    env = ops.op_culvert_ocr_propose(str(run_dir), rid)
-    artifacts = env["artifacts"]
-    assert any("original" in a for a in artifacts)
+    env = ops.op_culvert_ocr_propose(str(run_dir), rid, tessdata_dir=tess)
+    assert env["status"] == "ok", env
+    artifacts = [str(a).replace("\\", "/") for a in env["artifacts"]]
+    assert any(a.endswith(f"{rid}.original.pass1.png") for a in artifacts)
+    assert any(a.endswith(f"{rid}.processed.pass2.png") for a in artifacts)
+    assert any(a.endswith(f"culvert/ocr/{rid}.json") for a in artifacts)
     assert any("processed" in a for a in artifacts)
