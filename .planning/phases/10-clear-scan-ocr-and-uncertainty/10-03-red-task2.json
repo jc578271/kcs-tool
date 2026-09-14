@@ -1,0 +1,9 @@
+{
+  "command": "uv run pytest tests/test_kcs_mcp.py::test_parity_culvert_ocr_grid_propose tests/test_kcs_mcp.py::test_typed_tools_not_dispatcher tests/test_culvert_evidence.py::test_ocr_group_issues_raster_causes tests/test_culvert_evidence.py::test_ocr_inventory_image_bbox --tb=no -q -rf",
+  "exitCode": 1,
+  "output": "1..4\n# tests 4\n# pass 0\nnot ok 1 - test_parity_culvert_ocr_grid_propose\nnot ok 2 - test_typed_tools_not_dispatcher\nnot ok 3 - test_ocr_group_issues_raster_causes\nnot ok 4 - test_ocr_inventory_image_bbox\n# fail 4\n--- verbatim pytest tail ---\nFFFF                                                                     [100%]\n=========================== short test summary info ===========================\nFAILED tests/test_kcs_mcp.py::test_parity_culvert_ocr_grid_propose - json.dec...\nFAILED tests/test_kcs_mcp.py::test_typed_tools_not_dispatcher - AssertionErro...\nFAILED tests/test_culvert_evidence.py::test_ocr_group_issues_raster_causes - ...\nFAILED tests/test_culvert_evidence.py::test_ocr_inventory_image_bbox - KeyErr...\n4 failed in 0.84s",
+  "targetTest": "test_parity_culvert_ocr_grid_propose",
+  "targetFile": "tests/test_kcs_mcp.py",
+  "expected": "the target test fails before implementation on the planned behavior (missing op_culvert_ocr_grid_propose / grouping or bbox not yet implemented)",
+  "actual": "pytest exit 1: test_parity_culvert_ocr_grid_propose, test_typed_tools_not_dispatcher, test_ocr_group_issues_raster_causes, test_ocr_inventory_image_bbox"
+}

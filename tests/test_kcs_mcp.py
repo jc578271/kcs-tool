@@ -299,6 +299,7 @@ INTEGRATE_TOOLS = {
     "culvert_region_propose",
     "culvert_region_decide",
     "culvert_grid_propose",
+    "culvert_ocr_grid_propose",
     "culvert_grid_edit",
     "culvert_convention_propose",
     "culvert_convention_approve",
@@ -494,6 +495,43 @@ async def test_parity_culvert_ocr_switch_propose(tmp_path):
     assert op_n["status"] == "ok"
     assert op_n["checkpoints"], "the switch is an ask riding a checkpoint"
     assert op_n["data"]["needed"] is False, "no mojibake words in the region"
+
+
+@pytest.mark.anyio
+async def test_parity_culvert_ocr_grid_propose(tmp_path):
+    """The in-memory MCP culvert_ocr_grid_propose tool returns the same
+    envelope as op_culvert_ocr_grid_propose after normalize_payload — one OCR
+    grid producer for both drivers (PDF-07, PDF-09, D-12)."""
+    import pymupdf
+
+    from kcs_core import culvert
+    from kcs_core.ops import op_culvert_ocr_grid_propose
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    src = tmp_path / "cul.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=842, height=595)
+    page.insert_text((80, 395), "KM122+000", fontsize=10)
+    doc.save(src)
+    doc.close()
+    run_dir = start_run(tmp_path, [src])
+    region = culvert.propose_region(run_dir, src, 0, (70, 380, 260, 520))
+    assert (
+        culvert.decide_region(run_dir, region["region_id"], "keep")["status"] == "kept"
+    )
+
+    op_env = op_culvert_ocr_grid_propose(str(run_dir), region["region_id"])
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "culvert_ocr_grid_propose",
+            {"run": str(run_dir), "region_id": region["region_id"]},
+        )
+    mcp_env = json.loads(result.content[0].text)
+    assert set(mcp_env) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    op_n = normalize_payload(op_env, base=run_dir)
+    mcp_n = normalize_payload(mcp_env, base=run_dir)
+    assert op_n == mcp_n
 
 
 @pytest.mark.anyio
