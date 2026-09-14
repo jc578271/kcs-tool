@@ -644,6 +644,17 @@ def culvert_ocr_propose(
 
 
 @mcp.tool()
+def culvert_ocr_switch_propose(run: str, region_id: str) -> str:
+    """D-04 ask-first vector->OCR switch (PDF-09): read the VECTOR words of a
+    KEPT region; mojibake words (U+FFFD) produce run/culvert/ocr/{region_id}
+    .switch.json (method_from vector, method_to ocr) and a checkpoint pointing
+    at culvert_ocr_propose — the tool ASKS and waits, no OCR runs here, no
+    method-ocr proposal is written by this tool and this is NOT an approve
+    gate or an automatic fallback (D-04)."""
+    return _dumps(ops.op_culvert_ocr_switch_propose(run, region_id, driver="mcp"))
+
+
+@mcp.tool()
 def culvert_extract_approve(
     run: str, evidence_id: str, reviewer: str, field_ids: list[str]
 ) -> str:

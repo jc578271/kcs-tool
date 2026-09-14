@@ -23,6 +23,7 @@ from kcs_core.ops import (
     op_culvert_grid_propose,
     op_culvert_inventory,
     op_culvert_ocr_propose,
+    op_culvert_ocr_switch_propose,
     op_culvert_propose,
     op_culvert_region_decide,
     op_culvert_region_propose,
@@ -412,6 +413,8 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
                 args.run, args.region_id, tessdata_dir=args.tessdata_dir, dpi=args.dpi
             )
         )
+    if args.ocr_switch:
+        return render_envelope(op_culvert_ocr_switch_propose(args.run, args.region_id))
     return render_envelope(op_culvert_edit(args.run, args.evidence_id, args.patches))
 
 
@@ -891,8 +894,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--ocr-propose",
         action="store_true",
         help="OCR label proposals from a kept --region-id (PDF-07): one "
-        "proposal per recognised word with method=ocr; missing OCR runtime is "
-        "a named error and this never installs anything (D-09)",
+        "proposal per recognised word with method=ocr plus the ONE D-01 "
+        "light pass (readings, uncertainty reasons and the original/processed "
+        "clip pair under run/culvert/ocr/); missing OCR runtime is a named "
+        "error and this never installs anything (D-09)",
+    )
+    culvert_action.add_argument(
+        "--ocr-switch",
+        action="store_true",
+        help="D-04 ask-first vector->OCR switch for a kept --region-id: "
+        "mojibake vector words (U+FFFD) are written to a switch record and "
+        "the tool ASKS before any OCR runs — no OCR here, no approve gate, "
+        "no auto fallback (PDF-09, D-04)",
     )
     p_culvert.add_argument(
         "--source",

@@ -287,6 +287,7 @@ INTEGRATE_TOOLS = {
     "pdf_reject",
     "ocr_status",
     "culvert_ocr_propose",
+    "culvert_ocr_switch_propose",
     "culvert_propose",
     "culvert_extract_approve",
     "culvert_reject",
