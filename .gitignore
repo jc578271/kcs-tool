@@ -6,3 +6,9 @@ __pycache__/
 .ruff_cache/
 *.pyc
 out/
+scratch/
+plot.log
+.planning/research/.cache/
+*.dwl
+*.dwl2
+%SystemDrive%/
