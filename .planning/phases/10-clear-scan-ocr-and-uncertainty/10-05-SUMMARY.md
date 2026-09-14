@@ -157,6 +157,13 @@ None - no external service configuration required.
 - Still deferred by earlier plans, unchanged here: live OCR quality on a real scanned BOQ and the >=90% mediabox grouping (Phase 13); U+FFFD switch.json behavior-unverified truth 11.
 - Blockers: none. tests/golden/ byte-untouched across all four commits.
 
+## Self-Check: PASSED
+
+- All 3 key files exist on disk; SUMMARY committed (e227fbe)
+- All 6 commits found in git log (9944e20, 3c6dd8d, 26ace89, f2a0dba, e227fbe, 32198ff)
+- Acceptance greps: both ops re-collect `_ocr_region_artifacts` after the producer; both except chains unchanged; `test_ocr_side_by_side_artifacts` body has no `propose_fields_ocr`; `test_ocr_grid_first_success_artifacts` defined with no producer call
+- `git diff 489944d..HEAD -- tests/golden/` empty; full suite 444 passed / 0 failed
+
 ---
 *Phase: 10-clear-scan-ocr-and-uncertainty*
 *Completed: 2026-09-14*
