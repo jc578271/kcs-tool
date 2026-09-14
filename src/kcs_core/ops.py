@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 from shapely.geometry import Polygon
 
-from kcs_core import culvert, pdfimg, template_map
+from kcs_core import culvert, ocrimg, pdfimg, template_map
 from kcs_core.audit import AuditError, build_audit
 from kcs_core.area import AreaError, compute_areas, preview_lobe_candidates
 from kcs_core.culvert import CulvertError
@@ -58,6 +58,7 @@ from kcs_core.lift import (
     section_approval_token,
     write_preview_dxf,
 )
+from kcs_core.ocrimg import OcrError
 from kcs_core.pdfimg import PdfImgError
 from kcs_core.profile import (
     MappingProfile,
@@ -1511,6 +1512,79 @@ def op_culvert_propose(
     triple = _proposal_triple(
         first,
         f"culvert field proposal {first['evidence_id']}: raw={first['raw']!r}",
+    )
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=artifacts,
+        checkpoints=[
+            {
+                "gate": "culvert_extract",
+                "action": "approve",
+                "evidence_id": first["evidence_id"],
+                **triple,
+            }
+        ],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 10 OCR (PDF-07, PDF-08, D-09..D-11): the live diagnostic and the kept-
+# region scan op. Scan ops NEVER install anything and never leave the machine
+# (D-09, T-10-02); a missing OCR runtime is a named error envelope, never ok
+# with an empty evidence list (Pitfall 4).
+# ---------------------------------------------------------------------------
+
+
+def op_ocr_status(tessdata_dir=None) -> dict:
+    """Live OCR capability diagnostic (PDF-08, D-09): engine, pymupdf version,
+    resolved tessdata dir, vie/eng language file presence and a smoke OCR only
+    when both language files exist. NOT run-scoped: every call observes the
+    machine now — missing components are data.missing with status ok, never a
+    cached 'not installed' note and never a confidence field (D-05, Pitfall 5)."""
+    try:
+        status = ocrimg.ocr_status(tessdata_dir)
+    except (OcrError, OSError, RuntimeError, ValueError, TypeError) as e:
+        return _error_envelope(e)
+    return envelope("ok", data=status)
+
+
+def op_culvert_ocr_propose(
+    run: str, region_id, tessdata_dir=None, dpi=None, driver: str = "cli"
+) -> dict:
+    """Propose culvert OCR label fields from a KEPT region (PDF-07): one
+    proposal per recognised word with method ocr, pass-1 readings and the
+    locator.ocr transform chain; approve rides the existing culvert_extract
+    gate (D-08). verify_sources runs first (ING-07); require_ocr runs inside
+    propose_fields_ocr so a missing runtime is a named error envelope — never
+    ok with an empty evidence list (PDF-08). Empty words after a successful
+    OCR run stay ok with an empty list. The op never installs anything
+    (D-09)."""
+    run_dir = resolve_run(run)
+    if not region_id:
+        return envelope("error", errors=["--region-id is required with --ocr-propose (D-03)"])
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        records = culvert.propose_fields_ocr(
+            run_dir, str(region_id), tessdata_dir=tessdata_dir, dpi=dpi
+        )
+    except (CulvertError, PdfImgError, OcrError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    artifacts = [
+        str(run_dir / "culvert" / "proposals" / f"{r['evidence_id']}.json")
+        for r in records
+    ]
+    if not records:
+        return envelope("ok", data={"evidence_ids": []}, artifacts=artifacts)
+    first = records[0]
+    triple = _proposal_triple(
+        first,
+        f"culvert OCR field proposal {first['evidence_id']}: method=ocr "
+        f"raw={first['raw']!r} (PDF-07, D-05; approve via culvert_extract)",
     )
     return envelope(
         "ok",

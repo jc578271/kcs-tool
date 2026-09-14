@@ -14,7 +14,7 @@ import openpyxl
 import pymupdf
 from openpyxl.formula.tokenizer import Tokenizer
 
-from kcs_core import pdfimg
+from kcs_core import ocrimg, pdfimg
 from kcs_core.pdfimg import PdfImgError
 from kcs_core.profile import official_provenance, summary_hash, token_valid
 from kcs_core.run import sha256_file
@@ -257,6 +257,97 @@ def propose_fields(run_dir: Path, source, page: int = 0, rect=None, region_id=No
         cluster_path.write_text(
             json.dumps(cluster, ensure_ascii=False, indent=2), encoding="utf-8"
         )
+    return records
+
+
+def propose_fields_ocr(run_dir: Path, region_id, tessdata_dir=None, dpi=None) -> list[dict]:
+    """One OCR proposal per word recognised inside a KEPT region (PDF-07): the
+    Phase 09 proposal record gains method "ocr", pass-1 readings and the
+    locator.ocr transform chain; extractor_original copies raw/value/locator
+    before any edit, so a later pick or typed correction is never rewritten
+    into extractor success (D-05, D-08). Words come from
+    ocrimg.ocr_region_words (clip render -> bundled Tesseract -> mapped back to
+    unrotated mediabox space); require_ocr runs FIRST so a missing runtime is
+    a named OcrError, never a successful empty scan (PDF-08, Pitfall 4). An
+    empty word list after a successful OCR run stays a valid empty result. The
+    source is never saved and nothing is approved here (D-03, D-11)."""
+    run_dir = Path(run_dir)
+    if not region_id:
+        raise CulvertError(["--region-id is required for culvert OCR extract (D-03)"])
+    region = load_region(run_dir, str(region_id))
+    status = str(region.get("status") or "proposed")
+    if status != "kept":
+        raise CulvertError(
+            [
+                f"region {region_id} status is {status}; OCR extract via region_id "
+                "requires a kept region (D-03)"
+            ]
+        )
+    src = pdfimg.require_recorded_source(run_dir, Path(str(region.get("source") or "")))
+    page = int(region.get("page") or 0)
+    rect = region.get("rect_unrotated")
+    if not rect:
+        raise CulvertError([f"region {region_id} has no rect_unrotated"])
+    d = int(dpi) if dpi else ocrimg.DEFAULT_DPI
+    ocrimg.require_ocr(tessdata_dir)
+    sha = sha256_file(src)
+    doc = pymupdf.open(src)
+    try:
+        pg = doc[page]
+        words, chain = ocrimg.ocr_region_words(
+            pg, rect, dpi=d, language=ocrimg.DEFAULT_LANGUAGE, tessdata_dir=tessdata_dir
+        )
+        mediabox = [
+            str(Decimal(str(v)))
+            for v in (pg.mediabox.x0, pg.mediabox.y0, pg.mediabox.x1, pg.mediabox.y1)
+        ]
+        cropbox = [
+            str(Decimal(str(v)))
+            for v in (pg.cropbox.x0, pg.cropbox.y0, pg.cropbox.x1, pg.cropbox.y1)
+        ]
+        rotation = int(pg.rotation)
+    finally:
+        doc.close()
+    records: list[dict] = []
+    for n, w in enumerate(words, start=1):
+        evidence_id = f"{sha[:8]}-p{page}-ocr{n}"
+        locator = {
+            "source": str(src),
+            "sha256": sha,
+            "page": page,
+            "space": LOCATOR_SPACE,
+            "rotation": rotation,
+            "mediabox": mediabox,
+            "cropbox": cropbox,
+            "bbox": list(w["bbox"]),
+            "ocr": chain,
+        }
+        raw = str(w["text"])
+        value = _decimal_str(raw)
+        record = {
+            "evidence_id": evidence_id,
+            "method": "ocr",
+            "raw": raw,
+            "value": value,
+            "locator": locator,
+            "status": "proposed",
+            "cluster_id": region.get("region_id"),
+            "preview_png": region.get("preview_png"),
+            "extractor_original": {
+                "raw": raw,
+                "value": value,
+                "locator": dict(locator),
+            },
+            "readings": [
+                {"pass": 1, "text": raw, "config": {"dpi": d, "ops": []}}
+            ],
+        }
+        target = _proposal_path(run_dir, evidence_id)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        records.append(record)
     return records
 
 
