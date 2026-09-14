@@ -248,6 +248,10 @@ Use these entry points:
 Do not make direct repo edits outside a GSD workflow unless the user explicitly asks to bypass it.
 <!-- GSD:workflow-end -->
 
+## Antigravity / agy
+
+The agy (Antigravity CLI) agent loads repo-root `GEMINI.md` for its tool routing (excel-mcp / kcs / autocad-mcp first choice, throwaway scripts only under `scratch/`). Claude Code still uses this `CLAUDE.md`. Do not duplicate that routing table here — keep it in `GEMINI.md` so there is one source.
+
 <!-- GSD:profile-start -->
 
 ## Developer Profile
