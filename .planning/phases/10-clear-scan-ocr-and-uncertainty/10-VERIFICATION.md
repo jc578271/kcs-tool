@@ -29,7 +29,7 @@ covered_files:
   - tests/test_culvert_evidence.py
   - tests/test_kcs_mcp.py
   - tests/test_ocr_runtime.py
-covered_digest: "v1:sha256:acc671e59c088ccb3c35e1a3525c8cb71de96134773020882e5f98b24a1ba97a"
+covered_digest: "v1:sha256:a4ac28088f00f02dee624f09d340560c99c7d27618e2e5f1522bd22954603fbb"
 behavior_unverified: 0
 overrides_applied: 0
 requirement_ids:
@@ -305,7 +305,12 @@ Judgment-tier prohibitions remain in `unverified_prohibitions` (11 flagged, 2 co
 
 None blocking. Prior truth 10 / D-03 envelope listing stays closed. Truths 11 and 13 are now VERIFIED with named-test / spot-check evidence on the write and empty-cell / page-frame branches. G-10-1 (inverted y1) is fixed. `covered_digest` recomputed after a6bd4fd + 10-UAT.md.
 
+### Fingerprint re-stamp (orchestrator, 2026-09-14)
+
+`covered_digest` was re-stamped after `gsd_run query phase.complete 10` rewrote two declared covered files — `.planning/ROADMAP.md` (progress row → Complete) and `.planning/REQUIREMENTS.md` (PDF-08 → `[x]`/Complete). No file under `src/` or `tests/` changed between verification and the re-stamp, so every finding above still holds; the re-stamp only re-anchors the byte fingerprint to the settled tracking files. Declaring those two files as covered inputs is circular — `phase.complete` is their single writer and runs after verification — so this phase reads `stale` again on any later edit to them, or on a checkout that materializes different line endings (the digest hashes raw bytes and does not normalize EOL). Phases 08 and 09 have the same condition.
+
 ---
 
 _Verified: 2026-09-14T11:05:00Z_
+_Fingerprint re-stamped: 2026-09-14 (post-completion)_
 _Verifier: Claude (gsd-verifier)_
