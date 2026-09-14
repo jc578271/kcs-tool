@@ -116,10 +116,24 @@ v1.1 đưa kỹ sư KCS từ PDF vector hoặc scan rõ đến bảng khối lư
 **Plans:** 5 plans
 
 Plans:
+**Wave 1**
+
 - [x] 10-01-PLAN.md — Wave 0 tests + tracer: OCR diagnostic, require_ocr, kept-region label proposals (PDF-08, PDF-07)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
 - [x] 10-02-PLAN.md — Light pass, D-03 side-by-side PNGs, uncertainty reasons, D-04 switch-ask (PDF-09, PDF-07)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
 - [x] 10-03-PLAN.md — OCR grid, extractor_original, group_issues raster, inventory bbox (PDF-07, PDF-09, PDF-08)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
 - [x] 10-04-PLAN.md — Permissioned ocr_setup + tessdata_fast confirm (PDF-08)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
 - [ ] 10-05-PLAN.md — Gap: first-success CLI/MCP OCR envelopes list D-03 original/processed clips
 
 ### Phase 11: Culvert Takeoff
