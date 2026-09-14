@@ -485,7 +485,7 @@ def propose_ocr_switch(run_dir: Path, region_id) -> dict:
             if Decimal(str(rect[0])) <= Decimal(str(w[0]))
             and Decimal(str(w[2])) <= Decimal(str(rect[2]))
             and Decimal(str(rect[1])) <= Decimal(str(w[1]))
-            and Decimal(str(rect[3])) <= Decimal(str(w[3]))
+            and Decimal(str(w[3])) <= Decimal(str(rect[3]))
         ]
         bad = [w for w in inside if chr(0xFFFD) in str(w[4])]
     finally:

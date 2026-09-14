@@ -44,6 +44,46 @@ def _plain_pdf(path: Path, text: str | None = "KM122+000") -> Path:
     return path
 
 
+def _cid_fffd_pdf(path: Path, cids: str = "FFFDFFFD", tx: int = 80, ty: int = 100) -> Path:
+    """A real vector page whose word text IS U+FFFD: an Adobe-Identity Type0
+    font maps each CID straight to its code point, so CID FFFD extracts as the
+    replacement char — the unmapped-CID shape the D-04 ask exists for. Written
+    as raw PDF bytes because no insertion API (built-in or fontfile) emits
+    U+FFFD. Word lands at bbox (80, 486, 92, 497), inside RECT."""
+    content = ("BT /F1 10 Tf %d %d Td <%s> Tj ET" % (tx, ty, cids)).encode()
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources "
+        b"<< /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type0 /BaseFont /Helvetica /Encoding "
+        b"/Identity-H /DescendantFonts [6 0 R] >>",
+        b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n"
+        + content + b"\nendstream",
+        b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /Helvetica "
+        b"/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> "
+        b"/FontDescriptor 7 0 R /DW 600 >>",
+        b"<< /Type /FontDescriptor /FontName /Helvetica /Flags 4 "
+        b"/FontBBox [0 -200 1000 900] /ItalicAngle 0 /Ascent 900 /Descent -200 "
+        b"/CapHeight 700 /StemV 80 >>",
+    ]
+    buf = bytearray(b"%PDF-1.4\n")
+    offs = []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(buf))
+        buf += str(i).encode() + b" 0 obj\n" + o + b"\nendobj\n"
+    xref_at = len(buf)
+    buf += b"xref\n0 " + str(len(objs) + 1).encode() + b"\n0000000000 65535 f \n"
+    for o in offs:
+        buf += ("%010d 00000 n \n" % o).encode()
+    buf += (
+        b"trailer\n<< /Size " + str(len(objs) + 1).encode() + b" /Root 1 0 R >>\n"
+        b"startxref\n" + str(xref_at).encode() + b"\n%%EOF\n"
+    )
+    path.write_bytes(bytes(buf))
+    return path
+
+
 def _rotated_pdf(path: Path, text: str = "KM122+000") -> Path:
     """One page whose word lives in UNROTATED space, then rotation 270 set —
     the KM122 BVTC shape (PDF-04)."""
@@ -1599,16 +1639,55 @@ def test_ocr_light_pass_once(tmp_path, monkeypatch):
 
 def test_ocr_d04_switch_asks_first(tmp_path):
     """A vector region carrying U+FFFD is proposed for an OCR switch — the
-    tool asks first and changes nothing by itself (D-04)."""
+    tool asks first and changes nothing by itself (D-04). A real U+FFFD word
+    FULLY INSIDE the kept region must reach the write branch: the containment
+    is the same three-plus-one rule as propose_fields, so an inverted y1 would
+    drop it and the ask would never fire (G-10-1)."""
+    import pymupdf
+
     from kcs_core import culvert, ops
 
-    src = _plain_pdf(tmp_path / "cul.pdf")
+    src = _cid_fffd_pdf(tmp_path / "cul.pdf")
+    doc = pymupdf.open(src)
+    word = doc[0].get_text("words")[0]
+    doc.close()
+    assert chr(0xFFFD) in str(word[4]), word
+    assert RECT[0] <= word[0] and word[2] <= RECT[2], word
+    assert RECT[1] <= word[1] and word[3] <= RECT[3], word
+
     run_dir = start_run(tmp_path, [src])
     region = culvert.propose_region(run_dir, src, 0, RECT)
-    assert ops_decide(run_dir, region["region_id"]) == "ok"
-    env = ops.op_culvert_ocr_switch_propose(str(run_dir), region["region_id"])
+    rid = region["region_id"]
+    assert ops_decide(run_dir, rid) == "ok"
+    env = ops.op_culvert_ocr_switch_propose(str(run_dir), rid)
     assert env["status"] == "ok", env
     assert env["checkpoints"], "the switch is a proposal riding a checkpoint"
+
+    assert env["data"]["needed"] is True, env["data"]
+    assert env["artifacts"], "the switch ask writes its own artifact"
+    switch_path = Path(env["artifacts"][0])
+    assert switch_path.exists(), switch_path
+    assert switch_path.parent.name == "ocr", switch_path
+    assert switch_path.parent.parent.name == "culvert", switch_path
+    assert switch_path.name == f"{rid}.switch.json", switch_path
+
+    record = json.loads(switch_path.read_text(encoding="utf-8"))
+    assert record["method_from"] == "vector"
+    assert record["method_to"] == "ocr"
+    assert record["status"] == "proposed"
+    assert record["words"], "the offending words are kept verbatim"
+    assert all(chr(0xFFFD) in w["raw"] for w in record["words"]), record["words"]
+
+    checkpoint = env["checkpoints"][0]
+    assert checkpoint["gate"] == "culvert_ocr_switch"
+    assert "--ocr-propose" in checkpoint["action"]
+
+    # the switch op is an ASK: no OCR proposal exists and nothing is approved
+    proposals = switch_path.parent.parent / "proposals"
+    written = list(proposals.glob("*.json")) if proposals.exists() else []
+    assert not [
+        p for p in written if json.loads(p.read_text(encoding="utf-8")).get("method") == "ocr"
+    ], "the switch op must not write a method=ocr proposal"
 
 
 # -- 10-03: grids + inventory/side-by-side (RED here) ------------------------
