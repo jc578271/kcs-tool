@@ -113,12 +113,14 @@ v1.1 đưa kỹ sư KCS từ PDF vector hoặc scan rõ đến bảng khối lư
   2. Kỹ sư thấy trạng thái khả năng OCR trên máy; khi thiếu thành phần hoặc gói ngôn ngữ, thao tác scan báo lỗi chỉ rõ phần còn thiếu, vector-only vẫn hoạt động, và thiếu OCR không bao giờ biến thành kết quả scan thành công hay bỏ yêu cầu scan khỏi milestone
   3. Kỹ sư được chỉ ra vùng mờ/méo, chữ lỗi mã, số hoặc đơn vị mơ hồ và trường thiếu để sửa hoặc thay nguồn; không có trường hợp nào bị đoán, điền 0, lấy số bên cạnh hay âm thầm dùng giá trị kém tin cậy làm dữ liệu đã xác nhận
 
-**Plans**: TBD
+**Plans:** 5 plans
 
-- [x] 10-01-PLAN.md
-- [x] 10-02-PLAN.md
-- [x] 10-03-PLAN.md
-- [ ] 10-04-PLAN.md
+Plans:
+- [x] 10-01-PLAN.md — Wave 0 tests + tracer: OCR diagnostic, require_ocr, kept-region label proposals (PDF-08, PDF-07)
+- [x] 10-02-PLAN.md — Light pass, D-03 side-by-side PNGs, uncertainty reasons, D-04 switch-ask (PDF-09, PDF-07)
+- [x] 10-03-PLAN.md — OCR grid, extractor_original, group_issues raster, inventory bbox (PDF-07, PDF-09, PDF-08)
+- [x] 10-04-PLAN.md — Permissioned ocr_setup + tessdata_fast confirm (PDF-08)
+- [ ] 10-05-PLAN.md — Gap: first-success CLI/MCP OCR envelopes list D-03 original/processed clips
 
 ### Phase 11: Culvert Takeoff
 
@@ -194,7 +196,7 @@ Phases execute in numeric order: 08 → 09 → 10 → 11 → 12 → 13. Phase 11
 |-------|----------------|--------|-----------|
 | 08. Carryover Gates and AGY Tracer | 5/5 | Complete   | 2026-09-09 |
 | 09. Vector PDF and XLSX Evidence | 7/7 | Complete    | 2026-09-11 |
-| 10. Clear-Scan OCR and Uncertainty | 4/4 | Complete | 2026-09-14 |
+| 10. Clear-Scan OCR and Uncertainty | 4/5 | Gaps Found | 2026-09-14 |
 | 11. Culvert Takeoff | 0/TBD | Not started | - |
 | 12. Reconciliation and Controlled Outputs | 0/TBD | Not started | - |
 | 13. Independent Acceptance and AGY E2E | 0/TBD | Not started | - |
