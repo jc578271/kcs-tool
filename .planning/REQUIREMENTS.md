@@ -38,9 +38,9 @@ Mỗi ID dưới đây phải được ánh xạ đúng một phase bắt đầu
 
 ### C. Scan rõ, bảng raster và dữ liệu không chắc chắn
 
-- [x] **PDF-07**: Kỹ sư lấy được đề xuất nhãn và lưới bảng từ scan rõ hoặc bảng ảnh nhúng bằng đường OCR cục bộ, có locator về ảnh/trang gốc và khả năng sửa/duyệt; nhập tay là đường sửa lỗi có ghi nguồn, không được tính là thành công tự động của extractor.
-- [x] **PDF-08**: Kỹ sư nhận kiểm tra khả năng OCR trên máy và lỗi chỉ rõ thành phần/ngôn ngữ còn thiếu khi thao tác scan không chạy; vector-only vẫn hoạt động, nhưng thiếu OCR không được biến thành kết quả scan thành công hoặc bỏ yêu cầu scan khỏi milestone.
-- [x] **PDF-09**: Kỹ sư được chỉ ra vùng mờ/méo, chữ lỗi mã, số hoặc đơn vị mơ hồ và trường thiếu để sửa hoặc thay nguồn; công cụ không đoán, điền 0, lấy số bên cạnh hay âm thầm dùng giá trị kém tin cậy làm dữ liệu đã xác nhận.
+- [ ] **PDF-07**: Kỹ sư lấy được đề xuất nhãn và lưới bảng từ scan rõ hoặc bảng ảnh nhúng bằng đường OCR cục bộ, có locator về ảnh/trang gốc và khả năng sửa/duyệt; nhập tay là đường sửa lỗi có ghi nguồn, không được tính là thành công tự động của extractor.
+- [ ] **PDF-08**: Kỹ sư nhận kiểm tra khả năng OCR trên máy và lỗi chỉ rõ thành phần/ngôn ngữ còn thiếu khi thao tác scan không chạy; vector-only vẫn hoạt động, nhưng thiếu OCR không được biến thành kết quả scan thành công hoặc bỏ yêu cầu scan khỏi milestone.
+- [ ] **PDF-09**: Kỹ sư được chỉ ra vùng mờ/méo, chữ lỗi mã, số hoặc đơn vị mơ hồ và trường thiếu để sửa hoặc thay nguồn; công cụ không đoán, điền 0, lấy số bên cạnh hay âm thầm dùng giá trị kém tin cậy làm dữ liệu đã xác nhận.
 
 ### D. Sửa, duyệt và hiệu lực quyết định
 
@@ -164,9 +164,9 @@ Giữ backlog cũ, chưa ánh xạ vào roadmap v1.1. `PDF-01` đã được nâ
 | PDF-06 | Phase 09 | Complete |
 | MAP-05 | Phase 09 | Complete |
 | MAP-06 | Phase 09 | Complete |
-| PDF-07 | Phase 10 | Complete |
-| PDF-08 | Phase 10 | Complete |
-| PDF-09 | Phase 10 | Complete |
+| PDF-07 | Phase 10 | Gaps Found |
+| PDF-08 | Phase 10 | Gaps Found |
+| PDF-09 | Phase 10 | Gaps Found |
 | CUL-01 | Phase 11 | Pending |
 | CUL-02 | Phase 11 | Pending |
 | CUL-03 | Phase 11 | Pending |
