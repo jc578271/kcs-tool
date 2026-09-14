@@ -1,0 +1,65 @@
+# GEMINI.md — Antigravity (agy) workspace routing for KCS Tool
+
+This workspace is `D:\cty566\kcs-tool`. Keep the working directory here.
+
+This file is the first-choice routing table for agy (Antigravity CLI) in this repo.
+Use the named MCP servers / `uv run kcs` before reaching for ad-hoc Python.
+
+## First choice by task
+
+| Task | First choice |
+|------|--------------|
+| Inspect or export `.xlsx` in this repo | MCP server id `excel-mcp` — tools `get_workbook_metadata`, `read_data_from_excel`, `write_data_to_excel`, `create_workbook`. Pass **absolute Windows paths**. |
+| KCS runs, quantities, approvals, dossier | MCP server id `kcs`, or `uv run kcs` from this repo. Same `kcs_core`. Do not reimplement quantities in a side script. |
+| DWG open / DXF export / draw | MCP server id `autocad-mcp`. Open source drawings read-only; write only `SaveAs` copies under `out/` or `runs/`. **Never QSAVE the source DWG.** |
+| Fill a KCS `.xlsm` | `uv run kcs` / `kcs` MCP dossier path (Excel COM inside `kcs_core`). `excel-mcp` must **not** save a KCS `.xlsm`; `openpyxl Workbook.save` on a KCS `.xlsm` is forbidden. |
+
+`excel-mcp` here is haris-musa's server (`D:\projects\excel-mcp-server`) — do not use
+Claude Code `@negokaz` excel tool names; they are a different server.
+
+## If the tools are not available
+
+If `excel-mcp`, `kcs`, or `autocad-mcp` tools are not in the tool list, tell the user to
+run `/mcp` and inspect `C:\Users\ngleh\.gemini\config\mcp_config.json` for those three
+server ids. Do not silently fall back to ad-hoc Python.
+
+Two different files, do not confuse them:
+
+- agy CLI loads `C:\Users\ngleh\.gemini\config\mcp_config.json` (the one above).
+- The Antigravity **IDE** file `C:\Users\ngleh\.gemini\antigravity\mcp_config.json` is
+  separate and currently gitnexus-only. This repo does not merge the IDE file.
+
+## Elsewhere rule (scratch scripts)
+
+Do not use a home-directory conversation scratch folder as the first Excel/CAD/KCS
+inspect or export path. If a throwaway script is genuinely unavoidable, write it under
+this repo `scratch/` and run it with `uv run python`, then delete it.
+
+## Do not nest MCP
+
+`kcs` must not call AutoCAD MCP or Excel MCP. Antigravity orchestrates the servers.
+
+## Expected `mcpServers` (subset of the live agy CLI config)
+
+Only these three are this workspace's default path. Do not add a project plugin that
+re-spawns them. `civil3d-mcp` and `word-mcp` are not part of the KCS v1 default path.
+
+```json
+{
+  "mcpServers": {
+    "kcs": {
+      "command": "D:\\cty566\\kcs-tool\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "kcs_mcp"]
+    },
+    "excel-mcp": {
+      "command": "D:\\projects\\excel-mcp-server\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "excel_mcp", "stdio"]
+    },
+    "autocad-mcp": {
+      "command": "D:\\projects\\autocad-mcp\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "autocad_mcp"],
+      "env": { "AUTOCAD_MCP_BACKEND": "auto" }
+    }
+  }
+}
+```
