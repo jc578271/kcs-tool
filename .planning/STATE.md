@@ -9,7 +9,7 @@ status: planning
 stopped_at: Phase 10 complete, ready to plan Phase 11
 last_updated: "2026-09-14T11:05:11.986Z"
 last_activity: 2026-09-14
-last_activity_desc: Phase 10 complete, transitioned to Phase 11
+last_activity_desc: Completed quick task 260914-vmf: route agy to project MCP/CLI instead of home scratch Python
 state_head: 780d3bd93c5b73bef18d36ea431cbe3752a380b9
 progress:
   total_phases: 6
@@ -35,7 +35,7 @@ Current Plan: Not started
 Total Plans in Phase: 5
 Current Phase: 11 — Culvert Takeoff
 Status: Ready to plan
-Last activity: 2026-09-14 — Phase 10 complete, transitioned to Phase 11
+Last activity: 2026-09-14 - Completed quick task 260914-vmf: Route agy to project MCP/CLI instead of home scratch Python
 
 Progress: [██░░░░░░░░] 17% (milestone v1.1)
 
@@ -302,6 +302,12 @@ None yet.
 **v1 (lịch sử, giữ nguyên):**
 
 - ⚠️ [Phase 5, deferred] 05-REVIEW warnings: failed `--pdf` leaves staged PDF and `--approve-pdf` picks newest by mtime (WR-04); D-07 `--template` explicit path keeps donor data in unmapped regions (WR-03); non-numeric remaining fields raise raw exceptions. Documented as accepted risks in 05-SECURITY.md.
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 260914-vmf | Route agy to project MCP/CLI instead of home scratch Python | 2026-09-14 | db3451c | [260914-vmf-fix-antigravity-agy-does-not-run-tools-i](./quick/260914-vmf-fix-antigravity-agy-does-not-run-tools-i/) |
 
 ## Deferred Items
 
