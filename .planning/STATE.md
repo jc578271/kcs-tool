@@ -2,21 +2,21 @@
 gsd_state_version: "1.0"
 milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
-current_phase: 10 — Clear-Scan OCR and Uncertainty
+current_phase: 10
 current_phase_name: Clear-Scan OCR and Uncertainty
-current_plan: Not started
+current_plan: 2
 status: executing
-stopped_at: Phase 10 context gathered
-last_updated: "2026-09-13T03:16:23.289Z"
-last_activity: 2026-09-11
-last_activity_desc: Phase 09 complete, transitioned to Phase 10
-state_head: 07af2db49ddd6156500eb35305d16bf5c769f718
+stopped_at: Completed 10-01-PLAN.md
+last_updated: "2026-09-14T05:08:59.142Z"
+last_activity: 2026-09-14
+last_activity_desc: Completed Phase 10 plan 01 (OCR runtime + kept-region label proposals)
+state_head: 7db360af80dddea598956a284ae1137494c3b1ab
 progress:
   total_phases: 6
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 16
-  completed_plans: 12
-  percent: 17
+  completed_plans: 13
+  percent: 33
 ---
 
 # Project State
@@ -26,17 +26,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-11)
 
 **Core value:** Tạo ra số liệu khối lượng nền đường và vật liệu cống có thể kiểm chứng tới nguồn đầu vào, khớp bộ số mẫu đã duyệt sau quy tắc làm tròn tương ứng.
-**Current focus:** Phase 10 — Clear-Scan OCR and Uncertainty
+**Current focus:** Phase 10 — Clear-Scan OCR and Uncertainty (plan 02 next)
 
 ## Current Position
 
-Phase: 10 (Clear-Scan OCR and Uncertainty) — READY TO EXECUTE
-Current Plan: Not started
-Current Phase: 10 — Clear-Scan OCR and Uncertainty
-Status: Ready to execute
-Last activity: 2026-09-11 — Phase 09 complete (7/7 plans, verification passed, UAT 1/1), transitioned to Phase 10
+Phase: 10 (Clear-Scan OCR and Uncertainty) — EXECUTING
+Current Plan: 2 (10-01 complete — see 10-01-SUMMARY.md)
+Current Phase: 10
+Status: Executing Phase 10
+Last activity: 2026-09-14 — Completed Phase 10 plan 01 (OCR runtime + kept-region label proposals)
 
-Progress: [██░░░░░░░░] 17% (milestone v1.1)
+Progress: [███░░░░░░░] 33% (milestone v1.1)
 
 ## Milestone Context
 
@@ -118,12 +118,20 @@ Progress: [██░░░░░░░░] 17% (milestone v1.1)
 | Phase 09-05 P05 | 23min | 3 tasks | 7 files |
 | Phase 09-06 P06 | 26min | 2 tasks | 7 files |
 | Phase 09-07 P07 | 8min | 2 tasks | 4 files |
+| Phase 10 P01 | 10 | 3 tasks | 9 files |
 
 ## Accumulated Context
 
 ### Decisions
 
 Decisions are logged in PROJECT.md Key Decisions table.
+
+**Decisions v1.1 execution (2026-09-14, Phase 10):**
+
+- 10-01: OCR proposals reuse the Phase 09 record shape with method=ocr, readings (observed pass 1 only) and locator.ocr chain; evidence ids namespaced {sha8}-p{page}-ocr{n} so vector and OCR proposals on one region never collide (PDF-07, D-05).
+- 10-01: Clip OCR maps words back to unrotated_mediabox via a single-page remove_rotation work copy + page.derotation_matrix — Page.get_textpage_ocr is never called (probe-verified view-space mismatch, RESEARCH Pitfall 1); propose_fields_ocr does not rewrite the D-07 cluster.json.
+- 10-01: op_ocr_status reports missing tessdata as data.missing with status ok (the diagnostic succeeds); scan ops fail closed with a named component error + next action kcs ocr --setup (D-09) — never ok with an empty evidence list (Pitfall 4). Vector-only ops stay unblocked.
+- 10-01: Requirements PDF-07/PDF-08 stay open — shared with 10-02/10-03/10-04 per the shared-ID gate (0/2 ready at 10-01 close).
 
 **Decisions v1.1 planning (2026-09-09):**
 
@@ -253,6 +261,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-12T17:30:34.084Z
-Stopped at: Phase 10 context gathered
-Resume file: .planning/phases/10-clear-scan-ocr-and-uncertainty/10-CONTEXT.md
+Last session: 2026-09-14T05:08:22Z
+Stopped at: Completed 10-01-PLAN.md (10-01-SUMMARY.md written; next plan 10-02)
+Resume file: None

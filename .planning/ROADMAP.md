@@ -115,6 +115,11 @@ v1.1 đưa kỹ sư KCS từ PDF vector hoặc scan rõ đến bảng khối lư
 
 **Plans**: TBD
 
+- [x] 10-01-PLAN.md
+- [ ] 10-02-PLAN.md
+- [ ] 10-03-PLAN.md
+- [ ] 10-04-PLAN.md
+
 ### Phase 11: Culvert Takeoff
 
 **Goal**: Kỹ sư tính khối lượng bê tông C30/C25/C16/C8, đá dăm đệm, cốt thép và vật liệu mối nối theo cấu kiện và vật liệu, từ các toán hạng đã được duyệt ở Phase 09/10, với công thức có tên và toán hạng hiển thị trên từng dòng — không dùng AEA nền, không tự suy kg/m, không tự nhân đôi phạm vi.
@@ -189,7 +194,7 @@ Phases execute in numeric order: 08 → 09 → 10 → 11 → 12 → 13. Phase 11
 |-------|----------------|--------|-----------|
 | 08. Carryover Gates and AGY Tracer | 5/5 | Complete   | 2026-09-09 |
 | 09. Vector PDF and XLSX Evidence | 7/7 | Complete    | 2026-09-11 |
-| 10. Clear-Scan OCR and Uncertainty | 0/TBD | Not started | - |
+| 10. Clear-Scan OCR and Uncertainty | 1/4 | In Progress|  |
 | 11. Culvert Takeoff | 0/TBD | Not started | - |
 | 12. Reconciliation and Controlled Outputs | 0/TBD | Not started | - |
 | 13. Independent Acceptance and AGY E2E | 0/TBD | Not started | - |
