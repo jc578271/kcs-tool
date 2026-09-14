@@ -1344,7 +1344,7 @@ def op_pending(run: str) -> dict:
     if issues_path.exists():
         issues = _load_json(issues_path)
         if isinstance(issues, dict):
-            for item in issues.get("items") or []:
+            for item in issues.get("groups") or []:
                 # ING-08/D-12: one work item per cause listing every affected
                 # cell; a supplement edit re-groups the queue, so a listed
                 # cause is still open and no single approval empties it.
@@ -2235,7 +2235,7 @@ def op_culvert_xlsx_read(run: str, source, sheet=None) -> dict:
             "cause": item["cause"],
             "addresses": [f"{c['sheet']}!{c['address']}" for c in item["cells"]],
         }
-        for item in issues["items"]
+        for item in issues["groups"]
     ]
     return envelope(
         "ok",
@@ -2246,7 +2246,7 @@ def op_culvert_xlsx_read(run: str, source, sheet=None) -> dict:
             "sheets": read["sheets"],
             "cells": read["cells"],
             "roles": roles,
-            "issues": issues["items"],
+            "issues": issues["groups"],
             "issue_count": issues["issue_count"],
         },
         artifacts=read["artifacts"] + [str(run_dir / "culvert" / "issues.json")],

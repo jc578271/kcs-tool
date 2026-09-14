@@ -588,6 +588,26 @@ def culvert_grid_propose(run: str, region_id: str) -> str:
 
 
 @mcp.tool()
+def culvert_ocr_grid_propose(
+    run: str,
+    region_id: str,
+    tessdata_dir: str | None = None,
+    dpi: int | None = None,
+) -> str:
+    """Propose one OCR table grid from a KEPT region (PDF-07): pass-1 words
+    grouped into rows/cols on the Phase 09 grids/ store with method=ocr, the
+    required per-cell uncertainty from the ONE D-01 light pass and an
+    extractor_original snapshot of ALL cells; holes stay empty, find_tables is
+    never called on the raster and a missing OCR runtime is a named error —
+    approve rides the existing culvert_extract gate (D-08)."""
+    return _dumps(
+        ops.op_culvert_ocr_grid_propose(
+            run, region_id, tessdata_dir=tessdata_dir, dpi=dpi, driver="mcp"
+        )
+    )
+
+
+@mcp.tool()
 def culvert_grid_edit(run: str, grid_id: str, edits: list[dict]) -> str:
     """Apply D-06 structure edits (split/merge/reassign) to one stored grid:
     the grid JSON is rewritten so prior extract tokens go stale (MAP-06); no

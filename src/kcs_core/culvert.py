@@ -1462,25 +1462,36 @@ def classify_page(word_count: int, image_count: int, drawing_count: int, images=
 
 def _image_meta(image) -> dict:
     """Traceable metadata for one embedded image (get_images(full=True) tuple
-    or dict) — dimensions, bit depth and colourspace only, never pixels."""
+    or dict) — dimensions, bit depth and colourspace only, never pixels. The
+    placement from get_image_info (page-space bbox + transform, PDF-07) is
+    copied through as Decimal strings when present so an OCR locator can chain
+    back to the embedded image; the table is still never reported as read."""
     if isinstance(image, dict):
         width, height = image.get("width"), image.get("height")
         bpc, colorspace = image.get("bpc"), image.get("colorspace")
     else:
         width, height, bpc, colorspace = image[2], image[3], image[4], image[5]
-    return {
+    meta = {
         "width": width,
         "height": height,
         "bpc": bpc,
         "colorspace": str(colorspace) if colorspace is not None else None,
     }
+    placement = (
+        {k: image.get(k) for k in ("bbox", "transform")} if isinstance(image, dict) else {}
+    )
+    for key, values in placement.items():
+        if values:
+            meta[key] = [str(Decimal(str(v))) for v in values]
+    return meta
 
 
 def _page_images(page) -> list[dict]:
     """get_images(full=True) entries enriched with get_image_info(xrefs=True)
     metadata so the colourspace name distinguishes gray ICC (a BOQ raster) from
     RGB ICC — the live file reports numeric colorspace 1 for its gray tables
-    (PDF-02, RESEARCH probe). Falls back to the plain tuple on any
+    (PDF-02, RESEARCH probe); the placement bbox/transform ride along for the
+    locator chain (PDF-07). Falls back to the plain tuple on any
     get_image_info failure."""
     images = list(page.get_images(full=True))
     try:
@@ -1490,15 +1501,18 @@ def _page_images(page) -> list[dict]:
     enriched: list[dict] = []
     for im in images:
         info = infos.get(im[0]) or {}
-        enriched.append(
-            {
-                "xref": im[0],
-                "width": info.get("width", im[2]),
-                "height": info.get("height", im[3]),
-                "bpc": info.get("bpc", im[4]),
-                "colorspace": info.get("cs-name") or im[5],
-            }
-        )
+        entry = {
+            "xref": im[0],
+            "width": info.get("width", im[2]),
+            "height": info.get("height", im[3]),
+            "bpc": info.get("bpc", im[4]),
+            "colorspace": info.get("cs-name") or im[5],
+        }
+        if info.get("bbox"):
+            entry["bbox"] = list(info["bbox"])
+        if info.get("transform"):
+            entry["transform"] = list(info["transform"])
+        enriched.append(entry)
     return enriched
 
 
@@ -2209,6 +2223,28 @@ def _apply_cell_patch(run_dir: Path, found, patches: dict) -> dict:
     return cell
 
 
+# PDF-09/D-06 raster causes that block a quantity calculation until a human
+# resolves them; those groups sort first with priority blocks_calc (D-06).
+_BLOCKING_CAUSES = (
+    "missing_unit",
+    "empty_cell",
+    "column_alignment",
+    "pass1_pass2_differ",
+)
+
+
+def _ocr_issue_cell(cell_id, locator, cause: str) -> dict:
+    """One raster evidence cell in the group_issues cell shape (D-12): raster
+    reads have no workbook sheet/address — the locator carries the source."""
+    return {
+        "id": str(cell_id or ""),
+        "sheet": "",
+        "address": "",
+        "locator": dict(locator or {}),
+        "issue": str(cause or ""),
+    }
+
+
 def group_issues(run_dir: Path, cells=None) -> dict:
     """Group issue cells into run/culvert/issues.json, one work item per cause
     (D-12): external_ref_unverified groups per missing sheet (the recorded
@@ -2216,7 +2252,14 @@ def group_issues(run_dir: Path, cells=None) -> dict:
     listed with its own id/sheet/address/locator and status stays waiting —
     resolving one cell (a supplement) re-groups and leaves its siblings open.
     When cells is None the persisted run/culvert/xlsx/*.json artifacts are
-    re-read (a supplement edit refreshes this way)."""
+    re-read (a supplement edit refreshes this way) AND the raster evidence
+    joins the same queue (PDF-09, D-06): grid cells carrying an issue or an
+    uncertainty reason group under that cause, and an OCR field proposal is an
+    unverified raster read — it groups under its first uncertainty reason or,
+    with none recorded, ocr_uncertain. Groups whose cause blocks a quantity
+    calculation (missing_unit, empty_cell, column_alignment,
+    pass1_pass2_differ) carry priority blocks_calc and sort first; xlsx and
+    raster groups both stay (D-06) — nothing is resolved here."""
     run_dir = Path(run_dir)
     if cells is None:
         cells = []
@@ -2224,6 +2267,27 @@ def group_issues(run_dir: Path, cells=None) -> dict:
             pdfimg.require_run_artifact(run_dir, path)
             payload = json.loads(path.read_text(encoding="utf-8"))
             cells.extend(payload.get("cells") or [])
+        for path in sorted((run_dir / "culvert" / "grids").glob("*.json")):
+            pdfimg.require_run_artifact(run_dir, path)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            for cell in payload.get("cells") or []:
+                cause = cell.get("issue") or (cell.get("uncertainty") or [None])[0]
+                if cause:
+                    cells.append(
+                        _ocr_issue_cell(cell.get("id"), cell.get("locator"), str(cause))
+                    )
+        for path in sorted((run_dir / "culvert" / "proposals").glob("*.json")):
+            pdfimg.require_run_artifact(run_dir, path)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            cause = payload.get("issue") or (payload.get("uncertainty") or [None])[0]
+            if not cause and str(payload.get("method") or "") == "ocr":
+                cause = "ocr_uncertain"
+            if cause:
+                cells.append(
+                    _ocr_issue_cell(
+                        payload.get("evidence_id"), payload.get("locator"), str(cause)
+                    )
+                )
     groups: dict[str, list[dict]] = {}
     for cell in cells:
         issue = cell.get("issue")
@@ -2235,24 +2299,26 @@ def group_issues(run_dir: Path, cells=None) -> dict:
     items = []
     for cause in sorted(groups):
         members = sorted(groups[cause], key=lambda c: (str(c.get("sheet")), str(c.get("address"))))
-        items.append(
-            {
-                "cause": cause,
-                "cells": [
-                    {
-                        "id": str(c.get("id") or ""),
-                        "sheet": str(c.get("sheet") or ""),
-                        "address": str(c.get("address") or ""),
-                        "locator": dict(c.get("locator") or {}),
-                        "issue": str(c.get("issue") or ""),
-                    }
-                    for c in members
-                ],
-                "status": "waiting",
-            }
-        )
+        item = {
+            "cause": cause,
+            "cells": [
+                {
+                    "id": str(c.get("id") or ""),
+                    "sheet": str(c.get("sheet") or ""),
+                    "address": str(c.get("address") or ""),
+                    "locator": dict(c.get("locator") or {}),
+                    "issue": str(c.get("issue") or ""),
+                }
+                for c in members
+            ],
+            "status": "waiting",
+        }
+        if cause in _BLOCKING_CAUSES:
+            item["priority"] = "blocks_calc"
+        items.append(item)
+    items.sort(key=lambda it: (0 if it["cause"] in _BLOCKING_CAUSES else 1, it["cause"]))
     payload = {
-        "items": items,
+        "groups": items,
         "issue_count": sum(len(item["cells"]) for item in items),
     }
     target = Path(run_dir) / "culvert" / "issues.json"

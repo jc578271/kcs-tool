@@ -890,7 +890,7 @@ def test_ing08_issue_group_does_not_bulk_approve(tmp_path):
     env = ops.op_culvert_xlsx_read(str(run_dir), str(src))
     assert env["status"] == "ok", env
     issues = json.loads((run_dir / "culvert" / "issues.json").read_text(encoding="utf-8"))
-    cache = next(i for i in issues["items"] if i["cause"] == "no_numeric_cache")
+    cache = next(i for i in issues["groups"] if i["cause"] == "no_numeric_cache")
     addresses = {c["address"] for c in cache["cells"]}
     assert {"B3", "B4", "B5"} <= addresses, cache
     assert all(c["sheet"] == "Ket qua" for c in cache["cells"])
@@ -912,7 +912,7 @@ def test_ing08_issue_group_does_not_bulk_approve(tmp_path):
         (run_dir / "culvert" / "issues.json").read_text(encoding="utf-8")
     )
     cache_after = next(
-        i for i in issues_after["items"] if i["cause"] == "no_numeric_cache"
+        i for i in issues_after["groups"] if i["cause"] == "no_numeric_cache"
     )
     left = {c["address"] for c in cache_after["cells"]}
     assert "B3" not in left and {"B4", "B5"} <= left, cache_after

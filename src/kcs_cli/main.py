@@ -22,6 +22,7 @@ from kcs_core.ops import (
     op_culvert_grid_edit,
     op_culvert_grid_propose,
     op_culvert_inventory,
+    op_culvert_ocr_grid_propose,
     op_culvert_ocr_propose,
     op_culvert_ocr_switch_propose,
     op_culvert_propose,
@@ -415,6 +416,12 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
         )
     if args.ocr_switch:
         return render_envelope(op_culvert_ocr_switch_propose(args.run, args.region_id))
+    if args.ocr_grid:
+        return render_envelope(
+            op_culvert_ocr_grid_propose(
+                args.run, args.region_id, tessdata_dir=args.tessdata_dir, dpi=args.dpi
+            )
+        )
     return render_envelope(op_culvert_edit(args.run, args.evidence_id, args.patches))
 
 
@@ -906,6 +913,15 @@ def build_parser() -> argparse.ArgumentParser:
         "mojibake vector words (U+FFFD) are written to a switch record and "
         "the tool ASKS before any OCR runs — no OCR here, no approve gate, "
         "no auto fallback (PDF-09, D-04)",
+    )
+    culvert_action.add_argument(
+        "--ocr-grid",
+        action="store_true",
+        help="OCR table grid from a kept --region-id (PDF-07): pass-1 words "
+        "grouped into rows/cols on the grids/ store with method=ocr, required "
+        "per-cell uncertainty from the ONE light pass and the original "
+        "extractor snapshot; holes stay empty and find_tables is never run on "
+        "the raster — approve rides the existing culvert_extract gate",
     )
     p_culvert.add_argument(
         "--source",
