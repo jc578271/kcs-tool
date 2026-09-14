@@ -613,6 +613,37 @@ def culvert_propose(
 
 
 @mcp.tool()
+def ocr_status(tessdata_dir: str | None = None) -> str:
+    """Live OCR capability diagnostic (PDF-08, D-09): engine, pymupdf version,
+    resolved tessdata dir, vie/eng traineddata presence and a smoke OCR only
+    when both language files exist. NOT run-scoped — every call observes the
+    machine now; missing components are data.missing with status ok plus a
+    next action, never a cached 'not installed' note and never a confidence
+    field (D-05, D-09..D-11)."""
+    return _dumps(ops.op_ocr_status(tessdata_dir))
+
+
+@mcp.tool()
+def culvert_ocr_propose(
+    run: str,
+    region_id: str,
+    tessdata_dir: str | None = None,
+    dpi: int | None = None,
+) -> str:
+    """Propose culvert OCR label fields from a KEPT region (PDF-07): one
+    proposal per recognised word with method=ocr, pass-1 readings and the
+    locator.ocr transform chain; nothing is approved (D-03, D-11) and the
+    existing culvert_extract gate rides the checkpoint (D-08). A missing OCR
+    runtime is a named error envelope — never ok with an empty evidence list
+    (PDF-08). The op never installs anything (D-09)."""
+    return _dumps(
+        ops.op_culvert_ocr_propose(
+            run, region_id, tessdata_dir=tessdata_dir, dpi=dpi, driver="mcp"
+        )
+    )
+
+
+@mcp.tool()
 def culvert_extract_approve(
     run: str, evidence_id: str, reviewer: str, field_ids: list[str]
 ) -> str:

@@ -285,6 +285,8 @@ INTEGRATE_TOOLS = {
     "pdf_join",
     "pdf_select_primary",
     "pdf_reject",
+    "ocr_status",
+    "culvert_ocr_propose",
     "culvert_propose",
     "culvert_extract_approve",
     "culvert_reject",
@@ -428,6 +430,26 @@ async def test_parity_verify_golden(tmp_path):
     assert op_n["data"]["passed"] == mcp_n["data"]["passed"]
     assert op_n["data"]["mismatch_count"] == mcp_n["data"]["mismatch_count"]
     assert op_n["data"]["mismatches"] == mcp_n["data"]["mismatches"]
+
+
+@pytest.mark.anyio
+async def test_parity_ocr_status():
+    """The in-memory MCP ocr_status tool returns the same envelope as
+    op_ocr_status after normalize_payload — one diagnostic for both drivers
+    (PDF-08, D-09, D-12)."""
+    from kcs_core.ops import op_ocr_status
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    op_env = op_ocr_status()
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool("ocr_status", {})
+    mcp_env = json.loads(result.content[0].text)
+    assert set(mcp_env) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    op_n = normalize_payload(op_env)
+    mcp_n = normalize_payload(mcp_env)
+    assert op_n["status"] == mcp_n["status"]
+    assert op_n["data"] == mcp_n["data"]
 
 
 @pytest.mark.anyio

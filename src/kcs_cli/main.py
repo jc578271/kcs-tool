@@ -22,6 +22,7 @@ from kcs_core.ops import (
     op_culvert_grid_edit,
     op_culvert_grid_propose,
     op_culvert_inventory,
+    op_culvert_ocr_propose,
     op_culvert_propose,
     op_culvert_region_decide,
     op_culvert_region_propose,
@@ -43,6 +44,7 @@ from kcs_core.ops import (
     op_lift_approve_section,
     op_lift_commit,
     op_lift_preview,
+    op_ocr_status,
     op_pending,
     op_remaining,
     op_pdf_calibration_approve,
@@ -404,7 +406,22 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
                 args.run, args.evidence_id, args.reviewer, field_ids=args.field_ids
             )
         )
+    if args.ocr_propose:
+        return render_envelope(
+            op_culvert_ocr_propose(
+                args.run, args.region_id, tessdata_dir=args.tessdata_dir, dpi=args.dpi
+            )
+        )
     return render_envelope(op_culvert_edit(args.run, args.evidence_id, args.patches))
+
+
+def _cmd_ocr(args: argparse.Namespace) -> int:
+    """kcs ocr --status: the live OCR capability diagnostic (PDF-08, D-09).
+    Prints the full five-key envelope JSON — the diagnostic payload IS the
+    deliverable — with the same exit contract as kcs pending."""
+    env = op_ocr_status(args.tessdata_dir)
+    print(json.dumps(env, ensure_ascii=False, indent=2))
+    return _envelope_exit_code(env["status"])
 
 
 def _cmd_areas(args: argparse.Namespace) -> int:
@@ -870,6 +887,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--evidence-id with --reviewer; gated on a confirmed convention "
         "(PDF-06, D-14, D-16)",
     )
+    culvert_action.add_argument(
+        "--ocr-propose",
+        action="store_true",
+        help="OCR label proposals from a kept --region-id (PDF-07): one "
+        "proposal per recognised word with method=ocr; missing OCR runtime is "
+        "a named error and this never installs anything (D-09)",
+    )
     p_culvert.add_argument(
         "--source",
         type=Path,
@@ -912,6 +936,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_culvert.add_argument("--evidence-id", help="culvert evidence id (approve/reject/edit)")
     p_culvert.add_argument(
+        "--tessdata-dir",
+        help="explicit tessdata directory (--ocr-propose; the per-user resolve "
+        "order applies otherwise, D-09..D-11)",
+    )
+    p_culvert.add_argument(
+        "--dpi", type=int, help="OCR render dpi (--ocr-propose; default 300)"
+    )
+    p_culvert.add_argument(
         "--field-ids",
         help="comma-separated field ids to approve (--approve-extract; D-14 explicit list)",
     )
@@ -933,6 +965,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_pending.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
     p_pending.set_defaults(func=_cmd_pending)
+
+    p_ocr = sub.add_parser(
+        "ocr",
+        help="OCR runtime: live capability status and per-user setup (PDF-08, D-09)",
+    )
+    ocr_action = p_ocr.add_mutually_exclusive_group(required=True)
+    ocr_action.add_argument(
+        "--status",
+        action="store_true",
+        help="observe the OCR runtime on this machine NOW: engine, pymupdf "
+        "version, tessdata dir, vie/eng traineddata presence and a smoke OCR "
+        "when both files exist; missing components get a next action (PDF-08, D-09)",
+    )
+    p_ocr.add_argument(
+        "--tessdata-dir",
+        help="explicit tessdata directory to observe (default resolve order, D-09..D-11)",
+    )
+    p_ocr.set_defaults(func=_cmd_ocr)
 
     return parser
 
