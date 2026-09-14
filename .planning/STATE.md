@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 10
 current_phase_name: Clear-Scan OCR and Uncertainty
-current_plan: 1
+current_plan: 2
 status: executing
-stopped_at: "Completed 10-04-PLAN.md (Phase 10 complete: PDF-07/PDF-08/PDF-09 closed; next step /gsd-plan-phase 11)"
-last_updated: "2026-09-14T09:52:17.764Z"
+stopped_at: Completed 10-05-PLAN.md
+last_updated: "2026-09-14T10:05:25.863Z"
 last_activity: 2026-09-14
 last_activity_desc: Phase 10 execution started
-state_head: 489944d5632d0925c0c0c03f2e4fb3add04df0ba
+state_head: e227fbe0997ee1d1b9119e6bb4a1c0eb26a6cdec
 progress:
   total_phases: 6
   completed_phases: 0
   total_plans: 17
-  completed_plans: 16
+  completed_plans: 17
   percent: 0
 ---
 
@@ -31,10 +31,10 @@ See: .planning/PROJECT.md (updated 2026-09-11)
 ## Current Position
 
 Phase: 10 (Clear-Scan OCR and Uncertainty) — EXECUTING
-Current Plan: 1
+Current Plan: 2
 Total Plans in Phase: 5
 Current Phase: 10
-Status: Executing Phase 10
+Status: Ready to execute
 Last activity: 2026-09-14 — Phase 10 execution started
 
 Progress: [░░░░░░░░░░] 0% (milestone v1.1)
@@ -123,6 +123,7 @@ Progress: [░░░░░░░░░░] 0% (milestone v1.1)
 | Phase 10 P02 | 26 | 2 tasks | 8 files |
 | Phase 10 P03 | 16 | 2 tasks | 9 files |
 | Phase 10 P04 | 20min active | 2 tasks | 6 files |
+| Phase 10 P05 | 7min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -280,6 +281,7 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 09]: Operand license scope is persisted in run/culvert/operands/{eid}.json with field_ids; audit recomputes hashes over current content with the stored field list so edits stale-date the token without ledger circularity (D-14, T-09-07) — Operand license scope is persisted in run/culvert/operands/{eid}.json with field_ids; audit recomputes hashes over current content with the stored field list so edits stale-date the token without ledger circularity (D-14, T-09-07)
 - [Phase 09-07]: 09-07: Eval prep records KM122 (PDF + 3 XLSX) as development-only sources with RESEARCH sha256 prefixes and milestone status accuracy_not_demonstrated; no C30/crushed-stone digits copied into eval docs as expected values — MAP-05/MAP-06 close-out requires eval prep without assigned answers; REQUIREMENTS.md acceptance contract and T-09-09 mitigation
 - [Phase 09-07]: 09-07: Task 2 read-only regression produced no file change, so no separate task commit was made; evidence (37 + 414 passed, tests/golden byte-identical) recorded in 09-07-SUMMARY.md — An empty commit adds no audit value; the SUMMARY coverage block carries the regression evidence
+- [Phase 10]: First-success OCR envelopes list D-03 clips: the ok envelope of op_culvert_ocr_propose / op_culvert_ocr_grid_propose re-collects _ocr_region_artifacts AFTER the producer returns — The before-producer collection stays on the except branches only (named-error envelopes keep pre-existing clips; no paths invented, T-10-G01/G03); no shared wrapper invented — both ops copy the same 4-line shape
 
 ### Pending Todos
 
@@ -310,6 +312,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-14T08:20:00.000Z
-Stopped at: Completed 10-04-PLAN.md (Phase 10 complete: PDF-07/PDF-08/PDF-09 closed; next step /gsd-plan-phase 11)
+Last session: 2026-09-14T10:05:21.206Z
+Stopped at: Completed 10-05-PLAN.md
 Resume file: None
