@@ -1640,6 +1640,24 @@ def test_ocr_grid_empty_stays_empty(tmp_path, monkeypatch):
             assert cell.get("value") in (None, "")
 
 
+def test_ocr_grid_first_success_artifacts(tmp_path, monkeypatch):
+    """A cold first-success op_culvert_ocr_grid_propose lists the D-03
+    original/processed clip pair and ops sidecar on artifacts[] beside the
+    grid JSON — the op is the only producer in this run (no propose_grid_ocr
+    and no propose_fields_ocr beforehand; the before-producer collection is
+    the error path) (D-03, PDF-09)."""
+    from kcs_core import ops
+
+    run_dir, rid, tess = _ocr_run(tmp_path, monkeypatch)
+    env = ops.op_culvert_ocr_grid_propose(str(run_dir), rid, tessdata_dir=tess)
+    assert env["status"] == "ok", env
+    artifacts = [str(a).replace("\\", "/") for a in env["artifacts"]]
+    assert any(a.endswith(f"{rid}.original.pass1.png") for a in artifacts)
+    assert any(a.endswith(f"{rid}.processed.pass2.png") for a in artifacts)
+    assert any(a.endswith(f"culvert/ocr/{rid}.json") for a in artifacts)
+    assert any(a.endswith(f"culvert/grids/{rid}.json") for a in artifacts)
+
+
 def test_ocr_grid_missing_runtime_is_error(tmp_path):
     """op_culvert_ocr_grid_propose without tessdata is a named error envelope
     naming the missing traineddata — never ok with an empty grid (PDF-08,
