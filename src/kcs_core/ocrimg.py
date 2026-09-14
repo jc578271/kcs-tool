@@ -11,12 +11,15 @@ confirm=True download of exactly two official language data files into the
 per-user folder — never a scan-op side effect (D-09).
 
 Clip-OCR pipeline (RESEARCH Pattern 1, probe-verified on this machine
-2026-09-13): render ONLY the kept-region clip (pymupdf reads the clip in
-unrotated mediabox space), OCR the pixmap in-process via Pixmap.pdfocr_tobytes,
-then map the OCR page-points back into the same unrotated_mediabox space the
-Phase 09 locators use. Page.get_textpage_ocr is deliberately never called: on
-a rotated page its bbox lands in view space and breaks the locator contract.
-The source document is never saved.
+2026-09-13, rotated-page orientation re-probed 2026-09-14): render ONLY the
+kept-region clip upright — the page itself at rotation 0, else a single-page
+work copy forced to rotation 0 WITHOUT baking (set_rotation(0); the
+remove_rotation variant was probed rendering the VIEW orientation, sideways
+for unrotated-upright text) — OCR the pixmap in-process via
+Pixmap.pdfocr_tobytes, then map the OCR page-points into the same
+unrotated_mediabox space the Phase 09 locators use. Page.get_textpage_ocr is
+deliberately never called: on a rotated page its bbox lands in view space and
+breaks the locator contract. The source document is never saved.
 """
 
 import json
@@ -307,16 +310,21 @@ def _raster_ocr(raster_page, rect, dpi, language, tessdata):
 @contextmanager
 def _clip_raster(page, clip_f):
     """Yield (raster_page, raster_rect): the page to render/OCR the clip from —
-    the page itself at rotation 0, else a single-page in-memory work copy with
-    rotation removed (the pymupdf partial-ocr formula). The source document is
-    never saved and the work copy lives only inside the with block."""
+    the page itself at rotation 0, else a single-page in-memory work copy whose
+    rotation is forced to 0 WITHOUT baking (set_rotation(0)), so the clip rect
+    and the OCR page coords share the unrotated_mediabox space directly and the
+    clip raster shows the text upright as drawn in unrotated content. The
+    remove_rotation variant was probed rendering the VIEW orientation (sideways
+    for unrotated-upright text — OCR read glyph garbage, probe 2026-09-14), so
+    it is never used here. The source document is never saved and the work copy
+    lives only inside the with block."""
     if int(page.rotation):
         temp = pymupdf.open()
         try:
             temp.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
             raster_page = temp.load_page(0)
-            raster_page.remove_rotation()
-            yield raster_page, clip_f * page.rotation_matrix
+            raster_page.set_rotation(0)
+            yield raster_page, clip_f
         finally:
             temp.close()
     else:
@@ -394,15 +402,16 @@ def ocr_region_words(
     tessdata_dir=None,
     light: bool = False,
 ):
-    """OCR one kept-region clip and map the words back into unrotated
-    mediabox space (PDF-07, RESEARCH Pattern 1). Returns (words, chain): each
-    word is {"text": str, "bbox": [x0, y0, x1, y1] as Decimal strings} and
-    chain is the locator.ocr record {dpi, clip_unrotated, view_rect,
-    pixmap_px, language, tessdata_dir, transform}. Rotation 0 rasterises the
-    clip directly in unrotated space; a rotated page is OCRed upright from a
-    single-page in-memory work copy (remove_rotation, the pymupdf partial-ocr
-    formula) and mapped back with page.derotation_matrix — the same matrix
-    culvert.derotate_user_rect uses. With light=True the ONE D-01 light pass
+    """OCR one kept-region clip and return the words in unrotated mediabox
+    space (PDF-07, RESEARCH Pattern 1). Returns (words, chain): each word is
+    {"text": str, "bbox": [x0, y0, x1, y1] as Decimal strings} and chain is the
+    locator.ocr record {dpi, clip_unrotated, view_rect, pixmap_px, language,
+    tessdata_dir, transform}. Rotation 0 renders the clip directly in unrotated
+    space; a rotated page is OCRed from a single-page in-memory work copy whose
+    rotation is forced to 0 without baking (set_rotation(0) — probed 2026-09-14:
+    remove_rotation renders the VIEW orientation, sideways for unrotated-upright
+    text), so OCR page-points land directly in unrotated space and no
+    derotation matrix is applied. With light=True the ONE D-01 light pass
     runs: the clip is processed on a COPY (LIGHT_OPS) and THAT copy is OCRed —
     exactly one extra pass, never a loop or a deskew (D-01, D-02). The source
     document is never saved."""
@@ -412,6 +421,7 @@ def ocr_region_words(
     if errors:
         raise OcrError(errors)
     clip_f = pymupdf.Rect(*(float(v) for v in clip))
+    rotated = bool(int(page.rotation))
     with _clip_raster(page, clip_f) as (raster_page, raster_rect):
         pix, raw_words, ocr_rect = _raster_ocr(
             raster_page, raster_rect, dpi, language, str(tess)
@@ -428,12 +438,12 @@ def ocr_region_words(
                         f"{tess}: {e}; next action: {_NEXT_ACTION}"
                     ]
                 ) from e
-    back = page.derotation_matrix if int(page.rotation) else None
+    # The clip raster is always rendered in unrotated space (rotation-0 page or
+    # a set_rotation(0) work copy), so OCR page-points map straight into the
+    # unrotated_mediabox space the Phase 09 locators use — no derotation matrix.
     transform = (
-        "clip_unrotated -> view via page.rotation_matrix; OCR the upright "
-        "raster; view -> unrotated via page.derotation_matrix"
-        if back is not None
-        else "identity (rotation 0): the clip raster is already in unrotated space"
+        "identity: the clip raster is rendered in unrotated space"
+        + (" via a single-page set_rotation(0) work copy" if rotated else "")
     )
     if light:
         transform += "; D-01 light pass on a copy: " + ", ".join(LIGHT_OPS)
@@ -444,9 +454,6 @@ def ocr_region_words(
             y0 = raster_rect.y0 + w[1] * (raster_rect.height / ocr_rect.height)
             x1 = raster_rect.x0 + w[2] * (raster_rect.width / ocr_rect.width)
             y1 = raster_rect.y0 + w[3] * (raster_rect.height / ocr_rect.height)
-            if back is not None:
-                mapped = pymupdf.Rect(x0, y0, x1, y1) * back
-                x0, y0, x1, y1 = mapped.x0, mapped.y0, mapped.x1, mapped.y1
             words.append(
                 {
                     "text": str(w[4]),

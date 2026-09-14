@@ -1,0 +1,9 @@
+{
+  "command": "uv run pytest tests/test_ocr_runtime.py::test_ocr_mapping_unrotated_rotation270 --tb=no -q -rf",
+  "exitCode": 1,
+  "output": "1..1\n# tests 1\n# pass 0\nnot ok 1 - test_ocr_mapping_unrotated_rotation270\n# fail 1\n--- verbatim pytest tail ---\nF                                                                        [100%]\n=========================== short test summary info ===========================\nFAILED tests/test_ocr_runtime.py::test_ocr_mapping_unrotated_rotation270 - as...\n1 failed in 0.73s",
+  "targetTest": "test_ocr_mapping_unrotated_rotation270",
+  "targetFile": "tests/test_ocr_runtime.py",
+  "expected": "the target test fails before implementation on the planned behavior (missing op_culvert_ocr_grid_propose / grouping or bbox not yet implemented)",
+  "actual": "pytest exit 1: test_ocr_mapping_unrotated_rotation270"
+}

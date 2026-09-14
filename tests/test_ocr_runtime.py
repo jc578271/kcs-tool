@@ -217,7 +217,9 @@ def test_ocr_mapping_unrotated_rotation270(tmp_path):
         else:
             pytest.fail(f"no OCR bbox near the vector word: {words} vs {vx}")
         assert chain["dpi"] == 300
-        assert "transform" in chain and "derotation" in chain["transform"]
+        assert "transform" in chain and "set_rotation(0) work copy" in chain[
+            "transform"
+        ]
         for v in words[0]["bbox"]:
             float(v)  # Decimal-string coordinates, never raw floats
     finally:
