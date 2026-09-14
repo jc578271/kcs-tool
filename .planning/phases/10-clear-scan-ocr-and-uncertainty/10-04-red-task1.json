@@ -1,0 +1,9 @@
+{
+  "command": "uv run pytest tests/test_ocr_runtime.py::test_ocr_setup_dry_run_no_network tests/test_ocr_runtime.py::test_ocr_setup_confirm_mocked tests/test_ocr_runtime.py::test_ocr_setup_unwritable_dest_stops tests/test_ocr_runtime.py::test_ocr_no_setx tests/test_kcs_mcp.py::test_parity_ocr_setup --tb=no -q -rf",
+  "exitCode": 1,
+  "output": "1..5\n# tests 5\n# pass 0\nnot ok 1 - test_ocr_setup_dry_run_no_network\nnot ok 2 - test_ocr_setup_confirm_mocked\nnot ok 3 - test_ocr_setup_unwritable_dest_stops\nnot ok 4 - test_ocr_no_setx\nnot ok 5 - test_parity_ocr_setup\n# fail 5\n--- verbatim pytest tail ---\nFFFFF                                                                    [100%]\n=========================== short test summary info ===========================\nFAILED tests/test_ocr_runtime.py::test_ocr_setup_dry_run_no_network - Attribu...\nFAILED tests/test_ocr_runtime.py::test_ocr_setup_confirm_mocked - AttributeEr...\nFAILED tests/test_ocr_runtime.py::test_ocr_setup_unwritable_dest_stops - Attr...\nFAILED tests/test_ocr_runtime.py::test_ocr_no_setx - AttributeError: module '...\nFAILED tests/test_kcs_mcp.py::test_parity_ocr_setup - ImportError: cannot imp...\n5 failed in 0.32s",
+  "targetTest": "test_ocr_setup_dry_run_no_network",
+  "targetFile": "tests/test_ocr_runtime.py",
+  "expected": "the target test fails before implementation on the planned behavior (missing op_culvert_ocr_grid_propose / grouping or bbox not yet implemented)",
+  "actual": "pytest exit 1: test_ocr_setup_dry_run_no_network, test_ocr_setup_confirm_mocked, test_ocr_setup_unwritable_dest_stops, test_ocr_no_setx, test_parity_ocr_setup"
+}

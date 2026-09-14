@@ -286,6 +286,7 @@ INTEGRATE_TOOLS = {
     "pdf_select_primary",
     "pdf_reject",
     "ocr_status",
+    "ocr_setup",
     "culvert_ocr_propose",
     "culvert_ocr_switch_propose",
     "culvert_propose",
@@ -452,6 +453,28 @@ async def test_parity_ocr_status():
     mcp_n = normalize_payload(mcp_env)
     assert op_n["status"] == mcp_n["status"]
     assert op_n["data"] == mcp_n["data"]
+
+
+@pytest.mark.anyio
+async def test_parity_ocr_setup(tmp_path):
+    """The in-memory MCP ocr_setup tool returns the same envelope as
+    op_ocr_setup(confirm=False) after normalize_payload — one permissioned
+    per-user install-support dry-run for both drivers (PDF-08, D-09..D-12)."""
+    from kcs_core.ops import op_ocr_setup
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    dest = str(tmp_path / "tessdata")
+    op_env = op_ocr_setup(confirm=False, tessdata_dir=dest)
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "ocr_setup", {"confirm": False, "tessdata_dir": dest}
+        )
+    mcp_env = json.loads(result.content[0].text)
+    assert set(mcp_env) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    op_n = normalize_payload(op_env)
+    mcp_n = normalize_payload(mcp_env)
+    assert op_n == mcp_n
 
 
 @pytest.mark.anyio

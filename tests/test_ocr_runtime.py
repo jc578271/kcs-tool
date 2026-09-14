@@ -230,37 +230,92 @@ def test_ocr_mapping_unrotated_rotation270(tmp_path):
 
 
 def test_ocr_setup_dry_run_no_network(tmp_path, monkeypatch):
-    """op_ocr_setup with dry_run reports the plan (missing components, source
-    URL, sizes) without any network call (D-09, D-10)."""
+    """op_ocr_setup(confirm=False) lists the per-user dest, the two official
+    tesseract-ocr/tessdata_fast URLs with dest paths and an ocr_setup
+    permission checkpoint — no network call, no traineddata file created,
+    no error mentioning a successful scan (D-09, D-10)."""
     from kcs_core import ops
 
     def _boom(*args, **kwargs):
         raise AssertionError("dry-run must not touch the network (D-09)")
 
     monkeypatch.setattr(urllib.request, "urlopen", _boom)
-    env = ops.op_ocr_setup(root=str(tmp_path), dry_run=True)
+    dest = tmp_path / "tessdata"
+    env = ops.op_ocr_setup(confirm=False, tessdata_dir=str(dest))
     assert env["status"] == "ok", env
+    assert env["errors"] == [], env
+    assert env["data"]["dest"] == str(dest)
+    assert env["data"]["languages"] == ["vie", "eng"]
+    assert [f["lang"] for f in env["data"]["files"]] == ["vie", "eng"]
+    assert all("tesseract-ocr" in f["url"] for f in env["data"]["files"])
+    assert [f["dest_path"] for f in env["data"]["files"]] == [
+        str(dest / "vie.traineddata"),
+        str(dest / "eng.traineddata"),
+    ]
+    assert any(c.get("gate") == "ocr_setup" for c in env["checkpoints"])
+    assert not (dest / "vie.traineddata").exists()
+    assert not (dest / "eng.traineddata").exists()
 
 
 def test_ocr_setup_confirm_mocked(tmp_path, monkeypatch):
-    """op_ocr_setup with confirm downloads through the recorded URL and writes
-    the provenance file (url/tag/size/sha256) beside the tessdata dir (D-10)."""
+    """op_ocr_setup(confirm=True) downloads through the recorded official URLs
+    (network mocked), writes both traineddata files and the provenance record
+    url/tag/size/sha256 beside the tessdata dir — TESSDATA_PREFIX untouched and
+    no subprocess/installer (D-10, D-11)."""
+    import io
+
     from kcs_core import ops
 
-    def _fake_download(url, target, **kwargs):
-        Path(target).write_bytes(b"fake-traineddata")
-        return Path(target)
+    def _fake_urlopen(url, *args, **kwargs):
+        name = str(url).rsplit("/", 1)[-1]
+        return io.BytesIO(b"fake-" + name.encode("utf-8"))
 
-    monkeypatch.setattr(ops, "_download_traineddata", _fake_download, raising=False)
-    env = ops.op_ocr_setup(root=str(tmp_path), confirm=True)
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+
+    def _no_subprocess(*args, **kwargs):
+        raise AssertionError("setx/installer is refused (D-11)")
+
+    monkeypatch.setattr(subprocess, "run", _no_subprocess)
+    dest = tmp_path / "tessdata"
+    before = os.environ.get("TESSDATA_PREFIX")
+    env = ops.op_ocr_setup(confirm=True, tessdata_dir=str(dest))
     assert env["status"] == "ok", env
-    prov = json.loads((tmp_path / "ocr.json").read_text(encoding="utf-8"))
-    assert prov["url"]
+    assert (dest / "vie.traineddata").is_file()
+    assert (dest / "eng.traineddata").is_file()
+    prov = json.loads((dest.parent / "ocr.json").read_text(encoding="utf-8"))
+    assert prov["source"] == "tesseract-ocr/tessdata_fast"
+    assert prov["tag"]
+    assert prov["checked_at"]
+    files = {f["lang"]: f for f in prov["files"]}
+    assert files["vie"]["url"].endswith("/vie.traineddata")
+    assert files["vie"]["sha256"]
+    assert files["vie"]["size"] == len(b"fake-vie.traineddata")
+    assert os.environ.get("TESSDATA_PREFIX") == before
+
+
+def test_ocr_setup_unwritable_dest_stops(tmp_path, monkeypatch):
+    """A dest that cannot be written stops the setup naming D-11 — the error
+    names the dest and no second location or admin fallback is tried
+    (D-11, T-10-11)."""
+    import io
+
+    from kcs_core import ops
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, *a, **k: io.BytesIO(b"fake"))
+    dest = tmp_path / "tessdata"
+    dest.mkdir()
+    (dest / "vie.traineddata").mkdir()  # a directory blocks the write
+    env = ops.op_ocr_setup(confirm=True, tessdata_dir=str(dest))
+    assert env["status"] == "error", env
+    assert any("D-11" in e and str(dest) in e for e in env["errors"]), env
+    assert not (tmp_path / "tessdata-fast").exists()  # no retry elsewhere
 
 
 def test_ocr_no_setx(tmp_path, monkeypatch):
     """OCR setup never changes machine-wide env: no subprocess and no
-    TESSDATA_PREFIX write (D-11)."""
+    TESSDATA_PREFIX write — neither dry-run nor mocked confirm (D-11)."""
+    import io
+
     from kcs_core import ops
 
     def _boom(*args, **kwargs):
@@ -268,6 +323,9 @@ def test_ocr_no_setx(tmp_path, monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", _boom)
     monkeypatch.setattr(subprocess, "check_output", _boom)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, *a, **k: io.BytesIO(b"fake"))
     before = os.environ.get("TESSDATA_PREFIX")
-    ops.op_ocr_setup(root=str(tmp_path), dry_run=True)
+    dest = tmp_path / "tessdata"
+    ops.op_ocr_setup(confirm=False, tessdata_dir=str(dest))
+    ops.op_ocr_setup(confirm=True, tessdata_dir=str(dest))
     assert os.environ.get("TESSDATA_PREFIX") == before
