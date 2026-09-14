@@ -1784,6 +1784,60 @@ def op_culvert_grid_propose(run: str, region_id, driver: str = "cli") -> dict:
     )
 
 
+def op_culvert_ocr_grid_propose(
+    run: str, region_id, tessdata_dir=None, dpi=None, driver: str = "cli"
+) -> dict:
+    """Propose one OCR table grid from a kept culvert region (PDF-07, D-05):
+    the pass-1 words are grouped into rows/cols on the Phase 09 grid store with
+    method ocr, required per-cell uncertainty from the ONE D-01 light pass and
+    an extractor_original snapshot of ALL cells (T-10-04); holes stay empty
+    (D-05) and a >=90-percent mediabox grouping stays pending (PDF-05). A
+    proposal op: never appends approvals.json (D-11); the existing
+    culvert_extract gate rides the checkpoint (D-08). verify_sources runs first
+    (ING-07); require_ocr runs inside propose_grid_ocr so a missing runtime is
+    a named error envelope — never ok with an empty grid (PDF-08, Pitfall 4);
+    the region's original/processed clip pair is still listed beside the error
+    when it exists. find_tables is never called on the raster (PDF-07)."""
+    run_dir = resolve_run(run)
+    if not region_id:
+        return envelope("error", errors=["--region-id is required with --ocr-grid (D-03)"])
+    previews = _ocr_region_artifacts(run_dir, region_id)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        grid = culvert.propose_grid_ocr(
+            run_dir, str(region_id), tessdata_dir=tessdata_dir, dpi=dpi
+        )
+    except (CulvertError, PdfImgError, OcrError) as e:
+        env = _error_envelope(e)
+        env["artifacts"] = previews
+        return env
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)], artifacts=previews)
+    triple = _proposal_triple(
+        grid,
+        f"culvert OCR grid proposal {grid['grid_id']}: method=ocr, status "
+        f"{grid['status']}, {len(grid.get('cells') or [])} cell(s) (PDF-07, D-05; "
+        "approve via culvert_extract)",
+    )
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=[
+            str(run_dir / "culvert" / "grids" / f"{grid['grid_id']}.json")
+        ] + previews,
+        checkpoints=[
+            {
+                "gate": "culvert_extract",
+                "action": "approve" if grid["status"] == "proposed" else "re-propose",
+                "evidence_id": grid["grid_id"],
+                **triple,
+            }
+        ],
+    )
+
+
 def op_culvert_extract_approve(
     run: str, evidence_id, reviewer=None, field_ids=None, driver: str = "cli"
 ) -> dict:

@@ -7,6 +7,7 @@ proposal is evidence, not a quantity."""
 
 import json
 import re
+from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -930,6 +931,259 @@ def propose_grid(run_dir: Path, region_id: str) -> dict:
     if basis:
         record["basis"] = basis
     path = _grid_json_path(run_dir, grid_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    return record
+
+
+def _ocr_rows(words) -> list[list[dict]]:
+    """Cluster OCR words into rows by overlapping y (unrotated space, RESEARCH
+    "Don't Hand-Roll"): a word joins the current band when its y-range
+    overlaps it, else a new row starts. Each row's words are sorted by x0."""
+    rows: list[dict] = []
+    for w in sorted(words, key=lambda w: (float(w["bbox"][1]), float(w["bbox"][0]))):
+        y0, y1 = float(w["bbox"][1]), float(w["bbox"][3])
+        if rows and y0 < rows[-1]["y1"] and y1 > rows[-1]["y0"]:
+            band = rows[-1]
+            band["y0"], band["y1"] = min(band["y0"], y0), max(band["y1"], y1)
+            band["words"].append(w)
+        else:
+            rows.append({"y0": y0, "y1": y1, "words": [w]})
+    return [
+        sorted(band["words"], key=lambda w: float(w["bbox"][0])) for band in rows
+    ]
+
+
+def _ocr_col_bands(words) -> list[list[float]]:
+    """Merge word x-intervals into sorted disjoint column bands (strict
+    overlap — touching columns stay separate)."""
+    bands: list[list[float]] = []
+    for x0, x1 in sorted((float(w["bbox"][0]), float(w["bbox"][2])) for w in words):
+        if bands and x0 < bands[-1][1]:
+            bands[-1][1] = max(bands[-1][1], x1)
+        else:
+            bands.append([x0, x1])
+    return bands
+
+
+def _ocr_col_index(bands, x0: float, x1: float) -> int:
+    """The column band holding a word's x-center; a center in a gap between
+    bands takes the nearest band (never drops the word)."""
+    center = (x0 + x1) / 2.0
+    best, best_d = 0, None
+    for i, (b0, b1) in enumerate(bands):
+        d = 0.0 if b0 <= center <= b1 else min(abs(center - b0), abs(center - b1))
+        if best_d is None or d < best_d:
+            best, best_d = i, d
+    return best
+
+
+def _union_bbox(bboxes) -> list[str]:
+    """Decimal-string union rect of word bboxes (the grouped cell region)."""
+    xs0 = [float(b[0]) for b in bboxes]
+    ys0 = [float(b[1]) for b in bboxes]
+    xs1 = [float(b[2]) for b in bboxes]
+    ys1 = [float(b[3]) for b in bboxes]
+    return [
+        str(Decimal(str(min(xs0)))),
+        str(Decimal(str(min(ys0)))),
+        str(Decimal(str(max(xs1)))),
+        str(Decimal(str(max(ys1)))),
+    ]
+
+
+def propose_grid_ocr(run_dir: Path, region_id, tessdata_dir=None, dpi=None) -> dict:
+    """Propose one OCR table grid from a KEPT region (PDF-07, D-05): the pass-1
+    words of ocr_region_words are grouped into rows by overlapping y and
+    columns by x-bands — find_tables is NEVER called on a raster clip. The
+    record copies the Phase 09 vector grid shape and adds method "ocr" plus an
+    extractor_original snapshot of ALL cells/title_row/unit_row taken before
+    the grid is written, so a later edit or approval can never be rewritten
+    into extractor success (D-05, D-08, T-10-04). propose_grid_ocr is a
+    kept-region OCR producer under locked D-01/D-03/PDF-09 (same as
+    propose_fields_ocr): pass 1 on rect_unrotated, exactly ONE
+    light_process_copy + second ocr_region_words pass on the processed copy,
+    then write_region_previews — the per-cell uncertainty reasons are REQUIRED
+    from those two passes (never a numeric confidence, D-07). Every hole the
+    grouping leaves stays raw '' / value null / status empty: no zero, no
+    neighbour fill (D-05, T-10-05); a hole cell carries issue empty_cell. A
+    grouped bbox covering >=90 percent of the page mediabox is a page frame or
+    title block and stays status pending with a basis (PDF-05). The source is
+    never saved and nothing is approved here (D-11)."""
+    run_dir = Path(run_dir)
+    if not region_id:
+        raise CulvertError(["--region-id is required for culvert OCR grid propose"])
+    region = load_region(run_dir, str(region_id))
+    status = str(region.get("status") or "proposed")
+    if status != "kept":
+        raise CulvertError(
+            [
+                f"region {region_id} status is {status}; OCR grid propose requires "
+                "a kept region (D-03 — grid extract is detail extract)"
+            ]
+        )
+    src = pdfimg.require_recorded_source(run_dir, Path(str(region.get("source") or "")))
+    page = int(region.get("page") or 0)
+    rect = region.get("rect_unrotated")
+    if not rect:
+        raise CulvertError([f"region {region_id} has no rect_unrotated"])
+    d = int(dpi) if dpi else ocrimg.DEFAULT_DPI
+    ocrimg.require_ocr(tessdata_dir)  # a missing runtime is a named OcrError (PDF-08)
+    sha = sha256_file(src)
+    doc = pymupdf.open(src)
+    try:
+        pg = doc[page]
+        words, chain = ocrimg.ocr_region_words(
+            pg, rect, dpi=d, language=ocrimg.DEFAULT_LANGUAGE, tessdata_dir=tessdata_dir
+        )
+        # D-01/D-02: exactly ONE light pass — the second call reads the
+        # processed copy; no loop, no third reading (the fields-OCR shape).
+        words2, _chain2 = ocrimg.ocr_region_words(
+            pg, rect, dpi=d, language=ocrimg.DEFAULT_LANGUAGE, tessdata_dir=tessdata_dir, light=True
+        )
+        # D-03: original clip beside the processed copy + ops sidecar under
+        # run/culvert/ocr/ — the engineer sees what pass 2 changed
+        ocrimg.write_region_previews(
+            run_dir,
+            str(region_id),
+            *ocrimg.clip_light_pair(pg, rect, d),
+            list(ocrimg.LIGHT_OPS),
+            dpi=d,
+        )
+        mediabox = [
+            Decimal(str(v))
+            for v in (pg.mediabox.x0, pg.mediabox.y0, pg.mediabox.x1, pg.mediabox.y1)
+        ]
+        rotation = int(pg.rotation)
+    finally:
+        doc.close()
+    rows = _ocr_rows(words)
+    bands = _ocr_col_bands(words)
+    basis = ""
+    if not rows:
+        basis = "no OCR words read in the kept region (PDF-05)"
+    else:
+        page_area = (mediabox[2] - mediabox[0]) * (mediabox[3] - mediabox[1])
+        grouped = _union_bbox([w["bbox"] for w in words])
+        gx0, gy0, gx1, gy1 = (Decimal(v) for v in grouped)
+        if page_area and (gx1 - gx0) * (gy1 - gy0) / page_area >= Decimal("0.9"):
+            basis = (
+                "grouped bbox covers >=90 percent of the page mediabox: a page "
+                "frame or title block is not a quantity grid (PDF-05)"
+            )
+    # pass-1 word order (row-major, x within row) indexes the pass-2
+    # counterparts the same way propose_fields_ocr matches readings
+    flat_rows = []
+    for row in rows:
+        slots: dict[int, list[dict]] = {}
+        for w in row:
+            idx = _ocr_col_index(bands, float(w["bbox"][0]), float(w["bbox"][2]))
+            slots.setdefault(idx, []).append(w)
+        flat_rows.append(slots)
+    ncols = len(bands)
+    title_row = []
+    unit_row: list = []
+    if flat_rows:
+        title_row = [
+            _cell_text(" ".join(str(w["text"]) for w in flat_rows[0].get(c, [])))
+            or None
+            for c in range(ncols)
+        ]
+        if _unit_like_row(
+            [" ".join(str(w["text"]) for w in flat_rows[0].get(c, [])) for c in range(ncols)]
+        ):
+            unit_row = [
+                _cell_text(" ".join(str(w["text"]) for w in flat_rows[0].get(c, [])))
+                or None
+                for c in range(ncols)
+            ]
+    cells: list[dict] = []
+    texts_all = [str(w["text"]) for w in words] + [str(w["text"]) for w in words2]
+    has_unit = _has_unit_token(texts_all)
+    flat_index = 0  # pass-1 word position, matched against words2 (fields shape)
+    for r_idx, slots in enumerate(flat_rows):
+        row_y0 = min(float(w["bbox"][1]) for ws in slots.values() for w in ws)
+        row_y1 = max(float(w["bbox"][3]) for ws in slots.values() for w in ws)
+        n_words = sum(len(ws) for ws in slots.values())
+        misaligned = bool(title_row) and n_words != len(title_row)
+        for c_idx in range(ncols):
+            group = slots.get(c_idx, [])
+            raw = _cell_text(" ".join(str(w["text"]) for w in group))
+            comp = _component_for(raw)
+            if group:
+                bbox = _union_bbox([w["bbox"] for w in group])
+                uncertainty: list[str] = []
+                text2 = " ".join(
+                    str(words2[i - 1]["text"])
+                    for i in range(flat_index + 1, flat_index + len(group) + 1)
+                    if 0 < i <= len(words2)
+                )
+                if not words2:
+                    uncertainty.append("source_unclear")
+                elif text2 != raw:
+                    uncertainty.append("pass1_pass2_differ")
+                if chr(0xFFFD) in raw or chr(0xFFFD) in text2:
+                    uncertainty.append("ocr_char_unclear")
+                if _decimal_str(raw) is not None and not has_unit:
+                    uncertainty.append("missing_unit")
+                if misaligned:
+                    uncertainty.append("column_alignment")
+                flat_index += len(group)
+                status_cell = "ok"
+                issue = None
+            else:
+                # a hole the grouping left: the slot's own band geometry is the
+                # locator — raw stays '', value None, no 0, no neighbour (D-05)
+                bbox = [
+                    str(Decimal(str(bands[c_idx][0]))),
+                    str(Decimal(str(row_y0))),
+                    str(Decimal(str(bands[c_idx][1]))),
+                    str(Decimal(str(row_y1))),
+                ]
+                uncertainty = []
+                status_cell = "empty"
+                issue = "empty_cell"
+            cells.append(
+                {
+                    "id": f"c{len(cells)}",
+                    "row": r_idx,
+                    "col": c_idx,
+                    "raw": raw,
+                    "value": _decimal_str(raw),
+                    "bbox": bbox,
+                    "locator": {"space": LOCATOR_SPACE, "page": page, "bbox": bbox},
+                    "status": status_cell,
+                    "component": None if comp == "unclassified" else comp,
+                    "uncertainty": uncertainty,
+                    **({"issue": issue} if issue else {}),
+                }
+            )
+    record = {
+        "grid_id": str(region_id),
+        "region_id": str(region_id),
+        "source": str(src),
+        "sha256": sha,
+        "page": page,
+        "space": LOCATOR_SPACE,
+        "rotation": rotation,
+        "method": "ocr",
+        "title_row": title_row,
+        "unit_row": unit_row,
+        "cells": cells,
+        "status": "pending" if basis else "proposed",
+        "preview_png": region.get("preview_png"),
+        "ocr": chain,
+        # T-10-04: the snapshot is taken from the pass-1 cells BEFORE the grid
+        # is written; edit_grid never rewrites it (D-08, MAP-06)
+        "extractor_original": {
+            "cells": deepcopy(cells),
+            "title_row": deepcopy(title_row),
+            "unit_row": deepcopy(unit_row),
+        },
+    }
+    if basis:
+        record["basis"] = basis
+    path = _grid_json_path(run_dir, str(region_id))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
     return record
