@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 10
 current_phase_name: Clear-Scan OCR and Uncertainty
-current_plan: 3 (10-01, 10-02 complete — see 10-0{1,2}-SUMMARY.md)
+current_plan: 4 (10-01, 10-02, 10-03 complete — see 10-0{1,2,3}-SUMMARY.md)
 status: executing
-stopped_at: Completed 10-02-PLAN.md (10-02-SUMMARY.md written; next plan 10-03)
-last_updated: "2026-09-14T05:40:25.676Z"
+stopped_at: Completed 10-03-PLAN.md (10-03-SUMMARY.md written; next plan 10-04)
+last_updated: "2026-09-14T06:06:30.000Z"
 last_activity: 2026-09-14
-last_activity_desc: Completed Phase 10 plan 02 (light pass + uncertainty + D-04 switch ask)
-state_head: "0b82e92e885ff1ee3435534bc5cab0ac98030b24"
+last_activity_desc: Completed Phase 10 plan 03 (OCR grid producer + extractor_original + group_issues raster + inventory image placement)
+state_head: "462adadb91cbdd3a33fd396053c7c4df60bef66c"
 progress:
   total_phases: 6
   completed_phases: 2
   total_plans: 16
-  completed_plans: 14
+  completed_plans: 15
   percent: 33
 ---
 
@@ -26,16 +26,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-11)
 
 **Core value:** Tạo ra số liệu khối lượng nền đường và vật liệu cống có thể kiểm chứng tới nguồn đầu vào, khớp bộ số mẫu đã duyệt sau quy tắc làm tròn tương ứng.
-**Current focus:** Phase 10 — Clear-Scan OCR and Uncertainty (plan 03 next)
+**Current focus:** Phase 10 — Clear-Scan OCR and Uncertainty (plan 04 next)
 
 ## Current Position
 
 Phase: 10 (Clear-Scan OCR and Uncertainty) — EXECUTING
-Current Plan: 3 (10-01, 10-02 complete — see 10-0{1,2}-SUMMARY.md)
+Current Plan: 4 (10-01, 10-02, 10-03 complete — see 10-0{1,2,3}-SUMMARY.md)
 Total Plans in Phase: 4
 Current Phase: 10
 Status: Executing Phase 10
-Last activity: 2026-09-14 — Completed Phase 10 plan 02 (light pass + uncertainty + D-04 switch ask)
+Last activity: 2026-09-14 — Completed Phase 10 plan 03 (OCR grid producer + extractor_original + group_issues raster + inventory image placement)
 
 Progress: [███░░░░░░░] 33% (milestone v1.1)
 
@@ -121,6 +121,7 @@ Progress: [███░░░░░░░] 33% (milestone v1.1)
 | Phase 09-07 P07 | 8min | 2 tasks | 4 files |
 | Phase 10 P01 | 10 | 3 tasks | 9 files |
 | Phase 10 P02 | 26 | 2 tasks | 8 files |
+| Phase 10 P03 | 16 | 2 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -139,6 +140,24 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - 10-02: op_culvert_ocr_switch_propose emits the culvert_ocr_switch checkpoint on every kept region (pinned d04 test asserts checkpoints on a clean region); clean region returns data.needed=False with no switch.json; no OCR inside the switch, no new approve gate, no auto fallback (D-04, T-10-D04).
 - 10-02: Uncertainty is the closed reason list pass1_pass2_differ/ocr_char_unclear/missing_unit/source_unclear computed from observed readings; missing_unit is token-level cluster evidence; source_unclear only when a light pass ran and read nothing; never a numeric confidence (T-10-05, D-05/D-07).
 - 10-02: Requirements PDF-07/PDF-09 stay open — shared with 10-03 per the shared-ID gate.
+
+- 10-03: OCR grids land on the existing Phase 09 grids/ store with method=ocr and an
+  extractor_original deepcopy of ALL cells/title_row/unit_row taken before the write —
+  edit_grid/extract_approve are reused as-is (no second approve gate); rows are grouped
+  from pass-1 words by overlapping y then global x bands, and find_tables is never
+  called on a raster clip (PDF-07, D-05, T-10-04).
+- 10-03: Per-cell uncertainty is REQUIRED from the two passes (the fields closed reasons
+  plus grid-level column_alignment when a row's word count differs from title_row
+  length); OCR grid holes stay raw '' / value null / status empty with issue
+  empty_cell — no 0, no neighbour fill, and a >=90% mediabox grouping stays pending
+  (PDF-09, D-05/D-06, T-10-05).
+- 10-03: group_issues None-path also re-reads grids/*.json and method=ocr proposals; an
+  OCR field proposal with no recorded uncertainty groups under ocr_uncertain, blocking
+  causes (missing_unit, empty_cell, column_alignment, pass1_pass2_differ) carry
+  priority blocks_calc and sort first, xlsx groups are untouched (D-06).
+- 10-03: issues.json payload key renamed items -> groups per the pinned Wave-0 contract
+  (ops readers + 2 evidence test bodies follow); PDF-07/PDF-09 marked complete at 10-03
+  close, PDF-08 stays open for 10-04 per the shared-ID gate.
 
 **Decisions v1.1 planning (2026-09-09):**
 
@@ -268,6 +287,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-14T05:39:59.829Z
-Stopped at: Completed 10-02-PLAN.md (10-02-SUMMARY.md written; next plan 10-03)
+Last session: 2026-09-14T06:06:30.000Z
+Stopped at: Completed 10-03-PLAN.md (10-03-SUMMARY.md written; next plan 10-04)
 Resume file: None
