@@ -39,7 +39,29 @@ _COMPONENT_KEYWORDS = {
 _FOREIGN_MARKERS = ("dg122", "2x2x2")
 
 _NUMERIC = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?")
-# D-16: conflict_group is an engineer-written production key on evidence
+# PDF-09/D-07 closed uncertainty reasons (Phase 10): a disagreement between the
+# two observed passes, a replacement char in a reading, a numeric-like token
+# with no unit token anywhere in the cluster, or nothing read after the light
+# pass. column_alignment waits for the grid plan (10-03). Never a numeric
+# confidence — the backend exposes none (Pitfall 5).
+_UNCERTAINTY_REASONS = (
+    "pass1_pass2_differ",
+    "ocr_char_unclear",
+    "missing_unit",
+    "source_unclear",
+)
+_UNIT_TOKENS = {"mm", "cm", "m", "km", "kg", "tấn", "t", "m2", "m3", "m²", "m³"}
+
+
+def _has_unit_token(texts) -> bool:
+    """True when any whitespace-split token of the cluster texts is a unit
+    (PDF-09 missing_unit check; token-level, so a station like Km30+087 is
+    never a unit)."""
+    for text in texts:
+        for token in re.split(r"[\s,;:]+", str(text).strip()):
+            if token.strip("().[]\"'").lower() in _UNIT_TOKENS:
+                return True
+    return False
 # records (a pdf field and an xlsx cell may share one id); it is never an
 # approval and never chooses a winner between the two values.
 _PATCH_KEYS = ("value", "raw", "status", "conflict_group")
@@ -260,17 +282,27 @@ def propose_fields(run_dir: Path, source, page: int = 0, rect=None, region_id=No
     return records
 
 
-def propose_fields_ocr(run_dir: Path, region_id, tessdata_dir=None, dpi=None) -> list[dict]:
+def propose_fields_ocr(
+    run_dir: Path, region_id, tessdata_dir=None, dpi=None, light: bool = False
+) -> list[dict]:
     """One OCR proposal per word recognised inside a KEPT region (PDF-07): the
-    Phase 09 proposal record gains method "ocr", pass-1 readings and the
-    locator.ocr transform chain; extractor_original copies raw/value/locator
-    before any edit, so a later pick or typed correction is never rewritten
-    into extractor success (D-05, D-08). Words come from
-    ocrimg.ocr_region_words (clip render -> bundled Tesseract -> mapped back to
-    unrotated mediabox space); require_ocr runs FIRST so a missing runtime is
-    a named OcrError, never a successful empty scan (PDF-08, Pitfall 4). An
-    empty word list after a successful OCR run stays a valid empty result. The
-    source is never saved and nothing is approved here (D-03, D-11)."""
+    Phase 09 proposal record gains method "ocr", the observed readings and the
+    locator.ocr transform chain; extractor_original copies the PASS-1
+    raw/value/locator before any edit, so a later pick or typed correction is
+    never rewritten into extractor success (D-05, D-08) — picking a pass-2
+    reading is an edit through the existing PATCH_KEYS, not extractor success.
+    Words come from ocrimg.ocr_region_words (clip render -> bundled Tesseract
+    -> mapped back to unrotated mediabox space); require_ocr runs FIRST so a
+    missing runtime is a named OcrError, never a successful empty scan (PDF-08,
+    Pitfall 4). With light=True the ONE D-01 light pass runs: exactly one
+    light_process_copy + one extra ocr_region_words call on the processed copy
+    (D-02 — never a loop, never a deskew); the pass-2 text joins readings[] and
+    the disagreement is recorded as closed uncertainty reasons — never a
+    zero-fill, a neighbour copy or a third invented reading (PDF-09, D-05,
+    D-07). The original/processed clip pair plus the ops sidecar are written
+    under run/culvert/ocr/ (D-03). An empty word list after a successful OCR
+    run stays a valid empty result. The source is never saved and nothing is
+    approved here (D-03, D-11)."""
     run_dir = Path(run_dir)
     if not region_id:
         raise CulvertError(["--region-id is required for culvert OCR extract (D-03)"])
@@ -297,6 +329,27 @@ def propose_fields_ocr(run_dir: Path, region_id, tessdata_dir=None, dpi=None) ->
         words, chain = ocrimg.ocr_region_words(
             pg, rect, dpi=d, language=ocrimg.DEFAULT_LANGUAGE, tessdata_dir=tessdata_dir
         )
+        words2: list[dict] = []
+        if light:
+            # D-01/D-02: exactly ONE light pass — the second ocr_region_words
+            # call reads the processed COPY; no loop, no third reading.
+            words2, _chain2 = ocrimg.ocr_region_words(
+                pg,
+                rect,
+                dpi=d,
+                language=ocrimg.DEFAULT_LANGUAGE,
+                tessdata_dir=tessdata_dir,
+                light=True,
+            )
+            # D-03: original clip beside the processed copy + ops sidecar
+            # under run/culvert/ocr/ — the engineer sees what pass 2 changed
+            ocrimg.write_region_previews(
+                run_dir,
+                str(region_id),
+                *ocrimg.clip_light_pair(pg, rect, d),
+                list(ocrimg.LIGHT_OPS),
+                dpi=d,
+            )
         mediabox = [
             str(Decimal(str(v)))
             for v in (pg.mediabox.x0, pg.mediabox.y0, pg.mediabox.x1, pg.mediabox.y1)
@@ -308,6 +361,7 @@ def propose_fields_ocr(run_dir: Path, region_id, tessdata_dir=None, dpi=None) ->
         rotation = int(pg.rotation)
     finally:
         doc.close()
+    has_unit = _has_unit_token([w["text"] for w in words] + [w["text"] for w in words2])
     records: list[dict] = []
     for n, w in enumerate(words, start=1):
         evidence_id = f"{sha[:8]}-p{page}-ocr{n}"
@@ -324,6 +378,30 @@ def propose_fields_ocr(run_dir: Path, region_id, tessdata_dir=None, dpi=None) ->
         }
         raw = str(w["text"])
         value = _decimal_str(raw)
+        readings = [{"pass": 1, "text": raw, "config": {"dpi": d, "ops": []}}]
+        uncertainty: list[str] = []
+        text2 = ""
+        if light:
+            if not words2:
+                # the extra pass read nothing — keep the pass-1 proposals and
+                # name the reason; never loop again and never fill (D-02)
+                uncertainty.append("source_unclear")
+            elif n <= len(words2):
+                text2 = str(words2[n - 1]["text"])
+                if text2 != raw:
+                    uncertainty.append("pass1_pass2_differ")
+            if chr(0xFFFD) in raw or chr(0xFFFD) in text2:
+                uncertainty.append("ocr_char_unclear")
+            if value is not None and not has_unit:
+                uncertainty.append("missing_unit")
+        if text2:
+            readings.append(
+                {
+                    "pass": 2,
+                    "text": text2,
+                    "config": {"dpi": d, "ops": list(ocrimg.LIGHT_OPS)},
+                }
+            )
         record = {
             "evidence_id": evidence_id,
             "method": "ocr",
@@ -338,10 +416,10 @@ def propose_fields_ocr(run_dir: Path, region_id, tessdata_dir=None, dpi=None) ->
                 "value": value,
                 "locator": dict(locator),
             },
-            "readings": [
-                {"pass": 1, "text": raw, "config": {"dpi": d, "ops": []}}
-            ],
+            "readings": readings,
         }
+        if uncertainty:
+            record["uncertainty"] = uncertainty
         target = _proposal_path(run_dir, evidence_id)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(
@@ -349,6 +427,98 @@ def propose_fields_ocr(run_dir: Path, region_id, tessdata_dir=None, dpi=None) ->
         )
         records.append(record)
     return records
+
+
+def _ocr_artifact_path(run_dir: Path, name: str) -> Path:
+    """culvert/ocr/<name>, refusing traversal-shaped ids before any path is
+    built and hash-guarding the run (T-09-06, T-10-07; _proposal_path shape)."""
+    if not pdfimg._valid_section_name(str(name)):
+        raise CulvertError(
+            [
+                f"invalid ocr artifact name {name!r}: path separators and "
+                "'.'/'..' are refused before any write under culvert/ocr/ "
+                "(T-09-06)"
+            ]
+        )
+    path = Path(run_dir) / "culvert" / "ocr" / name
+    pdfimg.require_run_artifact(run_dir, path)
+    return path
+
+
+def propose_ocr_switch(run_dir: Path, region_id) -> dict:
+    """D-04 ask-first vector->OCR switch (PDF-09, T-10-D04): read the VECTOR
+    words of a KEPT region; when any contained word carries the replacement
+    char chr(0xFFFD) (an unmapped CID — the inventory text_encoding
+    raw_unconfirmed case), write run/culvert/ocr/{region_id}.switch.json
+    naming method_from vector / method_to ocr plus the offending words, and
+    WAIT: the caller asks the user before any OCR runs. The switch op never
+    calls ocr_region_words (no OCR inside the switch), never rewrites the
+    source and never becomes an approve gate or an automatic fallback (D-04) —
+    the checkpoint pointing at `kcs culvert --ocr-propose` is the ask."""
+    run_dir = Path(run_dir)
+    if not region_id:
+        raise CulvertError(["--region-id is required for the OCR switch ask (D-04)"])
+    region = load_region(run_dir, str(region_id))
+    status = str(region.get("status") or "proposed")
+    if status != "kept":
+        raise CulvertError(
+            [
+                f"region {region_id} status is {status}; the OCR switch ask via "
+                "region_id requires a kept region (D-03, D-04)"
+            ]
+        )
+    src = pdfimg.require_recorded_source(run_dir, Path(str(region.get("source") or "")))
+    page = int(region.get("page") or 0)
+    rect = region.get("rect_unrotated")
+    if not rect:
+        raise CulvertError([f"region {region_id} has no rect_unrotated"])
+    sha = sha256_file(src)
+    doc = pymupdf.open(src)
+    try:
+        pg = doc[page]
+        # the stored rect_unrotated is already in word space (PDF-04); the same
+        # full-containment rule as propose_fields picks the region's words
+        inside = [
+            w
+            for w in pg.get_text("words")
+            if Decimal(str(rect[0])) <= Decimal(str(w[0]))
+            and Decimal(str(w[2])) <= Decimal(str(rect[2]))
+            and Decimal(str(rect[1])) <= Decimal(str(w[1]))
+            and Decimal(str(rect[3])) <= Decimal(str(w[3]))
+        ]
+        bad = [w for w in inside if chr(0xFFFD) in str(w[4])]
+    finally:
+        doc.close()
+    record = {
+        "region_id": str(region_id),
+        "method_from": "vector",
+        "method_to": "ocr",
+        "status": "proposed" if bad else "none",
+        "source": str(src),
+        "sha256": sha,
+        "page": page,
+        "space": LOCATOR_SPACE,
+        "words": [
+            {
+                "raw": str(w[4]),
+                "bbox": [
+                    str(Decimal(str(w[0]))),
+                    str(Decimal(str(w[1]))),
+                    str(Decimal(str(w[2]))),
+                    str(Decimal(str(w[3]))),
+                ],
+            }
+            for w in bad
+        ],
+    }
+    if bad:
+        path = _ocr_artifact_path(run_dir, f"{region_id}.switch.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        record["switch_json"] = str(path)
+    return record
 
 
 def edit_fields(run_dir: Path, evidence_id: str, patches) -> dict:

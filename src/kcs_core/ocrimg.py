@@ -15,7 +15,9 @@ a rotated page its bbox lands in view space and breaks the locator contract.
 The source document is never saved.
 """
 
+import json
 import os
+from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
 
@@ -37,6 +39,12 @@ _LANG_FILES = ("vie.traineddata", "eng.traineddata")
 
 DEFAULT_DPI = 300
 DEFAULT_LANGUAGE = "vie+eng"
+
+# D-01 light pass: the whole bounded processing menu. Exactly these ops run on
+# a COPY of the rendered clip, recorded verbatim on the pass-2 reading config
+# and the sidecar; deskew/denoise/warp do not exist in pymupdf and must never
+# be added (D-01/D-02 ceiling; no OpenCV/Pillow).
+LIGHT_OPS = ("grayscale", "gamma_1_5")
 
 _ENGINE = "pymupdf-bundled-tesseract"
 _NEXT_ACTION = "kcs ocr --setup (D-09)"
@@ -135,24 +143,11 @@ def ocr_status(tessdata_dir=None) -> dict:
     return status
 
 
-def _raster_ocr(raster_page, rect, dpi, language, tessdata):
-    """Render ONLY the clip and OCR it in-process. Returns (pixmap, raw words,
-    ocr page rect). Never Page.get_textpage_ocr (view-space mismatch on
-    rotated pages, Pitfall 1); a runtime failure becomes a named OcrError."""
-    pix = raster_page.get_pixmap(clip=rect, dpi=dpi, alpha=False)
-    if not pix.width or not pix.height:
-        return pix, [], pymupdf.Rect(0, 0, 1, 1)
-    try:
-        ocr_bytes = pix.pdfocr_tobytes(
-            compress=True, language=language, tessdata=tessdata
-        )
-    except Exception as e:
-        raise OcrError(
-            [
-                f"OCR failed for language {language} with tessdata {tessdata}: "
-                f"{e}; next action: {_NEXT_ACTION}"
-            ]
-        ) from e
+def _ocr_words(pix, language, tessdata):
+    """OCR one pixmap in-process (the OCR half of _raster_ocr): pdfocr_tobytes
+    then the words of the one-page OCR PDF. Never Page.get_textpage_ocr
+    (view-space mismatch on rotated pages, Pitfall 1)."""
+    ocr_bytes = pix.pdfocr_tobytes(compress=True, language=language, tessdata=tessdata)
     ocr_doc = pymupdf.open("pdf", ocr_bytes)
     try:
         ocr_page = ocr_doc.load_page(0)
@@ -160,7 +155,107 @@ def _raster_ocr(raster_page, rect, dpi, language, tessdata):
         raw_words = [w for w in ocr_page.get_text("words") if str(w[4]).strip()]
     finally:
         ocr_doc.close()
+    return raw_words, ocr_rect
+
+
+def _raster_ocr(raster_page, rect, dpi, language, tessdata):
+    """Render ONLY the clip and OCR it in-process. Returns (pixmap, raw words,
+    ocr page rect); a runtime failure becomes a named OcrError."""
+    pix = raster_page.get_pixmap(clip=rect, dpi=dpi, alpha=False)
+    if not pix.width or not pix.height:
+        return pix, [], pymupdf.Rect(0, 0, 1, 1)
+    try:
+        raw_words, ocr_rect = _ocr_words(pix, language, tessdata)
+    except Exception as e:
+        raise OcrError(
+            [
+                f"OCR failed for language {language} with tessdata {tessdata}: "
+                f"{e}; next action: {_NEXT_ACTION}"
+            ]
+        ) from e
     return pix, raw_words, ocr_rect
+
+
+@contextmanager
+def _clip_raster(page, clip_f):
+    """Yield (raster_page, raster_rect): the page to render/OCR the clip from —
+    the page itself at rotation 0, else a single-page in-memory work copy with
+    rotation removed (the pymupdf partial-ocr formula). The source document is
+    never saved and the work copy lives only inside the with block."""
+    if int(page.rotation):
+        temp = pymupdf.open()
+        try:
+            temp.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
+            raster_page = temp.load_page(0)
+            raster_page.remove_rotation()
+            yield raster_page, clip_f * page.rotation_matrix
+        finally:
+            temp.close()
+    else:
+        yield page, clip_f
+
+
+def light_process_copy(pix):
+    """The D-01 bounded light pass on a COPY of a rendered clip pixmap:
+    grayscale when not already gray, then gamma_with(1.5) — the whole menu is
+    LIGHT_OPS. The original pixmap is never mutated, no deskew/denoise/warp
+    exists here and no second engine is involved (D-01, D-02)."""
+    processed = pymupdf.Pixmap(pix)
+    if processed.colorspace is not None and processed.colorspace.n != 1:
+        processed = pymupdf.Pixmap(pymupdf.csGRAY, processed)
+    processed.gamma_with(1.5)
+    return processed
+
+
+def clip_light_pair(page, clip_unrot, dpi: int = DEFAULT_DPI):
+    """Render the kept-region clip ONCE and return (original, light-processed
+    copy) — the same clip pixels the OCR passes read, for the D-03 side-by-side
+    artifacts. The source document is never saved."""
+    errors: list[str] = []
+    clip = pdfimg._rect(list(clip_unrot), errors, "ocr clip")
+    if errors:
+        raise OcrError(errors)
+    clip_f = pymupdf.Rect(*(float(v) for v in clip))
+    with _clip_raster(page, clip_f) as (raster_page, raster_rect):
+        pix1 = raster_page.get_pixmap(clip=raster_rect, dpi=dpi, alpha=False)
+    return pix1, light_process_copy(pix1)
+
+
+def write_region_previews(run_dir, region_id, pix1, pix2, ops, dpi=None) -> dict:
+    """Write the D-03 side-by-side run artifacts under run/culvert/ocr/: the
+    ORIGINAL clip render beside the light-processed copy plus a small JSON
+    sidecar listing the applied ops and both paths. The source PDF is never
+    replaced and every path is hash-guarded through require_run_artifact after
+    a _valid_section_name check (T-09-06/T-10-07). No confidence field exists
+    anywhere (D-07)."""
+    rid = str(region_id)
+    if not pdfimg._valid_section_name(rid):
+        raise OcrError(
+            [
+                f"invalid region id {rid!r}: path separators and '.'/'..' are "
+                "refused before any write under culvert/ocr/ (T-09-06)"
+            ]
+        )
+    out = Path(run_dir) / "culvert" / "ocr"
+    pass1 = out / f"{rid}.original.pass1.png"
+    pass2 = out / f"{rid}.processed.pass2.png"
+    sidecar = out / f"{rid}.json"
+    for path in (pass1, pass2, sidecar):
+        pdfimg.require_run_artifact(run_dir, path)
+    out.mkdir(parents=True, exist_ok=True)
+    pass1.write_bytes(pix1.tobytes("png"))
+    pass2.write_bytes(pix2.tobytes("png"))
+    record = {
+        "region_id": rid,
+        "ops": [str(o) for o in ops],
+        "dpi": dpi,
+        "pass1": str(pass1),
+        "pass2": str(pass2),
+    }
+    sidecar.write_text(
+        json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return record
 
 
 def ocr_region_words(
@@ -169,6 +264,7 @@ def ocr_region_words(
     dpi: int = DEFAULT_DPI,
     language: str = DEFAULT_LANGUAGE,
     tessdata_dir=None,
+    light: bool = False,
 ):
     """OCR one kept-region clip and map the words back into unrotated
     mediabox space (PDF-07, RESEARCH Pattern 1). Returns (words, chain): each
@@ -178,39 +274,41 @@ def ocr_region_words(
     clip directly in unrotated space; a rotated page is OCRed upright from a
     single-page in-memory work copy (remove_rotation, the pymupdf partial-ocr
     formula) and mapped back with page.derotation_matrix — the same matrix
-    culvert.derotate_user_rect uses. The source document is never saved."""
+    culvert.derotate_user_rect uses. With light=True the ONE D-01 light pass
+    runs: the clip is processed on a COPY (LIGHT_OPS) and THAT copy is OCRed —
+    exactly one extra pass, never a loop or a deskew (D-01, D-02). The source
+    document is never saved."""
     tess = require_ocr(tessdata_dir)
     errors: list[str] = []
     clip = pdfimg._rect(list(clip_unrot), errors, "ocr clip")
     if errors:
         raise OcrError(errors)
     clip_f = pymupdf.Rect(*(float(v) for v in clip))
-    rotation = int(page.rotation)
-    if rotation:
-        temp = pymupdf.open()
-        try:
-            temp.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
-            raster_page = temp.load_page(0)
-            raster_page.remove_rotation()
-            raster_rect = clip_f * page.rotation_matrix
-            pix, raw_words, ocr_rect = _raster_ocr(
-                raster_page, raster_rect, dpi, language, str(tess)
-            )
-        finally:
-            temp.close()
-        back = page.derotation_matrix
-        transform = (
-            "clip_unrotated -> view via page.rotation_matrix; OCR the upright "
-            "raster; view -> unrotated via page.derotation_matrix"
-        )
-    else:
-        raster_page = page
-        raster_rect = clip_f
-        back = None
+    with _clip_raster(page, clip_f) as (raster_page, raster_rect):
         pix, raw_words, ocr_rect = _raster_ocr(
             raster_page, raster_rect, dpi, language, str(tess)
         )
-        transform = "identity (rotation 0): the clip raster is already in unrotated space"
+        if light and pix.width and pix.height:
+            # D-02: exactly one extra pass on the processed copy — never a loop
+            pix = light_process_copy(pix)
+            try:
+                raw_words, ocr_rect = _ocr_words(pix, language, str(tess))
+            except Exception as e:
+                raise OcrError(
+                    [
+                        f"OCR failed for language {language} with tessdata "
+                        f"{tess}: {e}; next action: {_NEXT_ACTION}"
+                    ]
+                ) from e
+    back = page.derotation_matrix if int(page.rotation) else None
+    transform = (
+        "clip_unrotated -> view via page.rotation_matrix; OCR the upright "
+        "raster; view -> unrotated via page.derotation_matrix"
+        if back is not None
+        else "identity (rotation 0): the clip raster is already in unrotated space"
+    )
+    if light:
+        transform += "; D-01 light pass on a copy: " + ", ".join(LIGHT_OPS)
     words: list[dict] = []
     if pix.width and pix.height and ocr_rect.width and ocr_rect.height:
         for w in raw_words:
@@ -246,4 +344,6 @@ def ocr_region_words(
         "tessdata_dir": str(tess),
         "transform": transform,
     }
+    if light:
+        chain["ops"] = list(LIGHT_OPS)
     return words, chain

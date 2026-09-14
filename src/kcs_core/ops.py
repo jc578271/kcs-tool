@@ -1549,35 +1549,65 @@ def op_ocr_status(tessdata_dir=None) -> dict:
     return envelope("ok", data=status)
 
 
+def _ocr_region_artifacts(run_dir: Path, region_id) -> list[str]:
+    """Existing run/culvert/ocr/ artifacts of one region (D-03): the original
+    and light-processed clip PNGs, the ops sidecar and a switch record when
+    present, listed beside the proposals — never proposals/*.json only. No
+    glob metacharacter can widen the match (plain prefix scan)."""
+    rid = str(region_id or "")
+    base = Path(run_dir) / "culvert" / "ocr"
+    if not rid or not base.is_dir():
+        return []
+    prefix = f"{rid}."
+    return [str(p) for p in sorted(base.iterdir()) if p.name.startswith(prefix)]
+
+
 def op_culvert_ocr_propose(
-    run: str, region_id, tessdata_dir=None, dpi=None, driver: str = "cli"
+    run: str,
+    region_id,
+    tessdata_dir=None,
+    dpi=None,
+    light: bool = True,
+    driver: str = "cli",
 ) -> dict:
     """Propose culvert OCR label fields from a KEPT region (PDF-07): one
-    proposal per recognised word with method ocr, pass-1 readings and the
-    locator.ocr transform chain; approve rides the existing culvert_extract
-    gate (D-08). verify_sources runs first (ING-07); require_ocr runs inside
+    proposal per recognised word with method ocr, the observed readings and
+    the locator.ocr transform chain; approve rides the existing
+    culvert_extract gate (D-08). light defaults to the D-01 always-on single
+    light pass: exactly one processed-copy pass 2 with recorded ops plus the
+    closed uncertainty reasons, and the original/processed clip pair under
+    run/culvert/ocr/ listed on artifacts (D-03) — never a loop, never a
+    deskew. verify_sources runs first (ING-07); require_ocr runs inside
     propose_fields_ocr so a missing runtime is a named error envelope — never
-    ok with an empty evidence list (PDF-08). Empty words after a successful
-    OCR run stay ok with an empty list. The op never installs anything
-    (D-09)."""
+    ok with an empty evidence list (PDF-08); the region's existing ocr/
+    side-by-side artifacts are still listed beside the error so the engineer
+    can look at the clips. Empty words after a successful OCR run stay ok with
+    an empty list. The op never installs anything (D-09)."""
     run_dir = resolve_run(run)
     if not region_id:
         return envelope("error", errors=["--region-id is required with --ocr-propose (D-03)"])
+    previews = _ocr_region_artifacts(run_dir, region_id)
     try:
         status = verify_sources(run_dir)
         if status != "active":
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
         records = culvert.propose_fields_ocr(
-            run_dir, str(region_id), tessdata_dir=tessdata_dir, dpi=dpi
+            run_dir,
+            str(region_id),
+            tessdata_dir=tessdata_dir,
+            dpi=dpi,
+            light=light,
         )
     except (CulvertError, PdfImgError, OcrError) as e:
-        return _error_envelope(e)
+        env = _error_envelope(e)
+        env["artifacts"] = previews
+        return env
     except (OSError, RuntimeError, ValueError, TypeError) as e:
-        return envelope("error", errors=[str(e)])
+        return envelope("error", errors=[str(e)], artifacts=previews)
     artifacts = [
         str(run_dir / "culvert" / "proposals" / f"{r['evidence_id']}.json")
         for r in records
-    ]
+    ] + previews
     if not records:
         return envelope("ok", data={"evidence_ids": []}, artifacts=artifacts)
     first = records[0]
@@ -1595,6 +1625,50 @@ def op_culvert_ocr_propose(
                 "gate": "culvert_extract",
                 "action": "approve",
                 "evidence_id": first["evidence_id"],
+                **triple,
+            }
+        ],
+    )
+
+
+def op_culvert_ocr_switch_propose(run: str, region_id, driver: str = "cli") -> dict:
+    """D-04 ask-first vector->OCR switch (PDF-09, T-10-D04): read the VECTOR
+    words of a KEPT region; mojibake words (chr(0xFFFD), the inventory
+    text_encoding raw_unconfirmed case) produce run/culvert/ocr/
+    {region_id}.switch.json (method_from vector, method_to ocr) and a
+    checkpoint pointing at `kcs culvert --ocr-propose` — the tool ASKS and
+    waits. No OCR runs here, no proposal with method ocr is written by this
+    op, nothing is approved (no write_approvals) and this is NOT a new
+    approve gate (D-04); inventory_pages and propose_fields stay vector-only."""
+    run_dir = resolve_run(run)
+    if not region_id:
+        return envelope("error", errors=["--region-id is required with --ocr-switch (D-04)"])
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        record = culvert.propose_ocr_switch(run_dir, str(region_id))
+    except (CulvertError, PdfImgError, OcrError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    needed = record["status"] == "proposed"
+    triple = _proposal_triple(
+        record,
+        f"culvert OCR switch proposal {record['region_id']}: vector -> ocr, "
+        f"{len(record.get('words') or [])} mojibake word(s); next action: run "
+        "kcs culvert --ocr-propose (D-04 ask-first, no auto fallback)",
+    )
+    return envelope(
+        "ok",
+        data={**triple, "needed": needed},
+        artifacts=[record["switch_json"]] if record.get("switch_json") else [],
+        checkpoints=[
+            {
+                "gate": "culvert_ocr_switch",
+                "action": "run culvert --ocr-propose",
+                "region_id": record["region_id"],
+                "needed": needed,
                 **triple,
             }
         ],

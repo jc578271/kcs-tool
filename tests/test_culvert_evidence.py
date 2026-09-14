@@ -1516,17 +1516,33 @@ def test_ocr_empty_runtime_is_error_not_ok(tmp_path):
 
 
 def test_ocr_no_confidence_key(tmp_path, monkeypatch):
-    """No OCR artifact ever carries a confidence field — the pymupdf/Tesseract
-    binding exposes no per-word score and inventing one is forbidden (D-07,
-    Pitfall 5)."""
+    """No OCR artifact ever carries a confidence/probability KEY — the
+    pymupdf/Tesseract binding exposes no per-word score and inventing one is
+    forbidden (D-07, Pitfall 5). Key-level check on every proposal plus the
+    ocr/{region}.json sidecar: a substring check would match the test's own
+    tmp path embedded in locator.source."""
     from kcs_core import culvert
+
+    def _keys(payload):
+        if isinstance(payload, dict):
+            for key, value in payload.items():
+                yield str(key)
+                yield from _keys(value)
+        elif isinstance(payload, list):
+            for item in payload:
+                yield from _keys(item)
 
     run_dir, rid, tess = _ocr_run(tmp_path, monkeypatch)
     culvert.propose_fields_ocr(run_dir, rid, tessdata_dir=tess)
-    for path in _proposals(run_dir):
-        assert "confidence" not in json.dumps(
-            json.loads(path.read_text(encoding="utf-8"))
-        )
+    culvert.propose_fields_ocr(run_dir, rid, tessdata_dir=tess, light=True)
+    artifacts = _proposals(run_dir) + sorted(
+        (run_dir / "culvert" / "ocr").glob("*.json")
+    )
+    assert artifacts, "no OCR artifact written"
+    for path in artifacts:
+        keys = " ".join(_keys(json.loads(path.read_text(encoding="utf-8"))))
+        assert "confidence" not in keys
+        assert "probability" not in keys
 
 
 # -- 10-02: uncertainty + light pass (RED here; bodies call the intended API) --
