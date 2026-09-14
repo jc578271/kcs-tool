@@ -644,6 +644,21 @@ def ocr_status(tessdata_dir: str | None = None) -> str:
 
 
 @mcp.tool()
+def ocr_setup(confirm: bool = False, tessdata_dir: str | None = None) -> str:
+    """Permissioned per-user tessdata install support (PDF-08, D-09..D-12):
+    confirm=false is the dry-run — the planned per-user dest, the two official
+    tesseract-ocr/tessdata_fast URLs and dest paths behind an ocr_setup
+    permission checkpoint; no network call and nothing written. confirm=true
+    downloads ONLY vie.traineddata and eng.traineddata into the per-user dir
+    (no setx, no admin, no drawing bytes leave the machine), records
+    url/tag/size/sha256/checked_at provenance in ocr.json beside the dest and
+    re-runs ocr_status, then carries an ocr_trial checkpoint inviting a small
+    kept-region trial — never an auto-picked page, file or run (D-12). Scan ops
+    can never reach this (D-09); an unwritable dest stops, no elevation (D-11)."""
+    return _dumps(ops.op_ocr_setup(confirm=confirm, tessdata_dir=tessdata_dir))
+
+
+@mcp.tool()
 def culvert_ocr_propose(
     run: str,
     region_id: str,

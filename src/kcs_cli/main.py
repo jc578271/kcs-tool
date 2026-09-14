@@ -46,6 +46,7 @@ from kcs_core.ops import (
     op_lift_approve_section,
     op_lift_commit,
     op_lift_preview,
+    op_ocr_setup,
     op_ocr_status,
     op_pending,
     op_remaining,
@@ -426,9 +427,14 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
 
 
 def _cmd_ocr(args: argparse.Namespace) -> int:
-    """kcs ocr --status: the live OCR capability diagnostic (PDF-08, D-09).
+    """kcs ocr --status / --setup: the live OCR capability diagnostic (PDF-08,
+    D-09) and the permissioned per-user tessdata install support (D-09..D-12).
     Prints the full five-key envelope JSON — the diagnostic payload IS the
     deliverable — with the same exit contract as kcs pending."""
+    if args.setup:
+        env = op_ocr_setup(confirm=args.confirm, tessdata_dir=args.tessdata_dir)
+        print(json.dumps(env, ensure_ascii=False, indent=2))
+        return _envelope_exit_code(env["status"])
     env = op_ocr_status(args.tessdata_dir)
     print(json.dumps(env, ensure_ascii=False, indent=2))
     return _envelope_exit_code(env["status"])
@@ -1007,9 +1013,24 @@ def build_parser() -> argparse.ArgumentParser:
         "version, tessdata dir, vie/eng traineddata presence and a smoke OCR "
         "when both files exist; missing components get a next action (PDF-08, D-09)",
     )
+    ocr_action.add_argument(
+        "--setup",
+        action="store_true",
+        help="permissioned per-user tessdata install support (D-09..D-12): "
+        "dry-run lists the dest, the two official tesseract-ocr/tessdata_fast "
+        "URLs and dest paths behind an ocr_setup checkpoint; nothing is "
+        "downloaded or written without --confirm, and scan ops never install",
+    )
+    p_ocr.add_argument(
+        "--confirm",
+        action="store_true",
+        help="with --setup: perform the download of the two traineddata files "
+        "after the dry-run plan was approved (D-09/D-10)",
+    )
     p_ocr.add_argument(
         "--tessdata-dir",
-        help="explicit tessdata directory to observe (default resolve order, D-09..D-11)",
+        help="explicit tessdata directory to observe or fill (default resolve "
+        "order, D-09..D-11)",
     )
     p_ocr.set_defaults(func=_cmd_ocr)
 

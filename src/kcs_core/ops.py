@@ -1549,6 +1549,52 @@ def op_ocr_status(tessdata_dir=None) -> dict:
     return envelope("ok", data=status)
 
 
+def op_ocr_setup(confirm: bool = False, tessdata_dir=None) -> dict:
+    """Permissioned per-user tessdata install support (PDF-08, D-09..D-12), NOT
+    run-scoped and NEVER reachable from a scan op (D-09, T-10-02). confirm=False
+    is the dry-run: status ok with the planned dest, the two official
+    tessdata_fast URLs, dest paths and an ocr_setup checkpoint asking for
+    permission — no network call, nothing written. confirm=True downloads ONLY
+    vie.traineddata and eng.traineddata into the per-user dest, records
+    url/tag/size/sha256/checked_at in ocr.json beside it and re-runs ocr_status;
+    the success envelope carries the ocr_trial checkpoint inviting a small
+    region trial — never an auto-picked page, file or run (D-12). An unwritable
+    dest is a named error that stops (no elevation, no machine-wide fallback,
+    D-11). No setx, no subprocess, no drawing bytes leave the machine (D-10)."""
+    try:
+        data = ocrimg.ocr_setup(confirm=confirm, tessdata_dir=tessdata_dir)
+    except (OcrError, OSError, RuntimeError, ValueError, TypeError) as e:
+        return _error_envelope(e)
+    if not confirm:
+        return envelope(
+            "ok",
+            data=data,
+            checkpoints=[
+                {
+                    "gate": "ocr_setup",
+                    "action": "confirm",
+                    "what": (
+                        "download vie.traineddata and eng.traineddata from the "
+                        "official tesseract-ocr/tessdata_fast URLs into the "
+                        "per-user dest (no admin, no setx)"
+                    ),
+                    "resume": "re-run with confirm=true after permission (D-09)",
+                }
+            ],
+        )
+    return envelope(
+        "ok",
+        data=data,
+        checkpoints=[
+            {
+                "gate": "ocr_trial",
+                "action": "pick a small kept region and run culvert --ocr-propose",
+                "resume": "the engineer picks the region; nothing is auto-started (D-12)",
+            }
+        ],
+    )
+
+
 def _ocr_region_artifacts(run_dir: Path, region_id) -> list[str]:
     """Existing run/culvert/ocr/ artifacts of one region (D-03): the original
     and light-processed clip PNGs, the ops sidecar and a switch record when

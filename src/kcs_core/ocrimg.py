@@ -1,10 +1,14 @@
 """Local OCR runtime for culvert scans (Phase 10, PDF-07, PDF-08, D-09..D-11).
 
 The engine is the Tesseract build bundled inside the pymupdf wheel; the only
-per-machine asset is the tessdata folder with vie/eng traineddata files. This
-module NEVER installs anything, never touches the network and never changes
+per-machine asset is the tessdata folder with vie/eng traineddata files. Scan
+ops never install anything, never touch the network and never change
 machine-wide env (no setx): a scan op either finds the files (resolve order
 below) or raises the named OcrError with the next action kcs ocr --setup.
+ocr_setup (10-04, D-09..D-12) is the ONE separate permission-gated
+install-support path: a dry-run that never leaves the machine, and a
+confirm=True download of exactly two official language data files into the
+per-user folder — never a scan-op side effect (D-09).
 
 Clip-OCR pipeline (RESEARCH Pattern 1, probe-verified on this machine
 2026-09-13): render ONLY the kept-region clip (pymupdf reads the clip in
@@ -17,13 +21,16 @@ The source document is never saved.
 
 import json
 import os
+import urllib.request
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
 import pymupdf
 
 from kcs_core import pdfimg
+from kcs_core.run import sha256_file
 
 # D-11: the default per-user tessdata folder (no admin, no machine config).
 # ocr-setup (10-04) fills it and records provenance beside it; scan ops only
@@ -141,6 +148,127 @@ def ocr_status(tessdata_dir=None) -> dict:
             smoke["error"] = str(e)[:300]
         status["smoke"] = smoke
     return status
+
+
+# D-10: the ONLY download source — two language DATA files from the official
+# Tesseract org. Never a pip package, never a Tesseract installer, never a
+# drawing byte in the request (D-10, T-10-SC).
+TESSDATA_FAST_SOURCE = "tesseract-ocr/tessdata_fast"
+TESSDATA_FAST_TAG = "tessdata_fast/main"
+TESSDATA_FAST = (
+    (
+        "vie",
+        "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/"
+        "vie.traineddata",
+    ),
+    (
+        "eng",
+        "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/"
+        "eng.traineddata",
+    ),
+)
+
+
+def ocr_setup(confirm: bool = False, tessdata_dir=None) -> dict:
+    """The D-09..D-12 permissioned install-support path (PDF-08) — the ONE
+    separate op a scan op can never reach. confirm=False is the dry-run: the
+    planned per-user dest, the two official tessdata_fast URLs, the dest paths
+    and language names; no network call, no dir created, no traineddata written.
+    confirm=True downloads ONLY those two files with stdlib urllib, refuses
+    empty payloads before any write, records url/tag/size/sha256/checked_at in
+    ocr.json BESIDE the tessdata dir (the per-user parent / ocr.json — never a
+    repo file, never run.json) and re-runs ocr_status. No subprocess, no setx,
+    no TESSDATA_PREFIX persistence, no admin (D-11): an unwritable dest stops
+    with a named error and never retries elsewhere or elevates. The caller
+    presents the ocr_trial checkpoint (D-12); this function never picks a page,
+    file or run."""
+    dest = Path(tessdata_dir) if tessdata_dir else DEFAULT_TESSDATA_DIR
+    planned = [
+        {
+            "lang": lang,
+            "url": url,
+            "tag": TESSDATA_FAST_TAG,
+            "dest_path": str(dest / f"{lang}.traineddata"),
+        }
+        for lang, url in TESSDATA_FAST
+    ]
+    if not confirm:
+        return {
+            "dest": str(dest),
+            "languages": [lang for lang, _ in TESSDATA_FAST],
+            "files": planned,
+            "next_action": "re-run with confirm=true after permission (D-09)",
+        }
+
+    def _d11_stop(e: OSError) -> OcrError:
+        return OcrError(
+            [
+                f"tessdata dest {dest} is not writable: {e}; stop; do not "
+                "elevate and do not fall back to a machine-wide install "
+                "(D-11, T-10-11) — ask for a separate decision"
+            ]
+        )
+
+    # D-11: the per-user dest must be writable NOW — probe, stop on failure.
+    try:
+        dest.mkdir(parents=True, exist_ok=True)
+        probe = dest / ".kcs-write-probe"
+        probe.write_bytes(b"")
+        probe.unlink()
+    except OSError as e:
+        raise _d11_stop(e) from e
+
+    # Fetch everything first: an empty or failed payload writes nothing (the
+    # two files land together or not at all).
+    fetched: list[tuple[dict, bytes]] = []
+    for item in planned:
+        with urllib.request.urlopen(item["url"]) as resp:
+            payload = resp.read()
+        if not payload:
+            raise OcrError(
+                [
+                    f"download from {item['url']} returned 0 bytes; refusing "
+                    f"to write {item['dest_path']} (D-10)"
+                ]
+            )
+        fetched.append((item, payload))
+
+    written = []
+    try:
+        for item, payload in fetched:
+            target = Path(item["dest_path"])
+            target.write_bytes(payload)
+            written.append(
+                {
+                    "lang": item["lang"],
+                    "url": item["url"],
+                    "size": len(payload),
+                    "sha256": sha256_file(target),
+                    "path": str(target),
+                }
+            )
+    except OSError as e:
+        raise _d11_stop(e) from e
+
+    record = {
+        "schema_version": 1,
+        "source": TESSDATA_FAST_SOURCE,
+        "tag": TESSDATA_FAST_TAG,
+        "files": [
+            {k: w[k] for k in ("lang", "url", "size", "sha256")} for w in written
+        ],
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+    }
+    record_path = dest.parent / "ocr.json"
+    record_path.write_text(
+        json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return {
+        "dest": str(dest),
+        "record_path": str(record_path),
+        "written": written,
+        "ocr_status": ocr_status(tessdata_dir=str(dest)),
+    }
 
 
 def _ocr_words(pix, language, tessdata):
