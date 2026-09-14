@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 3
+open_count: 4
 waived_count: 0
 fixed_count: 0
-total_count: 3
-last_updated: 2026-09-09T10:09:10.545Z
+total_count: 4
+last_updated: 2026-09-14T05:08:48.831Z
 ---
 
 # Broken Windows Ledger
@@ -18,6 +18,7 @@ last_updated: 2026-09-09T10:09:10.545Z
 | 1 | 03 | lint-warning | tests/test_area.py | 4 | pre-existing ruff F401: unused 'import json' in test_area.py (predates 03-08; out of scope) | open |  | 2026-09-01T07:33:18.073Z |  |
 | 2 | 08 | deviation | .planning/phases/08-carryover-gates-and-agy-tracer/evidence/UAT-01-outcome.md | 104 | D-16-UAT-D06-preview.md claimed by the AGY session was never persisted on disk; sign-off bound to in-session review + hash-bound approvals row; gaps named not fabricated (UAT-01-outcome 7.1) | open |  | 2026-09-09T10:09:10.184Z |  |
 | 3 | 08 | deviation | .planning/phases/08-carryover-gates-and-agy-tracer/evidence/AGY-01-tracer-record.md | 119 | Session screenshots never saved to repo; evidence/screenshots/ empty — honest gap carried from 08-04 | open |  | 2026-09-09T10:09:10.545Z |  |
+| 4 | 10 | skipped-test | tests/test_ocr_runtime.py | 181 | test_ocr_mapping_unrotated_rotation270 skips on this machine (no vie/eng tessdata); runs after the D-09 per-user install (10-04) | open |  | 2026-09-14T05:08:48.831Z |  |
 
 ````json
 [
@@ -55,6 +56,18 @@ last_updated: 2026-09-09T10:09:10.545Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-09T10:09:10.545Z",
+    "resolved_at": null
+  },
+  {
+    "id": 4,
+    "kind": "skipped-test",
+    "phase": "10",
+    "file": "tests/test_ocr_runtime.py",
+    "line": 181,
+    "description": "test_ocr_mapping_unrotated_rotation270 skips on this machine (no vie/eng tessdata); runs after the D-09 per-user install (10-04)",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T05:08:48.831Z",
     "resolved_at": null
   }
 ]
