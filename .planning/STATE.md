@@ -7,10 +7,10 @@ current_phase_name: Culvert Takeoff
 current_plan: Not started
 status: planning
 stopped_at: Phase 10 complete, ready to plan Phase 11
-last_updated: "2026-09-14T11:05:11.986Z"
+last_updated: "2026-09-14T16:15:18.118Z"
 last_activity: 2026-09-14
-last_activity_desc: Completed quick task 260914-vmf: route agy to project MCP/CLI instead of home scratch Python
-state_head: 780d3bd93c5b73bef18d36ea431cbe3752a380b9
+last_activity_desc: "Completed quick task 260914-vmf: route agy to project MCP/CLI instead of home scratch Python"
+state_head: c1ef1d92d47ef131bbf104739867e7db49f5df4a
 progress:
   total_phases: 6
   completed_phases: 1
@@ -308,6 +308,7 @@ None yet.
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 260914-vmf | Route agy to project MCP/CLI instead of home scratch Python | 2026-09-14 | db3451c | [260914-vmf-fix-antigravity-agy-does-not-run-tools-i](./quick/260914-vmf-fix-antigravity-agy-does-not-run-tools-i/) |
+| 2 | commit all, cái nào cần thì thêm vào .gitignore | 2026-09-14 | c1ef1d9 | — |
 
 ## Deferred Items
 
