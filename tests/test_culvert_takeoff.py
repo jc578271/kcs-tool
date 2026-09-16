@@ -1138,12 +1138,53 @@ def test_cul06_conversion_conflict_and_native_buckets(tmp_path):
 
 def test_cul06_purchase_qty_is_not_takeoff(tmp_path):
     """A procurement/order number (ROUNDUP bars, ordered metres) never replaces
-    the geometric takeoff quantity (CUL-06, D-10, T-11-06)."""
-    from kcs_core import takeoff
+    the geometric takeoff quantity: a purchase, stock or order role is refused
+    outright, a formula outside FORMULAS is refused the same way, and the joint
+    line still carries the group_count native quantity (CUL-06, D-10, T-11-06,
+    Pitfall 7)."""
+    from kcs_core import ops, takeoff
 
-    code = _takeoff_code(takeoff).casefold()
-    for forbidden in ("purchase", "order_qty", "dat_hang", "đặt hàng"):
-        assert forbidden not in code, forbidden
+    # no procurement quantity is a named formula, and neither is a ROUNDUP rule
+    assert "roundup" not in " ".join(takeoff.FORMULAS).casefold()
+    for forbidden in ("dat_hang", "đặt hàng"):
+        assert forbidden not in " ".join(takeoff.FORMULAS), forbidden
+
+    run_dir = _culvert_run(tmp_path, dict(_JOINT_VALUES))
+    assert ops.op_culvert_takeoff_propose(
+        str(run_dir), [_joint_binding("moi-noi-waterstop")]
+    )["status"] == "ok"
+    before = _lines_json(run_dir)
+
+    for role in ("purchase_qty", "stock_qty", "order_qty"):
+        binding = _joint_binding("moi-noi-mua-hang")
+        binding["roles"][role] = {
+            "evidence_id": "cul-count",
+            "field_id": "cul-count",
+            "unit": "cai",
+        }
+        env = ops.op_culvert_takeoff_propose(str(run_dir), [binding])
+        assert env["status"] == "error", env
+        assert any(role in e for e in env["errors"]), env
+    # a refused proposal writes nothing: the proposed list is untouched (D-11)
+    assert _lines_json(run_dir) == before
+
+    # a formula outside the closed registry is refused the same way, never
+    # mapped onto a nearest name (CUL-01)
+    bars = _joint_binding("moi-noi-dat-hang")
+    bars["formula"] = "roundup_bars"
+    env = ops.op_culvert_takeoff_propose(str(run_dir), [bars])
+    assert env["status"] == "error", env
+    assert any("roundup_bars" in e for e in env["errors"]), env
+    assert _lines_json(run_dir) == before
+
+    # the takeoff qty stays the native group_count quantity: 1.2 m per joint x
+    # the 6 APPROVED joints, never a ROUNDUP of those metres into bars or pipes
+    line = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"][
+        "lines"
+    ][0]
+    assert line["formula"] == "group_count"
+    assert line["qty_native"] == "7.2"
+    assert line["roles"]["count"]["value"] == "6"
 
 
 # ---------------------------------------------------------------------------
