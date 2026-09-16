@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 11
 current_phase_name: Culvert Takeoff
-current_plan: 3
+current_plan: 4
 status: executing
-stopped_at: Completed 11-02-PLAN.md
-last_updated: "2026-09-16T11:46:06.663Z"
+stopped_at: Completed 11-03-PLAN.md
+last_updated: "2026-09-16T12:13:57.694Z"
 last_activity: 2026-09-16
 last_activity_desc: Phase 11 execution started
-state_head: 6b0d9d88f30b22fe9eb2ced0be34c742d7af1567
+state_head: e06b7d92a6bdd70fd5602c10c5c782c400baef82
 progress:
   total_phases: 6
   completed_phases: 3
   total_plans: 22
-  completed_plans: 19
+  completed_plans: 20
   percent: 50
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-09-11)
 ## Current Position
 
 Phase: 11 (Culvert Takeoff) — EXECUTING
-Current Plan: 3
+Current Plan: 4
 Total Plans in Phase: 5
 Current Phase: 11
 Status: Ready to execute
@@ -127,6 +127,7 @@ Progress: [█████░░░░░] 50% (milestone v1.1)
 | Phase 10 P05 | 7min | 2 tasks | 2 files |
 | Phase 11 P01 | 28min | 3 tasks | 7 files |
 | Phase 11 P02 | 18min | 3 tasks | 6 files |
+| Phase 11 P03 | 16min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -292,6 +293,12 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 11]: A row whose formula already carries a count role or names no đốt mã refuses the whole proposal instead of collapsing — group_count stays the only count multiplier
 - [Phase 11]: A rollup=part line keeps its own raw but is excluded from the total, so a part's arithmetic stays inspectable without being summed twice
 - [Phase 11]: Exclusions persist only {identity, status, locator, note}: an exclusion can never be read as a quantity, and an out-of-scope item without a source locator is refused
+- [Phase 11]: steel_len joined FORMULAS with exactly the three roles D-05 names and a pure Decimal product; the steel mark and diameter ride the group and the line as IDENTITY, so a ký hiệu can never multiply a length (CUL-04, D-05)
+- [Phase 11]: Two approved cutting lengths for one mark split on the operand SOURCE of every role: the D-02 collapse key already carries material/component/end/mark/diameter/formula/source, so no averaging arises and no split code was needed (CUL-04, D-06)
+- [Phase 11]: steel_len carries member_count as a count role so _collapse_blocker refuses to fold a steel row into a group_count parent: group_count stays the only count multiplier (T-11-01)
+- [Phase 11]: A steel line is a length first: kg is bound only from a token_valid culvert_rule kind=kgm row matching the line diameter, and its absence is missing_mass with the length alone, no kg key and no 0 (CUL-05, D-07)
+- [Phase 11]: tấn is derived at the summary from the same kg (÷1000) and never stored as a line quantity, so one displayed unit never becomes a second addend (CUL-05, D-08)
+- [Phase 11]: discover_kgm reads persisted run/culvert/xlsx/*.json cell records only, points each rule at the kg/m cell and names the diameter cell beside it, keeps conflicting rows with a note and invents no row on an empty scan (CUL-05, D-07, T-11-10)
 
 ### Pending Todos
 
@@ -329,6 +336,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-16T11:45:59.414Z
-Stopped at: Completed 11-02-PLAN.md
+Last session: 2026-09-16T12:13:57.641Z
+Stopped at: Completed 11-03-PLAN.md
 Resume file: None
