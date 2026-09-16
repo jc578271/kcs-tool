@@ -312,6 +312,7 @@ INTEGRATE_TOOLS = {
     "culvert_takeoff_exclusions",
     "culvert_rule_propose",
     "culvert_rule_approve",
+    "culvert_rule_discover_kgm",
     "pending",
     "host_probe",
 }
@@ -719,6 +720,73 @@ async def test_parity_culvert_takeoff_edit(tmp_path):
     assert not [
         row for row in rows if str(row.get("gate") or "").startswith("culvert_takeoff")
     ]
+
+
+@pytest.mark.anyio
+async def test_parity_culvert_rule_discover_kgm(tmp_path):
+    """The --rule-discover-kgm flag and the culvert_rule_discover_kgm tool run the
+    same D-07 discovery over the persisted evidence store: byte-equal
+    rules/kgm.json, equal envelopes after normalize_payload, and no approval row
+    from either driver — discovery never approves (CUL-05, D-07, RUN-02, D-11)."""
+    from kcs_core import ops
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    src = tmp_path / "cul.pdf"
+    src.write_bytes(b"%PDF-1.4 synthetic culvert takeoff source (test fixture)\n")
+    run_dir = start_run(tmp_path, [src])
+    kgm_path = run_dir / "culvert" / "rules" / "kgm.json"
+    (run_dir / "culvert" / "xlsx").mkdir(parents=True, exist_ok=True)
+    _write_json(
+        run_dir / "culvert" / "xlsx" / "cccccccc-KL thep.json",
+        {
+            "source": "<synthetic>",
+            "sha256": "c" * 64,
+            "sheet": "KL thep",
+            "cells": [
+                {
+                    "id": "cccccccc-x-KL thep-W4",
+                    "sheet": "KL thep",
+                    "address": "W4",
+                    "raw": "D16",
+                    "value": None,
+                },
+                {
+                    "id": "cccccccc-x-KL thep-X4",
+                    "sheet": "KL thep",
+                    "address": "X4",
+                    "raw": None,
+                    "value": "1.578",
+                },
+            ],
+        },
+    )
+
+    op_env = ops.op_culvert_rule_discover_kgm(str(run_dir))
+    assert op_env["status"] == "ok", op_env
+    op_bytes = kgm_path.read_bytes()
+    # the version counter is append-only, so each driver re-discovers from the
+    # same evidence rather than from the previous driver's proposal
+    kgm_path.unlink()
+    assert cli_main.main(["culvert", "--run", str(run_dir), "--rule-discover-kgm"]) == 0
+    assert kgm_path.read_bytes() == op_bytes
+
+    kgm_path.unlink()
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "culvert_rule_discover_kgm", {"run": str(run_dir)}
+        )
+    mcp_env = json.loads(result.content[0].text)
+    assert set(mcp_env) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    assert kgm_path.read_bytes() == op_bytes
+    assert normalize_payload(mcp_env, base=run_dir) == normalize_payload(
+        op_env, base=run_dir
+    )
+    stored = json.loads(op_bytes)
+    assert [(r["diameter"], r["kg_per_m"]) for r in stored["rules"]] == [("16", "1.578")]
+    approvals = run_dir / "approvals.json"
+    rows = json.loads(approvals.read_text(encoding="utf-8")) if approvals.exists() else []
+    assert not [row for row in rows if row.get("gate") == "culvert_rule"]
 
 
 @pytest.mark.anyio
