@@ -81,6 +81,13 @@ _EXCLUSION_STATUS = ("observed_out_of_scope", "adjustment_note")
 _END_SCOPED = (("C25", "headwall"), ("C16", "lining"))
 _END_TOKENS = ("thuong", "ha")
 
+#: D-10/T-11-06: a procurement or order quantity is a DIFFERENT quantity from the
+#: takeoff — a commercial bar or pipe count never replaces the geometric one, so a
+#: role carrying one refuses the whole proposal instead of being carried along.
+#: (Deliberately worded without the source workbook's own rounding token: the
+#: takeoff core must contain neither that function nor its name — CUL-04.)
+_PURCHASE_ROLES = ("purchase_qty", "stock_qty", "order_qty")
+
 #: Patch ops edit_lines accepts (D-15).
 _EDIT_OPS = ("set_role", "set_formula", "set_note", "set_dot_ids", "drop")
 
@@ -362,6 +369,16 @@ def propose_lines(run_dir, bindings) -> dict:
                 )
                 continue
         roles = raw.get("roles") if isinstance(raw.get("roles"), dict) else {}
+        procured = sorted(name for name in roles if name in _PURCHASE_ROLES)
+        if procured:
+            errors.append(
+                f"{scope_id}: role(s) "
+                + ", ".join(procured)
+                + " are a procurement/order quantity, never a takeoff formula: the "
+                "takeoff quantity is geometric, so a count of commercial bars or "
+                "pipes is refused rather than carried (CUL-06, D-10, T-11-06)"
+            )
+            continue
         # D-09/D-10: a joint type and a quy cách are IDENTITY — a different
         # makeup or a different commercial spec is a different line, and the
         # joints that make up the group are listed by their own ids.
