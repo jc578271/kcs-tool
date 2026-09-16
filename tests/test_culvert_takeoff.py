@@ -6,9 +6,10 @@ op_culvert_rule_* ops lives INSIDE a test body so collection succeeds while
 those modules/ops are still unwritten (Nyquist Wave 0, same discipline as
 tests/test_culvert_evidence.py and tests/test_pdf_calibration.py). The five
 tracer bodies (CUL-01 named formula, CUL-07 preview + D-13 survey, audit key
-registration, op_pending) go green in 11-01 Task 2; grouping/both-ends/
-materials/steel/kgm/joints/two-totals/convention-units/stale-token bodies stay
-RED until the later plans that own them.
+registration, op_pending) went green in 11-01 Task 2; the CUL-01 grouping/
+parts/edit, CUL-02 both-ends, CUL-03 materials and CUL-08 exclusion bodies go
+green in 11-02; steel/kgm/joints/two-totals/convention-units/stale-token bodies
+stay RED until the later plans that own them.
 
 Fixtures are in-test synthetic run dirs written under runs/ + run/culvert/;
 live templates/ files are NEVER expected answers (D-16) and no workbook digit
@@ -295,32 +296,80 @@ def test_cul01_named_formula_roles(tmp_path):
         assert not hasattr(takeoff, forbidden), forbidden
 
 
+def _lines_json(run_dir) -> dict:
+    return json.loads(
+        (Path(run_dir) / "culvert" / "takeoff" / "lines.json").read_text(encoding="utf-8")
+    )
+
+
+#: One đốt of the 2x2 body as a PER-ĐỐT formula: length x area, no count role of
+#: its own, so the group count can only come from the mã list (D-02).
+PER_DOT_ROLES = {
+    "length": {"evidence_id": "cul-length", "field_id": "cul-length", "unit": "m"},
+    "area": {"evidence_id": "cul-height", "field_id": "cul-height", "unit": "m2"},
+}
+#: Every row shares this display name: a shared name alone never merges (D-02).
+BODY_NOTE = "thân cống 2x2, một đốt"
+
+
 def test_cul01_dot_grouping_splits_on_geometry(tmp_path):
-    """Identical đốt group to one line × count with the counted đốt ids kept;
-    a different geometry/range splits into its own line (CUL-01, D-02)."""
+    """Identical đốt (same material, component, named formula, operand sources,
+    units and end) collapse to ONE group_count line × the counted đốt with every
+    mã kept in dot_ids; a geometry difference splits; a shared display name alone
+    never merges and a second implicit count is refused (CUL-01, D-02, T-11-01)."""
     from kcs_core import ops
 
-    run_dir = _culvert_run(tmp_path)
+    run_dir = _culvert_run(tmp_path, {**_CULVERT_OPERANDS, "height_b": "2.5"})
+    other_height = {
+        **PER_DOT_ROLES,
+        "length": {"evidence_id": "cul-height_b", "field_id": "cul-height_b", "unit": "m"},
+    }
     bindings = [
-        _binding("c30-body-g1", formula="group_count", roles={
-            "unit_volume": {"evidence_id": "cul-length", "field_id": "cul-length", "unit": "m3"},
-            "count": {"evidence_id": "cul-member_count", "field_id": "cul-member_count", "unit": "cai"},
-        }, dot_ids=["dot-1", "dot-2", "dot-3"]),
-        _binding("c30-body-g2", formula="rect_lwh_n", dot_ids=["dot-4"], note="khác kích thước"),
+        _binding("c30-body-dot-1", formula="len_area", roles=PER_DOT_ROLES,
+                 dot_ids=["dot-1"], note=BODY_NOTE),
+        _binding("c30-body-dot-2", formula="len_area", roles=PER_DOT_ROLES,
+                 dot_ids=["dot-2"], note=BODY_NOTE),
+        # same material/component/end/note, ONE operand source differs (D-02)
+        _binding("c30-body-dot-3", formula="len_area", roles=other_height,
+                 dot_ids=["dot-3"], note=BODY_NOTE),
     ]
     env = ops.op_culvert_takeoff_propose(str(run_dir), bindings)
     assert env["status"] == "ok", env
+
+    groups = _lines_json(run_dir)["groups"]
+    assert [g["scope_id"] for g in groups] == ["c30-body-dot-1", "c30-body-dot-3"]
+    collapsed = groups[0]
+    assert collapsed["formula"] == "group_count"  # the only count multiplier
+    assert collapsed["dot_ids"] == ["dot-1", "dot-2"]
+    assert collapsed["member_formula"] == "len_area"
+
     results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
-    scopes = [line["scope_id"] for line in results["lines"]]
-    assert scopes == ["c30-body-g1", "c30-body-g2"]
-    grouped = results["lines"][0]
-    assert grouped["formula"] == "group_count"
-    assert len(grouped["dot_ids"]) == 3  # identity kept, never re-multiplied (D-02)
+    grouped, split = results["lines"]
+    assert grouped["dot_ids"] == ["dot-1", "dot-2"]  # identity kept for counting
+    assert grouped["roles"]["count"]["value"] == "2"
+    assert grouped["roles"]["unit_volume"]["value"] == "11.00"  # 5.5 x 2.0
+    assert grouped["raw"] == "22.000"  # one đốt x 2 đốt, never x 3 again
+    assert split["formula"] == "len_area"
+    assert split["dot_ids"] == ["dot-3"]
+    assert split["raw"] == "5.00"
+
+    twice = [
+        _binding("c30-body-a", note=BODY_NOTE),
+        _binding("c30-body-b", dot_ids=["dot-4"], note=BODY_NOTE),
+    ]
+    refused = ops.op_culvert_takeoff_propose(str(run_dir), twice)
+    assert refused["status"] == "error", refused
+    assert any("member_count" in e for e in refused["errors"]), refused
+    assert [g["scope_id"] for g in _lines_json(run_dir)["groups"]] == [
+        "c30-body-dot-1",
+        "c30-body-dot-3",
+    ]
 
 
 def test_cul01_parts_not_double_counted(tmp_path):
-    """A group rollup line names its parts and those parts are never added to
-    the total a second time (CUL-01, D-03)."""
+    """A sum_parts parent names its parts and is the only one of the two that
+    reaches the material total: the parts are never added a second time (CUL-01,
+    D-03)."""
     from kcs_core import ops
 
     run_dir = _culvert_run(tmp_path)
@@ -332,12 +381,77 @@ def test_cul01_parts_not_double_counted(tmp_path):
     ]
     env = ops.op_culvert_takeoff_propose(str(run_dir), bindings)
     assert env["status"] == "ok", env
+    assert [g.get("rollup") for g in _lines_json(run_dir)["groups"]] == ["part", None]
+
+    assert ops.op_culvert_rule_propose(
+        str(run_dir), "rounding", rules=json.dumps(ROUNDING_OVERRIDE)
+    )["status"] == "ok"
+    assert ops.op_culvert_rule_approve(str(run_dir), "rounding", RV)["status"] == "ok"
     results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
     detail_line, rollup_line = results["lines"]
     assert rollup_line["formula"] == "sum_parts"
     assert rollup_line["parts"] == [detail]
+    assert rollup_line["unit"] == "m3"  # inherited from its parts, not a constant
     assert rollup_line["raw"] == detail_line["raw"]
-    assert results["totals"] is None  # preview: no final total while unrounded (D-14)
+    assert rollup_line["status"] == "ok"
+    assert detail_line["rollup"] == "part"
+    assert results["totals"]["m3"] == detail_line["raw"]  # 66.000, never 132.000
+
+
+def test_cul01_edit_lines_validates_then_rewrites(tmp_path):
+    """edit_lines validates EVERY patch before writing anything, then rewrites
+    lines.json with a before/after preview: the edited group re-hashes and the
+    untouched group keeps its content hash (CUL-01, D-15, MAP-06)."""
+    from kcs_core import ops, takeoff
+    from kcs_core.profile import summary_hash
+
+    run_dir = _culvert_run(tmp_path)
+    other = {
+        **PER_DOT_ROLES,
+        "length": {"evidence_id": "cul-width", "field_id": "cul-width", "unit": "m"},
+    }
+    bindings = [
+        _binding("c30-body-g1"),
+        _binding("c30-body-g2", formula="len_area", roles=other, dot_ids=["dot-4"]),
+    ]
+    assert ops.op_culvert_takeoff_propose(str(run_dir), bindings)["status"] == "ok"
+    before = {g["scope_id"]: summary_hash(g) for g in _lines_json(run_dir)["groups"]}
+
+    bad = [
+        {"scope_id": "c30-body-g1", "op": "set_note", "payload": "sửa"},
+        {"scope_id": "c30-body-nope", "op": "set_note", "payload": "x"},
+        {"scope_id": "c30-body-g2", "op": "set_total", "payload": "0"},
+    ]
+    try:
+        takeoff.edit_lines(run_dir, bad)
+    except takeoff.TakeoffError as e:
+        assert any("c30-body-nope" in m for m in e.errors), e.errors
+        assert any("set_total" in m for m in e.errors), e.errors
+    else:  # pragma: no cover - an invalid batch must write nothing at all
+        raise AssertionError("an invalid batch must refuse the whole list (D-15)")
+    assert {g["scope_id"]: summary_hash(g) for g in _lines_json(run_dir)["groups"]} == before
+
+    good = [
+        {"scope_id": "c30-body-g1", "op": "set_role",
+         "payload": {"role": "height", "evidence_id": "cul-width",
+                     "field_id": "cul-width", "unit": "m"}},
+        {"scope_id": "c30-body-g2", "op": "set_note", "payload": "ghi chú đã sửa"},
+        {"scope_id": "c30-body-g2", "op": "set_dot_ids", "payload": ["dot-4", "dot-5"]},
+    ]
+    out = takeoff.edit_lines(run_dir, good)
+    assert [p["op"] for p in out["preview"]] == ["set_role", "set_note", "set_dot_ids"]
+    assert out["preview"][0]["after"]["roles"]["height"]["evidence_id"] == "cul-width"
+    assert out["new_hash"] == summary_hash(_lines_json(run_dir))
+
+    after = {g["scope_id"]: summary_hash(g) for g in _lines_json(run_dir)["groups"]}
+    assert after["c30-body-g1"] != before["c30-body-g1"]
+    assert after["c30-body-g2"] != before["c30-body-g2"]
+    assert _lines_json(run_dir)["groups"][1]["dot_ids"] == ["dot-4", "dot-5"]
+
+    assert takeoff.edit_lines(
+        run_dir, [{"scope_id": "c30-body-g2", "op": "drop", "payload": None}]
+    )["preview"][0]["op"] == "drop"
+    assert [g["scope_id"] for g in _lines_json(run_dir)["groups"]] == ["c30-body-g1"]
 
 
 # ---------------------------------------------------------------------------
