@@ -251,6 +251,24 @@ BINDINGS = [_binding()]
 #: 5.5 x 2.0 x 2.0 x 3 at full Decimal precision — never a float product.
 C30_RAW = "66.000"
 
+#: The D-15 block that rides INSIDE results["totals"] beside the native unit
+#: buckets (11-05): the four named keys, the units whose (unit, step total) row
+#: is missing, and the explanatory note. None of them is a unit bucket.
+_D15_KEYS = (
+    "total_by_rule",
+    "total_of_displayed",
+    "difference",
+    "effective",
+    "missing_total_rule",
+    "note",
+)
+
+
+def _buckets(totals: dict) -> dict:
+    """The per-unit native buckets of a totals block — unlike native units are
+    separate buckets and the D-15 pair never adds a unit of its own (D-10)."""
+    return {unit: value for unit, value in totals.items() if unit not in _D15_KEYS}
+
 
 # ---------------------------------------------------------------------------
 # CUL-01: named formulas over approved operands (tracer: 11-01 Task 2)
@@ -720,7 +738,7 @@ def test_cul05_mass_with_approved_table(tmp_path):
     assert line["diameter"] == "16"
     assert line["kg_per_m"] == "1.578"
     assert line["kg"] == "260.3700"
-    assert results["totals"] == {"m": "165.0"}
+    assert _buckets(results["totals"]) == {"m": "165.0"}
     mass = results["mass"]
     assert mass["kg"] == "260.3700"
     assert mass["by_diameter"][0]["diameter"] == "16"
@@ -1015,7 +1033,7 @@ def test_cul06_joint_native_units_and_conversion(tmp_path):
     assert ws["conversion_rule"]["locator"]["address"] == "K6"
     # the conversion is a second DISPLAY of one line: totals stay native, and
     # they carry the full-precision Decimal the arithmetic produced (D-11)
-    assert after["totals"] == {"m": "7.2", "kg": "15.0"}
+    assert _buckets(after["totals"]) == {"m": "7.2", "kg": "15.0"}
     assert "mm" not in after["totals"]
 
 
@@ -1091,7 +1109,7 @@ def test_cul06_conversion_conflict_and_native_buckets(tmp_path):
     assert lines["moi-noi-ong-v1"]["unit_native"] == "m"
     assert lines["moi-noi-bcn"]["unit_native"] == "kg"
     # unlike native units are separate buckets, never summed into one total (D-10)
-    assert results["totals"] == {"m3": "66.000", "m": "25.2", "kg": "15.0"}
+    assert _buckets(results["totals"]) == {"m3": "66.000", "m": "25.2", "kg": "15.0"}
 
     # a row that names v1 only: v2's quy cách is not in its applies_to list, and
     # the kg line's unit is not its from_unit — both keep the native quantity
@@ -1102,7 +1120,7 @@ def test_cul06_conversion_conflict_and_native_buckets(tmp_path):
     assert "qty_converted" not in lines["moi-noi-ong-v2"]
     assert "qty_converted" not in lines["moi-noi-bcn"]
     # the converted figure is not a fourth bucket and not a second addend (D-11)
-    assert compute()["totals"] == {"m3": "66.000", "m": "25.2", "kg": "15.0"}
+    assert _buckets(compute()["totals"]) == {"m3": "66.000", "m": "25.2", "kg": "15.0"}
 
     # the reuse scope may also be the quy cách itself (D-12)
     approve_conversion([_conversion_row(["D42x3.2"])])
@@ -1125,7 +1143,7 @@ def test_cul06_conversion_conflict_and_native_buckets(tmp_path):
     assert "qty_converted" not in v1
     assert "1000" in v1["conversion_conflict"]
     assert "100" in v1["conversion_conflict"]
-    assert results["totals"] == {"m3": "66.000", "m": "25.2", "kg": "15.0"}
+    assert _buckets(results["totals"]) == {"m3": "66.000", "m": "25.2", "kg": "15.0"}
 
     # a matching row that carries no source basis is a factor the engineer cannot
     # check: it is never applied, and the missing source is named (D-11, T-11-01)
@@ -1211,6 +1229,41 @@ def test_cul07_per_unit_rounding_rules(tmp_path):
     results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
     assert results["lines"][0]["displayed"] == "66.000"
     assert isinstance(results["lines"][0]["displayed"], str)
+
+    # a second line in ANOTHER unit (a count x a metre length, D-11) takes THAT
+    # unit's row: the m3 row's 3 places never stand in for m's 2 (D-13), and the
+    # m bucket has no approved total row so it is NAMED rather than borrowing
+    # the m3 total row
+    assert ops.op_culvert_takeoff_propose(
+        str(run_dir),
+        BINDINGS
+        + [
+            _binding(
+                "c30-chieu-dai-g1",
+                formula="group_count",
+                roles={
+                    "unit_volume": {
+                        "evidence_id": "cul-length",
+                        "field_id": "cul-length",
+                        "unit": "m",
+                    },
+                    "count": {
+                        "evidence_id": "cul-member_count",
+                        "field_id": "cul-member_count",
+                        "unit": "cai",
+                    },
+                },
+                dot_ids=["dot-1"],
+            )
+        ],
+    )["status"] == "ok"
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    assert [line["displayed"] for line in results["lines"]] == ["66.000", "16.50"]
+    assert isinstance(results["lines"][1]["displayed"], str)
+    assert results["totals"]["total_of_displayed"]["m"]["value"] == "16.50"
+    # neither unit has an approved (unit, step total) row, so neither gets a
+    # rule total and both are NAMED instead of one borrowing the other's row
+    assert results["totals"]["missing_total_rule"] == ["m", "m3"]
 
 
 def test_cul07_preview_unrounded_when_rule_pending(tmp_path):
@@ -1311,6 +1364,18 @@ def test_cul07_two_totals_and_difference(tmp_path):
     totals = results["totals"] or {}
     assert {"total_by_rule", "total_of_displayed", "difference", "effective"} <= set(totals)
     assert totals["effective"] == "total_by_rule"
+    assert totals["total_by_rule"]["m3"]["rule"] == "line-sum-then-round"
+    assert totals["total_of_displayed"]["m3"]["rule"] == "sum-of-rounded-lines"
+    # the full-precision sum rounded by the approved (m3, step total) row (2dp)
+    # beside the sum of the per-line displays (3dp), difference visible (D-15)
+    assert totals["total_by_rule"]["m3"]["value"] == "66.00"
+    assert totals["total_of_displayed"]["m3"]["value"] == C30_RAW
+    assert totals["difference"]["m3"] == "0.000"  # exact zero, finer scale
+    assert "missing_total_rule" not in totals
+    # the native bucket is untouched: the pair never adds itself to a total and
+    # no compensating line is appended to make the two agree
+    assert _buckets(totals) == {"m3": C30_RAW}
+    assert len(results["lines"]) == 1
 
 
 # ---------------------------------------------------------------------------

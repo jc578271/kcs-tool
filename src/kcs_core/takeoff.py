@@ -1188,6 +1188,86 @@ def _quantize(value: Decimal, row: dict, scope_id: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+#: The two named totals of D-15 — a closed pair, so the engineer's chosen key
+#: is always one of them and never a third invented name.
+_TOTAL_KEYS = ("total_by_rule", "total_of_displayed")
+
+
+def _effective_total(run_dir: Path) -> str:
+    """The total the approved rounding table names as the used one (D-15): the
+    table's own ``effective`` key, defaulting to ``total_by_rule``. A third name
+    is a named error — the engineer's decision is never guessed."""
+    payload = _load(rule_path(run_dir, "rounding")) or {}
+    name = str(payload.get("effective") or "total_by_rule")
+    if name not in _TOTAL_KEYS:
+        raise TakeoffError(
+            [
+                f"rounding table effective {name!r} is not a named total; keys: "
+                + ", ".join(_TOTAL_KEYS)
+                + " (D-15)"
+            ]
+        )
+    return name
+
+
+def _two_totals(run_dir: Path, rows: list[dict], lines_out: list[dict], totals: dict) -> dict:
+    """D-15: the rule total and the sum of displayed lines, side by side.
+
+    ``total_by_rule`` quantizes the full-precision sum with the approved (unit,
+    step ``total``) row; ``total_of_displayed`` adds the per-line quantized
+    displays. Both are per NATIVE unit, so unlike units are never added into one
+    number, and a unit with no approved total row gets NO rule total — it is
+    named in ``missing_total_rule`` rather than quietly reusing another unit's
+    row. ``difference`` is shown, never hidden and never patched with a
+    compensating line."""
+    by_rule: dict[str, dict] = {}
+    of_displayed: dict[str, dict] = {}
+    difference: dict[str, str] = {}
+    missing: list[str] = []
+    for unit in sorted(totals):
+        # the sum of the DISPLAYED lines needs no total row — it is always
+        # available and is always shown; only the rule total needs one
+        displayed = sum(
+            (
+                _dec(line["displayed"])
+                for line in lines_out
+                if line["status"] == "ok"
+                and line.get("rollup") != "part"
+                and str(line.get("unit_native")) == unit
+            ),
+            Decimal(0),
+        )
+        of_displayed[unit] = {
+            "value": str(displayed),
+            "rule": "sum-of-rounded-lines",
+        }
+        rule = _rule_for(rows, unit, "total", unit)
+        if rule is None:
+            missing.append(unit)
+            continue
+        by_rule[unit] = {
+            "value": _quantize(totals[unit], rule, unit),
+            "rule": "line-sum-then-round",
+        }
+        difference[unit] = str(_dec(by_rule[unit]["value"]) - displayed)
+    out = {
+        "total_by_rule": by_rule,
+        "total_of_displayed": of_displayed,
+        "difference": difference,
+        "effective": _effective_total(run_dir),
+        "note": (
+            "D-15: total_by_rule applies the approved (unit, step total) row to "
+            "the full-precision sum and total_of_displayed adds the per-line "
+            "displays; both are per native unit, the difference is shown and no "
+            "line is ever added to make the two agree"
+        ),
+    }
+    if missing:
+        out["missing_total_rule"] = missing
+    return out
+
+
+
 def _line_unit(formula: str) -> str:
     unit = _FORMULA_UNITS.get(formula)
     if unit:
@@ -1460,6 +1540,13 @@ def compute(run_dir) -> dict:
     chua_chot = any(line["status"] == "preview_unrounded" for line in lines_out)
     any_ok = any(line["status"] == "ok" for line in lines_out)
     thieu_kgm = any(line["status"] == "missing_mass" for line in lines_out)
+    totals_out = None
+    if not chua_chot and any_ok:
+        # the full-precision per-unit sum stays the bucket; the D-15 pair of
+        # totals rides beside it and never replaces a native-unit total
+        totals_out = {unit: str(value) for unit, value in totals.items()}
+        if rows is not None:
+            totals_out.update(_two_totals(run_dir, rows, lines_out, totals))
     results = {
         "status": (
             "preview_unrounded"
@@ -1470,11 +1557,7 @@ def compute(run_dir) -> dict:
         "missing_rule": "rounding" if chua_chot else ("kgm" if thieu_kgm else None),
         "lines": lines_out,
         "mass": _mass_summary(lines_out),
-        "totals": (
-            None
-            if chua_chot or not any_ok
-            else {unit: str(value) for unit, value in totals.items()}
-        ),
+        "totals": totals_out,
         "note": (
             "full-precision Decimal strings; only 'ok' lines are summed and a "
             "status other than ok is never a 0 (D-14, CUL-05)"
