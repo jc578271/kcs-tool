@@ -97,6 +97,9 @@ LINE_STATUS = (
 RULE_KINDS = ("kgm", "conversion", "rounding")
 
 _ADDRESS = re.compile(r"^([A-Z]+)(\d+)$")
+#: D-07: a diameter token in a recorded cell is a LEAD (D16, Ø16, 16), never a
+#: verified number and never a kg/m value by itself.
+_DIAMETER = re.compile(r"^\s*(?:D|Ø|ø)?\s*(\d{1,2})\s*$", re.IGNORECASE)
 _ROUNDING_UNIT_ALIASES = {
     "m3": "m3",
     "m³": "m3",
@@ -782,6 +785,137 @@ def propose_rule(run_dir, kind, rules=None) -> dict:
     return payload
 
 
+def _diameter_token(value) -> str:
+    """The digits of a diameter token (D16, Ø16, 16) — or "" when the cell is
+    not a diameter at all. The token is identity: it selects a table row and
+    never multiplies anything (CUL-05, D-05)."""
+    match = _DIAMETER.match(str(value if value is not None else ""))
+    return match.group(1) if match else ""
+
+
+def _kgm_neighbour(by_address: dict[str, dict], cell: dict) -> dict | None:
+    """The numeric cell in the SAME ROW as the diameter token: the column to the
+    right, else the column to the left. Same-row adjacency only — a value three
+    rows down is a different pair (D-07)."""
+    match = _ADDRESS.match(str(cell.get("address") or ""))
+    if not match:
+        return None
+    col, row = match.group(1), match.group(2)
+    index = _column_index(col)
+    for candidate in (index + 1, index - 1):
+        if candidate < 1:
+            continue
+        neighbour = by_address.get(f"{_column_name(candidate)}{row}")
+        if neighbour is None:
+            continue
+        raw = neighbour.get("value")
+        if raw not in (None, ""):
+            try:
+                return {**neighbour, "_value": str(_dec(raw))}
+            except (ArithmeticError, ValueError):
+                continue
+    return None
+
+
+def _column_index(col: str) -> int:
+    index = 0
+    for char in col:
+        index = index * 26 + (ord(char) - ord("A") + 1)
+    return index
+
+
+def _column_name(index: int) -> str:
+    name = ""
+    while index > 0:
+        index, remainder = divmod(index - 1, 26)
+        name = chr(ord("A") + remainder) + name
+    return name
+
+
+def discover_kgm(run_dir) -> dict:
+    """D-07: find the diameter→kg/m table inside the engineer's document set.
+
+    The scan reads the PERSISTED cell records of ``run/culvert/xlsx/*.json`` only
+    and pairs a cell whose raw is a diameter token with the numeric cell beside it
+    in the same row. It writes ``rules/kgm.json`` as a PROPOSAL with the source
+    locator of every paired cell: a table sitting in the dossier is never an
+    approval, no standard/web table or theoretical weight is substituted, and an
+    empty scan writes ``rules: []`` rather than inventing a row. Two kg/m values
+    for one diameter stay two rows with a conflict note — the engineer picks one.
+    No workbook is opened here (A6, T-11-10)."""
+    run_dir = Path(run_dir)
+    xlsx_dir = run_dir / "culvert" / "xlsx"
+    rules: list[dict] = []
+    source_locators: list[dict] = []
+    if xlsx_dir.is_dir():
+        for path in sorted(xlsx_dir.glob("*.json")):
+            pdfimg.require_run_artifact(run_dir, path)
+            payload = _load(path) or {}
+            sha = str(payload.get("sha256") or "")
+            cells = [c for c in payload.get("cells") or [] if isinstance(c, dict)]
+            by_address = {str(c.get("address") or ""): c for c in cells}
+            for cell in cells:
+                diameter = _diameter_token(cell.get("raw"))
+                if not diameter:
+                    continue
+                kg_cell = _kgm_neighbour(by_address, cell)
+                if kg_cell is None:
+                    continue
+                sheet = str(cell.get("sheet") or payload.get("sheet") or "")
+                address = str(kg_cell.get("address") or "")
+                rules.append(
+                    {
+                        "diameter": diameter,
+                        "kg_per_m": kg_cell["_value"],
+                        "locator": {
+                            "sheet": sheet,
+                            "address": address,
+                            "diameter_address": str(cell.get("address") or ""),
+                        },
+                    }
+                )
+                source_locators.append(
+                    {"sheet": sheet, "address": address, "file_sha": sha}
+                )
+    by_diameter: dict[str, set[str]] = {}
+    for row in rules:
+        by_diameter.setdefault(row["diameter"], set()).add(row["kg_per_m"])
+    conflicts = [
+        {
+            "diameter": diameter,
+            "kg_per_m": sorted(values),
+            "note": (
+                "two kg/m values for one diameter are kept as separate rows; the "
+                "engineer picks one, no winner is chosen here (D-07, D-12)"
+            ),
+        }
+        for diameter, values in sorted(by_diameter.items())
+        if len(values) > 1
+    ]
+    payload = {
+        "kind": "kgm",
+        "version": _next_version(run_dir, "kgm"),
+        "source_locators": source_locators,
+        "rules": rules,
+        "conflicts": conflicts,
+        "basis": {
+            "note": (
+                "D-07 discovery over the persisted evidence store: diameter/kg-per-"
+                "metre pairs read from run/culvert/xlsx/*.json cell records only. A "
+                "table in the dossier is a candidate, never an approval, and no "
+                "standard or theoretical weight is substituted"
+            ),
+            "candidate_count": len(rules),
+        },
+        "examples": [
+            {"diameter": row["diameter"], "kg_per_m": row["kg_per_m"]} for row in rules
+        ],
+        "status": "proposed",
+    }
+    _write(rule_path(run_dir, "kgm"), payload)
+    return payload
+
+
 def _token_valid_rule(run_dir: Path, kind: str) -> bool:
     payload = _load(rule_path(run_dir, kind))
     if not payload:
@@ -805,6 +939,98 @@ def _rounding_rows(run_dir: Path) -> list[dict] | None:
         for row in payload.get("rules") or []
         if isinstance(row, dict) and row.get("places") is not None and row.get("mode")
     ]
+
+
+def _kgm_rows(run_dir: Path) -> list[dict] | None:
+    """The token_valid kg/m rows of this run, or None while the table is missing
+    or unapproved — a discovered table is not usable until the engineer approves
+    it (CUL-05, D-07)."""
+    if not _token_valid_rule(run_dir, "kgm"):
+        return None
+    payload = _load(rule_path(run_dir, "kgm")) or {}
+    return [row for row in payload.get("rules") or [] if isinstance(row, dict)]
+
+
+def _bind_mass(line: dict, kgm_rows: list[dict] | None) -> str | None:
+    """CUL-05/D-08: bind one steel line's length to the approved kg/m row for its
+    diameter. Returns the reason the line carries NO mass (length only, never a
+    0), or None once kg is attached. Only a single non-conflicting row for this
+    diameter is usable — two approved values are an engineer decision, and a
+    missing row is a limitation, never a substituted standard weight. tấn is not
+    computed here: the summary derives it from this same kg."""
+    if line["unit"] != "m":
+        return (
+            f"the line's unit is {line['unit']!r}, not m: a kg/m row applies to a "
+            "length only (CUL-05, D-08)"
+        )
+    diameter = _diameter_token(line.get("diameter"))
+    if not diameter:
+        return (
+            "the line names no diameter, so no kg/m row can be selected (CUL-05, D-05)"
+        )
+    matching = [
+        row
+        for row in (kgm_rows or [])
+        if _diameter_token(row.get("diameter")) == diameter
+    ]
+    if not matching:
+        return (
+            f"no token_valid kg/m row for diameter {diameter}: the length is shown "
+            "without a mass and no 0 is written (CUL-05, D-07)"
+        )
+    values = {str(row.get("kg_per_m")) for row in matching}
+    if len(values) > 1:
+        return (
+            f"two approved kg/m values for diameter {diameter} ("
+            + ", ".join(sorted(values))
+            + "): the engineer picks one before any mass is computed (CUL-05, D-07)"
+        )
+    row = matching[0]
+    line["kg_per_m"] = str(row.get("kg_per_m"))
+    line["kg"] = str(_dec(line["raw"]) * _dec(row.get("kg_per_m")))
+    line["kg_locator"] = row.get("locator") or row.get("source")
+    return None
+
+
+def _mass_summary(lines: list[dict]) -> dict | None:
+    """D-08: the mass summary by diameter, or None when no line carries a mass.
+
+    ``kg`` is the quantity; ``tan`` is that same kg / 1000 shown beside it, so a
+    line never lists two amounts to add. A diameter with no approved kg/m row has
+    no entry here — an absent mass is absent, never a 0."""
+    with_kg = [line for line in lines if line.get("kg") is not None]
+    if not with_kg:
+        return None
+    by_diameter: dict[str, dict] = {}
+    total_kg = Decimal(0)
+    for line in with_kg:
+        kg = _dec(line["kg"])
+        total_kg += kg
+        entry = by_diameter.setdefault(
+            str(line.get("diameter") or ""),
+            {
+                "diameter": str(line.get("diameter") or ""),
+                "length_m": Decimal(0),
+                "kg_per_m": line.get("kg_per_m"),
+                "kg": Decimal(0),
+                "locator": line.get("kg_locator"),
+            },
+        )
+        entry["length_m"] += _dec(line["raw"])
+        entry["kg"] += kg
+    return {
+        "kg": str(total_kg),
+        "tan": str(total_kg / Decimal(1000)),
+        "by_diameter": [
+            {**entry, "length_m": str(entry["length_m"]), "kg": str(entry["kg"])}
+            for entry in by_diameter.values()
+        ],
+        "note": (
+            "kg is the quantity; tấn is that same kg / 1000 shown beside it, never "
+            "a second amount to add, and rounding the totals never changes it "
+            "(CUL-05, D-08)"
+        ),
+    }
 
 
 def _rule_for(rows: list[dict], unit: str, step: str, scope_id: str) -> dict | None:
@@ -904,7 +1130,7 @@ def _state_line(group: dict, status: str, reason, locator=None) -> dict:
 
 
 def _compute_line(
-    run_dir: Path, group: dict, rows, computed: dict, units: dict
+    run_dir: Path, group: dict, rows, kgm_rows, computed: dict, units: dict
 ) -> tuple[dict, Decimal | None]:
     formula = str(group.get("formula") or "")
     group_status = str(group.get("status") or "proposed")
@@ -1015,6 +1241,13 @@ def _compute_line(
         }, None
 
     line["raw"] = str(raw)
+    if formula == "steel_len":
+        # CUL-05/D-08: a steel line is a LENGTH first; its mass is bound only by
+        # an approved in-run kg/m row for its diameter, and a missing table leaves
+        # the length alone with no kg and no 0 (T-11-06)
+        mass_reason = _bind_mass(line, kgm_rows)
+        if mass_reason is not None:
+            return {**line, "status": "missing_mass", "reason": mass_reason}, raw
     if rows is None:
         # the raw Decimal is still returned for a sum_parts child to use; only the
         # DISPLAY and the final total are withheld while the rule is pending (D-14)
@@ -1040,8 +1273,10 @@ def compute(run_dir) -> dict:
     missing rule named, the values stay full-precision Decimal strings and no final
     total is produced (D-14). Only ``ok`` lines reach a total, so a missing operand
     is never a silent 0 (CUL-05, T-11-06); a line marked ``rollup: part`` is a
-    detail of its parent and never a second amount (D-03). A preview writes no
-    culvert_takeoff row."""
+    detail of its parent and never a second amount (D-03). A steel line carries
+    its mass only from an approved in-run kg/m row for its diameter; without one
+    it stays ``missing_mass`` with the length alone and no kg (CUL-05, D-07). A
+    preview writes no culvert_takeoff row."""
     run_dir = Path(run_dir)
     lines = _load(lines_path(run_dir))
     if not lines or not lines.get("groups"):
@@ -1049,6 +1284,7 @@ def compute(run_dir) -> dict:
             ["no takeoff line groups: propose them first (CUL-01, D-01)"]
         )
     rows = _rounding_rows(run_dir)
+    kgm_rows = _kgm_rows(run_dir)
     excluded = _exclusions(run_dir)
     computed: dict[str, Decimal] = {}
     units: dict[str, str] = {}
@@ -1068,7 +1304,7 @@ def compute(run_dir) -> dict:
             )
             lines_out.append(listed)
             continue
-        line, raw = _compute_line(run_dir, group, rows, computed, units)
+        line, raw = _compute_line(run_dir, group, rows, kgm_rows, computed, units)
         if raw is not None:
             computed[line["scope_id"]] = raw
             units[line["scope_id"]] = line["unit"]
@@ -1080,11 +1316,17 @@ def compute(run_dir) -> dict:
 
     chua_chot = any(line["status"] == "preview_unrounded" for line in lines_out)
     any_ok = any(line["status"] == "ok" for line in lines_out)
+    thieu_kgm = any(line["status"] == "missing_mass" for line in lines_out)
     results = {
-        "status": "preview_unrounded" if chua_chot else "ok",
+        "status": (
+            "preview_unrounded"
+            if chua_chot
+            else ("missing_mass" if thieu_kgm else "ok")
+        ),
         "chua_chot": chua_chot,
-        "missing_rule": "rounding" if chua_chot else None,
+        "missing_rule": "rounding" if chua_chot else ("kgm" if thieu_kgm else None),
         "lines": lines_out,
+        "mass": _mass_summary(lines_out),
         "totals": (
             None
             if chua_chot or not any_ok
