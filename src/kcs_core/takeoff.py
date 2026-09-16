@@ -62,6 +62,14 @@ _ROLLUP_FORMULAS = ("group_count", "sum_parts")
 #: and a status is never a quantity (CUL-08).
 _CALLER_STATUS = ("proposed", "observed_out_of_scope", "adjustment_note")
 
+#: The two listed states an exclusion may carry — a closed pair, never "ok".
+_EXCLUSION_STATUS = ("observed_out_of_scope", "adjustment_note")
+
+#: D-04: C25 đầu cống and C16 gia cố are TWO end-scoped items (thượng / hạ), each
+#: with its own scope token — never one line x 2 and never a name-only match.
+_END_SCOPED = (("C25", "headwall"), ("C16", "lining"))
+_END_TOKENS = ("thuong", "ha")
+
 #: Patch ops edit_lines accepts (D-15).
 _EDIT_OPS = ("set_role", "set_formula", "set_note", "set_dot_ids", "drop")
 
@@ -149,6 +157,10 @@ def results_path(run_dir) -> Path:
 
 def rule_path(run_dir, kind) -> Path:
     return _artifact(run_dir, "rules", f"{_valid_id(kind, 'rule kind')}.json")
+
+
+def exclusions_path(run_dir) -> Path:
+    return _artifact(run_dir, "takeoff", "exclusions.json")
 
 
 def _approval_rows(run_dir: Path) -> list[dict]:
@@ -315,12 +327,32 @@ def propose_lines(run_dir, bindings) -> dict:
                 + " (CUL-08: a status is a state, never a computed quantity)"
             )
             continue
+        material = str(raw.get("material") or "")
+        component = str(raw.get("component") or "")
+        end = str(raw.get("end") or "")
+        if (material, component) in _END_SCOPED:
+            # D-04: an end-scoped item names its own end; a name is never enough
+            if end not in _END_TOKENS:
+                errors.append(
+                    f"{scope_id} ({material} {component}) needs end "
+                    + "|".join(_END_TOKENS)
+                    + ": thượng lưu and hạ lưu are two items, never one line x 2 "
+                    "(CUL-02, D-04)"
+                )
+                continue
+            if end not in scope_id.split("-"):
+                errors.append(
+                    f"{scope_id} must carry its end token {end!r} in the scope_id, "
+                    "so the end a quantity belongs to is never a label alone "
+                    "(CUL-02, D-04)"
+                )
+                continue
         roles = raw.get("roles") if isinstance(raw.get("roles"), dict) else {}
         groups.append(
             {
                 "scope_id": scope_id,
-                "material": str(raw.get("material") or ""),
-                "component": str(raw.get("component") or ""),
+                "material": material,
+                "component": component,
                 "end": raw.get("end"),
                 "dot_ids": [str(d) for d in (raw.get("dot_ids") or [])],
                 "formula": formula,
@@ -418,6 +450,72 @@ def _collapse_groups(groups: list[dict]) -> list[dict]:
     if errors:
         raise TakeoffError(errors)
     return out
+
+
+def propose_exclusions(run_dir, items) -> dict:
+    """Write run/culvert/takeoff/exclusions.json: the identities observed in the
+    dossier that are NOT culvert geometry — vữa M100, móng giật cấp C25, a foreign
+    identity, or a workbook adjustment literal (CUL-08, D-16).
+
+    Every item is validated FIRST: a non-empty identity, a status from the closed
+    pair and a source locator. Only {identity, status, locator, note} is stored, so
+    an exclusion can never carry a quantity and is never a computed 0. The list is
+    proposed, never approved (D-11); compute reads it and omits the listed
+    identities from every total."""
+    run_dir = Path(run_dir)
+    if not isinstance(items, list) or not items:
+        raise TakeoffError(
+            [
+                "items must be a non-empty JSON list of {identity, status, "
+                "locator, note} (CUL-08)"
+            ]
+        )
+    errors: list[str] = []
+    listed: list[dict] = []
+    for item in items:
+        if not isinstance(item, dict):
+            errors.append("each exclusion item must be a JSON object (CUL-08)")
+            continue
+        identity = str(item.get("identity") or "")
+        if not identity:
+            errors.append("each exclusion item needs a non-empty identity (CUL-08)")
+        status = str(item.get("status") or "")
+        if status not in _EXCLUSION_STATUS:
+            errors.append(
+                f"exclusion {identity or '?'}: status must be one of "
+                + ", ".join(_EXCLUSION_STATUS)
+                + f", not {status!r} — an exclusion is a listed state, never a "
+                "quantity (CUL-08)"
+            )
+        if not item.get("locator"):
+            errors.append(
+                f"exclusion {identity or '?'} needs a source locator: an "
+                "out-of-scope item is never listed without its source (CUL-08, D-16)"
+            )
+        if identity and status in _EXCLUSION_STATUS and item.get("locator"):
+            listed.append(
+                {
+                    "identity": identity,
+                    "status": status,
+                    "locator": item.get("locator"),
+                    "note": str(item.get("note") or ""),
+                }
+            )
+    if errors:
+        raise TakeoffError(errors)
+    payload = {"items": listed, "status": "proposed"}
+    _write(exclusions_path(run_dir), payload)
+    return payload
+
+
+def _exclusions(run_dir: Path) -> dict[str, dict]:
+    """The listed identities of this run, by identity, if any."""
+    stored = _load(exclusions_path(run_dir)) or {}
+    return {
+        str(item.get("identity")): item
+        for item in stored.get("items") or []
+        if isinstance(item, dict) and item.get("identity")
+    }
 
 
 def edit_lines(run_dir, patches) -> dict:
@@ -761,10 +859,42 @@ def _resolve_roles(run_dir: Path, refs) -> tuple[dict, dict, dict | None]:
     return roles_out, operands, blocked
 
 
+def _state_line(group: dict, status: str, reason, locator=None) -> dict:
+    """A line that is a listed STATE, not a computed quantity: no raw, no display
+    and never a 0 (CUL-05, CUL-08)."""
+    return {
+        "scope_id": str(group.get("scope_id") or ""),
+        "material": group.get("material"),
+        "component": group.get("component"),
+        "end": group.get("end"),
+        "dot_ids": list(group.get("dot_ids") or []),
+        "formula": group.get("formula"),
+        "roles": {},
+        "parts": list(group.get("parts") or []),
+        "note": group.get("note") or "",
+        "locator": group.get("locator") if locator is None else locator,
+        "rollup": group.get("rollup"),
+        "unit": None,
+        "raw": None,
+        "displayed": None,
+        "status": status,
+        "reason": reason,
+    }
+
+
 def _compute_line(
     run_dir: Path, group: dict, rows, computed: dict, units: dict
 ) -> tuple[dict, Decimal | None]:
     formula = str(group.get("formula") or "")
+    group_status = str(group.get("status") or "proposed")
+    if group_status in _EXCLUSION_STATUS:
+        # a listed exclusion or adjustment is never run through FORMULAS: it is a
+        # state with its locator, not a line and not a 0 (CUL-08, T-11-06)
+        return _state_line(
+            group,
+            group_status,
+            "listed as a dossier state, never computed as geometry (CUL-08, D-16)",
+        ), None
     member_formula = str(group.get("member_formula") or "")
     collapsed = formula == "group_count" and member_formula in FORMULAS
     roles_out, operands, blocked = _resolve_roles(run_dir, group.get("roles"))
@@ -896,11 +1026,25 @@ def compute(run_dir) -> dict:
             ["no takeoff line groups: propose them first (CUL-01, D-01)"]
         )
     rows = _rounding_rows(run_dir)
+    excluded = _exclusions(run_dir)
     computed: dict[str, Decimal] = {}
     units: dict[str, str] = {}
     lines_out: list[dict] = []
     totals: dict[str, Decimal] = {}
     for group in lines["groups"]:
+        item = excluded.get(str(group.get("scope_id") or ""))
+        if item is not None:
+            # CUL-08: a listed identity is shown as its state with the source
+            # locator and is omitted from every total — never a 0
+            listed = _state_line(
+                group,
+                str(item.get("status")),
+                item.get("note")
+                or "listed on exclusions.json with a source locator (CUL-08)",
+                locator=item.get("locator"),
+            )
+            lines_out.append(listed)
+            continue
         line, raw = _compute_line(run_dir, group, rows, computed, units)
         if raw is not None:
             computed[line["scope_id"]] = raw
