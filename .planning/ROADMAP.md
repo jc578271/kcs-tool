@@ -149,7 +149,27 @@ Plans:
   4. Kỹ sư tính vật liệu mối nối theo loại và số mối đã xác nhận, giữ nguyên đơn vị gốc của waterstop, bitum, thép/ống/nắp/cao su; mọi chuyển đổi tấm–m², lít, mét, cái hay đơn vị mua chỉ xảy ra khi có dữ liệu và quy tắc được duyệt
   5. Kỹ sư xem và duyệt quy tắc làm tròn riêng cho m³, mét, kg/tấn và đơn vị mua trước khi chốt kết quả (tính bằng Decimal, giữ độ chính xác trung gian, lưu JSON dạng chuỗi, không áp mặc định quy tắc AEA 2 số lẻ); kỹ sư thấy vữa M100, móng giật cấp C25 và hạng mục nhận ra ngoài phạm vi trên danh sách loại trừ có nguồn với nhãn `observed_out_of_scope` — không bị biến thành 0 đã tính hay âm thầm cộng vào tổng
 
-**Plans**: TBD
+**Plans:** 5 plans
+
+**Wave 1**
+
+- [ ] 11-01-PLAN.md — Wave 0 tests + C30 named-formula tracer, rounding preview, CLI/MCP (CUL-01, CUL-07)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 11-02-PLAN.md — Đốt grouping, parts, both-ends, C8 vs đá dăm, exclusions (CUL-01, CUL-02, CUL-03, CUL-08)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 11-03-PLAN.md — Steel length/variants + kg/m discovery (CUL-04, CUL-05)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 11-04-PLAN.md — Joint native units + conversion table (CUL-06)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [ ] 11-05-PLAN.md — Convention units, per-unit rounding, two totals, stale-token, golden (CUL-07)
 
 ### Phase 12: Reconciliation and Controlled Outputs
 
