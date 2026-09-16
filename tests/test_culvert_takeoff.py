@@ -461,15 +461,22 @@ def test_cul01_edit_lines_validates_then_rewrites(tmp_path):
 
 def test_cul02_both_ends_note_is_not_a_factor(tmp_path):
     """A "cả 2 đầu" note stays note text with its locator: thượng lưu and hạ lưu
-    are two separate line items, never one line × 2 (CUL-02, D-04, T-11-05)."""
+    are two separate line items, never one line × 2, and an end-scoped group
+    without a thuong|ha token is refused (CUL-02, D-04, T-11-05)."""
     from kcs_core import ops
 
     run_dir = _culvert_run(tmp_path)
+    locator = {
+        "source": "templates/betong-cong-km122+000/01_BVTC_CONG 2X4X4.pdf",
+        "page": 3,
+        "space": "unrotated_mediabox",
+        "bbox": ["10", "10", "20", "20"],
+    }
     bindings = [
         _binding("c25-headwall-thuong", material="C25", component="headwall",
-                 end="thuong", note="cả 2 đầu"),
+                 end="thuong", note="cả 2 đầu", locator=locator),
         _binding("c25-headwall-ha", material="C25", component="headwall",
-                 end="ha", note="cả 2 đầu"),
+                 end="ha", note="cả 2 đầu (x2)", locator=locator),
     ]
     assert ops.op_culvert_takeoff_propose(str(run_dir), bindings)["status"] == "ok"
     results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
@@ -477,17 +484,26 @@ def test_cul02_both_ends_note_is_not_a_factor(tmp_path):
         "c25-headwall-thuong",
         "c25-headwall-ha",
     ]
-    assert all(line["note"] == "cả 2 đầu" for line in results["lines"])
     thuong, ha = results["lines"]
-    # one single-end computation each: the note produced no factor, so neither
-    # item is twice the other (D-04)
-    assert thuong["raw"] == ha["raw"]
+    assert (thuong["note"], ha["note"]) == ("cả 2 đầu", "cả 2 đầu (x2)")
+    assert thuong["locator"] == ha["locator"] == locator
+    # one single-end computation each: a note text is storage, so neither the
+    # text nor the "(x2)" in it is a factor (D-04, T-11-05)
+    assert thuong["raw"] == ha["raw"] == C30_RAW
     assert set(thuong["roles"]) == set(ha["roles"])
+
+    # an end-scoped C25 headwall group must name its end: no silent single line
+    refused = ops.op_culvert_takeoff_propose(
+        str(run_dir),
+        [_binding("c25-headwall", material="C25", component="headwall", end=None)],
+    )
+    assert refused["status"] == "error", refused
+    assert any("thuong" in e for e in refused["errors"]), refused
 
 
 def test_cul02_one_end_missing_stays_pending(tmp_path):
     """Only one end approved leaves the other end missing_operand — pending, not
-    doubled and not 0 (CUL-02, D-04, T-11-06)."""
+    doubled and never a 0 in the total (CUL-02, D-04, T-11-06)."""
     from kcs_core import ops
 
     run_dir = _culvert_run(tmp_path)
@@ -511,12 +527,20 @@ def test_cul02_one_end_missing_stays_pending(tmp_path):
         ),
     ]
     assert ops.op_culvert_takeoff_propose(str(run_dir), bindings)["status"] == "ok"
+    assert ops.op_culvert_rule_propose(
+        str(run_dir), "rounding", rules=json.dumps(ROUNDING_OVERRIDE)
+    )["status"] == "ok"
+    assert ops.op_culvert_rule_approve(str(run_dir), "rounding", RV)["status"] == "ok"
     results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
     pending = next(
         line for line in results["lines"] if line["scope_id"] == "c25-headwall-thuong"
     )
     assert pending["status"] == "missing_operand"
-    assert pending["raw"] is None
+    assert pending["raw"] is None and pending["displayed"] is None
+    assert "reason" in pending and pending["reason"]
+    # the end that IS complete is computed once: not doubled and the pending end
+    # is omitted from the total rather than added as 0 (T-11-06)
+    assert results["totals"]["m3"] == C30_RAW
 
 
 # ---------------------------------------------------------------------------
@@ -526,20 +550,31 @@ def test_cul02_one_end_missing_stays_pending(tmp_path):
 
 def test_cul03_materials_separate_by_identity(tmp_path):
     """C16 gia cố, C8 lót and đá dăm đệm sharing the lining scope keyword are
-    still three material lines with their own m³ formula (CUL-03, D-16)."""
-    from kcs_core import ops
+    still three material lines with their own m³ formula: the shared evidence
+    bucket is never the material of a line (CUL-03, D-16)."""
+    from kcs_core import ops, takeoff
 
     run_dir = _culvert_run(tmp_path)
     bindings = [
-        _binding("c16-lining-g1", material="C16", component="lining"),
-        _binding("c8-lining-g1", material="C8", component="lining"),
+        _binding("c16-lining-thuong", material="C16", component="lining", end="thuong"),
+        _binding("c8-lining-g1", material="C8 lót", component="lining"),
         _binding("da-dam-lining-g1", material="đá dăm đệm", component="lining"),
     ]
     assert ops.op_culvert_takeoff_propose(str(run_dir), bindings)["status"] == "ok"
     results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
-    assert [line["material"] for line in results["lines"]] == ["C16", "C8", "đá dăm đệm"]
+    assert [line["material"] for line in results["lines"]] == [
+        "C16",
+        "C8 lót",
+        "đá dăm đệm",
+    ]
     assert len({line["scope_id"] for line in results["lines"]}) == 3
     assert all(line["component"] == "lining" for line in results["lines"])
+    assert all(line["unit"] == "m3" and line["formula"] in takeoff.FORMULAS
+               for line in results["lines"])
+    # the lining bucket is evidence grouping: it never becomes a material, and a
+    # shared bucket never merges three unlike materials into one line (CUL-03)
+    assert "SCOPE_COMPONENTS" not in _takeoff_code(takeoff)
+    assert not hasattr(takeoff, "SCOPE_COMPONENTS")
 
 
 # ---------------------------------------------------------------------------
@@ -776,20 +811,123 @@ def test_cul07_two_totals_and_difference(tmp_path):
 
 
 def test_cul08_exclusions_are_not_zero_and_not_summed(tmp_path):
-    """M100 / móng giật cấp / foreign identity are observed_out_of_scope with a
-    locator — listed, never a computed 0 and never summed (CUL-08, D-16,
-    T-11-06)."""
-    from kcs_core import takeoff
+    """M100 / móng giật cấp / foreign identity are observed_out_of_scope WITH a
+    source locator: the listed identity is omitted from every material total and
+    is never stored as a computed 0 (CUL-08, D-16, T-11-06)."""
+    from kcs_core import ops, takeoff
 
-    assert "observed_out_of_scope" in takeoff.LINE_STATUS
+    run_dir = _culvert_run(tmp_path)
+    locator = {
+        "source": "templates/betong-cong-km122+000/02 Khoi luong Be tong CH.xlsx",
+        "sheet": "KL.BT C30",
+        "address": "A14",
+    }
+    assert ops.op_culvert_takeoff_propose(
+        str(run_dir),
+        [
+            _binding("c30-body-g1"),
+            _binding("m100-mortar", material="M100", formula="len_area",
+                     roles=PER_DOT_ROLES, dot_ids=["m100-1"]),
+        ],
+    )["status"] == "ok"
+
+    items = [
+        {"identity": "m100-mortar", "status": "observed_out_of_scope",
+         "locator": locator, "note": "vữa M100: liệt kê ngoài phạm vi, không tính"},
+        {"identity": "c25-mong-giat-cap", "status": "observed_out_of_scope",
+         "locator": locator, "note": "móng giật cấp C25"},
+        {"identity": "foreign-2x2x2", "status": "observed_out_of_scope",
+         "locator": locator, "note": "identity nhận ra ngoài phạm vi"},
+    ]
+    stored = takeoff.propose_exclusions(run_dir, items)
+    path = Path(run_dir) / "culvert" / "takeoff" / "exclusions.json"
+    assert json.loads(path.read_text(encoding="utf-8")) == stored
+    assert stored["status"] == "proposed"
+    assert [i["identity"] for i in stored["items"]] == [
+        "m100-mortar",
+        "c25-mong-giat-cap",
+        "foreign-2x2x2",
+    ]
+    assert all(i["locator"] == locator for i in stored["items"])
+    # a listed item carries identity/status/locator/note only: there is no key a
+    # quantity could ever be read from (CUL-08)
+    assert all(
+        set(i) == {"identity", "status", "locator", "note"} for i in stored["items"]
+    )
+
+    assert ops.op_culvert_rule_propose(
+        str(run_dir), "rounding", rules=json.dumps(ROUNDING_OVERRIDE)
+    )["status"] == "ok"
+    assert ops.op_culvert_rule_approve(str(run_dir), "rounding", RV)["status"] == "ok"
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    assert results["totals"]["m3"] == C30_RAW  # the excluded line adds nothing
+    listed = next(line for line in results["lines"] if line["scope_id"] == "m100-mortar")
+    assert listed["status"] == "observed_out_of_scope"
+    assert listed["raw"] is None and listed["displayed"] is None
+    assert listed["locator"] == locator
+
+    # an exclusion is never a status anything can be summed from, and never a
+    # listing without a source
+    for bad in (
+        [{"identity": "x", "status": "ok", "locator": locator}],
+        [{"identity": "x", "status": "observed_out_of_scope"}],
+        [{"identity": "", "status": "observed_out_of_scope", "locator": locator}],
+    ):
+        try:
+            takeoff.propose_exclusions(run_dir, bad)
+        except takeoff.TakeoffError:
+            pass
+        else:  # pragma: no cover - a status is not a quantity and a listing needs a source
+            raise AssertionError(f"exclusion items must be refused whole: {bad}")
+    assert [i["identity"] for i in json.loads(path.read_text(encoding="utf-8"))["items"]] == [
+        "m100-mortar",
+        "c25-mong-giat-cap",
+        "foreign-2x2x2",
+    ]
 
 
 def test_cul08_adjustment_note_not_geometry(tmp_path):
-    """A workbook adjustment literal stays adjustment_note with its locator and
-    never becomes a geometry operand (CUL-08, D-16)."""
-    from kcs_core import takeoff
+    """A workbook adjustment literal stays adjustment_note with its locator: it
+    contributes nothing to a geometry total and is never a computed 0 (CUL-08,
+    D-16, T-11-06)."""
+    from kcs_core import ops
 
-    assert "adjustment_note" in takeoff.LINE_STATUS
+    run_dir = _culvert_run(tmp_path)
+    locator = {
+        "source": "templates/betong-cong-km122+000/02 Khoi luong Be tong CH.xlsx",
+        "sheet": "KL.BT C30",
+        "address": "A20",
+        "note": "dòng điều chỉnh +1.5 trong workbook",
+    }
+    bindings = [
+        _binding("c30-body-g1"),
+        _binding("c30-adjustment-1", material="C30", component="unclassified",
+                 formula="len_area", roles={}, status="adjustment_note",
+                 locator=locator, note="dòng điều chỉnh trong workbook"),
+    ]
+    env = ops.op_culvert_takeoff_propose(str(run_dir), bindings)
+    assert env["status"] == "ok", env
+
+    # a caller-supplied status is a state, never a geometry line
+    refused = ops.op_culvert_takeoff_propose(
+        str(run_dir),
+        [_binding("c30-body-g2", status="ok", dot_ids=["dot-9"])],
+    )
+    assert refused["status"] == "error", refused
+
+    assert ops.op_culvert_rule_propose(
+        str(run_dir), "rounding", rules=json.dumps(ROUNDING_OVERRIDE)
+    )["status"] == "ok"
+    assert ops.op_culvert_rule_approve(str(run_dir), "rounding", RV)["status"] == "ok"
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    adjustment = next(
+        line for line in results["lines"] if line["scope_id"] == "c30-adjustment-1"
+    )
+    assert adjustment["status"] == "adjustment_note"
+    assert adjustment["raw"] is None and adjustment["displayed"] is None
+    assert adjustment["locator"] == locator
+    assert "reason" in adjustment and adjustment["reason"]
+    assert results["totals"]["m3"] == C30_RAW  # the note is not geometry (D-16)
 
 
 # ---------------------------------------------------------------------------
