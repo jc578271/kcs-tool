@@ -558,6 +558,53 @@ async def test_parity_culvert_ocr_grid_propose(tmp_path):
 
 
 @pytest.mark.anyio
+async def test_parity_culvert_takeoff(tmp_path):
+    """The in-memory MCP culvert_takeoff_propose tool returns the same envelope
+    as op_culvert_takeoff_propose after normalize_payload — one line-proposal
+    producer for both drivers (CUL-01, RUN-02, D-12)."""
+    from kcs_core.ops import op_culvert_takeoff_propose
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    src = tmp_path / "cul.pdf"
+    src.write_bytes(b"%PDF-1.4 synthetic culvert takeoff source (test fixture)\n")
+    run_dir = start_run(tmp_path, [src])
+    bindings = [
+        {
+            "scope_id": "c30-body-g1",
+            "material": "C30",
+            "component": "body",
+            "end": "g1",
+            "dot_ids": ["dot-1"],
+            "formula": "rect_lwh_n",
+            "roles": {
+                role: {"evidence_id": f"cul-{role}", "field_id": f"cul-{role}", "unit": unit}
+                for role, unit in (
+                    ("length", "m"),
+                    ("width", "m"),
+                    ("height", "m"),
+                    ("member_count", "cai"),
+                )
+            },
+            "parts": [],
+            "note": "",
+            "unit": "m3",
+        }
+    ]
+    op_env = op_culvert_takeoff_propose(str(run_dir), bindings)
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "culvert_takeoff_propose", {"run": str(run_dir), "bindings": bindings}
+        )
+    mcp_env = json.loads(result.content[0].text)
+    assert set(mcp_env) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    op_n = normalize_payload(op_env, base=run_dir)
+    mcp_n = normalize_payload(mcp_env, base=run_dir)
+    assert op_n == mcp_n
+    assert op_n["status"] == "ok"
+
+
+@pytest.mark.anyio
 async def test_parity_volume(tmp_path):
     """ops vs CLI vs MCP volume agree on data.totals_displayed and leave the
     same volume.json bytes after normalize_payload (D-12)."""

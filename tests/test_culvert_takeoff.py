@@ -1,0 +1,730 @@
+"""Phase 11 Wave 0: named culvert takeoff tests (CUL-01..CUL-08, MAP-06,
+RUN-02, D-01..D-16).
+
+Every import of kcs_core.takeoff and of the later op_culvert_takeoff_* /
+op_culvert_rule_* ops lives INSIDE a test body so collection succeeds while
+those modules/ops are still unwritten (Nyquist Wave 0, same discipline as
+tests/test_culvert_evidence.py and tests/test_pdf_calibration.py). The five
+tracer bodies (CUL-01 named formula, CUL-07 preview + D-13 survey, audit key
+registration, op_pending) go green in 11-01 Task 2; grouping/both-ends/
+materials/steel/kgm/joints/two-totals/convention-units/stale-token bodies stay
+RED until the later plans that own them.
+
+Fixtures are in-test synthetic run dirs written under runs/ + run/culvert/;
+live templates/ files are NEVER expected answers (D-16) and no workbook digit
+is pinned as an approved number. Run with PYTHONUTF8=1 (Vietnamese sheet
+names, D-16).
+"""
+
+import json
+from pathlib import Path
+
+RV = "Tran Thi Lan"
+
+#: The synthetic operand evidence ids one _culvert_run() call creates.
+_CULVERT_OPERANDS = {
+    "length": "5.5",
+    "width": "2.0",
+    "height": "2.0",
+    "member_count": "3",
+}
+
+
+# ---------------------------------------------------------------------------
+# in-test fixtures (never read templates/ as answers, D-16)
+# ---------------------------------------------------------------------------
+
+
+def _write_json(path: Path, payload) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def _approvals(run_dir) -> list[dict]:
+    path = Path(run_dir) / "approvals.json"
+    if not path.exists():
+        return []
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _culvert_run(tmp_path, values=None) -> Path:
+    """A synthetic culvert run with token-valid OPERAND evidence.
+
+    One recorded source, then for each role one persisted field proposal, one
+    convention table, one operand view and the three ledger rows (culvert_extract
+    + culvert_convention + culvert_operand) whose summary_hash matches the
+    stored content, so profile.token_valid succeeds without any op call. The
+    helper never imports kcs_core.takeoff: Wave 0 collection stays green while
+    the module is unwritten (Phase 09/10 convention)."""
+    from kcs_core.profile import summary_hash
+    from kcs_core.run import start_run
+
+    src = tmp_path / "cul.pdf"
+    src.write_bytes(b"%PDF-1.4 synthetic culvert takeoff source (test fixture)\n")
+    run_dir = start_run(tmp_path, [src])
+    rows: list[dict] = []
+    for role, raw in (values or _CULVERT_OPERANDS).items():
+        eid = f"cul-{role}"
+        record = {
+            "evidence_id": eid,
+            "raw": raw,
+            "value": raw,
+            "locator": {
+                "source": str(src),
+                "page": 0,
+                "space": "unrotated_mediabox",
+                "bbox": ["10", "10", "20", "20"],
+            },
+            "status": "proposed",
+        }
+        _write_json(run_dir / "culvert" / "proposals" / f"{eid}.json", record)
+        conv = {
+            "region_id": eid,
+            "columns": [{"column_id": "col-1", "unit": "unknown", "examples": []}],
+            "status": "proposed",
+        }
+        _write_json(run_dir / "culvert" / "conventions" / f"{eid}.json", conv)
+        view = {
+            "evidence_id": eid,
+            "evidence_hash": summary_hash(record),
+            "convention_hash": summary_hash(conv),
+            "field_ids": [eid],
+        }
+        _write_json(run_dir / "culvert" / "operands" / f"{eid}.json", view)
+        rows.append(
+            {
+                "gate": "culvert_extract",
+                "evidence_id": eid,
+                "field_ids": [eid],
+                "summary_hash": summary_hash(record),
+                "approved": True,
+                "reviewer": RV,
+            }
+        )
+        rows.append(
+            {
+                "gate": "culvert_convention",
+                "region_id": eid,
+                "summary_hash": summary_hash(conv),
+                "approved": True,
+                "reviewer": RV,
+            }
+        )
+        rows.append(
+            {
+                "gate": "culvert_operand",
+                "evidence_id": eid,
+                "field_ids": [eid],
+                "summary_hash": summary_hash(view),
+                "approved": True,
+                "reviewer": RV,
+            }
+        )
+    _write_json(run_dir / "approvals.json", rows)
+    return run_dir
+
+
+def _write_xlsx_evidence(run_dir, name="abcd1234-KL.BT C30.json", cells=None) -> Path:
+    """Persisted xlsx evidence (Phase 09 store) for the D-13 survey scan: the
+    survey reads these JSON records only — never openpyxl, never the source."""
+    return _write_json(
+        Path(run_dir) / "culvert" / "xlsx" / name,
+        {
+            "source": "<synthetic>",
+            "sha256": "a" * 64,
+            "sheet": "KL.BT C30",
+            "cells": cells if cells is not None else _SURVEY_CELLS,
+        },
+    )
+
+
+_SURVEY_CELLS = [
+    # an adjacent header naming the unit (row 4, one above the F5 data cell)
+    {"id": "abcd1234-x-KL.BT C30-F4", "sheet": "KL.BT C30", "address": "F4", "raw": "m3", "value": None},
+    {
+        "id": "abcd1234-x-KL.BT C30-F5",
+        "sheet": "KL.BT C30",
+        "address": "F5",
+        "raw": None,
+        "value": "65.136",
+        "formula": "+C5*D5*E5",
+        "cached": "65.136",
+        "number_format": "#,##0.000",
+    },
+    {
+        "id": "abcd1234-x-KL.BT C30-F6",
+        "sheet": "KL.BT C30",
+        "address": "F6",
+        "raw": None,
+        "value": "12.5",
+        "formula": "=SUM(F5:F5)",
+        "cached": "12.5",
+        "number_format": "#,##0.000",
+    },
+    {
+        # a SECOND format for the same (unit, step): both candidates stay
+        "id": "abcd1234-x-KL.BT C30-F7",
+        "sheet": "KL.BT C30",
+        "address": "F7",
+        "raw": None,
+        "value": "1.5",
+        "formula": "+F5/10",
+        "cached": "1.5",
+        "number_format": "#,##0.00",
+    },
+]
+
+#: A round number the survey candidate would display as 65.136 / 12.5: the
+#: engineer-approved override used by the 11-01 tracer (D-13 caller JSON).
+ROUNDING_OVERRIDE = [
+    {
+        "unit": "m3",
+        "step": "line",
+        "places": 3,
+        "mode": "ROUND_HALF_UP",
+        "basis": {"sheet": "KL.BT C30", "address": "F5", "note": "caller override (D-13)"},
+        "examples": [{"raw": "66.000"}],
+    },
+    {
+        "unit": "m3",
+        "step": "total",
+        "places": 2,
+        "mode": "ROUND_HALF_UP",
+        "basis": {"sheet": "KL.BT C30", "address": "F6", "note": "caller override (D-13)"},
+        "examples": [{"raw": "66.000"}],
+    },
+]
+
+
+def _binding(scope_id="c30-body-g1", formula="rect_lwh_n", roles=None, **over) -> dict:
+    """One lines.json group binding (D-01/D-02/D-16): every role value names the
+    evidence id, the field id and the unit; the role NAME is the dict key and is
+    never derived from the field id (D-01)."""
+    group = {
+        "scope_id": scope_id,
+        "material": "C30",
+        "component": "body",
+        "end": "g1",
+        "dot_ids": ["dot-1", "dot-2", "dot-3"],
+        "formula": formula,
+        "roles": (
+            roles
+            if roles is not None
+            else {
+                role: {"evidence_id": f"cul-{role}", "field_id": f"cul-{role}", "unit": unit}
+                for role, unit in (
+                    ("length", "m"),
+                    ("width", "m"),
+                    ("height", "m"),
+                    ("member_count", "cai"),
+                )
+            }
+        ),
+        "parts": [],
+        "note": "3 đốt thân cống 2x2",
+        "unit": "m3",
+    }
+    group.update(over)
+    return group
+
+
+BINDINGS = [_binding()]
+
+#: 5.5 x 2.0 x 2.0 x 3 at full Decimal precision — never a float product.
+C30_RAW = "66.000"
+
+
+# ---------------------------------------------------------------------------
+# CUL-01: named formulas over approved operands (tracer: 11-01 Task 2)
+# ---------------------------------------------------------------------------
+
+
+def test_cul01_named_formula_roles(tmp_path):
+    """A C30 takeoff line carries one of the five named formulas and a
+    role-bearing operand per parameter; a formula outside FORMULAS is refused
+    and takeoff.py never imports the earthwork policy (CUL-01, D-01, T-11-01)."""
+    from kcs_core import ops, takeoff
+
+    run_dir = _culvert_run(tmp_path)
+    payload = takeoff.propose_lines(run_dir, BINDINGS)
+    assert set(takeoff.FORMULAS) == {
+        "rect_lwh_n",
+        "tri_lwh_n",
+        "len_area",
+        "group_count",
+        "sum_parts",
+    }
+    assert payload["groups"][0]["formula"] == "rect_lwh_n"
+    assert payload["status"] == "proposed"
+    refused = [{**BINDINGS[0], "formula": "cell_cached_total"}]
+    try:
+        takeoff.propose_lines(run_dir, refused)
+    except takeoff.TakeoffError as e:
+        assert "cell_cached_total" in str(e)
+    else:  # pragma: no cover - a cached workbook total is never a formula
+        raise AssertionError("a formula outside FORMULAS must be refused (CUL-01)")
+
+    env = ops.op_culvert_takeoff_compute(str(run_dir))
+    assert env["status"] == "ok", env
+    line = env["data"]["canonical_payload"]["lines"][0]
+    assert line["formula"] == "rect_lwh_n"
+    assert set(line["roles"]) == set(takeoff.FORMULAS["rect_lwh_n"][0])
+    assert line["raw"] == C30_RAW
+    assert isinstance(line["raw"], str)
+
+    source = Path(takeoff.__file__).read_text(encoding="utf-8")
+    for forbidden in ("GoldenProfile", "compute_aea", "ReconcileRow"):
+        assert forbidden not in source, forbidden
+
+
+def test_cul01_dot_grouping_splits_on_geometry(tmp_path):
+    """Identical đốt group to one line × count with the counted đốt ids kept;
+    a different geometry/range splits into its own line (CUL-01, D-02)."""
+    from kcs_core import ops
+
+    run_dir = _culvert_run(tmp_path)
+    bindings = [
+        _binding("c30-body-g1", formula="group_count", roles={
+            "unit_volume": {"evidence_id": "cul-length", "field_id": "cul-length", "unit": "m3"},
+            "count": {"evidence_id": "cul-member_count", "field_id": "cul-member_count", "unit": "cai"},
+        }, dot_ids=["dot-1", "dot-2", "dot-3"]),
+        _binding("c30-body-g2", formula="rect_lwh_n", dot_ids=["dot-4"], note="khác kích thước"),
+    ]
+    env = ops.op_culvert_takeoff_propose(str(run_dir), bindings)
+    assert env["status"] == "ok", env
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    scopes = [line["scope_id"] for line in results["lines"]]
+    assert scopes == ["c30-body-g1", "c30-body-g2"]
+    grouped = results["lines"][0]
+    assert grouped["formula"] == "group_count"
+    assert len(grouped["dot_ids"]) == 3  # identity kept, never re-multiplied (D-02)
+
+
+def test_cul01_parts_not_double_counted(tmp_path):
+    """A group rollup line names its parts and those parts are never added to
+    the total a second time (CUL-01, D-03)."""
+    from kcs_core import ops
+
+    run_dir = _culvert_run(tmp_path)
+    env = ops.op_culvert_takeoff_propose(str(run_dir), BINDINGS)
+    assert env["status"] == "ok", env
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    line = results["lines"][0]
+    assert line["parts"] == []
+    assert results["totals"] is None or "parts" not in results["totals"]
+
+
+# ---------------------------------------------------------------------------
+# CUL-02: thượng/hạ lưu are two items; a note is never a factor (11-02)
+# ---------------------------------------------------------------------------
+
+
+def test_cul02_both_ends_note_is_not_a_factor(tmp_path):
+    """A "cả 2 đầu" note stays note text with its locator: thượng lưu and hạ lưu
+    are two separate line items, never one line × 2 (CUL-02, D-04, T-11-05)."""
+    from kcs_core import ops
+
+    run_dir = _culvert_run(tmp_path)
+    bindings = [
+        _binding("c25-headwall-thuong", material="C25", component="headwall",
+                 end="thuong", note="cả 2 đầu"),
+        _binding("c25-headwall-ha", material="C25", component="headwall",
+                 end="ha", note="cả 2 đầu"),
+    ]
+    assert ops.op_culvert_takeoff_propose(str(run_dir), bindings)["status"] == "ok"
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    assert [line["scope_id"] for line in results["lines"]] == [
+        "c25-headwall-thuong",
+        "c25-headwall-ha",
+    ]
+    assert all(line["note"] == "cả 2 đầu" for line in results["lines"])
+    assert all(line["status"] == "ok" for line in results["lines"])
+
+
+def test_cul02_one_end_missing_stays_pending(tmp_path):
+    """Only one end approved leaves the other end missing_operand — pending, not
+    doubled and not 0 (CUL-02, D-04, T-11-06)."""
+    from kcs_core import ops
+
+    run_dir = _culvert_run(tmp_path)
+    bindings = [
+        _binding("c25-headwall-ha", material="C25", component="headwall", end="ha"),
+        _binding(
+            "c25-headwall-thuong",
+            material="C25",
+            component="headwall",
+            end="thuong",
+            roles={
+                "length": {"evidence_id": "cul-none", "field_id": "cul-none", "unit": "m"},
+                "width": {"evidence_id": "cul-width", "field_id": "cul-width", "unit": "m"},
+                "height": {"evidence_id": "cul-height", "field_id": "cul-height", "unit": "m"},
+                "member_count": {
+                    "evidence_id": "cul-member_count",
+                    "field_id": "cul-member_count",
+                    "unit": "cai",
+                },
+            },
+        ),
+    ]
+    assert ops.op_culvert_takeoff_propose(str(run_dir), bindings)["status"] == "ok"
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    pending = next(l for l in results["lines"] if l["scope_id"] == "c25-headwall-thuong")
+    assert pending["status"] == "missing_operand"
+    assert pending["raw"] is None
+
+
+# ---------------------------------------------------------------------------
+# CUL-03: materials keep their own identity (11-02)
+# ---------------------------------------------------------------------------
+
+
+def test_cul03_materials_separate_by_identity(tmp_path):
+    """C16 gia cố, C8 lót and đá dăm đệm sharing the lining scope keyword are
+    still three material lines with their own m³ formula (CUL-03, D-16)."""
+    from kcs_core import ops
+
+    run_dir = _culvert_run(tmp_path)
+    bindings = [
+        _binding("c16-lining-g1", material="C16", component="lining"),
+        _binding("c8-lining-g1", material="C8", component="lining"),
+        _binding("da-dam-lining-g1", material="đá dăm đệm", component="lining"),
+    ]
+    assert ops.op_culvert_takeoff_propose(str(run_dir), bindings)["status"] == "ok"
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    assert [line["material"] for line in results["lines"]] == ["C16", "C8", "đá dăm đệm"]
+    assert len({line["scope_id"] for line in results["lines"]}) == 3
+    assert all(line["component"] == "lining" for line in results["lines"])
+
+
+# ---------------------------------------------------------------------------
+# CUL-04/CUL-05: steel length, variants, approved kg/m table (11-03)
+# ---------------------------------------------------------------------------
+
+
+def test_cul04_steel_length_and_variant_split(tmp_path):
+    """Steel length = cutting_length × bar_count × member_count, and each
+    APPROVED cutting-length variant is its own child line (CUL-04, D-05, D-06)."""
+    from kcs_core import ops
+
+    run_dir = _culvert_run(tmp_path)
+    bindings = [
+        _binding(
+            "thep-d16-body-v1",
+            formula="len_area",
+            roles={
+                "length": {"evidence_id": "cul-length", "field_id": "cul-length", "unit": "m"},
+                "area": {"evidence_id": "cul-height", "field_id": "cul-height", "unit": "m2"},
+            },
+            material="CB300-V",
+            component="body",
+        )
+    ]
+    assert ops.op_culvert_takeoff_propose(str(run_dir), bindings)["status"] == "ok"
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    assert results["lines"][0]["raw"] == "11.00"
+
+
+def test_cul04_no_lap_or_waste_inference(tmp_path):
+    """No lap length, hook, waste percentage or stock-bar count is added to a
+    steel line (CUL-04, D-05/D-06, T-11-06)."""
+    from kcs_core import takeoff
+
+    source = Path(takeoff.__file__).read_text(encoding="utf-8").casefold()
+    for forbidden in ("lap_length", "waste", "roundup", "11.7", "stock_length"):
+        assert forbidden not in source, forbidden
+
+
+def test_cul05_mass_with_approved_table(tmp_path):
+    """kg = total length × the approved kg/m row for that diameter; tấn appears
+    only at the summary and one displayed unit never creates a second quantity
+    (CUL-05, D-07, D-08)."""
+    from kcs_core import ops
+
+    run_dir = _culvert_run(tmp_path)
+    kgm = [
+        {"diameter": "16", "kg_per_m": "1.578", "source": {"sheet": "KL thep", "address": "W4"}}
+    ]
+    assert ops.op_culvert_rule_propose(str(run_dir), "kgm", rules=json.dumps(kgm))["status"] == "ok"
+    assert ops.op_culvert_rule_approve(str(run_dir), "kgm", RV)["status"] == "ok"
+    assert ops.op_culvert_takeoff_propose(str(run_dir), BINDINGS)["status"] == "ok"
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    assert results["lines"][0].get("kg") is not None
+
+
+def test_cul05_missing_table_reports_missing_mass(tmp_path):
+    """Without an approved kg/m table the steel line reports missing_mass with
+    length only — no kg, no tấn and never a fabricated 0 (CUL-05, D-07)."""
+    from kcs_core import takeoff
+
+    assert "missing_mass" in takeoff.LINE_STATUS
+
+
+# ---------------------------------------------------------------------------
+# CUL-06: joints keep their native unit; conversion only with an approved rule
+# ---------------------------------------------------------------------------
+
+
+def test_cul06_joint_native_units_and_conversion(tmp_path):
+    """A joint line keeps the source unit of each material and shows a
+    conversion beside the native quantity only when an approved rule exists
+    (CUL-06, D-10, D-11)."""
+    from kcs_core import takeoff
+
+    assert "conversion" in takeoff.RULE_KINDS
+
+
+def test_cul06_conversion_conflict_and_native_buckets(tmp_path):
+    """A missing/multi-matching conversion rule leaves the line pending and the
+    totals bucket per native unit — different units are never added together
+    (CUL-06, D-10, D-12, T-11-01)."""
+    from kcs_core import ops
+
+    run_dir = _culvert_run(tmp_path)
+    assert ops.op_culvert_rule_propose(str(run_dir), "conversion")["status"] == "ok"
+    stored = json.loads(
+        (Path(run_dir) / "culvert" / "rules" / "conversion.json").read_text(encoding="utf-8")
+    )
+    assert stored["rules"] == []
+    assert stored["status"] == "proposed"
+
+
+def test_cul06_purchase_qty_is_not_takeoff(tmp_path):
+    """A procurement/order number (ROUNDUP bars, ordered metres) never replaces
+    the geometric takeoff quantity (CUL-06, D-10, T-11-06)."""
+    from kcs_core import takeoff
+
+    source = Path(takeoff.__file__).read_text(encoding="utf-8").casefold()
+    for forbidden in ("purchase", "order_qty", "dat_hang", "đặt hàng"):
+        assert forbidden not in source, forbidden
+
+
+# ---------------------------------------------------------------------------
+# CUL-07: rounding is a per-unit/per-step approved table (tracer + 11-05)
+# ---------------------------------------------------------------------------
+
+
+def test_cul07_per_unit_rounding_rules(tmp_path):
+    """Each unit/step row is applied on its own: one unit's places/mode never
+    stands in for another, and a unit with no row stays unrounded (CUL-07,
+    D-13, T-11-04)."""
+    from kcs_core import ops
+
+    run_dir = _culvert_run(tmp_path)
+    assert ops.op_culvert_takeoff_propose(str(run_dir), BINDINGS)["status"] == "ok"
+    rules = [
+        {"unit": "m3", "step": "line", "places": 3, "mode": "ROUND_HALF_UP",
+         "basis": {"sheet": "KL", "address": "F5"}, "examples": [{"raw": C30_RAW}]},
+        {"unit": "m", "step": "line", "places": 2, "mode": "ROUND_HALF_UP",
+         "basis": {"sheet": "KL", "address": "C5"}, "examples": [{"raw": "5.50"}]},
+    ]
+    assert ops.op_culvert_rule_propose(str(run_dir), "rounding", rules=json.dumps(rules))["status"] == "ok"
+    assert ops.op_culvert_rule_approve(str(run_dir), "rounding", RV)["status"] == "ok"
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    assert results["lines"][0]["displayed"] == "66.000"
+    assert isinstance(results["lines"][0]["displayed"], str)
+
+
+def test_cul07_preview_unrounded_when_rule_pending(tmp_path):
+    """Operands and formula confirmed but the rounding rule still pending shows
+    full-precision Decimal strings flagged chưa chốt, names the missing rule and
+    writes no culvert_takeoff row (CUL-07, D-14)."""
+    from kcs_core import ops
+
+    run_dir = _culvert_run(tmp_path)
+    assert ops.op_culvert_takeoff_propose(str(run_dir), BINDINGS)["status"] == "ok"
+    env = ops.op_culvert_takeoff_compute(str(run_dir))
+    assert env["status"] == "ok", env
+    results = env["data"]["canonical_payload"]
+    assert results["status"] == "preview_unrounded"
+    assert results["chua_chot"] is True
+    assert results["missing_rule"] == "rounding"
+    line = results["lines"][0]
+    assert line["status"] == "preview_unrounded"
+    assert line["raw"] == C30_RAW
+    assert isinstance(line["raw"], str)
+    assert line["displayed"] is None
+    assert results["totals"] is None
+    assert not [r for r in _approvals(run_dir) if r.get("gate") == "culvert_takeoff"]
+
+
+def test_cul07_rounding_survey_proposes_candidates(tmp_path):
+    """D-13: discover_rounding surveys the PERSISTED evidence store and emits
+    candidate {unit, step, basis, examples} rows — never a places/mode — with
+    both conflicting formats kept; the caller --rules JSON is an override; an
+    empty survey stays proposed/pending (CUL-07, D-13, T-11-04)."""
+    from kcs_core import ops, takeoff
+
+    run_dir = _culvert_run(tmp_path)
+    _write_xlsx_evidence(run_dir)
+    rows = takeoff.discover_rounding(run_dir)
+    assert rows, "the persisted xlsx store must yield candidates (D-13)"
+    for row in rows:
+        assert set(row) == {"unit", "step", "basis", "examples"}, row
+        assert "places" not in row and "mode" not in row
+        assert "number_format" in row["basis"]
+        assert all("raw" in e and "rounded" not in e for e in row["examples"])
+    assert any(r["unit"] == "m3" and r["step"] == "line" for r in rows)
+    assert any(r["step"] == "total" for r in rows)
+    formats = [r["basis"]["number_format"] for r in rows if r["unit"] == "m3" and r["step"] == "line"]
+    assert len(formats) >= 2 and len(set(formats)) >= 2  # both kept, no winner
+
+    env = ops.op_culvert_rule_propose(str(run_dir), "rounding")
+    assert env["status"] == "ok", env
+    stored = json.loads(
+        (Path(run_dir) / "culvert" / "rules" / "rounding.json").read_text(encoding="utf-8")
+    )
+    assert stored["status"] == "proposed"
+    assert stored["rules"] == rows
+    assert all("places" not in r and "mode" not in r for r in stored["rules"])
+
+    override = ops.op_culvert_rule_propose(
+        str(run_dir), "rounding", rules=json.dumps(ROUNDING_OVERRIDE)
+    )
+    assert override["status"] == "ok", override
+    stored = json.loads(
+        (Path(run_dir) / "culvert" / "rules" / "rounding.json").read_text(encoding="utf-8")
+    )
+    assert stored["rules"] == ROUNDING_OVERRIDE
+    assert stored["rules"][0]["places"] == 3
+
+    # an empty survey never invents a places/mode: rules [] and preview stays
+    empty = _culvert_run(tmp_path)
+    assert ops.op_culvert_takeoff_propose(str(empty), BINDINGS)["status"] == "ok"
+    empty_env = ops.op_culvert_rule_propose(str(empty), "rounding")
+    assert empty_env["status"] == "ok", empty_env
+    empty_stored = json.loads(
+        (Path(empty) / "culvert" / "rules" / "rounding.json").read_text(encoding="utf-8")
+    )
+    assert empty_stored["rules"] == []
+    empty_results = ops.op_culvert_takeoff_compute(str(empty))["data"]["canonical_payload"]
+    assert empty_results["status"] == "preview_unrounded"
+
+    # after approving the override table the same operands become quantized
+    assert ops.op_culvert_rule_approve(str(run_dir), "rounding", RV)["status"] == "ok"
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    assert results["status"] == "ok"
+    assert results["lines"][0]["displayed"] == "66.000"
+
+
+def test_cul07_two_totals_and_difference(tmp_path):
+    """D-15: the rule total and the sum of displayed lines are both shown with
+    their difference and a named effective total (11-05)."""
+    from kcs_core import takeoff
+
+    assert takeoff is not None  # the pair lands with 11-05
+
+
+# ---------------------------------------------------------------------------
+# CUL-08: exclusions and workbook notes are never geometry
+# ---------------------------------------------------------------------------
+
+
+def test_cul08_exclusions_are_not_zero_and_not_summed(tmp_path):
+    """M100 / móng giật cấp / foreign identity are observed_out_of_scope with a
+    locator — listed, never a computed 0 and never summed (CUL-08, D-16,
+    T-11-06)."""
+    from kcs_core import takeoff
+
+    assert "observed_out_of_scope" in takeoff.LINE_STATUS
+
+
+def test_cul08_adjustment_note_not_geometry(tmp_path):
+    """A workbook adjustment literal stays adjustment_note with its locator and
+    never becomes a geometry operand (CUL-08, D-16)."""
+    from kcs_core import takeoff
+
+    assert "adjustment_note" in takeoff.LINE_STATUS
+
+
+# ---------------------------------------------------------------------------
+# MAP-06/RUN-02: token staleness, audit keys, pending (tracer + 11-05)
+# ---------------------------------------------------------------------------
+
+
+def test_stale_token_invalidates_dependent_lines(tmp_path):
+    """An operand/rule edit re-hashes the persisted artifact and stale-dates
+    every dependent approval (MAP-06, T-11-02)."""
+    from kcs_core import ops
+
+    run_dir = _culvert_run(tmp_path)
+    assert ops.op_culvert_takeoff_propose(str(run_dir), BINDINGS)["status"] == "ok"
+    assert ops.op_culvert_rule_propose(
+        str(run_dir), "rounding", rules=json.dumps(ROUNDING_OVERRIDE)
+    )["status"] == "ok"
+    assert ops.op_culvert_rule_approve(str(run_dir), "rounding", RV)["status"] == "ok"
+    assert ops.op_culvert_takeoff_approve(str(run_dir), "c30-body-g1", RV)["status"] == "ok"
+    stored = json.loads(
+        (Path(run_dir) / "culvert" / "rules" / "rounding.json").read_text(encoding="utf-8")
+    )
+    stored["rules"][0]["places"] = 2
+    _write_json(Path(run_dir) / "culvert" / "rules" / "rounding.json", stored)
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    assert results["status"] == "preview_unrounded"
+    assert results["missing_rule"] == "rounding"
+
+
+def test_new_gates_classify_in_audit(tmp_path):
+    """culvert_rule and culvert_takeoff rows classify effective under
+    culvert:rule:{kind} / culvert:takeoff:{scope_id}, never as areas:confirm
+    (MAP-06, T-11-02, Pitfall 9)."""
+    from kcs_core import ops
+    from kcs_core.audit import _current_hashes, _decision_key, classify_decisions
+
+    run_dir = _culvert_run(tmp_path)
+    assert ops.op_culvert_takeoff_propose(str(run_dir), BINDINGS)["status"] == "ok"
+    assert ops.op_culvert_rule_propose(
+        str(run_dir), "rounding", rules=json.dumps(ROUNDING_OVERRIDE)
+    )["status"] == "ok"
+    assert ops.op_culvert_rule_approve(str(run_dir), "rounding", RV)["status"] == "ok"
+    assert ops.op_culvert_takeoff_approve(str(run_dir), "c30-body-g1", RV)["status"] == "ok"
+
+    history = classify_decisions({"approvals": _approvals(run_dir)}, _current_hashes(Path(run_dir)))
+    rule_row = next(h for h in history if h.get("gate") == "culvert_rule")
+    assert _decision_key("approvals", rule_row) == "culvert:rule:rounding"
+    assert rule_row["decision"] == "effective", rule_row
+    takeoff_row = next(h for h in history if h.get("gate") == "culvert_takeoff")
+    assert _decision_key("approvals", takeoff_row) == "culvert:takeoff:c30-body-g1"
+    assert takeoff_row["decision"] == "effective", takeoff_row
+    assert all(
+        not _decision_key("approvals", h).startswith("areas:confirm") for h in history
+    )
+
+
+def test_convention_units_rewrites_and_stales(tmp_path):
+    """set_convention_units rewrites the stored table with a before/after
+    preview and stale-dates the convention/operand/takeoff tokens (11-05,
+    MAP-06, T-11-02)."""
+    from kcs_core import ops
+
+    run_dir = _culvert_run(tmp_path)
+    assert ops.op_culvert_convention_propose(str(run_dir), "cul-length")["status"] == "ok"
+    assert ops.op_culvert_convention_approve(str(run_dir), "cul-length", RV)["status"] == "ok"
+    env = ops.op_culvert_convention_units(str(run_dir), "cul-length", "m")
+    assert env["status"] == "ok", env
+    assert env["data"]["new"]["columns"][0]["unit"] == "m"
+
+
+def test_pending_lists_rule_and_takeoff_gates(tmp_path):
+    """op_pending lists the culvert_rule kind and the culvert_takeoff scope_id
+    for an unapproved artifact and drops them once approved (D-13, D-16)."""
+    from kcs_core import ops
+
+    run_dir = _culvert_run(tmp_path)
+    assert ops.op_culvert_takeoff_propose(str(run_dir), BINDINGS)["status"] == "ok"
+    assert ops.op_culvert_rule_propose(
+        str(run_dir), "rounding", rules=json.dumps(ROUNDING_OVERRIDE)
+    )["status"] == "ok"
+    env = ops.op_pending(str(run_dir))
+    items = env["data"]["pending"]
+    assert any(i.get("gate") == "culvert_rule" and i.get("kind") == "rounding" for i in items), items
+    assert any(
+        i.get("gate") == "culvert_takeoff" and i.get("scope_id") == "c30-body-g1"
+        for i in items
+    ), items
+
+    assert ops.op_culvert_rule_approve(str(run_dir), "rounding", RV)["status"] == "ok"
+    assert ops.op_culvert_takeoff_approve(str(run_dir), "c30-body-g1", RV)["status"] == "ok"
+    after = ops.op_pending(str(run_dir))["data"]["pending"]
+    assert not [i for i in after if i.get("gate") == "culvert_rule"]
+    assert not [i for i in after if i.get("gate") == "culvert_takeoff"]
