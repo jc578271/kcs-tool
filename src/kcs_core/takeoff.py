@@ -362,26 +362,38 @@ def propose_lines(run_dir, bindings) -> dict:
                 )
                 continue
         roles = raw.get("roles") if isinstance(raw.get("roles"), dict) else {}
-        groups.append(
-            {
-                "scope_id": scope_id,
-                "material": material,
-                "component": component,
-                "end": raw.get("end"),
-                # D-05: the steel mark and its diameter are IDENTITY — the line
-                # says which ký hiệu in which cấu kiện this length belongs to.
-                # They are never FORMULAS roles and never multiply anything.
-                "mark": str(raw.get("mark") or ""),
-                "diameter": str(raw.get("diameter") or ""),
-                "dot_ids": [str(d) for d in (raw.get("dot_ids") or [])],
-                "formula": formula,
-                "roles": {str(k): dict(v) for k, v in roles.items()},
-                "parts": [str(p) for p in (raw.get("parts") or [])],
-                "note": str(raw.get("note") or ""),
-                "locator": raw.get("locator"),
-                "status": status,
-            }
-        )
+        # D-09/D-10: a joint type and a quy cách are IDENTITY — a different
+        # makeup or a different commercial spec is a different line, and the
+        # joints that make up the group are listed by their own ids.
+        # D-11: a catalog x count group carries its unit on the unit_volume
+        # operand; the source unit is copied verbatim, never re-derived from the
+        # formula name.
+        unit_ref = roles.get("unit_volume")
+        unit = str(unit_ref.get("unit") or "") if isinstance(unit_ref, dict) else ""
+        group = {
+            "scope_id": scope_id,
+            "material": material,
+            "component": component,
+            "end": raw.get("end"),
+            # D-05: the steel mark and its diameter are IDENTITY — the line
+            # says which ký hiệu in which cấu kiện this length belongs to.
+            # They are never FORMULAS roles and never multiply anything.
+            "mark": str(raw.get("mark") or ""),
+            "diameter": str(raw.get("diameter") or ""),
+            "joint_type": str(raw.get("joint_type") or ""),
+            "quy_cach": str(raw.get("quy_cach") or ""),
+            "dot_ids": [str(d) for d in (raw.get("dot_ids") or [])],
+            "member_ids": [str(m) for m in (raw.get("member_ids") or [])],
+            "formula": formula,
+            "roles": {str(k): dict(v) for k, v in roles.items()},
+            "parts": [str(p) for p in (raw.get("parts") or [])],
+            "note": str(raw.get("note") or ""),
+            "locator": raw.get("locator"),
+            "status": status,
+        }
+        if unit:
+            group["unit"] = unit
+        groups.append(group)
     if errors:
         raise TakeoffError(errors)
     groups = _collapse_groups(groups)
@@ -397,10 +409,12 @@ def propose_lines(run_dir, bindings) -> dict:
 
 
 def _collapse_key(group: dict) -> str:
-    """The D-02 đốt identity: material, component, end, mark, diameter, the named
-    formula and the operand SOURCE of every role (never a re-resolved number,
-    never the display name). Two rows reading different sources are never the same
-    đốt; two steel marks or diameters are never one line either (D-05/D-06)."""
+    """The D-02 đốt identity: material, component, end, mark, diameter, joint
+    type, quy cách, the named formula and the operand SOURCE of every role (never
+    a re-resolved number, never the display name). Two rows reading different
+    sources are never the same đốt; two steel marks or diameters are never one
+    line either (D-05/D-06), and two quy cách of one diameter are two lines
+    (D-10)."""
     return json.dumps(
         [
             group.get("material"),
@@ -408,6 +422,8 @@ def _collapse_key(group: dict) -> str:
             group.get("end"),
             group.get("mark"),
             group.get("diameter"),
+            group.get("joint_type"),
+            group.get("quy_cach"),
             group.get("formula"),
             sorted(
                 (role, json.dumps(ref, sort_keys=True, ensure_ascii=False))
@@ -951,6 +967,71 @@ def _kgm_rows(run_dir: Path) -> list[dict] | None:
     return [row for row in payload.get("rules") or [] if isinstance(row, dict)]
 
 
+def _conversion_rows(run_dir: Path) -> list[dict] | None:
+    """The token_valid unit-conversion rows of this run, or None while the table is
+    missing or still unapproved: no factor is applied before the engineer approves
+    the row and its applies_to list (CUL-06, D-11, D-12)."""
+    if not _token_valid_rule(run_dir, "conversion"):
+        return None
+    payload = _load(rule_path(run_dir, "conversion")) or {}
+    return [row for row in payload.get("rules") or [] if isinstance(row, dict)]
+
+
+def _apply_conversion(line: dict, rows: list[dict] | None) -> None:
+    """D-11/D-12: show the converted quantity BESIDE the native one on the same
+    row, or show nothing at all.
+
+    Only a row whose ``from_unit`` equals the line's unit AND whose ``applies_to``
+    names this scope_id or this quy cách is reused — a row that does not name the
+    line never reaches it, and two matching rows are an engineer decision named as
+    a conflict rather than a silent pick. The converted figure is a display of the
+    SAME quantity, so it is never added into a total, and no tấm/m² factor or any
+    other factor is a module constant."""
+    if rows is None or line.get("raw") is None:
+        return
+    unit = str(line.get("unit") or "")
+    scope_id = str(line.get("scope_id") or "")
+    quy_cach = str(line.get("quy_cach") or "")
+    matching: list[dict] = []
+    for row in rows:
+        if str(row.get("from_unit")) != unit:
+            continue
+        applies_to = [str(a) for a in (row.get("applies_to") or [])]
+        if scope_id in applies_to or (quy_cach and quy_cach in applies_to):
+            matching.append(row)
+    if not matching:
+        return
+    if len(matching) > 1:
+        line["conversion_conflict"] = (
+            f"{len(matching)} approved conversion rows apply to {scope_id} "
+            f"({unit}): "
+            + ", ".join(
+                f"{row.get('from_unit')}->{row.get('to_unit')} x{row.get('factor')}"
+                for row in matching
+            )
+            + "; the native quantity stands and no factor is picked for the "
+            "engineer (CUL-06, D-12)"
+        )
+        return
+    row = matching[0]
+    try:
+        converted = _dec(line["raw"]) * _dec(row.get("factor"))
+    except (ArithmeticError, ValueError, decimal.InvalidOperation):
+        line["conversion_conflict"] = (
+            f"the approved conversion factor {row.get('factor')!r} from {unit} is "
+            "not a Decimal: no conversion is shown (CUL-06, T-11-09)"
+        )
+        return
+    line["qty_converted"] = str(converted)
+    line["unit_converted"] = str(row.get("to_unit") or "")
+    line["conversion_rule"] = {
+        "from_unit": unit,
+        "to_unit": str(row.get("to_unit") or ""),
+        "factor": str(row.get("factor")),
+        "locator": row.get("basis") or row.get("locator"),
+    }
+
+
 def _bind_mass(line: dict, kgm_rows: list[dict] | None) -> str | None:
     """CUL-05/D-08: bind one steel line's length to the approved kg/m row for its
     diameter. Returns the reason the line carries NO mass (length only, never a
@@ -1089,6 +1170,18 @@ def _line_unit(formula: str) -> str:
     return "unknown"
 
 
+def _group_unit(group: dict, formula: str) -> str:
+    """The line's native unit: the unit the SOURCE used (D-11).
+
+    A catalog x count group carries the unit of its unit_volume operand, copied
+    verbatim at propose time; every other formula keeps its own result unit, so a
+    collapsed group_count stays the volume its member formula produces."""
+    unit = str(group.get("unit") or "")
+    if unit:
+        return unit
+    return _line_unit(formula)
+
+
 def _resolve_roles(run_dir: Path, refs) -> tuple[dict, dict, dict | None]:
     """Resolve every role binding of one group to its operand state (D-01)."""
     roles_out: dict[str, dict] = {}
@@ -1114,7 +1207,10 @@ def _state_line(group: dict, status: str, reason, locator=None) -> dict:
         "end": group.get("end"),
         "mark": group.get("mark") or "",
         "diameter": group.get("diameter") or "",
+        "joint_type": group.get("joint_type") or "",
+        "quy_cach": group.get("quy_cach") or "",
         "dot_ids": list(group.get("dot_ids") or []),
+        "member_ids": list(group.get("member_ids") or []),
         "formula": group.get("formula"),
         "roles": {},
         "parts": list(group.get("parts") or []),
@@ -1130,7 +1226,7 @@ def _state_line(group: dict, status: str, reason, locator=None) -> dict:
 
 
 def _compute_line(
-    run_dir: Path, group: dict, rows, kgm_rows, computed: dict, units: dict
+    run_dir: Path, group: dict, rows, kgm_rows, conversions, computed: dict, units: dict
 ) -> tuple[dict, Decimal | None]:
     formula = str(group.get("formula") or "")
     group_status = str(group.get("status") or "proposed")
@@ -1153,14 +1249,17 @@ def _compute_line(
         "end": group.get("end"),
         "mark": group.get("mark") or "",
         "diameter": group.get("diameter") or "",
+        "joint_type": group.get("joint_type") or "",
+        "quy_cach": group.get("quy_cach") or "",
         "dot_ids": list(group.get("dot_ids") or []),
+        "member_ids": list(group.get("member_ids") or []),
         "formula": formula,
         "roles": roles_out,
         "parts": list(group.get("parts") or []),
         "note": group.get("note") or "",
         "locator": group.get("locator"),
         "rollup": group.get("rollup"),
-        "unit": _line_unit(formula),
+        "unit": _group_unit(group, formula),
         "raw": None,
         "displayed": None,
         "status": "missing_operand",
@@ -1241,6 +1340,11 @@ def _compute_line(
         }, None
 
     line["raw"] = str(raw)
+    # D-11: the native quantity in the SOURCE unit stands on the row; a converted
+    # figure is an extra display of that same row, never a second addend
+    line["qty_native"] = str(raw)
+    line["unit_native"] = line["unit"]
+    _apply_conversion(line, conversions)
     if formula == "steel_len":
         # CUL-05/D-08: a steel line is a LENGTH first; its mass is bound only by
         # an approved in-run kg/m row for its diameter, and a missing table leaves
@@ -1275,8 +1379,13 @@ def compute(run_dir) -> dict:
     is never a silent 0 (CUL-05, T-11-06); a line marked ``rollup: part`` is a
     detail of its parent and never a second amount (D-03). A steel line carries
     its mass only from an approved in-run kg/m row for its diameter; without one
-    it stays ``missing_mass`` with the length alone and no kg (CUL-05, D-07). A
-    preview writes no culvert_takeoff row."""
+    it stays ``missing_mass`` with the length alone and no kg (CUL-05, D-07).
+
+    Every computed line carries its native quantity and unit (``qty_native`` /
+    ``unit_native``) and a joint line may additionally show a converted figure
+    from an approved run-scoped conversion row (D-11); totals bucket by the native
+    unit, so unlike units are separate lists and a converted display never becomes
+    a second addend (CUL-06, D-10). A preview writes no culvert_takeoff row."""
     run_dir = Path(run_dir)
     lines = _load(lines_path(run_dir))
     if not lines or not lines.get("groups"):
@@ -1285,6 +1394,7 @@ def compute(run_dir) -> dict:
         )
     rows = _rounding_rows(run_dir)
     kgm_rows = _kgm_rows(run_dir)
+    conversions = _conversion_rows(run_dir)
     excluded = _exclusions(run_dir)
     computed: dict[str, Decimal] = {}
     units: dict[str, str] = {}
@@ -1304,7 +1414,9 @@ def compute(run_dir) -> dict:
             )
             lines_out.append(listed)
             continue
-        line, raw = _compute_line(run_dir, group, rows, kgm_rows, computed, units)
+        line, raw = _compute_line(
+            run_dir, group, rows, kgm_rows, conversions, computed, units
+        )
         if raw is not None:
             computed[line["scope_id"]] = raw
             units[line["scope_id"]] = line["unit"]
