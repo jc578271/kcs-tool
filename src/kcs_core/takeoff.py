@@ -1014,6 +1014,14 @@ def _apply_conversion(line: dict, rows: list[dict] | None) -> None:
         )
         return
     row = matching[0]
+    locator = row.get("basis") or row.get("locator")
+    if not locator:
+        line["conversion_conflict"] = (
+            f"the approved conversion row {unit}->{row.get('to_unit')!r} carries "
+            "no source basis: a factor the engineer cannot check against its "
+            "source is never applied (D-11, D-12, T-11-01)"
+        )
+        return
     try:
         converted = _dec(line["raw"]) * _dec(row.get("factor"))
     except (ArithmeticError, ValueError, decimal.InvalidOperation):
@@ -1028,7 +1036,7 @@ def _apply_conversion(line: dict, rows: list[dict] | None) -> None:
         "from_unit": unit,
         "to_unit": str(row.get("to_unit") or ""),
         "factor": str(row.get("factor")),
-        "locator": row.get("basis") or row.get("locator"),
+        "locator": locator,
     }
 
 
@@ -1422,8 +1430,14 @@ def compute(run_dir) -> dict:
             units[line["scope_id"]] = line["unit"]
             if line["status"] == "ok" and line.get("rollup") != "part":
                 # only an ok line reaches a total: any other status is a state,
-                # never a 0 (CUL-05, T-11-06), and a part is already in its parent
-                totals[line["unit"]] = totals.get(line["unit"], Decimal(0)) + raw
+                # never a 0 (CUL-05, T-11-06), and a part is already in its parent.
+                # The bucket is the NATIVE unit and the addend is the native
+                # quantity, so unlike units stay separate lists and a converted
+                # display can never reach a total (CUL-06, D-10, D-11)
+                native_unit = str(line["unit_native"])
+                totals[native_unit] = totals.get(native_unit, Decimal(0)) + _dec(
+                    line["qty_native"]
+                )
         lines_out.append(line)
 
     chua_chot = any(line["status"] == "preview_unrounded" for line in lines_out)
