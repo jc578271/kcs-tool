@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 11
 current_phase_name: Culvert Takeoff
-current_plan: 4
+current_plan: 5
 status: executing
-stopped_at: Completed 11-03-PLAN.md
-last_updated: "2026-09-16T12:13:57.694Z"
+stopped_at: Completed 11-04-PLAN.md
+last_updated: "2026-09-16T12:47:17.175Z"
 last_activity: 2026-09-16
 last_activity_desc: Phase 11 execution started
-state_head: e06b7d92a6bdd70fd5602c10c5c782c400baef82
+state_head: 93bbc6ee3f1cb8e1da0c6526a2dbd553e1dc4279
 progress:
   total_phases: 6
   completed_phases: 3
   total_plans: 22
-  completed_plans: 20
+  completed_plans: 21
   percent: 50
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-09-11)
 ## Current Position
 
 Phase: 11 (Culvert Takeoff) — EXECUTING
-Current Plan: 4
+Current Plan: 5
 Total Plans in Phase: 5
 Current Phase: 11
 Status: Ready to execute
@@ -128,6 +128,7 @@ Progress: [█████░░░░░] 50% (milestone v1.1)
 | Phase 11 P01 | 28min | 3 tasks | 7 files |
 | Phase 11 P02 | 18min | 3 tasks | 6 files |
 | Phase 11 P03 | 16min | 3 tasks | 6 files |
+| Phase 11 P04 | 26min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -299,6 +300,10 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 11]: A steel line is a length first: kg is bound only from a token_valid culvert_rule kind=kgm row matching the line diameter, and its absence is missing_mass with the length alone, no kg key and no 0 (CUL-05, D-07)
 - [Phase 11]: tấn is derived at the summary from the same kg (÷1000) and never stored as a line quantity, so one displayed unit never becomes a second addend (CUL-05, D-08)
 - [Phase 11]: discover_kgm reads persisted run/culvert/xlsx/*.json cell records only, points each rule at the kg/m cell and names the diameter cell beside it, keeps conflicting rows with a note and invents no row on an empty scan (CUL-05, D-07, T-11-10)
+- [Phase 11]: joint_type and quy_cach are line IDENTITY in the D-02 collapse key, so two quy cach of one diameter are two lines with no split rule (CUL-06, D-09, D-10)
+- [Phase 11]: A conversion is a second display of one row: totals bucket on unit_native and sum qty_native, so an approved converted factor has no path into a total (D-10, D-11)
+- [Phase 11]: An approved conversion row with no source basis is never applied: a factor the engineer cannot check is not a rule (D-11, D-12, T-11-01)
+- [Phase 11]: purchase_qty / stock_qty / order_qty roles refuse the whole proposal in propose_lines, so a commercial bar count never reaches a line (CUL-06, T-11-06)
 
 ### Pending Todos
 
@@ -336,6 +341,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-16T12:13:57.641Z
-Stopped at: Completed 11-03-PLAN.md
+Last session: 2026-09-16T12:47:17.121Z
+Stopped at: Completed 11-04-PLAN.md
 Resume file: None
