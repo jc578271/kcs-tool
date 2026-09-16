@@ -308,6 +308,8 @@ INTEGRATE_TOOLS = {
     "culvert_takeoff_propose",
     "culvert_takeoff_compute",
     "culvert_takeoff_approve",
+    "culvert_takeoff_edit",
+    "culvert_takeoff_exclusions",
     "culvert_rule_propose",
     "culvert_rule_approve",
     "pending",
@@ -611,6 +613,110 @@ async def test_parity_culvert_takeoff(tmp_path):
     mcp_n = normalize_payload(mcp_env, base=run_dir)
     assert op_n == mcp_n
     assert op_n["status"] == "ok"
+
+
+@pytest.mark.anyio
+async def test_parity_culvert_takeoff_edit(tmp_path):
+    """The CLI --takeoff-edit / --takeoff-exclusions flags and the
+    culvert_takeoff_edit / culvert_takeoff_exclusions MCP tools run the same ops
+    over the same core: equal envelopes after normalize_payload, the same
+    lines.json bytes, and no approval row (CUL-08, RUN-02, D-11, D-15)."""
+    from kcs_core import ops
+    from kcs_core.profile import summary_hash
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    src = tmp_path / "cul.pdf"
+    src.write_bytes(b"%PDF-1.4 synthetic culvert takeoff source (test fixture)\n")
+    run_dir = start_run(tmp_path, [src])
+    bindings = [
+        {
+            "scope_id": "c30-body-g1",
+            "material": "C30",
+            "component": "body",
+            "end": "g1",
+            "dot_ids": ["dot-1"],
+            "formula": "rect_lwh_n",
+            "roles": {
+                role: {"evidence_id": f"cul-{role}", "field_id": f"cul-{role}", "unit": unit}
+                for role, unit in (
+                    ("length", "m"),
+                    ("width", "m"),
+                    ("height", "m"),
+                    ("member_count", "cai"),
+                )
+            },
+            "parts": [],
+            "note": "",
+        }
+    ]
+    patches = [{"scope_id": "c30-body-g1", "op": "set_note", "payload": "đã sửa"}]
+    exclusions = [
+        {
+            "identity": "m100-mortar",
+            "status": "observed_out_of_scope",
+            "locator": {"source": "02 Khoi luong Be tong.xlsx", "address": "A14"},
+            "note": "vữa M100",
+        }
+    ]
+
+    op_env = ops.op_culvert_takeoff_exclusions(str(run_dir), exclusions)
+    assert op_env["status"] == "ok", op_env
+    exclusions_bytes = (run_dir / "culvert" / "takeoff" / "exclusions.json").read_bytes()
+    assert cli_main.main(
+        [
+            "culvert",
+            "--run",
+            str(run_dir),
+            "--takeoff-exclusions",
+            "--items",
+            json.dumps(exclusions),
+        ]
+    ) == 0
+    assert (run_dir / "culvert" / "takeoff" / "exclusions.json").read_bytes() == exclusions_bytes
+
+    assert ops.op_culvert_takeoff_propose(str(run_dir), bindings)["status"] == "ok"
+    op_env = ops.op_culvert_takeoff_edit(str(run_dir), json.dumps(patches))
+    assert op_env["status"] == "ok", op_env
+    edited_bytes = (run_dir / "culvert" / "takeoff" / "lines.json").read_bytes()
+    stored = json.loads(edited_bytes)
+    assert stored["groups"][0]["note"] == "đã sửa"
+    assert summary_hash(stored["groups"][0]) == op_env["data"]["payload_hash"]
+
+    assert ops.op_culvert_takeoff_propose(str(run_dir), bindings)["status"] == "ok"
+    assert cli_main.main(
+        [
+            "culvert",
+            "--run",
+            str(run_dir),
+            "--takeoff-edit",
+            "--patches",
+            json.dumps(patches),
+        ]
+    ) == 0
+    assert (run_dir / "culvert" / "takeoff" / "lines.json").read_bytes() == edited_bytes
+
+    assert ops.op_culvert_takeoff_propose(str(run_dir), bindings)["status"] == "ok"
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "culvert_takeoff_edit", {"run": str(run_dir), "patches": patches}
+        )
+    mcp_env = json.loads(result.content[0].text)
+    assert set(mcp_env) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    assert normalize_payload(mcp_env, base=run_dir) == normalize_payload(
+        op_env, base=run_dir
+    )
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "culvert_takeoff_exclusions", {"run": str(run_dir), "items": exclusions}
+        )
+    mcp_env = json.loads(result.content[0].text)
+    assert mcp_env["status"] == "ok", mcp_env
+    assert not [
+        row
+        for row in json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+        if str(row.get("gate") or "").startswith("culvert_takeoff")
+    ]
 
 
 @pytest.mark.anyio
