@@ -806,7 +806,7 @@ def test_cul05_discover_kgm_from_persisted_cells(tmp_path):
 
     run_dir = _culvert_run(tmp_path, dict(_STEEL_VALUES))
     _kgm_evidence(run_dir)
-    assert ops.op_culvert_rule_discover_kgm(str(run_dir))["status"] == "ok"
+    assert takeoff.discover_kgm(run_dir)["status"] == "proposed"
     stored = _kgm_json(run_dir)
     assert stored["kind"] == "kgm"
     assert stored["status"] == "proposed"
@@ -838,11 +838,15 @@ def test_cul05_discover_kgm_from_persisted_cells(tmp_path):
     for literal in ("1.578", "2.466", "0.888", "7.85"):
         assert literal not in code, literal
 
-    # an empty survey is a proposal with rules []: no row is invented (D-07)
+    # an empty survey is a proposal with NO row: nothing is invented (D-07)
     empty_run = _culvert_run(tmp_path, dict(_STEEL_VALUES))
-    assert ops.op_culvert_rule_discover_kgm(str(empty_run))["status"] == "ok"
-    assert _kgm_json(empty_run)["rules"] == []
-    assert _kgm_json(empty_run)["status"] == "proposed"
+    assert takeoff.discover_kgm(empty_run)["rules"] == []
+    empty = _kgm_json(empty_run)
+    assert empty["kind"] == "kgm"
+    assert empty["status"] == "proposed"
+    assert empty["rules"] == [] and empty["conflicts"] == []
+    assert empty["source_locators"] == []
+    assert empty["basis"]["candidate_count"] == 0
 
 
 # ---------------------------------------------------------------------------
