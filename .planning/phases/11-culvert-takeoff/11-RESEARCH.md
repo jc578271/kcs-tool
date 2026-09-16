@@ -91,7 +91,7 @@ Three findings dominate planning:
 
 3. **Two concrete code gaps must be closed inside this phase.** (a) The convention table can only express `mm`, `m`, or `unknown` — `unit = "unknown"  # only the engineer widens this (D-13)` [VERIFIED: src/kcs_core/culvert.py:2584] — and `approve_conventions` deliberately does not rewrite content [VERIFIED: src/kcs_core/culvert.py:2632-2636], so today **no op exists** for an engineer to record `m³`, `kg`, `tấn`, `lít`, `Tấm`, `Cái` on a source column. (b) `audit._decision_key` falls through to `areas:confirm` for any unrecognised `gate` [VERIFIED: src/kcs_core/audit.py:379], so new Phase-11 gates must be registered or they will be mislabelled as earthwork confirmations.
 
-**Primary recommendation:** Add **one** new core module `src/kcs_core/takeoff.py` plus a `op_culvert_takeoff_*` / `op_culvert_rule_*` op group, writing under `run/culvert/takeoff/` and `run/culvert/rules/`, reusing `approvals.json` with four new gates (`culvert_rule:<kind>`, `culvert_kgm`, `culvert_takeoff:<scope_id>`), and add exactly one small extension to `kcs_core.culvert` (a convention `unit` edit) plus two registrations in `kcs_core.audit`. No new dependencies.
+**Primary recommendation:** Add **one** new core module `src/kcs_core/takeoff.py` plus a `op_culvert_takeoff_*` / `op_culvert_rule_*` op group, writing under `run/culvert/takeoff/` and `run/culvert/rules/`, reusing `approvals.json` with two ledger gate names — `culvert_rule` (field `kind` in {kgm, conversion, rounding}) and `culvert_takeoff` (field `scope_id`) — and add exactly one small extension to `kcs_core.culvert` (a convention `unit` edit) plus two registrations in `kcs_core.audit`. kg/m is `culvert:rule:kgm`, not a fifth gate. No new dependencies.
 
 ---
 
@@ -211,7 +211,7 @@ uv sync          # only if the lockfile drifts; no pyproject.toml change is expe
                     PENDING (op_pending lists each undecided gate)
                                   |
                     APPROVE (reviewer + driver; append-only approvals.json)
-                    gates: culvert_takeoff:{scope_id} | culvert_rule:{kind} | culvert_kgm
+                    gates: culvert_takeoff:{scope_id} | culvert_rule:{kind}  (kind in kgm|conversion|rounding)
                                   |
                                   v
                     op_culvert_takeoff_compute  (reads ONLY token_valid operands)
@@ -543,8 +543,8 @@ row.update(official_provenance("culvert_operand", "culvert_operand_approve", <su
 ```
 
 A Phase-11 gate row is the same shape with `gate` in
-`{"culvert_rule:<kind>", "culvert_kgm", "culvert_takeoff:<scope_id>"}` and
-`summary_hash = summary_hash(<the persisted artifact dict>)`. Reuse
+`{"culvert_rule", "culvert_takeoff"}` (`kind` or `scope_id` as the discriminator)
+and `summary_hash = summary_hash(<the persisted artifact dict>)`. Reuse
 `result.write_approvals` (which serializes Decimal via `_to_dict` to strings) and
 `ops._official_reviewer_error` before writing anything.
 
@@ -642,7 +642,7 @@ precision, then an `InvalidOperation` is signaled."* (default precision 28).
 
 | # | Claim | Section | Risk if Wrong |
 |---|-------|---------|---------------|
-| A1 | A single `takeoff.py` module with one propose/approve pair per rule `kind` plus one line-group propose/approve pair is the smallest artefact set that satisfies D-01…D-16. | Architecture Patterns | Over-built: wasted module/gate surface. Under-built: a locked decision has no approval path. The planner should confirm the gate count (4 new gates) before tasks are cut. |
+| A1 | A single `takeoff.py` module with one propose/approve pair per rule `kind` plus one line-group propose/approve pair is the smallest artefact set that satisfies D-01…D-16. | Architecture Patterns | Over-built: wasted module/gate surface. Under-built: a locked decision has no approval path. Plans confirmed two gate names (`culvert_rule`+`kind`, `culvert_takeoff`+`scope_id`); kg/m is kind `kgm`, not a fifth `culvert_kgm` gate. |
 | A2 | The convention `unit` edit belongs in `kcs_core.culvert` rather than as a takeoff-local sidecar, because the operand gate already requires a token-valid `culvert_convention` row. | Pitfall 4 | A takeoff-local unit override would leave `operand_view`'s `convention_hash` blind to it, so a unit change would not stale-date operand approvals. |
 | A3 | Extending `_propose_column`'s unit proposal beyond `{mm, m}` is safe because the field is a proposal and `count: False` stays engineer-controlled. | Pitfall 4 | Could change Phase 09 proposal content and stale-date existing convention tokens in development runs. Verify against `tests/test_culvert_evidence.py` before touching. |
 | A4 | Registering the new gates in `audit._decision_key`/`_current_hashes` in Phase 11 (rather than Phase 12) is in scope, since it only prevents misclassification and adds no culvert audit content. | Pitfall 9 | If the planner defers it, Phase-11 tokens appear as `stale`/`areas:confirm` in `audit-DRAFT.json`, which an auditor would read as an earthwork problem. |
@@ -651,27 +651,31 @@ precision, then an `InvalidOperation` is signaled."* (default precision 28).
 
 ---
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **How many approval gates should rule tables have — one per kind or one combined?**
+1. **How many approval gates should rule tables have — one per kind or one combined?** — RESOLVED
    - What we know: D-07 (kg/m, source + version), D-12 (conversion table with applied-spec list) and D-13 (rounding per unit/step) each describe a separately-reviewed artefact with its own basis.
    - What's unclear: whether the engineer experiences them as one checkpoint or three.
    - Recommendation: three content-hashed artefacts under one `culvert_rule:{kind}` gate **name pattern**, each approved separately, so a kg/m change does not invalidate the rounding approval (D-12's dependency rule). If discuss-phase prefers fewer checkpoints, present all three as one pending batch while keeping three separate hashes.
+   - Resolution: Two ledger gate names, three hashed artefacts. `culvert_rule` with field `kind` in {kgm, conversion, rounding} (audit key `culvert:rule:{kind}`) and `culvert_takeoff` with field `scope_id` (audit key `culvert:takeoff:{scope_id}`). No fifth `culvert_kgm` gate — kg/m is kind `kgm` under `culvert_rule` (11-01). Each kind is approved separately so a kg/m edit does not stale rounding (D-12).
 
-2. **Does the "role" confirmation need to be its own ledger row, or does it ride the line-group approval?**
+2. **Does the "role" confirmation need to be its own ledger row, or does it ride the line-group approval?** — RESOLVED
    - What we know: D-01 requires the role to be explicitly confirmed; D-16 approves "công thức, toán hạng và quy tắc hiện hành" on specific line groups.
    - What's unclear: whether a role change (e.g. a thickness becomes a width) must invalidate a previously approved line group even when the numbers are identical.
    - Recommendation: put roles **inside** the line-group artifact so a role change alters the group's hash and therefore stales its `culvert_takeoff:{scope_id}` token. Fewer rows, and the invalidation is automatic.
+   - Resolution: Roles live inside `lines.json` group dicts (11-01 `propose_lines` / `approve_group`). A role change alters that group's `summary_hash` and stales `culvert:takeoff:{scope_id}`. No separate role ledger row.
 
-3. **What is the exact `scope_id` vocabulary for `culvert_takeoff:{scope_id}`?**
+3. **What is the exact `scope_id` vocabulary for `culvert_takeoff:{scope_id}`?** — RESOLVED
    - What we know: D-16 approves per "cấu kiện/phạm vi"; D-04 splits thượng/hạ lưu for C25/C16.
    - What's unclear: whether the id should follow the existing scope components or a finer `material/end/đốt-group` tuple.
    - Recommendation: derive it from the approved `scope.json` component plus an end/đốt-group discriminator, and record the exact tuple in the artifact; a stable derived id keeps `_decision_key` and `_current_hashes` symmetric. Do not reuse a `pdf-p<page>-` section id.
+   - Resolution: `scope_id` is a `_valid_section_name` string `{material}-{component}-{end_or_group}` (e.g. `c30-body-g1`; C25/C16 use `thuong` or `ha` as the end token). Identity is per group, not filename or sheet. Do not reuse `pdf-p` page ids (11-01).
 
-4. **Which cells count as "basis" when proposing the rounding table?**
+4. **Which cells count as "basis" when proposing the rounding table?** — RESOLVED
    - What we know: formats differ per column/sheet and prove nothing (D-13).
    - What's unclear: what the engineer will accept as a legitimate basis.
    - Recommendation: propose observed `number_format` per (sheet, column, unit) as a **candidate basis** with the raw → rounded examples, mark `unknown` where the column has no numeric data, and require the approval gate. Where no basis exists, the line stays `preview_unrounded`.
+   - Resolution: `discover_rounding` (11-01) surveys persisted `run/culvert/xlsx/*.json` (`number_format` plus named `formula`/`cached`) and emits candidate `{unit, step, basis, examples}` rows. Cell format is candidate-only and never selects `places` or `mode`. Caller `--rules` JSON is an override. Empty survey writes proposed `rules: []` and the checkpoint asks; compute stays `preview_unrounded`. Engineer picks `places`/`mode` before or at approve (D-13).
 
 ---
 
