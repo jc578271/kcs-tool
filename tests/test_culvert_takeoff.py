@@ -907,22 +907,28 @@ def _joint_binding(
     )
 
 
-#: One approved run-scoped conversion row: the factor carries its own source
-#: basis and the explicit list of lines/quy cách it may be reused on (D-11, D-12).
-_JOINT_CONVERSION = [
-    {
-        "from_unit": "m",
-        "to_unit": "mm",
-        "factor": "1000",
+def _conversion_row(
+    applies_to, from_unit="m", to_unit="mm", factor="1000", address="K6"
+) -> dict:
+    """One run-scoped conversion row: the factor carries its own source basis and
+    the explicit list of lines/quy cách it may be reused on. A row that does not
+    name a line never reaches it (D-11, D-12)."""
+    return {
+        "from_unit": from_unit,
+        "to_unit": to_unit,
+        "factor": factor,
         "basis": {
             "sheet": "KL mối nối",
-            "address": "K6",
+            "address": address,
             "note": "caller-approved factor with its source (D-11)",
         },
-        "applies_to": ["moi-noi-waterstop"],
+        "applies_to": list(applies_to),
         "examples": [{"from": "7.2", "to": "7200"}],
     }
-]
+
+
+#: The approved conversion table of the tracer: one row, one named line.
+_JOINT_CONVERSION = [_conversion_row(["moi-noi-waterstop"])]
 
 
 def _rounding_rows(units: dict) -> list[dict]:
@@ -1007,24 +1013,127 @@ def test_cul06_joint_native_units_and_conversion(tmp_path):
     assert ws["unit_converted"] == "mm"
     assert ws["conversion_rule"]["factor"] == "1000"
     assert ws["conversion_rule"]["locator"]["address"] == "K6"
-    # the conversion is a second DISPLAY of one line: totals stay native (D-11)
-    assert after["totals"] == {"m": "7.200", "kg": "15.00"}
+    # the conversion is a second DISPLAY of one line: totals stay native, and
+    # they carry the full-precision Decimal the arithmetic produced (D-11)
+    assert after["totals"] == {"m": "7.2", "kg": "15.0"}
     assert "mm" not in after["totals"]
 
 
 def test_cul06_conversion_conflict_and_native_buckets(tmp_path):
-    """A missing/multi-matching conversion rule leaves the line pending and the
-    totals bucket per native unit — different units are never added together
-    (CUL-06, D-10, D-12, T-11-01)."""
+    """One diameter with two quy cách stays two lines; totals bucket per NATIVE
+    unit so unlike units are never added together; an unapproved table, a row
+    that does not name the line, and two rows that both name it all leave the
+    native quantity standing — a factor is never guessed and never silently
+    picked (CUL-06, D-10, D-11, D-12, T-11-01)."""
     from kcs_core import ops
 
-    run_dir = _culvert_run(tmp_path)
+    run_dir = _culvert_run(tmp_path, {**_CULVERT_OPERANDS, **_JOINT_VALUES})
+    # an empty conversion table is a PROPOSAL with no row: nothing converts
     assert ops.op_culvert_rule_propose(str(run_dir), "conversion")["status"] == "ok"
     stored = json.loads(
         (Path(run_dir) / "culvert" / "rules" / "conversion.json").read_text(encoding="utf-8")
     )
     assert stored["rules"] == []
     assert stored["status"] == "proposed"
+
+    bindings = [
+        _binding("c30-body-g1"),
+        # D-10: ONE diameter, two cutting lengths — two quy cách, two lines
+        _joint_binding("moi-noi-ong-v1", joint_type="ong", quy_cach="D42x6.0", diameter="42"),
+        _joint_binding(
+            "moi-noi-ong-v2",
+            unit_volume="unit_volume_b",
+            joint_type="ong",
+            quy_cach="D42x3.2",
+            diameter="42",
+        ),
+        _joint_binding(
+            "moi-noi-bcn",
+            unit="kg",
+            unit_volume="unit_volume_c",
+            joint_type="bcn",
+            quy_cach="BCN-1",
+        ),
+    ]
+    assert ops.op_culvert_takeoff_propose(str(run_dir), bindings)["status"] == "ok"
+    groups = _lines_json(run_dir)["groups"]
+    assert [g["scope_id"] for g in groups] == [
+        "c30-body-g1",
+        "moi-noi-ong-v1",
+        "moi-noi-ong-v2",
+        "moi-noi-bcn",
+    ]
+    assert [g["diameter"] for g in groups[1:3]] == ["42", "42"]  # one diameter
+    assert [g["quy_cach"] for g in groups[1:3]] == ["D42x6.0", "D42x3.2"]  # two specs
+
+    assert ops.op_culvert_rule_propose(
+        str(run_dir), "rounding", rules=json.dumps(_rounding_rows({"m3": 3, "m": 3, "kg": 2}))
+    )["status"] == "ok"
+    assert ops.op_culvert_rule_approve(str(run_dir), "rounding", RV)["status"] == "ok"
+
+    def compute() -> dict:
+        return ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+
+    def approve_conversion(rows) -> None:
+        assert ops.op_culvert_rule_propose(
+            str(run_dir), "conversion", rules=json.dumps(rows)
+        )["status"] == "ok"
+        assert ops.op_culvert_rule_approve(str(run_dir), "conversion", RV)["status"] == "ok"
+
+    def by_scope() -> dict:
+        return {line["scope_id"]: line for line in compute()["lines"]}
+
+    # a table that is proposed but not approved converts nothing (D-11)
+    results = compute()
+    lines = {line["scope_id"]: line for line in results["lines"]}
+    assert "qty_converted" not in lines["moi-noi-ong-v1"]
+    assert lines["moi-noi-ong-v1"]["qty_native"] == "7.2"
+    assert lines["moi-noi-ong-v1"]["unit_native"] == "m"
+    assert lines["moi-noi-bcn"]["unit_native"] == "kg"
+    # unlike native units are separate buckets, never summed into one total (D-10)
+    assert results["totals"] == {"m3": "66.000", "m": "25.2", "kg": "15.0"}
+
+    # a row that names v1 only: v2's quy cách is not in its applies_to list, and
+    # the kg line's unit is not its from_unit — both keep the native quantity
+    approve_conversion([_conversion_row(["moi-noi-ong-v1"])])
+    lines = by_scope()
+    assert lines["moi-noi-ong-v1"]["qty_converted"] == "7200.0"
+    assert lines["moi-noi-ong-v1"]["unit_converted"] == "mm"
+    assert "qty_converted" not in lines["moi-noi-ong-v2"]
+    assert "qty_converted" not in lines["moi-noi-bcn"]
+    # the converted figure is not a fourth bucket and not a second addend (D-11)
+    assert compute()["totals"] == {"m3": "66.000", "m": "25.2", "kg": "15.0"}
+
+    # the reuse scope may also be the quy cách itself (D-12)
+    approve_conversion([_conversion_row(["D42x3.2"])])
+    lines = by_scope()
+    assert lines["moi-noi-ong-v2"]["qty_converted"] == "18000.0"
+    assert "qty_converted" not in lines["moi-noi-ong-v1"]
+
+    # two rows both naming the line: nothing is converted and the conflict is
+    # named — no silent pick, no averaged factor (D-12)
+    approve_conversion(
+        [
+            _conversion_row(["moi-noi-ong-v1"]),
+            _conversion_row(["D42x6.0"], to_unit="cm", factor="100", address="K7"),
+        ]
+    )
+    results = compute()
+    v1 = {line["scope_id"]: line for line in results["lines"]}["moi-noi-ong-v1"]
+    assert v1["qty_native"] == "7.2"
+    assert v1["status"] == "ok"
+    assert "qty_converted" not in v1
+    assert "1000" in v1["conversion_conflict"]
+    assert "100" in v1["conversion_conflict"]
+    assert results["totals"] == {"m3": "66.000", "m": "25.2", "kg": "15.0"}
+
+    # a matching row that carries no source basis is a factor the engineer cannot
+    # check: it is never applied, and the missing source is named (D-11, T-11-01)
+    approve_conversion([{**_conversion_row(["moi-noi-ong-v1"]), "basis": None}])
+    v1 = by_scope()["moi-noi-ong-v1"]
+    assert v1["qty_native"] == "7.2"
+    assert "qty_converted" not in v1
+    assert "basis" in v1["conversion_conflict"]
 
 
 def test_cul06_purchase_qty_is_not_takeoff(tmp_path):
