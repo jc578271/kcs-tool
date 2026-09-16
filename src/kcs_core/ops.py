@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 from shapely.geometry import Polygon
 
-from kcs_core import culvert, ocrimg, pdfimg, template_map
+from kcs_core import culvert, ocrimg, pdfimg, takeoff, template_map
 from kcs_core.audit import AuditError, build_audit
 from kcs_core.area import AreaError, compute_areas, preview_lobe_candidates
 from kcs_core.culvert import CulvertError
@@ -89,6 +89,7 @@ from kcs_core.result import (
 from kcs_core.run import StartRunError, start_run, verify_sources
 from kcs_core.station import Station, parse_station
 from kcs_core.tabular import IngestError, SeriesMapping, TabularMapping, ingest_tabular
+from kcs_core.takeoff import TakeoffError
 
 ENVELOPE_KEYS = ("status", "data", "artifacts", "checkpoints", "errors")
 _EXIT_CODES = {"ok": 0, "error": 1}  # paused/blocked -> 2
@@ -1340,6 +1341,51 @@ def op_pending(run: str) -> dict:
                     "action": "approve",
                 }
             )
+    # Phase 11 (D-13/D-16): a rule table and a line group are their own content
+    # hashes — a kg/m edit never stales the rounding row, and approving one scope
+    # leaves the other groups pending.
+    rules_dir = target / "culvert" / "rules"
+    if rules_dir.is_dir():
+        for path in sorted(rules_dir.glob("*.json")):
+            rule = _load_json(path)
+            if not rule:
+                continue
+            kind = str(rule.get("kind") or path.stem)
+            decided = [
+                r
+                for r in rows
+                if r.get("gate") == "culvert_rule" and str(r.get("kind") or "") == kind
+            ]
+            if any(token_valid(r, rule) for r in decided):
+                continue  # a currently approved rule table: nothing pending
+            items.append(
+                {
+                    "gate": "culvert_rule",
+                    "kind": kind,
+                    "artifact": str(path),
+                    "action": "approve",
+                }
+            )
+    takeoff_lines = _load_json(target / "culvert" / "takeoff" / "lines.json")
+    if isinstance(takeoff_lines, dict):
+        for group in takeoff_lines.get("groups") or []:
+            scope_id = str(group.get("scope_id") or "")
+            decided = [
+                r
+                for r in rows
+                if r.get("gate") == "culvert_takeoff"
+                and str(r.get("scope_id") or "") == scope_id
+            ]
+            if any(token_valid(r, group) for r in decided):
+                continue  # an approved scope: the other groups stay pending (D-16)
+            items.append(
+                {
+                    "gate": "culvert_takeoff",
+                    "scope_id": scope_id,
+                    "artifact": str(target / "culvert" / "takeoff" / "lines.json"),
+                    "action": "approve",
+                }
+            )
     issues_path = target / "culvert" / "issues.json"
     if issues_path.exists():
         issues = _load_json(issues_path)
@@ -2255,6 +2301,251 @@ def op_culvert_operand_approve(
         "ok",
         artifacts=[str(view_path), str(run_dir / "approvals.json")],
     )
+
+
+# ---------------------------------------------------------------------------
+# culvert takeoff (Phase 11, CUL-01/CUL-07, D-01/D-13/D-14/D-16): named formulas
+# over approved operands plus content-hashed rule and line-group gates. A propose
+# op never appends approvals.json (D-11); a preview without a token_valid rounding
+# rule writes no culvert_takeoff row (D-14). One op per action for CLI and MCP.
+# ---------------------------------------------------------------------------
+
+
+def _takeoff_json(value, label: str):
+    """A caller JSON string/list from either driver as (value, error_envelope).
+    None stays None and a list passes through; a malformed JSON string refuses
+    with the five-key error envelope instead of leaking a partial parse (RUN-01)."""
+    if not isinstance(value, str):
+        return value, None
+    try:
+        return json.loads(value), None
+    except ValueError as e:
+        return None, envelope("error", errors=[f"{label} must be valid JSON: {e}"])
+
+
+def op_culvert_takeoff_propose(run: str, bindings=None) -> dict:
+    """Propose the takeoff line groups (CUL-01, D-01, D-02): every group names one
+    of the closed FORMULAS and one binding per parameter role, so a cached workbook
+    total can never stand in for a formula. Nothing is approved here (D-11); each
+    group rides its own culvert_takeoff checkpoint keyed by scope_id (D-16)."""
+    run_dir = resolve_run(run)
+    parsed, parse_error = _takeoff_json(bindings, "--bindings")
+    if parse_error is not None:
+        return parse_error
+    if not parsed:
+        return envelope(
+            "error",
+            errors=[
+                "--bindings JSON is required with --takeoff-propose: a list of "
+                "{scope_id, material, component, formula, roles} groups (CUL-01, D-01)"
+            ],
+        )
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        payload = takeoff.propose_lines(run_dir, parsed)
+    except (TakeoffError, CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    triple = _proposal_triple(
+        payload,
+        (
+            f"culvert takeoff proposal: {len(payload['groups'])} line group(s), "
+            "nothing approved (D-01)"
+        ),
+    )
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=[str(run_dir / "culvert" / "takeoff" / "lines.json")],
+        checkpoints=[
+            {
+                "gate": "culvert_takeoff",
+                "scope_id": group["scope_id"],
+                "action": "approve",
+                "summary": (
+                    f"line group {group['scope_id']} ({group['material']} "
+                    f"{group['component']}): formula {group['formula']}, "
+                    f"{len(group['roles'])} role(s) (D-16)"
+                ),
+                "canonical_payload": group,
+                "payload_hash": summary_hash(group),
+            }
+            for group in payload["groups"]
+        ],
+    )
+
+
+def op_culvert_takeoff_compute(run: str) -> dict:
+    """Compute the takeoff lines over approved operands (CUL-01, CUL-07): the
+    displayed value comes from the token_valid per-unit rounding row only, and
+    while that rule is still pending every computable line is shown as a
+    full-precision Decimal string flagged chưa chốt with no final total
+    (D-14). Missing operands stay a named state, never a 0 (CUL-05)."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        results = takeoff.compute(run_dir)
+    except (TakeoffError, CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    triple = _proposal_triple(
+        results,
+        (
+            f"culvert takeoff compute: {len(results['lines'])} line(s), status "
+            f"{results['status']}"
+            + (
+                "; no token_valid rounding rule yet, values stay unrounded (D-14)"
+                if results["chua_chot"]
+                else ""
+            )
+        ),
+    )
+    checkpoints = []
+    if results["chua_chot"]:
+        checkpoints.append(
+            {
+                "gate": "culvert_rule",
+                "kind": "rounding",
+                "action": "approve",
+                "artifact": str(run_dir / "culvert" / "rules" / "rounding.json"),
+                "summary": (
+                    "no token_valid per-unit/per-step rounding table for this run; "
+                    "propose and approve one before any final total (D-13, D-14)"
+                ),
+            }
+        )
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=[str(run_dir / "culvert" / "takeoff" / "results.json")],
+        checkpoints=checkpoints,
+    )
+
+
+def op_culvert_takeoff_approve(
+    run: str, scope_id, reviewer=None, driver: str = "cli"
+) -> dict:
+    """Approve ONE line group (official, D-16): the reviewer gate runs first, then
+    the culvert_takeoff row hashes exactly that persisted group, so a later role,
+    formula or rule change stale-dates this scope alone and every other group stays
+    pending — one approve never completes the culvert (D-16, MAP-06)."""
+    run_dir = resolve_run(run)
+    if not scope_id:
+        return envelope(
+            "error",
+            errors=["--scope-id is required with --takeoff-approve (D-16 per-scope approval)"],
+        )
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        token = takeoff.approve_group(run_dir, str(scope_id), reviewer, driver=driver)
+    except (TakeoffError, CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    try:
+        write_approvals(run_dir, token)
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", artifacts=[str(run_dir / "approvals.json")])
+
+
+def op_culvert_rule_propose(run: str, kind, rules=None) -> dict:
+    """Propose ONE rule table kind (D-07, D-12, D-13): kg/m, conversion or
+    rounding. For rounding with no caller --rules the D-13 survey of the persisted
+    evidence store IS the proposal — candidate {unit, step, basis, examples} rows
+    with no places and no mode; an empty survey writes rules [] and the checkpoint
+    asks. A caller rules list is an override and is persisted as given. No ledger
+    row (D-11)."""
+    run_dir = resolve_run(run)
+    if not kind:
+        return envelope(
+            "error",
+            errors=[
+                "--kind is required with --rule-propose; kinds: "
+                + ", ".join(takeoff.RULE_KINDS)
+            ],
+        )
+    parsed, parse_error = _takeoff_json(rules, "--rules")
+    if parse_error is not None:
+        return parse_error
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        payload = takeoff.propose_rule(run_dir, str(kind), rules=parsed)
+    except (TakeoffError, CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    survey = str(kind) == "rounding" and parsed is None
+    triple = _proposal_triple(
+        payload,
+        (
+            f"culvert {payload['kind']} rule proposal ({payload['version']}): "
+            f"{len(payload['rules'])} row(s)"
+            + (
+                "; D-13 survey of persisted evidence, no places or mode selected "
+                "(the engineer decides)"
+                if survey
+                else "; caller-supplied rules, persisted as given (D-13 override)"
+            )
+        ),
+    )
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=[str(run_dir / "culvert" / "rules" / f"{payload['kind']}.json")],
+        checkpoints=[
+            {
+                "gate": "culvert_rule",
+                "kind": payload["kind"],
+                "action": "approve",
+                **triple,
+            }
+        ],
+    )
+
+
+def op_culvert_rule_approve(run: str, kind, reviewer=None, driver: str = "cli") -> dict:
+    """Approve ONE rule table kind (official, D-07/D-12/D-13): the reviewer gate
+    runs first, then the culvert_rule row hashes the stored rules/{kind}.json, so a
+    kg/m edit never stale-dates the rounding approval and editing the table
+    stale-dates its own row and every dependent line (MAP-06)."""
+    run_dir = resolve_run(run)
+    if not kind:
+        return envelope(
+            "error",
+            errors=[
+                "--kind is required with --rule-approve; kinds: "
+                + ", ".join(takeoff.RULE_KINDS)
+            ],
+        )
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        token = takeoff.approve_rule(run_dir, str(kind), reviewer, driver=driver)
+    except (TakeoffError, CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    try:
+        write_approvals(run_dir, token)
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", artifacts=[str(run_dir / "approvals.json")])
 
 
 def op_culvert_xlsx_read(run: str, source, sheet=None) -> dict:

@@ -376,6 +376,15 @@ def _decision_key(ledger: str, row: dict) -> str:
         if gate == "culvert_convention":
             region = row.get("region_id") or sid
             return f"culvert:convention:{region}" if region else "culvert:convention"
+        # Phase 11 (D-13/D-16): rule tables and line groups are their own content
+        # keys, registered BEFORE the areas:confirm fall-through so a takeoff
+        # token is never looked up in the earthwork namespace (Pitfall 9).
+        if gate == "culvert_rule":
+            kind = row.get("kind") or sid
+            return f"culvert:rule:{kind}" if kind else "culvert:rule"
+        if gate == "culvert_takeoff":
+            scope = row.get("scope_id") or sid
+            return f"culvert:takeoff:{scope}" if scope else "culvert:takeoff"
         return f"areas:confirm:{sid}" if sid else "areas:confirm"
     if ledger == "remaining_approvals":
         return "remaining:approve"
@@ -470,6 +479,21 @@ def _current_hashes(run_dir: Path) -> dict[str, str]:
             block = scope.get(comp)
             if isinstance(block, dict) and "confirmed" in block:
                 current[f"culvert:scope:{comp}"] = summary_hash(block)
+    # Phase 11 (D-13/D-16): a culvert_rule token matches its stored rule table and
+    # a culvert_takeoff token its persisted line group — one hash per kind and per
+    # scope_id, so editing a rule or a group's roles stale-dates only that key.
+    rules_dir = run_dir / "culvert" / "rules"
+    if rules_dir.is_dir():
+        for f in sorted(rules_dir.glob("*.json")):
+            data = _load(f)
+            kind = (data or {}).get("kind") or f.stem
+            current[f"culvert:rule:{kind}"] = summary_hash(data)
+    takeoff_lines = _load(run_dir / "culvert" / "takeoff" / "lines.json")
+    if isinstance(takeoff_lines, dict):
+        for group in takeoff_lines.get("groups") or []:
+            scope = str(group.get("scope_id") or "")
+            if scope:
+                current[f"culvert:takeoff:{scope}"] = summary_hash(group)
     remaining = _load(run_dir / "remaining.json")
     if remaining and remaining.get("remaining_payload_hash"):
         current["remaining:approve"] = remaining["remaining_payload_hash"]

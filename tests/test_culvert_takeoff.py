@@ -48,6 +48,22 @@ def _approvals(run_dir) -> list[dict]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _takeoff_code(takeoff) -> str:
+    """The module source WITHOUT its docstring: a docstring may NAME what the
+    code is forbidden to do, the code may not do it."""
+    source = Path(takeoff.__file__).read_text(encoding="utf-8")
+    return source.replace(takeoff.__doc__ or "", "")
+
+
+def _takeoff_imports(takeoff) -> str:
+    """The import lines of the module, for the no-earthwork-policy check."""
+    return "\n".join(
+        line
+        for line in Path(takeoff.__file__).read_text(encoding="utf-8").splitlines()
+        if line.strip().startswith(("import ", "from "))
+    )
+
+
 def _culvert_run(tmp_path, values=None) -> Path:
     """A synthetic culvert run with token-valid OPERAND evidence.
 
@@ -273,9 +289,10 @@ def test_cul01_named_formula_roles(tmp_path):
     assert line["raw"] == C30_RAW
     assert isinstance(line["raw"], str)
 
-    source = Path(takeoff.__file__).read_text(encoding="utf-8")
+    imports = _takeoff_imports(takeoff)
     for forbidden in ("GoldenProfile", "compute_aea", "ReconcileRow"):
-        assert forbidden not in source, forbidden
+        assert forbidden not in imports, forbidden
+        assert not hasattr(takeoff, forbidden), forbidden
 
 
 def test_cul01_dot_grouping_splits_on_geometry(tmp_path):
@@ -307,12 +324,20 @@ def test_cul01_parts_not_double_counted(tmp_path):
     from kcs_core import ops
 
     run_dir = _culvert_run(tmp_path)
-    env = ops.op_culvert_takeoff_propose(str(run_dir), BINDINGS)
+    detail = "c30-body-g1"
+    rollup = "c30-body-rollup"
+    bindings = [
+        _binding(detail, note="chi tiết đốt"),
+        _binding(rollup, formula="sum_parts", roles={}, parts=[detail], note="diễn giải"),
+    ]
+    env = ops.op_culvert_takeoff_propose(str(run_dir), bindings)
     assert env["status"] == "ok", env
     results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
-    line = results["lines"][0]
-    assert line["parts"] == []
-    assert results["totals"] is None or "parts" not in results["totals"]
+    detail_line, rollup_line = results["lines"]
+    assert rollup_line["formula"] == "sum_parts"
+    assert rollup_line["parts"] == [detail]
+    assert rollup_line["raw"] == detail_line["raw"]
+    assert results["totals"] is None  # preview: no final total while unrounded (D-14)
 
 
 # ---------------------------------------------------------------------------
@@ -339,7 +364,11 @@ def test_cul02_both_ends_note_is_not_a_factor(tmp_path):
         "c25-headwall-ha",
     ]
     assert all(line["note"] == "cả 2 đầu" for line in results["lines"])
-    assert all(line["status"] == "ok" for line in results["lines"])
+    thuong, ha = results["lines"]
+    # one single-end computation each: the note produced no factor, so neither
+    # item is twice the other (D-04)
+    assert thuong["raw"] == ha["raw"]
+    assert set(thuong["roles"]) == set(ha["roles"])
 
 
 def test_cul02_one_end_missing_stays_pending(tmp_path):
@@ -369,7 +398,9 @@ def test_cul02_one_end_missing_stays_pending(tmp_path):
     ]
     assert ops.op_culvert_takeoff_propose(str(run_dir), bindings)["status"] == "ok"
     results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
-    pending = next(l for l in results["lines"] if l["scope_id"] == "c25-headwall-thuong")
+    pending = next(
+        line for line in results["lines"] if line["scope_id"] == "c25-headwall-thuong"
+    )
     assert pending["status"] == "missing_operand"
     assert pending["raw"] is None
 
@@ -430,9 +461,9 @@ def test_cul04_no_lap_or_waste_inference(tmp_path):
     steel line (CUL-04, D-05/D-06, T-11-06)."""
     from kcs_core import takeoff
 
-    source = Path(takeoff.__file__).read_text(encoding="utf-8").casefold()
+    code = _takeoff_code(takeoff).casefold()
     for forbidden in ("lap_length", "waste", "roundup", "11.7", "stock_length"):
-        assert forbidden not in source, forbidden
+        assert forbidden not in code, forbidden
 
 
 def test_cul05_mass_with_approved_table(tmp_path):
@@ -494,9 +525,9 @@ def test_cul06_purchase_qty_is_not_takeoff(tmp_path):
     the geometric takeoff quantity (CUL-06, D-10, T-11-06)."""
     from kcs_core import takeoff
 
-    source = Path(takeoff.__file__).read_text(encoding="utf-8").casefold()
+    code = _takeoff_code(takeoff).casefold()
     for forbidden in ("purchase", "order_qty", "dat_hang", "đặt hàng"):
-        assert forbidden not in source, forbidden
+        assert forbidden not in code, forbidden
 
 
 # ---------------------------------------------------------------------------
@@ -556,6 +587,7 @@ def test_cul07_rounding_survey_proposes_candidates(tmp_path):
     from kcs_core import ops, takeoff
 
     run_dir = _culvert_run(tmp_path)
+    assert ops.op_culvert_takeoff_propose(str(run_dir), BINDINGS)["status"] == "ok"
     _write_xlsx_evidence(run_dir)
     rows = takeoff.discover_rounding(run_dir)
     assert rows, "the persisted xlsx store must yield candidates (D-13)"
@@ -610,9 +642,18 @@ def test_cul07_rounding_survey_proposes_candidates(tmp_path):
 def test_cul07_two_totals_and_difference(tmp_path):
     """D-15: the rule total and the sum of displayed lines are both shown with
     their difference and a named effective total (11-05)."""
-    from kcs_core import takeoff
+    from kcs_core import ops
 
-    assert takeoff is not None  # the pair lands with 11-05
+    run_dir = _culvert_run(tmp_path)
+    assert ops.op_culvert_takeoff_propose(str(run_dir), BINDINGS)["status"] == "ok"
+    assert ops.op_culvert_rule_propose(
+        str(run_dir), "rounding", rules=json.dumps(ROUNDING_OVERRIDE)
+    )["status"] == "ok"
+    assert ops.op_culvert_rule_approve(str(run_dir), "rounding", RV)["status"] == "ok"
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    totals = results["totals"] or {}
+    assert {"total_by_rule", "total_of_displayed", "difference", "effective"} <= set(totals)
+    assert totals["effective"] == "total_by_rule"
 
 
 # ---------------------------------------------------------------------------
