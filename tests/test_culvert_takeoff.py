@@ -258,9 +258,9 @@ C30_RAW = "66.000"
 
 
 def test_cul01_named_formula_roles(tmp_path):
-    """A C30 takeoff line carries one of the five named formulas and a
-    role-bearing operand per parameter; a formula outside FORMULAS is refused
-    and takeoff.py never imports the earthwork policy (CUL-01, D-01, T-11-01)."""
+    """A C30 takeoff line carries one of the named formulas and a role-bearing
+    operand per parameter; a formula outside FORMULAS is refused and takeoff.py
+    never imports the earthwork policy (CUL-01, D-01, T-11-01)."""
     from kcs_core import ops, takeoff
 
     run_dir = _culvert_run(tmp_path)
@@ -271,6 +271,7 @@ def test_cul01_named_formula_roles(tmp_path):
         "len_area",
         "group_count",
         "sum_parts",
+        "steel_len",
     }
     assert payload["groups"][0]["formula"] == "rect_lwh_n"
     assert payload["status"] == "proposed"
@@ -582,27 +583,81 @@ def test_cul03_materials_separate_by_identity(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_cul04_steel_length_and_variant_split(tmp_path):
-    """Steel length = cutting_length × bar_count × member_count, and each
-    APPROVED cutting-length variant is its own child line (CUL-04, D-05, D-06)."""
-    from kcs_core import ops
-
-    run_dir = _culvert_run(tmp_path)
-    bindings = [
-        _binding(
-            "thep-d16-body-v1",
-            formula="len_area",
-            roles={
-                "length": {"evidence_id": "cul-length", "field_id": "cul-length", "unit": "m"},
-                "area": {"evidence_id": "cul-height", "field_id": "cul-height", "unit": "m2"},
+def _steel_binding(scope_id, bar_count="bar_count", cutting_length="cutting_length", **over) -> dict:
+    """One steel line for one mark: the three approved roles of ``steel_len``
+    plus the mark/diameter IDENTITY (never a factor, D-05)."""
+    return _binding(
+        scope_id,
+        formula="steel_len",
+        roles={
+            "bar_count": {
+                "evidence_id": f"cul-{bar_count}",
+                "field_id": f"cul-{bar_count}",
+                "unit": "cai",
             },
-            material="CB300-V",
-            component="body",
-        )
+            "cutting_length": {
+                "evidence_id": f"cul-{cutting_length}",
+                "field_id": f"cul-{cutting_length}",
+                "unit": "m",
+            },
+            "member_count": {
+                "evidence_id": "cul-member_count",
+                "field_id": "cul-member_count",
+                "unit": "cai",
+            },
+        },
+        material="CB300-V",
+        component="body",
+        mark="16",
+        diameter="16",
+        **over,
+    )
+
+
+#: One steel mark (10 thanh × 5.5 m × 3 cấu kiện) and a second cutting length.
+_STEEL_VALUES = {
+    "bar_count": "10",
+    "cutting_length": "5.5",
+    "member_count": "3",
+    "bar_count_b": "6",
+    "cutting_length_b": "3.2",
+}
+
+
+def test_cul04_steel_length_and_variant_split(tmp_path):
+    """Steel length is the Decimal product of the three approved roles —
+    bar_count × cutting_length × member_count per mark per component, with the
+    mark and diameter as IDENTITY — and two approved cutting lengths for one mark
+    become two child lines each with its own length and bar count: never one
+    averaged line and never a filled-in missing operand (CUL-04, D-05, D-06)."""
+    from kcs_core import ops, takeoff
+
+    run_dir = _culvert_run(tmp_path, dict(_STEEL_VALUES))
+    bindings = [
+        _steel_binding("thep-d16-than-v1"),
+        _steel_binding("thep-d16-than-v2", "bar_count_b", "cutting_length_b"),
+        _steel_binding(
+            "thep-d16-than-v3",
+            cutting_length="khong-co-that",
+            note="thiếu chiều dài cắt: chờ, không điền số",
+        ),
     ]
     assert ops.op_culvert_takeoff_propose(str(run_dir), bindings)["status"] == "ok"
     results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
-    assert results["lines"][0]["raw"] == "11.00"
+    lines = {line["scope_id"]: line for line in results["lines"]}
+    assert set(lines) == {"thep-d16-than-v1", "thep-d16-than-v2", "thep-d16-than-v3"}
+    # D-06: each variant keeps its OWN length × its OWN bar count (no average)
+    assert lines["thep-d16-than-v1"]["raw"] == "165.0"
+    assert lines["thep-d16-than-v2"]["raw"] == "57.6"
+    assert lines["thep-d16-than-v3"]["status"] == "missing_operand"
+    assert lines["thep-d16-than-v3"]["raw"] is None
+    assert lines["thep-d16-than-v3"]["displayed"] is None
+    # D-05: the mark and the diameter ride the line as identity, not as a factor
+    assert lines["thep-d16-than-v1"]["mark"] == "16"
+    assert lines["thep-d16-than-v1"]["diameter"] == "16"
+    assert set(lines["thep-d16-than-v1"]["roles"]) == set(
+        takeoff.FORMULAS["steel_len"][0]
+    )
 
 
 def test_cul04_no_lap_or_waste_inference(tmp_path):
