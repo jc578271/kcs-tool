@@ -2,7 +2,7 @@
 
 One named-formula core over APPROVED operands: every formula parameter carries a
 role bound to a token_valid culvert_operand field, never inferred from a field id
-(D-01), and the five formulas are a closed registry (CUL-01). Quantities stay
+(D-01), and the named formulas are a closed registry (CUL-01). Quantities stay
 full-precision Decimal and are serialized as JSON strings (D-13); a rounding rule
 that is not a token_valid, engineer-approved per-unit/per-step row leaves the line
 at ``preview_unrounded`` with the missing rule named and no final total (D-14).
@@ -38,6 +38,12 @@ FORMULAS = {
     "len_area": (("length", "area"), lambda a: a["length"] * a["area"]),
     "group_count": (("unit_volume", "count"), lambda a: a["unit_volume"] * a["count"]),
     "sum_parts": (("parts",), lambda a: sum(a["parts"], Decimal(0))),
+    # CUL-04/D-05: the steel length of ONE mark in ONE component/variant — the
+    # diameter and the mark are identity on the line, never a factor of it.
+    "steel_len": (
+        ("bar_count", "cutting_length", "member_count"),
+        lambda a: a["bar_count"] * a["cutting_length"] * a["member_count"],
+    ),
 }
 
 #: The result unit each formula produces; group_count and sum_parts inherit from
@@ -48,12 +54,17 @@ _FORMULA_UNITS = {
     "len_area": "m3",
     "group_count": "m3",
     "sum_parts": None,
+    "steel_len": "m",
 }
 
 #: A formula that already counts inside itself; collapsing such a row into a
 #: group_count parent would multiply the count twice (D-02 — group_count is the
 #: only count multiplier).
-_FORMULA_COUNT_ROLES = {"rect_lwh_n": "member_count", "tri_lwh_n": "corner_count"}
+_FORMULA_COUNT_ROLES = {
+    "rect_lwh_n": "member_count",
+    "tri_lwh_n": "corner_count",
+    "steel_len": "member_count",
+}
 
 #: Formulas that roll other lines up and therefore can never be a group member.
 _ROLLUP_FORMULAS = ("group_count", "sum_parts")
@@ -354,6 +365,11 @@ def propose_lines(run_dir, bindings) -> dict:
                 "material": material,
                 "component": component,
                 "end": raw.get("end"),
+                # D-05: the steel mark and its diameter are IDENTITY — the line
+                # says which ký hiệu in which cấu kiện this length belongs to.
+                # They are never FORMULAS roles and never multiply anything.
+                "mark": str(raw.get("mark") or ""),
+                "diameter": str(raw.get("diameter") or ""),
                 "dot_ids": [str(d) for d in (raw.get("dot_ids") or [])],
                 "formula": formula,
                 "roles": {str(k): dict(v) for k, v in roles.items()},
@@ -378,14 +394,17 @@ def propose_lines(run_dir, bindings) -> dict:
 
 
 def _collapse_key(group: dict) -> str:
-    """The D-02 đốt identity: material, component, end, the named formula and the
-    operand SOURCE of every role (never a re-resolved number, never the display
-    name). Two rows reading different sources are never the same đốt."""
+    """The D-02 đốt identity: material, component, end, mark, diameter, the named
+    formula and the operand SOURCE of every role (never a re-resolved number,
+    never the display name). Two rows reading different sources are never the same
+    đốt; two steel marks or diameters are never one line either (D-05/D-06)."""
     return json.dumps(
         [
             group.get("material"),
             group.get("component"),
             group.get("end"),
+            group.get("mark"),
+            group.get("diameter"),
             group.get("formula"),
             sorted(
                 (role, json.dumps(ref, sort_keys=True, ensure_ascii=False))
@@ -867,6 +886,8 @@ def _state_line(group: dict, status: str, reason, locator=None) -> dict:
         "material": group.get("material"),
         "component": group.get("component"),
         "end": group.get("end"),
+        "mark": group.get("mark") or "",
+        "diameter": group.get("diameter") or "",
         "dot_ids": list(group.get("dot_ids") or []),
         "formula": group.get("formula"),
         "roles": {},
@@ -904,6 +925,8 @@ def _compute_line(
         "material": group.get("material"),
         "component": group.get("component"),
         "end": group.get("end"),
+        "mark": group.get("mark") or "",
+        "diameter": group.get("diameter") or "",
         "dot_ids": list(group.get("dot_ids") or []),
         "formula": formula,
         "roles": roles_out,
