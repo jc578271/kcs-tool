@@ -661,38 +661,188 @@ def test_cul04_steel_length_and_variant_split(tmp_path):
 
 
 def test_cul04_no_lap_or_waste_inference(tmp_path):
-    """No lap length, hook, waste percentage or stock-bar count is added to a
-    steel line (CUL-04, D-05/D-06, T-11-06)."""
-    from kcs_core import takeoff
+    """No lap length, hook, waste percentage, stock-bar count or purchase
+    quantity is added to a steel line — the computed length is the geometric
+    product of the three approved roles and nothing else (CUL-04, D-05/D-06,
+    T-11-06)."""
+    from kcs_core import ops, takeoff
 
     code = _takeoff_code(takeoff).casefold()
     for forbidden in ("lap_length", "waste", "roundup", "11.7", "stock_length"):
         assert forbidden not in code, forbidden
 
+    run_dir = _culvert_run(tmp_path, dict(_STEEL_VALUES))
+    assert ops.op_culvert_takeoff_propose(
+        str(run_dir), [_steel_binding("thep-d16-than-v1")]
+    )["status"] == "ok"
+    line = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"][
+        "lines"
+    ][0]
+    assert line["raw"] == "165.0"
+    names = " ".join(line).casefold()
+    for forbidden in ("lap", "hook", "waste", "stock", "purchase", "dat_hang"):
+        assert forbidden not in names, forbidden
+    assert set(line["roles"]) == set(takeoff.FORMULAS["steel_len"][0])
+
 
 def test_cul05_mass_with_approved_table(tmp_path):
-    """kg = total length × the approved kg/m row for that diameter; tấn appears
-    only at the summary and one displayed unit never creates a second quantity
+    """kg = the line's total length × the APPROVED kg/m row for that diameter;
+    the diameter summary shows the kg quantity with tấn as a display of that
+    same kg — one displayed unit never creates a second amount to add
     (CUL-05, D-07, D-08)."""
+    from decimal import Decimal
+
     from kcs_core import ops
 
-    run_dir = _culvert_run(tmp_path)
+    run_dir = _culvert_run(tmp_path, dict(_STEEL_VALUES))
     kgm = [
         {"diameter": "16", "kg_per_m": "1.578", "source": {"sheet": "KL thep", "address": "W4"}}
     ]
     assert ops.op_culvert_rule_propose(str(run_dir), "kgm", rules=json.dumps(kgm))["status"] == "ok"
     assert ops.op_culvert_rule_approve(str(run_dir), "kgm", RV)["status"] == "ok"
-    assert ops.op_culvert_takeoff_propose(str(run_dir), BINDINGS)["status"] == "ok"
+    rounding = [
+        {"unit": "m", "step": "line", "places": 2, "mode": "ROUND_HALF_UP",
+         "basis": {"sheet": "KL thep", "address": "M4", "note": "caller override (D-13)"},
+         "examples": [{"raw": "165.0"}]},
+    ]
+    assert ops.op_culvert_rule_propose(
+        str(run_dir), "rounding", rules=json.dumps(rounding)
+    )["status"] == "ok"
+    assert ops.op_culvert_rule_approve(str(run_dir), "rounding", RV)["status"] == "ok"
+    assert ops.op_culvert_takeoff_propose(
+        str(run_dir), [_steel_binding("thep-d16-than-v1")]
+    )["status"] == "ok"
     results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
-    assert results["lines"][0].get("kg") is not None
+    line = results["lines"][0]
+    assert line["status"] == "ok"
+    assert line["raw"] == "165.0"
+    assert line["displayed"] == "165.00"
+    assert line["diameter"] == "16"
+    assert line["kg_per_m"] == "1.578"
+    assert line["kg"] == "260.3700"
+    assert results["totals"] == {"m": "165.0"}
+    mass = results["mass"]
+    assert mass["kg"] == "260.3700"
+    assert mass["by_diameter"][0]["diameter"] == "16"
+    assert mass["by_diameter"][0]["length_m"] == "165.0"
+    assert mass["by_diameter"][0]["kg_per_m"] == "1.578"
+    assert mass["by_diameter"][0]["kg"] == "260.3700"
+    # D-08: tấn is a DISPLAY of the same kg (÷1000), never a second addend
+    assert Decimal(mass["tan"]) == Decimal(mass["kg"]) / Decimal(1000)
+    assert Decimal(mass["tan"]) != Decimal(mass["kg"])
 
 
 def test_cul05_missing_table_reports_missing_mass(tmp_path):
-    """Without an approved kg/m table the steel line reports missing_mass with
-    length only — no kg, no tấn and never a fabricated 0 (CUL-05, D-07)."""
-    from kcs_core import takeoff
+    """Without a token_valid kg/m row for the line's diameter the steel line
+    reports missing_mass with the LENGTH only — no kg key, no tấn, never a
+    fabricated 0 and no empty mass summary (CUL-05, D-07, T-11-06)."""
+    from kcs_core import ops, takeoff
 
     assert "missing_mass" in takeoff.LINE_STATUS
+    run_dir = _culvert_run(tmp_path, dict(_STEEL_VALUES))
+    assert ops.op_culvert_takeoff_propose(
+        str(run_dir), [_steel_binding("thep-d16-than-v1")]
+    )["status"] == "ok"
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    line = results["lines"][0]
+    assert line["status"] == "missing_mass"
+    assert line["raw"] == "165.0"
+    assert line["displayed"] is None
+    assert "kg" not in line and "kg_per_m" not in line
+    assert results["mass"] is None
+    assert results["totals"] is None
+    assert results["missing_rule"] == "kgm"
+
+    # an approved table with no row for THIS diameter is the same state: the
+    # engineer's table never invents a row (CUL-05, D-07)
+    kgm = [
+        {"diameter": "20", "kg_per_m": "2.466", "source": {"sheet": "KL thep", "address": "W5"}}
+    ]
+    assert ops.op_culvert_rule_propose(str(run_dir), "kgm", rules=json.dumps(kgm))["status"] == "ok"
+    assert ops.op_culvert_rule_approve(str(run_dir), "kgm", RV)["status"] == "ok"
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    assert results["lines"][0]["status"] == "missing_mass"
+    assert "kg" not in results["lines"][0]
+    assert results["mass"] is None
+
+
+#: The persisted xlsx cell records the D-07 discovery reads: a diameter token in
+#: one column of a row with the kg/m value in the next (KM122 W4:X17 is a lead,
+#: never a literal — RESEARCH A5/Pitfall 8).
+_KGM_CELLS = [
+    {"id": "bbbbbbbb-x-KL thep-W4", "sheet": "KL thep", "address": "W4", "raw": "D16", "value": None},
+    {"id": "bbbbbbbb-x-KL thep-X4", "sheet": "KL thep", "address": "X4", "raw": None, "value": "1.578"},
+    {"id": "bbbbbbbb-x-KL thep-W5", "sheet": "KL thep", "address": "W5", "raw": "20", "value": None},
+    {"id": "bbbbbbbb-x-KL thep-X5", "sheet": "KL thep", "address": "X5", "raw": None, "value": "2.466"},
+]
+
+
+def _kgm_evidence(run_dir) -> Path:
+    return _write_json(
+        Path(run_dir) / "culvert" / "xlsx" / "bbbbbbbb-KL thep.json",
+        {
+            "source": "<synthetic>",
+            "sha256": "b" * 64,
+            "sheet": "KL thep",
+            "excerpt": "per-cell data excerpt (not an Excel screenshot; D-08)",
+            "cells": _KGM_CELLS,
+        },
+    )
+
+
+def _kgm_json(run_dir) -> dict:
+    return json.loads(
+        (Path(run_dir) / "culvert" / "rules" / "kgm.json").read_text(encoding="utf-8")
+    )
+
+
+def test_cul05_discover_kgm_from_persisted_cells(tmp_path):
+    """D-07 discovery pairs a diameter cell with its numeric neighbour in the
+    PERSISTED evidence store only — never openpyxl, never the source workbook —
+    and writes rules/kgm.json as a PROPOSAL with source locators: a table sitting
+    in the dossier is never an approval, and an empty survey invents no row
+    (CUL-05, D-07, T-11-10)."""
+    from kcs_core import ops, takeoff
+
+    run_dir = _culvert_run(tmp_path, dict(_STEEL_VALUES))
+    _kgm_evidence(run_dir)
+    assert ops.op_culvert_rule_discover_kgm(str(run_dir))["status"] == "ok"
+    stored = _kgm_json(run_dir)
+    assert stored["kind"] == "kgm"
+    assert stored["status"] == "proposed"
+    assert [(r["diameter"], r["kg_per_m"]) for r in stored["rules"]] == [
+        ("16", "1.578"),
+        ("20", "2.466"),
+    ]
+    assert stored["rules"][0]["locator"] == {
+        "sheet": "KL thep",
+        "address": "X4",
+        "diameter_address": "W4",
+    }
+    assert stored["source_locators"] == [
+        {"sheet": "KL thep", "address": "X4", "file_sha": "b" * 64},
+        {"sheet": "KL thep", "address": "X5", "file_sha": "b" * 64},
+    ]
+    assert not [row for row in _approvals(run_dir) if row.get("gate") == "culvert_rule"]
+
+    # the discovered table is not usable for mass until the engineer approves it
+    assert ops.op_culvert_takeoff_propose(
+        str(run_dir), [_steel_binding("thep-d16-than-v1")]
+    )["status"] == "ok"
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    assert results["lines"][0]["status"] == "missing_mass"
+    assert results["mass"] is None
+
+    # the diameter→kg/m table lives in the dossier, never in the module
+    code = _takeoff_code(takeoff)
+    for literal in ("1.578", "2.466", "0.888", "7.85"):
+        assert literal not in code, literal
+
+    # an empty survey is a proposal with rules []: no row is invented (D-07)
+    empty_run = _culvert_run(tmp_path, dict(_STEEL_VALUES))
+    assert ops.op_culvert_rule_discover_kgm(str(empty_run))["status"] == "ok"
+    assert _kgm_json(empty_run)["rules"] == []
+    assert _kgm_json(empty_run)["status"] == "proposed"
 
 
 # ---------------------------------------------------------------------------
