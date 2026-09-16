@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 4
+open_count: 5
 waived_count: 0
 fixed_count: 0
-total_count: 4
-last_updated: 2026-09-14T05:08:48.831Z
+total_count: 5
+last_updated: 2026-09-16T11:45:49.341Z
 ---
 
 # Broken Windows Ledger
@@ -19,6 +19,7 @@ last_updated: 2026-09-14T05:08:48.831Z
 | 2 | 08 | deviation | .planning/phases/08-carryover-gates-and-agy-tracer/evidence/UAT-01-outcome.md | 104 | D-16-UAT-D06-preview.md claimed by the AGY session was never persisted on disk; sign-off bound to in-session review + hash-bound approvals row; gaps named not fabricated (UAT-01-outcome 7.1) | open |  | 2026-09-09T10:09:10.184Z |  |
 | 3 | 08 | deviation | .planning/phases/08-carryover-gates-and-agy-tracer/evidence/AGY-01-tracer-record.md | 119 | Session screenshots never saved to repo; evidence/screenshots/ empty — honest gap carried from 08-04 | open |  | 2026-09-09T10:09:10.545Z |  |
 | 4 | 10 | skipped-test | tests/test_ocr_runtime.py | 181 | test_ocr_mapping_unrotated_rotation270 skips on this machine (no vie/eng tessdata); runs after the D-09 per-user install (10-04) | open |  | 2026-09-14T05:08:48.831Z |  |
+| 5 | 11 | lint-warning | tests/test_kcs_mcp.py | 823 | pre-existing ruff E741 ambiguous variable name 'l' (predates 11-02; out of scope, left untouched) | open |  | 2026-09-16T11:45:49.341Z |  |
 
 ````json
 [
@@ -69,6 +70,19 @@ last_updated: 2026-09-14T05:08:48.831Z
     "reason": "",
     "recorded_at": "2026-09-14T05:08:48.831Z",
     "resolved_at": null
+  },
+  {
+    "id": 5,
+    "kind": "lint-warning",
+    "phase": "11",
+    "file": "tests/test_kcs_mcp.py",
+    "line": 823,
+    "description": "pre-existing ruff E741 ambiguous variable name 'l' (predates 11-02; out of scope, left untouched)",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-16T11:45:49.341Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
   }
 ]
 ````

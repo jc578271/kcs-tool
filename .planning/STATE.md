@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 11
 current_phase_name: Culvert Takeoff
-current_plan: 2
+current_plan: 3
 status: executing
-stopped_at: Completed 11-01-PLAN.md
-last_updated: "2026-09-16T11:14:07.652Z"
+stopped_at: Completed 11-02-PLAN.md
+last_updated: "2026-09-16T11:46:06.663Z"
 last_activity: 2026-09-16
 last_activity_desc: Phase 11 execution started
-state_head: 1fe036ebe14a4c465560d4e119b019ab0084b88e
+state_head: 6b0d9d88f30b22fe9eb2ced0be34c742d7af1567
 progress:
   total_phases: 6
   completed_phases: 3
   total_plans: 22
-  completed_plans: 18
+  completed_plans: 19
   percent: 50
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-09-11)
 ## Current Position
 
 Phase: 11 (Culvert Takeoff) — EXECUTING
-Current Plan: 2
+Current Plan: 3
 Total Plans in Phase: 5
 Current Phase: 11
 Status: Ready to execute
@@ -126,6 +126,7 @@ Progress: [█████░░░░░] 50% (milestone v1.1)
 | Phase 10 P04 | 20min active | 2 tasks | 6 files |
 | Phase 10 P05 | 7min | 2 tasks | 2 files |
 | Phase 11 P01 | 28min | 3 tasks | 7 files |
+| Phase 11 P02 | 18min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -287,6 +288,10 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 11]: Line unit derived from _FORMULA_UNITS, not stored in lines.json, keeping the pinned group shape exact
 - [Phase 11]: Preview branches return the raw Decimal so sum_parts resolves children; only ok lines accumulate into totals
 - [Phase 11]: Rounding table usable only with a token_valid culvert_rule rounding row AND a row carrying both places and mode; disagreeing rows raise TakeoffError
+- [Phase 11]: D-02 collapse identity is the operand source (evidence_id/field_id/unit per role), never a re-resolved number: two rows reading different sources never merge and a shared display name alone neither merges nor splits
+- [Phase 11]: A row whose formula already carries a count role or names no đốt mã refuses the whole proposal instead of collapsing — group_count stays the only count multiplier
+- [Phase 11]: A rollup=part line keeps its own raw but is excluded from the total, so a part's arithmetic stays inspectable without being summed twice
+- [Phase 11]: Exclusions persist only {identity, status, locator, note}: an exclusion can never be read as a quantity, and an out-of-scope item without a source locator is refused
 
 ### Pending Todos
 
@@ -324,6 +329,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-16T11:14:07.598Z
-Stopped at: Completed 11-01-PLAN.md
+Last session: 2026-09-16T11:45:59.414Z
+Stopped at: Completed 11-02-PLAN.md
 Resume file: None

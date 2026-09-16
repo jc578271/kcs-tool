@@ -51,13 +51,13 @@ Mỗi ID dưới đây phải được ánh xạ đúng một phase bắt đầu
 ### E. Khối lượng cống theo cấu kiện và vật liệu
 
 - [x] **CUL-01**: Kỹ sư tính bê tông C30 thân cống theo cấu kiện/đốt từ kích thước, tiết diện, phần vát và số lượng đã xác nhận, xem công thức có tên cùng toán hạng mỗi dòng; không lấy tổng Excel hay AEA nền làm công thức cống.
-- [ ] **CUL-02**: Kỹ sư tính C25 đầu cống và C16 gia cố đúng cấu kiện, chiều dày và phạm vi đầu thượng/hạ lưu đã xác nhận; ghi chú “cả 2 đầu” không được tự nhân đôi phạm vi một đầu hoặc tự thêm móng giật cấp.
-- [ ] **CUL-03**: Kỹ sư tính C8 lót và đá dăm đệm từ phạm vi, chiều dày và số lượng đã xác nhận, tách thành từng vật liệu và giữ công thức/đơn vị m³ có thể kiểm tra.
+- [x] **CUL-02**: Kỹ sư tính C25 đầu cống và C16 gia cố đúng cấu kiện, chiều dày và phạm vi đầu thượng/hạ lưu đã xác nhận; ghi chú “cả 2 đầu” không được tự nhân đôi phạm vi một đầu hoặc tự thêm móng giật cấp.
+- [x] **CUL-03**: Kỹ sư tính C8 lót và đá dăm đệm từ phạm vi, chiều dày và số lượng đã xác nhận, tách thành từng vật liệu và giữ công thức/đơn vị m³ có thể kiểm tra.
 - [ ] **CUL-04**: Kỹ sư tính chiều dài cốt thép theo ký hiệu, đường kính, số thanh, chiều dài cắt và số cấu kiện/đốt từ bảng đã duyệt; không tự suy diễn nối chồng, hao hụt, chiều dài neo hoặc số thanh thiếu.
 - [ ] **CUL-05**: Kỹ sư nhận khối lượng thép kg/tấn từ chiều dài cùng bảng kg/m có nguồn và phiên bản được duyệt; thiếu bảng thì báo thiếu khối lượng, chỉ được cung cấp kết quả chiều dài với giới hạn rõ ràng, không mặc nhiên dùng một bảng TCVN suy đoán.
 - [ ] **CUL-06**: Kỹ sư tính vật liệu mối nối theo loại và số mối đã xác nhận, giữ đơn vị gốc của waterstop, bitum, thép/ống/nắp/cao su; mọi chuyển đổi tấm–m², lít, mét, cái hoặc đơn vị mua phải có dữ liệu và quy tắc được duyệt.
 - [x] **CUL-07**: Kỹ sư xem và duyệt quy tắc làm tròn riêng cho m³, mét, kg/tấn và đơn vị mua trước khi chốt kết quả; tính toán dùng Decimal, giữ độ chính xác trung gian và lưu JSON dạng chuỗi, không áp mặc định quy tắc AEA 2 số lẻ cho cống.
-- [ ] **CUL-08**: Kỹ sư thấy vữa M100, móng giật cấp C25 và hạng mục nhận ra ngoài phạm vi trên danh sách loại trừ có nguồn; chúng mang `observed_out_of_scope`, không bị biến thành 0 đã tính hoặc âm thầm cộng vào tổng v1.1.
+- [x] **CUL-08**: Kỹ sư thấy vữa M100, móng giật cấp C25 và hạng mục nhận ra ngoài phạm vi trên danh sách loại trừ có nguồn; chúng mang `observed_out_of_scope`, không bị biến thành 0 đã tính hoặc âm thầm cộng vào tổng v1.1.
 
 ### F. Đối chiếu và bộ tham chiếu được duyệt
 
@@ -168,13 +168,13 @@ Giữ backlog cũ, chưa ánh xạ vào roadmap v1.1. `PDF-01` đã được nâ
 | PDF-08 | Phase 10 | Complete |
 | PDF-09 | Phase 10 | Complete |
 | CUL-01 | Phase 11 | Complete |
-| CUL-02 | Phase 11 | Pending |
-| CUL-03 | Phase 11 | Pending |
+| CUL-02 | Phase 11 | Complete |
+| CUL-03 | Phase 11 | Complete |
 | CUL-04 | Phase 11 | Pending |
 | CUL-05 | Phase 11 | Pending |
 | CUL-06 | Phase 11 | Pending |
 | CUL-07 | Phase 11 | Complete |
-| CUL-08 | Phase 11 | Pending |
+| CUL-08 | Phase 11 | Complete |
 | REC-01 | Phase 12 | Pending |
 | REC-02 | Phase 12 | Pending |
 | REC-03 | Phase 12 | Pending |
