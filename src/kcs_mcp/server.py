@@ -846,6 +846,23 @@ def culvert_rule_approve(run: str, kind: str, reviewer: str) -> str:
 
 
 @mcp.tool()
+def culvert_convention_units(
+    run: str, region_id: str, units: list[dict] | str
+) -> str:
+    """Record the engineer's UNIT on one stored convention table (D-13, 11-05):
+    units is a list of {column_id, unit} (or one unit name for a single-column
+    table) and every unit/column_id is validated FIRST against the closed
+    CONVENTION_UNITS set and the stored table — an unknown name refuses the
+    whole call and writes nothing. The table is rewritten with a before/after
+    preview, so the convention token and every operand view over it must be
+    re-approved (MAP-06); this is an EDIT — no ledger row and no approval is
+    recorded (D-11)."""
+    return _dumps(
+        ops.op_culvert_convention_units(run, region_id, units, driver="mcp")
+    )
+
+
+@mcp.tool()
 async def host_probe(run: str, ctx: Context, root: str | None = None) -> str:
     """Probe the connected client for MCP elicitation support and record the
     observation verbatim into runs/<run>/host_probe.json (MAP-07, D-02, D-11).

@@ -1512,6 +1512,7 @@ def test_stale_token_invalidates_dependent_lines(tmp_path):
     """An operand/rule edit re-hashes the persisted artifact and stale-dates
     every dependent approval (MAP-06, T-11-02)."""
     from kcs_core import ops
+    from kcs_core.audit import _current_hashes, _decision_key, classify_decisions
 
     run_dir = _culvert_run(tmp_path)
     assert ops.op_culvert_takeoff_propose(str(run_dir), BINDINGS)["status"] == "ok"
@@ -1520,11 +1521,40 @@ def test_stale_token_invalidates_dependent_lines(tmp_path):
     )["status"] == "ok"
     assert ops.op_culvert_rule_approve(str(run_dir), "rounding", RV)["status"] == "ok"
     assert ops.op_culvert_takeoff_approve(str(run_dir), "c30-body-g1", RV)["status"] == "ok"
+
+    def decision(key: str) -> str:
+        """The LATEST decision for one audit key: the ledger is append-only, so
+        a re-approve lands as a new row and only the last one speaks (MAP-06)."""
+        history = classify_decisions(
+            {"approvals": _approvals(run_dir)}, _current_hashes(Path(run_dir))
+        )
+        rows = [h for h in history if _decision_key("approvals", h) == key]
+        assert rows, key
+        return rows[-1]["decision"]
+
+    takeoff_key = "culvert:takeoff:c30-body-g1"
+    assert decision(takeoff_key) == "effective"
+    assert decision("culvert:rule:rounding") == "effective"
+
+    # a group edit rewrites lines.json: the hash moves, so the takeoff row over
+    # the OLD group content is stale until the group is approved again (D-15)
+    assert ops.op_culvert_takeoff_edit(
+        str(run_dir),
+        [{"scope_id": "c30-body-g1", "op": "set_note", "payload": "sửa đốt"}],
+    )["status"] == "ok"
+    assert decision(takeoff_key) == "stale"
+    assert ops.op_culvert_takeoff_approve(str(run_dir), "c30-body-g1", RV)["status"] == "ok"
+    assert decision(takeoff_key) == "effective"
+
+    # and a rewritten rule table stale-dates its OWN culvert_rule row (the line
+    # groups hold operand refs, not the rule, so their row is untouched)
     stored = json.loads(
         (Path(run_dir) / "culvert" / "rules" / "rounding.json").read_text(encoding="utf-8")
     )
     stored["rules"][0]["places"] = 2
     _write_json(Path(run_dir) / "culvert" / "rules" / "rounding.json", stored)
+    assert decision("culvert:rule:rounding") == "stale"
+    assert decision(takeoff_key) == "effective"
     results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
     assert results["status"] == "preview_unrounded"
     assert results["missing_rule"] == "rounding"

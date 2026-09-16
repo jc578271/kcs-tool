@@ -16,6 +16,7 @@ from kcs_core.ops import (
     op_check,
     op_culvert_convention_approve,
     op_culvert_convention_propose,
+    op_culvert_convention_units,
     op_culvert_edit,
     op_culvert_extract_approve,
     op_culvert_operand_approve,
@@ -410,6 +411,12 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
     if args.approve_convention:
         return render_envelope(
             op_culvert_convention_approve(args.run, args.evidence_id, args.reviewer)
+        )
+    if args.convention_units:
+        return render_envelope(
+            op_culvert_convention_units(
+                args.run, args.region_id or args.evidence_id, args.units
+            )
         )
     if args.approve_operand:
         return render_envelope(
@@ -929,6 +936,16 @@ def build_parser() -> argparse.ArgumentParser:
         "no extract/operand row (PDF-06, D-13, MAP-05)",
     )
     culvert_action.add_argument(
+        "--convention-units",
+        action="store_true",
+        help="record the engineer's UNIT on the stored convention table of "
+        "--region-id (or --evidence-id) from --units (JSON list of "
+        "{column_id, unit}, or one unit name for a single-column table): every "
+        "unit must be in the closed CONVENTION_UNITS set and every column_id "
+        "must exist, otherwise nothing is written; the table is rewritten with "
+        "a before/after preview and no approval is recorded (D-13, MAP-06)",
+    )
+    culvert_action.add_argument(
         "--approve-operand",
         action="store_true",
         help="approve operand reading of --field-ids on an extract-confirmed "
@@ -1099,6 +1116,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--kind",
         choices=["kgm", "conversion", "rounding"],
         help="rule table kind (--rule-propose/--rule-approve; D-07, D-12, D-13)",
+    )
+    p_culvert.add_argument(
+        "--units",
+        help="convention units JSON (--convention-units): list of {column_id, "
+        "unit} or one unit name (D-13)",
     )
     p_culvert.add_argument(
         "--rules",

@@ -304,6 +304,7 @@ INTEGRATE_TOOLS = {
     "culvert_grid_edit",
     "culvert_convention_propose",
     "culvert_convention_approve",
+    "culvert_convention_units",
     "culvert_operand_approve",
     "culvert_takeoff_propose",
     "culvert_takeoff_compute",
