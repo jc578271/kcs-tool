@@ -824,6 +824,18 @@ def culvert_rule_propose(
 
 
 @mcp.tool()
+def culvert_rule_discover_kgm(run: str) -> str:
+    """D-07 discovery of the diameter→kg/m table in the engineer's document set
+    (CUL-05): the pairs are read from the PERSISTED run/culvert/xlsx cell
+    records only — never a freshly opened workbook, never a standard or
+    theoretical weight — and written to rules/kgm.json as a PROPOSAL with the
+    source locator of every paired cell. A table in the dossier is never an
+    approval: this appends no ledger row and approval stays culvert_rule_approve
+    with kind kgm (D-11)."""
+    return _dumps(ops.op_culvert_rule_discover_kgm(run))
+
+
+@mcp.tool()
 def culvert_rule_approve(run: str, kind: str, reviewer: str) -> str:
     """Approve ONE rule table kind (official; explicit reviewer required,
     driver=mcp, MAP-05): the culvert_rule row hashes the stored

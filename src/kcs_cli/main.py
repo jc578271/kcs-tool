@@ -30,6 +30,7 @@ from kcs_core.ops import (
     op_culvert_region_propose,
     op_culvert_reject,
     op_culvert_rule_approve,
+    op_culvert_rule_discover_kgm,
     op_culvert_rule_propose,
     op_culvert_scope_approve,
     op_culvert_scope_propose,
@@ -432,6 +433,8 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
         return render_envelope(
             op_culvert_rule_propose(args.run, args.kind, rules=args.rules)
         )
+    if args.rule_discover_kgm:
+        return render_envelope(op_culvert_rule_discover_kgm(args.run))
     if args.rule_approve:
         return render_envelope(
             op_culvert_rule_approve(args.run, args.kind, args.reviewer)
@@ -825,7 +828,7 @@ def build_parser() -> argparse.ArgumentParser:
         "culvert",
         help="culvert evidence (Phase 09) and takeoff (Phase 11): propose fields, "
         "extract-approve, reject, edit, propose/compute/approve/edit takeoff lines, "
-        "list exclusions and propose/approve rule tables",
+        "list exclusions and propose/approve/discover rule tables",
     )
     p_culvert.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
     culvert_action = p_culvert.add_mutually_exclusive_group(required=True)
@@ -977,6 +980,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="propose the --kind rule table (kgm/conversion/rounding); for "
         "rounding without --rules the D-13 survey of the persisted evidence store "
         "IS the proposal and selects no places or mode (D-07, D-12, D-13)",
+    )
+    culvert_action.add_argument(
+        "--rule-discover-kgm",
+        action="store_true",
+        help="D-07 discovery: pair every diameter cell with the numeric cell "
+        "beside it in the persisted run/culvert/xlsx records and propose "
+        "run/culvert/rules/kgm.json with source locators; a discovered table is "
+        "never approved here, no standard weight is substituted and an empty "
+        "scan proposes no row (CUL-05)",
     )
     culvert_action.add_argument(
         "--rule-approve",

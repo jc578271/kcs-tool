@@ -2595,6 +2595,54 @@ def op_culvert_rule_propose(run: str, kind, rules=None) -> dict:
     )
 
 
+def op_culvert_rule_discover_kgm(run: str) -> dict:
+    """Discover the diameter→kg/m table inside the engineer's document set
+    (CUL-05, D-07): the pairs come from the PERSISTED cell records of
+    run/culvert/xlsx/*.json, never from a hard-coded standard and never from a
+    freshly opened workbook. The result is written to rules/kgm.json as a
+    PROPOSAL with the source locator of every paired cell, so this op appends no
+    ledger row — the existence of a table in the dossier is never an approval
+    (D-11), and approval stays --rule-approve --kind kgm."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        payload = takeoff.discover_kgm(run_dir)
+    except (TakeoffError, CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    triple = _proposal_triple(
+        payload,
+        (
+            f"culvert kgm rule discovery ({payload['version']}): "
+            f"{len(payload['rules'])} diameter row(s) paired from "
+            f"{len(payload['source_locators'])} persisted cell record(s), no "
+            "standard weight substituted and nothing approved (CUL-05, D-07)"
+            + (
+                f"; {len(payload['conflicts'])} diameter(s) carry conflicting "
+                "kg/m values and stay unresolved (D-07)"
+                if payload["conflicts"]
+                else ""
+            )
+        ),
+    )
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=[str(run_dir / "culvert" / "rules" / "kgm.json")],
+        checkpoints=[
+            {
+                "gate": "culvert_rule",
+                "kind": "kgm",
+                "action": "approve",
+                **triple,
+            }
+        ],
+    )
+
+
 def op_culvert_rule_approve(run: str, kind, reviewer=None, driver: str = "cli") -> dict:
     """Approve ONE rule table kind (official, D-07/D-12/D-13): the reviewer gate
     runs first, then the culvert_rule row hashes the stored rules/{kind}.json, so a
