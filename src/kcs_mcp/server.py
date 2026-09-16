@@ -790,6 +790,28 @@ def culvert_takeoff_approve(run: str, scope_id: str, reviewer: str) -> str:
 
 
 @mcp.tool()
+def culvert_takeoff_edit(run: str, patches: list[dict] | None = None) -> str:
+    """Batch-edit the takeoff line groups (D-15, MAP-06): every {scope_id, op,
+    payload} patch is validated against the persisted groups FIRST, so an unknown
+    scope_id or op refuses the whole list and nothing is half-rewritten. A
+    rewritten group re-hashes its own culvert_takeoff token, so the edit
+    stale-dates that scope alone. No ledger row — an edit is not an approval
+    (D-11)."""
+    return _dumps(ops.op_culvert_takeoff_edit(run, patches))
+
+
+@mcp.tool()
+def culvert_takeoff_exclusions(run: str, items: list[dict] | None = None) -> str:
+    """List the identities observed in the dossier that are NOT culvert geometry
+    (CUL-08, D-16): vữa M100, móng giật cấp C25, a foreign identity or a workbook
+    adjustment literal. Each item carries its own status
+    (observed_out_of_scope | adjustment_note) and source locator; only the four
+    listing keys are stored, so an exclusion is never a quantity and compute
+    omits every listed identity from the totals."""
+    return _dumps(ops.op_culvert_takeoff_exclusions(run, items))
+
+
+@mcp.tool()
 def culvert_rule_propose(
     run: str, kind: str, rules: list[dict] | None = None
 ) -> str:

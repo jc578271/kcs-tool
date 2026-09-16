@@ -681,7 +681,9 @@ async def test_parity_culvert_takeoff_edit(tmp_path):
     edited_bytes = (run_dir / "culvert" / "takeoff" / "lines.json").read_bytes()
     stored = json.loads(edited_bytes)
     assert stored["groups"][0]["note"] == "đã sửa"
-    assert summary_hash(stored["groups"][0]) == op_env["data"]["payload_hash"]
+    # the edit re-hashes the rewritten artifact, so the group is no longer the
+    # content its culvert_takeoff token approved (MAP-06)
+    assert summary_hash(stored) == op_env["data"]["canonical_payload"]["new_hash"]
 
     assert ops.op_culvert_takeoff_propose(str(run_dir), bindings)["status"] == "ok"
     assert cli_main.main(
@@ -712,10 +714,10 @@ async def test_parity_culvert_takeoff_edit(tmp_path):
         )
     mcp_env = json.loads(result.content[0].text)
     assert mcp_env["status"] == "ok", mcp_env
+    approvals = run_dir / "approvals.json"
+    rows = json.loads(approvals.read_text(encoding="utf-8")) if approvals.exists() else []
     assert not [
-        row
-        for row in json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
-        if str(row.get("gate") or "").startswith("culvert_takeoff")
+        row for row in rows if str(row.get("gate") or "").startswith("culvert_takeoff")
     ]
 
 

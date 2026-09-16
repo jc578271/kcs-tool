@@ -35,6 +35,8 @@ from kcs_core.ops import (
     op_culvert_scope_propose,
     op_culvert_takeoff_approve,
     op_culvert_takeoff_compute,
+    op_culvert_takeoff_edit,
+    op_culvert_takeoff_exclusions,
     op_culvert_takeoff_propose,
     op_culvert_xlsx_read,
     op_confirm,
@@ -422,6 +424,10 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
         return render_envelope(
             op_culvert_takeoff_approve(args.run, args.scope_id, args.reviewer)
         )
+    if args.takeoff_edit:
+        return render_envelope(op_culvert_takeoff_edit(args.run, args.patches))
+    if args.takeoff_exclusions:
+        return render_envelope(op_culvert_takeoff_exclusions(args.run, args.items))
     if args.rule_propose:
         return render_envelope(
             op_culvert_rule_propose(args.run, args.kind, rules=args.rules)
@@ -818,8 +824,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_culvert = sub.add_parser(
         "culvert",
         help="culvert evidence (Phase 09) and takeoff (Phase 11): propose fields, "
-        "extract-approve, reject, edit, propose/compute/approve takeoff lines and "
-        "rule tables",
+        "extract-approve, reject, edit, propose/compute/approve/edit takeoff lines, "
+        "list exclusions and propose/approve rule tables",
     )
     p_culvert.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
     culvert_action = p_culvert.add_mutually_exclusive_group(required=True)
@@ -950,6 +956,22 @@ def build_parser() -> argparse.ArgumentParser:
         "(D-16)",
     )
     culvert_action.add_argument(
+        "--takeoff-edit",
+        action="store_true",
+        help="batch-edit the takeoff line groups with --patches (JSON list of "
+        "{scope_id, op: set_role|set_formula|set_note|set_dot_ids|drop, payload}); "
+        "every patch is validated first and a rewritten group re-hashes its own "
+        "culvert_takeoff token (D-15, MAP-06)",
+    )
+    culvert_action.add_argument(
+        "--takeoff-exclusions",
+        action="store_true",
+        help="list identities observed in the dossier that are NOT culvert "
+        "geometry from --items (JSON list of {identity, status, locator, note}) "
+        "into run/culvert/takeoff/exclusions.json; each is a state with its "
+        "source locator, omitted from every total and never a 0 (CUL-08, D-16)",
+    )
+    culvert_action.add_argument(
         "--rule-propose",
         action="store_true",
         help="propose the --kind rule table (kgm/conversion/rounding); for "
@@ -1044,7 +1066,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_culvert.add_argument(
         "--patches",
         help="patches JSON string: object with keys value/raw/status/conflict_group "
-        "(--edit) or list of {id, op, payload} (--batch-edit; MAP-06, D-15, D-16)",
+        "(--edit), list of {id, op, payload} (--batch-edit) or list of {scope_id, "
+        "op, payload} (--takeoff-edit; MAP-06, D-15, D-16)",
+    )
+    p_culvert.add_argument(
+        "--items",
+        help="exclusion items JSON list {identity, status, locator, note} "
+        "(--takeoff-exclusions; CUL-08, D-16)",
     )
     p_culvert.add_argument(
         "--bindings",

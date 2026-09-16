@@ -2304,10 +2304,12 @@ def op_culvert_operand_approve(
 
 
 # ---------------------------------------------------------------------------
-# culvert takeoff (Phase 11, CUL-01/CUL-07, D-01/D-13/D-14/D-16): named formulas
-# over approved operands plus content-hashed rule and line-group gates. A propose
-# op never appends approvals.json (D-11); a preview without a token_valid rounding
-# rule writes no culvert_takeoff row (D-14). One op per action for CLI and MCP.
+# culvert takeoff (Phase 11, CUL-01/CUL-07/CUL-08, D-01/D-13/D-14/D-15/D-16):
+# named formulas over approved operands plus content-hashed rule and line-group
+# gates. A propose or edit op never appends approvals.json (D-11); a preview
+# without a token_valid rounding rule writes no culvert_takeoff row (D-14); a
+# listed exclusion is a state with a locator, never a quantity (CUL-08). One op
+# per action for CLI and MCP.
 # ---------------------------------------------------------------------------
 
 
@@ -2457,6 +2459,83 @@ def op_culvert_takeoff_approve(
     except (OSError, ValueError) as e:
         return envelope("error", errors=[str(e)])
     return envelope("ok", artifacts=[str(run_dir / "approvals.json")])
+
+
+def op_culvert_takeoff_edit(run: str, patches=None) -> dict:
+    """Batch-edit the takeoff line groups (D-15, MAP-06): every patch is validated
+    against the persisted groups FIRST, so an unknown scope_id or op refuses the
+    whole list and nothing is half-rewritten. A rewritten group no longer matches
+    its culvert_takeoff token, which stale-dates that scope alone. No ledger row
+    is appended — an edit is not an approval (D-11)."""
+    run_dir = resolve_run(run)
+    parsed, parse_error = _takeoff_json(patches, "--patches")
+    if parse_error is not None:
+        return parse_error
+    if not parsed:
+        return envelope(
+            "error",
+            errors=[
+                "--patches JSON is required with --takeoff-edit: a list of "
+                "{scope_id, op, payload} (D-15)"
+            ],
+        )
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        edited = takeoff.edit_lines(run_dir, parsed)
+    except (TakeoffError, CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    scopes = len({str(p["scope_id"]) for p in edited["preview"]})
+    triple = _proposal_triple(
+        edited,
+        (
+            f"culvert takeoff edit: {len(edited['preview'])} patch(es) over "
+            f"{scopes} line group(s); every group is re-hashed and the untouched "
+            "groups keep their token, nothing approved (D-15, MAP-06)"
+        ),
+    )
+    return envelope("ok", data=triple, artifacts=[edited["artifact"]])
+
+
+def op_culvert_takeoff_exclusions(run: str, items=None) -> dict:
+    """List the identities observed in the dossier that are NOT culvert geometry
+    (CUL-08, D-16): vữa M100, móng giật cấp C25, a foreign identity or a workbook
+    adjustment literal. Each item carries its own status and source locator and
+    only the four listing keys are stored, so an exclusion is never a quantity.
+    Nothing is approved here (D-11) and compute omits every listed identity."""
+    run_dir = resolve_run(run)
+    parsed, parse_error = _takeoff_json(items, "--items")
+    if parse_error is not None:
+        return parse_error
+    if not parsed:
+        return envelope(
+            "error",
+            errors=[
+                "--items JSON is required with --takeoff-exclusions: a list of "
+                "{identity, status, locator, note} (CUL-08)"
+            ],
+        )
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        payload = takeoff.propose_exclusions(run_dir, parsed)
+    except (TakeoffError, CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    triple = _proposal_triple(
+        payload,
+        (
+            f"culvert takeoff exclusions: {len(payload['items'])} identity(ies) "
+            "listed out of scope with their locators, none of them summed and "
+            "nothing approved (CUL-08, D-16)"
+        ),
+    )
+    return envelope("ok", data=triple, artifacts=[str(takeoff.exclusions_path(run_dir))])
 
 
 def op_culvert_rule_propose(run: str, kind, rules=None) -> dict:
