@@ -2658,6 +2658,144 @@ def approve_conventions(run_dir: Path, region_id: str, reviewer: str, driver: st
     return row
 
 
+#: D-13 closed unit vocabulary for a convention column. A unit is what the
+#: SOURCE prints (m3, kg, tấn, Tấm...), so the ASCII foldings the OCR/xlsx
+#: token helpers already use are accepted beside the accented form. An
+#: unknown name is refused whole — this is the only write path that widens a
+#: stored column unit, and it never merges the two _UNIT_TOKENS bindings.
+CONVENTION_UNITS = frozenset(
+    {
+        "mm",
+        "cm",
+        "m",
+        "m2",
+        "m²",
+        "m3",
+        "m³",
+        "kg",
+        "g",
+        "t",
+        "tấn",
+        "tan",
+        "ton",
+        "lít",
+        "lit",
+        "cái",
+        "cai",
+        "con",
+        "chiếc",
+        "chiec",
+        "tấm",
+        "tam",
+        "thanh",
+        "bộ",
+        "bo",
+    }
+)
+
+
+def _unit_list(units) -> list:
+    """The caller's --units normalized to a list of {column_id?, unit} entries:
+    a JSON list or object, or ONE bare unit name (a JSON string or a plain
+    token). A malformed shape is a named CulvertError, never a silent skip."""
+    if isinstance(units, str):
+        text = units.strip()
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = {"unit": text}
+        units = parsed
+    if isinstance(units, dict):
+        units = [units]
+    if not isinstance(units, list) or not units:
+        raise CulvertError(
+            [
+                "--units must be a JSON list of {column_id, unit} (or one unit "
+                "name for a single-column table) (D-13)"
+            ]
+        )
+    return units
+
+
+def set_convention_units(run_dir: Path, region_id: str, units) -> dict:
+    """Record the engineer's UNIT on the stored convention table (D-13, 11-05).
+
+    ``units`` is a list of {column_id, unit} (a bare unit name is accepted for
+    one single-column table). Every column_id is validated against the stored
+    table and every unit against the closed CONVENTION_UNITS set FIRST: an
+    unknown name or column refuses the whole call and NOTHING is written. The
+    table is then rewritten with a before/after preview per column — a new hash,
+    so the culvert_convention token over the old content and every operand view
+    hashing that convention go stale (MAP-06, Pitfall 4) — and no ledger row is
+    appended: this is an edit, not an approve. approve_conventions is unchanged
+    and still rewrites nothing."""
+    run_dir = Path(run_dir)
+    entries = _unit_list(units)
+    conv = load_convention(run_dir, str(region_id))
+    columns = [c for c in conv.get("columns") or [] if isinstance(c, dict)]
+    known = [str(c.get("id") or c.get("column_id") or "") for c in columns]
+    wanted: list[tuple[dict, str]] = []
+    errors: list[str] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            errors.append(
+                "each --units entry must be a JSON object {column_id, unit} (D-13)"
+            )
+            continue
+        unit = str(entry.get("unit") or "").strip()
+        if unit not in CONVENTION_UNITS:
+            errors.append(
+                f"unknown unit {unit!r}; units: "
+                + ", ".join(sorted(CONVENTION_UNITS))
+                + " (D-13: only the engineer widens a stored unit, from this set)"
+            )
+            continue
+        column_id = str(entry.get("column_id") or "")
+        if not column_id:
+            if len(columns) != 1:
+                errors.append(
+                    f"a bare unit needs a column_id: region {region_id} has "
+                    "columns " + (", ".join(known) or "none") + " (D-13)"
+                )
+                continue
+            wanted.append((columns[0], unit))
+            continue
+        target = next(
+            (c for c in columns if str(c.get("id") or c.get("column_id") or "") == column_id),
+            None,
+        )
+        if target is None:
+            errors.append(
+                f"unknown column_id {column_id!r}; columns: "
+                + (", ".join(known) or "none")
+                + " (D-13)"
+            )
+            continue
+        wanted.append((target, unit))
+    if errors:
+        raise CulvertError(errors)
+    preview: list[dict] = []
+    for column, unit in wanted:
+        before = str(column.get("unit") or "")
+        column["unit"] = unit
+        preview.append(
+            {"column_id": str(column.get("id") or column.get("column_id") or ""),
+             "before": before,
+             "after": unit}
+        )
+    path = _convention_json_path(run_dir, str(region_id))
+    path.write_text(
+        json.dumps(conv, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return {
+        "region_id": str(region_id),
+        "new": conv,
+        "preview": preview,
+        "new_hash": summary_hash(conv),
+        "artifact": str(path),
+    }
+
+
 def _operand_view_path(run_dir: Path, evidence_id: str) -> Path:
     """operands/<evidence_id>.json — the persisted operand-eligible view the
     audit hashes as culvert:operand:{id} (traversal-shaped ids refused,

@@ -1497,13 +1497,63 @@ def test_convention_units_rewrites_and_stales(tmp_path):
     preview and stale-dates the convention/operand/takeoff tokens (11-05,
     MAP-06, T-11-02)."""
     from kcs_core import ops
+    from kcs_core.profile import token_valid
 
     run_dir = _culvert_run(tmp_path)
     assert ops.op_culvert_convention_propose(str(run_dir), "cul-length")["status"] == "ok"
+    conv_path = Path(run_dir) / "culvert" / "conventions" / "cul-length.json"
+    proposed = conv_path.read_bytes()
     assert ops.op_culvert_convention_approve(str(run_dir), "cul-length", RV)["status"] == "ok"
+    # the approve hashes the stored table and rewrites nothing (D-13)
+    assert conv_path.read_bytes() == proposed
+    ledger = _approvals(run_dir)
+
     env = ops.op_culvert_convention_units(str(run_dir), "cul-length", "m")
     assert env["status"] == "ok", env
     assert env["data"]["new"]["columns"][0]["unit"] == "m"
+    # an edit is not an approval: no ledger row is appended (D-11, MAP-06)
+    assert _approvals(run_dir) == ledger
+    stored = json.loads(conv_path.read_text(encoding="utf-8"))
+    assert stored["columns"][0]["unit"] == "m"
+    assert env["data"]["preview"][0]["before"] == "unknown"
+    assert env["data"]["preview"][0]["after"] == "m"
+
+    # the stored table moved: the row approved a moment ago no longer matches
+    # today's content, and the operand gate closes with it until the engineer
+    # re-approves the convention (MAP-06, Pitfall 4, PDF-06)
+    old_conv = json.loads(proposed.decode("utf-8"))
+    assert any(
+        token_valid(r, old_conv)
+        for r in _approvals(run_dir)
+        if r.get("gate") == "culvert_convention"
+    )
+    assert not any(
+        token_valid(r, stored)
+        for r in _approvals(run_dir)
+        if r.get("gate") == "culvert_convention"
+    )
+    closed = ops.op_culvert_operand_approve(
+        str(run_dir), "cul-length", RV, field_ids=["cul-length"]
+    )
+    assert closed["status"] == "error", closed
+    assert any("convention" in e.lower() for e in closed["errors"]), closed
+
+    # the explicit {column_id, unit} form, and the closed CONVENTION_UNITS set:
+    # an unknown unit or column is refused whole and the file stays as it was
+    env = ops.op_culvert_convention_units(
+        str(run_dir), "cul-length", json.dumps([{"column_id": "col-1", "unit": "m3"}])
+    )
+    assert env["status"] == "ok", env
+    assert env["data"]["new"]["columns"][0]["unit"] == "m3"
+    keep = conv_path.read_bytes()
+    for bad in (
+        "sào",
+        json.dumps([{"column_id": "col-1", "unit": "mét"}]),
+        json.dumps([{"column_id": "col-9", "unit": "m"}]),
+    ):
+        refused = ops.op_culvert_convention_units(str(run_dir), "cul-length", bad)
+        assert refused["status"] == "error", refused
+        assert conv_path.read_bytes() == keep  # nothing written (D-13)
 
 
 def test_pending_lists_rule_and_takeoff_gates(tmp_path):

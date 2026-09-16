@@ -2675,6 +2675,53 @@ def op_culvert_rule_approve(run: str, kind, reviewer=None, driver: str = "cli") 
     return envelope("ok", artifacts=[str(run_dir / "approvals.json")])
 
 
+def op_culvert_convention_units(
+    run: str, region_id, units, driver: str = "cli"
+) -> dict:
+    """Record the engineer's UNIT on one stored convention table (D-13, 11-05):
+    --units is a JSON list of {column_id, unit} (or one bare unit name for a
+    single-column table) and every column_id/unit is validated FIRST against the
+    stored table and the closed CONVENTION_UNITS set — an unknown name refuses
+    the whole call and writes nothing. The table is rewritten (MAP-06: the
+    convention token and every operand view over it go stale) and the
+    before/after preview rides the envelope. This is an EDIT: no ledger row is
+    appended and no convention is approved here (D-11)."""
+    run_dir = resolve_run(run)
+    if not region_id:
+        return envelope(
+            "error",
+            errors=[
+                "--region-id is required with --convention-units (D-13 region)"
+            ],
+        )
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        updated = culvert.set_convention_units(run_dir, str(region_id), units)
+    except (CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    triple = _proposal_triple(
+        updated,
+        (
+            f"culvert convention units for region {region_id}: "
+            f"{len(updated['preview'])} column(s) rewritten, "
+            + ", ".join(
+                f"{p['column_id']} {p['before']}->{p['after']}" for p in updated["preview"]
+            )
+            + "; the convention token and every operand view over it must be "
+            "re-approved (D-13, MAP-06)"
+        ),
+    )
+    return envelope(
+        "ok",
+        data={**triple, "new": updated["new"], "preview": updated["preview"]},
+        artifacts=[updated["artifact"]],
+    )
+
+
 def op_culvert_xlsx_read(run: str, source, sheet=None) -> dict:
     """Read one recorded culvert XLSX source as per-cell evidence (ING-08,
     D-08): dual-open with openpyxl distinguishes value/formula/cached, the
