@@ -50,6 +50,21 @@ _FORMULA_UNITS = {
     "sum_parts": None,
 }
 
+#: A formula that already counts inside itself; collapsing such a row into a
+#: group_count parent would multiply the count twice (D-02 — group_count is the
+#: only count multiplier).
+_FORMULA_COUNT_ROLES = {"rect_lwh_n": "member_count", "tri_lwh_n": "corner_count"}
+
+#: Formulas that roll other lines up and therefore can never be a group member.
+_ROLLUP_FORMULAS = ("group_count", "sum_parts")
+
+#: Statuses a bindings list may set on a line. A geometry line is never a status
+#: and a status is never a quantity (CUL-08).
+_CALLER_STATUS = ("proposed", "observed_out_of_scope", "adjustment_note")
+
+#: Patch ops edit_lines accepts (D-15).
+_EDIT_OPS = ("set_role", "set_formula", "set_note", "set_dot_ids", "drop")
+
 LINE_STATUS = (
     "ok",
     "preview_unrounded",
@@ -253,8 +268,14 @@ def propose_lines(run_dir, bindings) -> dict:
     ({evidence_id, field_id, unit}). Everything is validated first — an unknown
     formula or a traversal-shaped scope_id refuses the whole list and nothing is
     written. No ledger row is appended: a proposal is not an approval (D-11).
-    Each group starts status ``proposed``; the computed LINE_STATUS lands in
-    results.json."""
+
+    Rows that share the D-02 đốt identity collapse into ONE ``group_count`` line
+    (one member volume x the counted mã in ``dot_ids``); the display name is not
+    part of the identity, so a shared name alone never merges and a differing
+    operand source always splits. A row listed in another group's ``parts`` is
+    marked ``rollup: part`` so it never reaches a material total a second time
+    (D-03). Each group starts status ``proposed``; the computed LINE_STATUS lands
+    in results.json."""
     run_dir = Path(run_dir)
     if not isinstance(bindings, list) or not bindings:
         raise TakeoffError(
@@ -286,6 +307,14 @@ def propose_lines(run_dir, bindings) -> dict:
                 + " (CUL-01: a cached workbook total is never the formula)"
             )
             continue
+        status = str(raw.get("status") or "proposed")
+        if status not in _CALLER_STATUS:
+            errors.append(
+                f"status {status!r} is not settable from bindings; allowed: "
+                + ", ".join(_CALLER_STATUS)
+                + " (CUL-08: a status is a state, never a computed quantity)"
+            )
+            continue
         roles = raw.get("roles") if isinstance(raw.get("roles"), dict) else {}
         groups.append(
             {
@@ -298,14 +327,199 @@ def propose_lines(run_dir, bindings) -> dict:
                 "roles": {str(k): dict(v) for k, v in roles.items()},
                 "parts": [str(p) for p in (raw.get("parts") or [])],
                 "note": str(raw.get("note") or ""),
-                "status": "proposed",
+                "locator": raw.get("locator"),
+                "status": status,
             }
         )
     if errors:
         raise TakeoffError(errors)
+    groups = _collapse_groups(groups)
+    # a part named by another group is a rollup detail, never its own total (D-03)
+    by_scope = {g["scope_id"]: g for g in groups}
+    for group in groups:
+        for part in group["parts"]:
+            if part in by_scope:
+                by_scope[part]["rollup"] = "part"
     payload = {"groups": groups, "status": "proposed"}
     _write(lines_path(run_dir), payload)
     return payload
+
+
+def _collapse_key(group: dict) -> str:
+    """The D-02 đốt identity: material, component, end, the named formula and the
+    operand SOURCE of every role (never a re-resolved number, never the display
+    name). Two rows reading different sources are never the same đốt."""
+    return json.dumps(
+        [
+            group.get("material"),
+            group.get("component"),
+            group.get("end"),
+            group.get("formula"),
+            sorted(
+                (role, json.dumps(ref, sort_keys=True, ensure_ascii=False))
+                for role, ref in (group.get("roles") or {}).items()
+            ),
+        ],
+        ensure_ascii=False,
+    )
+
+
+def _collapse_blocker(group: dict) -> str | None:
+    """Why this row cannot be a collapsed group member, or None when it can."""
+    formula = str(group.get("formula") or "")
+    if formula in _ROLLUP_FORMULAS:
+        return f"formula {formula} is itself a rollup"
+    count_role = _FORMULA_COUNT_ROLES.get(formula)
+    if count_role:
+        return f"formula {formula} already carries the count role {count_role}"
+    if not group.get("dot_ids"):
+        return "it names no đốt mã, so the collapsed count cannot be verified"
+    return None
+
+
+def _collapse_groups(groups: list[dict]) -> list[dict]:
+    """Collapse rows sharing the D-02 identity into one group_count line.
+
+    The survivor keeps the first row's scope_id and every counted mã (D-02: the
+    per-đốt identity stays inspectable in ``dot_ids`` and ``collapsed_from``).
+    A pair that cannot be collapsed honestly — a formula that already counts, or a
+    row with no mã — refuses the whole proposal instead of producing a second
+    implicit count (T-11-01)."""
+    order: list[str] = []
+    members: dict[str, list[dict]] = {}
+    for group in groups:
+        key = _collapse_key(group)
+        if key not in members:
+            members[key] = []
+            order.append(key)
+        members[key].append(group)
+    out: list[dict] = []
+    errors: list[str] = []
+    for key in order:
+        rows = members[key]
+        if len(rows) == 1:
+            out.append(rows[0])
+            continue
+        blockers = [b for b in (_collapse_blocker(r) for r in rows) if b]
+        if blockers:
+            errors.append(
+                f"{', '.join(r['scope_id'] for r in rows)} share one đốt identity "
+                f"but {blockers[0]}: group_count is the only count multiplier "
+                "(CUL-01, D-02)"
+            )
+            continue
+        survivor = dict(rows[0])
+        # a repeated mã is the same đốt, so it is counted once (D-02)
+        survivor["dot_ids"] = list(dict.fromkeys(d for r in rows for d in r["dot_ids"]))
+        survivor["member_formula"] = survivor["formula"]
+        survivor["formula"] = "group_count"
+        survivor["collapsed_from"] = [r["scope_id"] for r in rows]
+        out.append(survivor)
+    if errors:
+        raise TakeoffError(errors)
+    return out
+
+
+def edit_lines(run_dir, patches) -> dict:
+    """D-15 batch edit on the persisted takeoff line groups.
+
+    Every patch {scope_id, op, payload} is validated FIRST against the stored
+    groups — an unknown scope_id or op refuses the WHOLE list and nothing is
+    written — then lines.json is rewritten with one before/after entry per patch
+    (MAP-06: a changed group no longer matches its culvert_takeoff token). No
+    ledger row is appended: an edit is not an approval (D-11). ``drop`` removes
+    the group from the proposal; the other ops rewrite one field of one group."""
+    run_dir = Path(run_dir)
+    if not isinstance(patches, list) or not patches:
+        raise TakeoffError(
+            [
+                "patches must be a non-empty JSON list of {scope_id, op, payload} "
+                "with op one of " + ", ".join(_EDIT_OPS) + " (D-15)"
+            ]
+        )
+    stored = _load(lines_path(run_dir))
+    groups = (stored or {}).get("groups") or []
+    if not groups:
+        raise TakeoffError(["no takeoff line groups to edit: propose them first (D-01)"])
+    targets = {str(g.get("scope_id") or ""): g for g in groups}
+    errors: list[str] = []
+    dropped: set[str] = set()
+    for patch in patches:
+        if not isinstance(patch, dict):
+            errors.append("each patch must be a JSON object (D-15)")
+            continue
+        op = str(patch.get("op") or "")
+        if op not in _EDIT_OPS:
+            errors.append(
+                f"unknown op {op!r}; ops: " + ", ".join(_EDIT_OPS) + " (D-15)"
+            )
+            continue
+        scope_id = str(patch.get("scope_id") or "")
+        if scope_id in dropped:
+            errors.append(f"scope_id {scope_id!r} is dropped by an earlier patch (D-15)")
+            continue
+        if scope_id not in targets:
+            errors.append(
+                f"unknown scope_id {scope_id!r}; known: "
+                + (", ".join(sorted(k for k in targets if k)) or "none")
+                + " (D-15)"
+            )
+            continue
+        payload = patch.get("payload")
+        if op == "set_role":
+            if not isinstance(payload, dict) or not payload.get("role") or not (
+                payload.get("evidence_id") and payload.get("field_id")
+            ):
+                errors.append(
+                    f"set_role on {scope_id} needs payload "
+                    "{role, evidence_id, field_id, unit} (D-01)"
+                )
+        elif op == "set_formula" and str(payload or "") not in FORMULAS:
+            errors.append(
+                f"set_formula on {scope_id}: unknown formula {payload!r}; named "
+                "formulas: " + ", ".join(sorted(FORMULAS)) + " (CUL-01)"
+            )
+        elif op == "set_dot_ids" and not isinstance(payload, list):
+            errors.append(f"set_dot_ids on {scope_id} needs a JSON list of đốt mã (D-02)")
+        if op == "drop":
+            dropped.add(scope_id)
+    if errors:
+        raise TakeoffError(errors)
+    preview: list[dict] = []
+    for patch in patches:
+        op = str(patch["op"])
+        scope_id = str(patch["scope_id"])
+        target = targets[scope_id]
+        payload = patch.get("payload")
+        before = json.loads(json.dumps(target, ensure_ascii=False))
+        if op == "set_role":
+            target["roles"][str(payload["role"])] = {
+                key: payload.get(key) for key in ("evidence_id", "field_id", "unit")
+            }
+        elif op == "set_formula":
+            target["formula"] = str(payload)
+        elif op == "set_note":
+            target["note"] = str(payload or "")
+        elif op == "set_dot_ids":
+            target["dot_ids"] = [str(d) for d in payload]
+        else:  # drop
+            groups.remove(target)
+            targets.pop(scope_id, None)
+        preview.append(
+            {
+                "scope_id": scope_id,
+                "op": op,
+                "before": before,
+                "after": None if op == "drop" else dict(target),
+            }
+        )
+    payload_out = {"groups": groups, "status": "proposed"}
+    _write(lines_path(run_dir), payload_out)
+    return {
+        "preview": preview,
+        "new_hash": summary_hash(payload_out),
+        "artifact": str(lines_path(run_dir)),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -532,18 +746,28 @@ def _line_unit(formula: str) -> str:
     return "unknown"
 
 
-def _compute_line(run_dir: Path, group: dict, rows, computed: dict) -> tuple[dict, Decimal | None]:
-    formula = str(group.get("formula") or "")
+def _resolve_roles(run_dir: Path, refs) -> tuple[dict, dict, dict | None]:
+    """Resolve every role binding of one group to its operand state (D-01)."""
     roles_out: dict[str, dict] = {}
     operands: dict[str, Decimal] = {}
     blocked: dict | None = None
-    for role, ref in (group.get("roles") or {}).items():
+    for role, ref in (refs or {}).items():
         resolved = resolve_operand(run_dir, ref if isinstance(ref, dict) else {}, role=role)
         roles_out[role] = resolved
         if resolved["state"] == "ok":
             operands[role] = _dec(resolved["value"])
         elif blocked is None or resolved["state"] == "conflict":
             blocked = resolved
+    return roles_out, operands, blocked
+
+
+def _compute_line(
+    run_dir: Path, group: dict, rows, computed: dict, units: dict
+) -> tuple[dict, Decimal | None]:
+    formula = str(group.get("formula") or "")
+    member_formula = str(group.get("member_formula") or "")
+    collapsed = formula == "group_count" and member_formula in FORMULAS
+    roles_out, operands, blocked = _resolve_roles(run_dir, group.get("roles"))
 
     line = {
         "scope_id": str(group.get("scope_id") or ""),
@@ -555,6 +779,8 @@ def _compute_line(run_dir: Path, group: dict, rows, computed: dict) -> tuple[dic
         "roles": roles_out,
         "parts": list(group.get("parts") or []),
         "note": group.get("note") or "",
+        "locator": group.get("locator"),
+        "rollup": group.get("rollup"),
         "unit": _line_unit(formula),
         "raw": None,
         "displayed": None,
@@ -566,23 +792,74 @@ def _compute_line(run_dir: Path, group: dict, rows, computed: dict) -> tuple[dic
         return {**line, "reason": blocked.get("reason")}, None
 
     if formula == "sum_parts":
-        children = [computed.get(str(p)) for p in (group.get("parts") or [])]
+        parts = [str(p) for p in (group.get("parts") or [])]
+        children = [computed.get(p) for p in parts]
         if not children or any(value is None for value in children):
             return {
                 **line,
                 "status": "missing_operand",
                 "reason": "a part of this group is not computable yet (D-03)",
             }, None
-        raw = sum(children, Decimal(0))
-    else:
-        try:
-            raw = FORMULAS[formula][1](operands)
-        except (KeyError, ArithmeticError, decimal.InvalidOperation) as e:
+        child_units = {units.get(p, "unknown") for p in parts}
+        if len(child_units) > 1:
             return {
                 **line,
-                "status": "missing_operand",
-                "reason": f"formula {formula} could not be evaluated: {e}",
+                "status": "conflict",
+                "reason": (
+                    "the parts of this group carry different units ("
+                    + ", ".join(sorted(child_units))
+                    + "); unlike units are never added together (CUL-06, D-10)"
+                ),
             }, None
+        # a rollup carries its parts' unit, so its own rounding row applies to it
+        line["unit"] = child_units.pop()
+    try:
+        if collapsed:
+            if not line["dot_ids"]:
+                return {
+                    **line,
+                    "status": "missing_operand",
+                    "reason": (
+                        "a collapsed group names no đốt mã: the count cannot be "
+                        "verified and is never invented (CUL-05, D-02)"
+                    ),
+                }, None
+            count = Decimal(len(line["dot_ids"]))
+            unit_volume = FORMULAS[member_formula][1](operands)
+            line["member_formula"] = member_formula
+            line["member"] = {"formula": member_formula, "roles": roles_out}
+            line["roles"] = {
+                "unit_volume": {
+                    "role": "unit_volume",
+                    "state": "ok",
+                    "value": str(unit_volume),
+                    "unit": line["unit"],
+                    "formula": member_formula,
+                },
+                "count": {
+                    "role": "count",
+                    "state": "ok",
+                    "value": str(count),
+                    "unit": "cai",
+                    "locator": {
+                        "kind": "collapsed_dot_ids",
+                        "dot_ids": list(line["dot_ids"]),
+                    },
+                },
+            }
+            raw = FORMULAS["group_count"][1](
+                {"unit_volume": unit_volume, "count": count}
+            )
+        elif formula == "sum_parts":
+            raw = sum(children, Decimal(0))
+        else:
+            raw = FORMULAS[formula][1](operands)
+    except (KeyError, ArithmeticError, decimal.InvalidOperation) as e:
+        return {
+            **line,
+            "status": "missing_operand",
+            "reason": f"formula {formula} could not be evaluated: {e}",
+        }, None
 
     line["raw"] = str(raw)
     if rows is None:
@@ -609,8 +886,9 @@ def compute(run_dir) -> dict:
     row only; without one every computable line is ``preview_unrounded`` with the
     missing rule named, the values stay full-precision Decimal strings and no final
     total is produced (D-14). Only ``ok`` lines reach a total, so a missing operand
-    is never a silent 0 (CUL-05, T-11-06); a preview writes no culvert_takeoff
-    row."""
+    is never a silent 0 (CUL-05, T-11-06); a line marked ``rollup: part`` is a
+    detail of its parent and never a second amount (D-03). A preview writes no
+    culvert_takeoff row."""
     run_dir = Path(run_dir)
     lines = _load(lines_path(run_dir))
     if not lines or not lines.get("groups"):
@@ -619,15 +897,17 @@ def compute(run_dir) -> dict:
         )
     rows = _rounding_rows(run_dir)
     computed: dict[str, Decimal] = {}
+    units: dict[str, str] = {}
     lines_out: list[dict] = []
     totals: dict[str, Decimal] = {}
     for group in lines["groups"]:
-        line, raw = _compute_line(run_dir, group, rows, computed)
+        line, raw = _compute_line(run_dir, group, rows, computed, units)
         if raw is not None:
             computed[line["scope_id"]] = raw
-            if line["status"] == "ok":
+            units[line["scope_id"]] = line["unit"]
+            if line["status"] == "ok" and line.get("rollup") != "part":
                 # only an ok line reaches a total: any other status is a state,
-                # never a 0 (CUL-05, T-11-06)
+                # never a 0 (CUL-05, T-11-06), and a part is already in its parent
                 totals[line["unit"]] = totals.get(line["unit"], Decimal(0)) + raw
         lines_out.append(line)
 

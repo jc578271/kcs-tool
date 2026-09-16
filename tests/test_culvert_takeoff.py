@@ -348,7 +348,7 @@ def test_cul01_dot_grouping_splits_on_geometry(tmp_path):
     assert grouped["dot_ids"] == ["dot-1", "dot-2"]  # identity kept for counting
     assert grouped["roles"]["count"]["value"] == "2"
     assert grouped["roles"]["unit_volume"]["value"] == "11.00"  # 5.5 x 2.0
-    assert grouped["raw"] == "22.000"  # one đốt x 2 đốt, never x 3 again
+    assert grouped["raw"] == "22.00"  # one đốt x 2 đốt, never x 3 đốt again
     assert split["formula"] == "len_area"
     assert split["dot_ids"] == ["dot-3"]
     assert split["raw"] == "5.00"
