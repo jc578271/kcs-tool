@@ -2,20 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
-current_phase: 11 — Culvert Takeoff
+current_phase: 11
 current_phase_name: Culvert Takeoff
-current_plan: Not started
+current_plan: 2
 status: executing
-stopped_at: Phase 11 context gathered
-last_updated: "2026-09-16T10:31:28.233Z"
-last_activity: 2026-09-14
-last_activity_desc: "Completed quick task 260914-vmf: route agy to project MCP/CLI instead of home scratch Python"
-state_head: ade377e03fb9ad97068880fadee6e04662e1d254
+stopped_at: Completed 11-01-PLAN.md
+last_updated: "2026-09-16T11:14:07.652Z"
+last_activity: 2026-09-16
+last_activity_desc: Phase 11 execution started
+state_head: 1fe036ebe14a4c465560d4e119b019ab0084b88e
 progress:
   total_phases: 6
   completed_phases: 3
   total_plans: 22
-  completed_plans: 17
+  completed_plans: 18
   percent: 50
 ---
 
@@ -26,16 +26,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-11)
 
 **Core value:** Tạo ra số liệu khối lượng nền đường và vật liệu cống có thể kiểm chứng tới nguồn đầu vào, khớp bộ số mẫu đã duyệt sau quy tắc làm tròn tương ứng.
-**Current focus:** Phase 10 — Clear-Scan OCR and Uncertainty
+**Current focus:** Phase 11 — Culvert Takeoff
 
 ## Current Position
 
-Phase: 11 (Culvert Takeoff) — READY TO EXECUTE
-Current Plan: Not started
+Phase: 11 (Culvert Takeoff) — EXECUTING
+Current Plan: 2
 Total Plans in Phase: 5
-Current Phase: 11 — Culvert Takeoff
+Current Phase: 11
 Status: Ready to execute
-Last activity: 2026-09-14 - Completed quick task 260914-vmf: Route agy to project MCP/CLI instead of home scratch Python
+Last activity: 2026-09-16 — Phase 11 execution started
 
 Progress: [█████░░░░░] 50% (milestone v1.1)
 
@@ -125,6 +125,7 @@ Progress: [█████░░░░░] 50% (milestone v1.1)
 | Phase 10 P03 | 16 | 2 tasks | 9 files |
 | Phase 10 P04 | 20min active | 2 tasks | 6 files |
 | Phase 10 P05 | 7min | 2 tasks | 2 files |
+| Phase 11 P01 | 28min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -283,6 +284,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 09-07]: 09-07: Eval prep records KM122 (PDF + 3 XLSX) as development-only sources with RESEARCH sha256 prefixes and milestone status accuracy_not_demonstrated; no C30/crushed-stone digits copied into eval docs as expected values — MAP-05/MAP-06 close-out requires eval prep without assigned answers; REQUIREMENTS.md acceptance contract and T-09-09 mitigation
 - [Phase 09-07]: 09-07: Task 2 read-only regression produced no file change, so no separate task commit was made; evidence (37 + 414 passed, tests/golden byte-identical) recorded in 09-07-SUMMARY.md — An empty commit adds no audit value; the SUMMARY coverage block carries the regression evidence
 - [Phase 10]: First-success OCR envelopes list D-03 clips: the ok envelope of op_culvert_ocr_propose / op_culvert_ocr_grid_propose re-collects _ocr_region_artifacts AFTER the producer returns — The before-producer collection stays on the except branches only (named-error envelopes keep pre-existing clips; no paths invented, T-10-G01/G03); no shared wrapper invented — both ops copy the same 4-line shape
+- [Phase 11]: Line unit derived from _FORMULA_UNITS, not stored in lines.json, keeping the pinned group shape exact
+- [Phase 11]: Preview branches return the raw Decimal so sum_parts resolves children; only ok lines accumulate into totals
+- [Phase 11]: Rounding table usable only with a token_valid culvert_rule rounding row AND a row carrying both places and mode; disagreeing rows raise TakeoffError
 
 ### Pending Todos
 
@@ -320,6 +324,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-15T13:46:46.087Z
-Stopped at: Phase 11 context gathered
-Resume file: .planning/phases/11-culvert-takeoff/11-CONTEXT.md
+Last session: 2026-09-16T11:14:07.598Z
+Stopped at: Completed 11-01-PLAN.md
+Resume file: None
