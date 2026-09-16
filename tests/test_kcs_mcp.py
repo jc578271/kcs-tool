@@ -305,6 +305,11 @@ INTEGRATE_TOOLS = {
     "culvert_convention_propose",
     "culvert_convention_approve",
     "culvert_operand_approve",
+    "culvert_takeoff_propose",
+    "culvert_takeoff_compute",
+    "culvert_takeoff_approve",
+    "culvert_rule_propose",
+    "culvert_rule_approve",
     "pending",
     "host_probe",
 }
@@ -334,6 +339,10 @@ PROPOSAL_APPROVE_NAMES = (
     "culvert_convention_propose",
     "culvert_convention_approve",
     "culvert_operand_approve",
+    "culvert_takeoff_propose",
+    "culvert_takeoff_approve",
+    "culvert_rule_propose",
+    "culvert_rule_approve",
 )
 
 

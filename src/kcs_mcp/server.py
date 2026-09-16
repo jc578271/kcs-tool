@@ -758,6 +758,60 @@ def culvert_operand_approve(
 
 
 @mcp.tool()
+def culvert_takeoff_propose(run: str, bindings: list[dict] | None = None) -> str:
+    """Propose the takeoff line groups (CUL-01, D-01, D-02): every group names
+    one of the closed FORMULAS and one binding per parameter role, so a cached
+    workbook total can never stand in for a formula. Nothing is approved here
+    (D-11); each group rides its own culvert_takeoff checkpoint keyed by
+    scope_id (D-16)."""
+    return _dumps(ops.op_culvert_takeoff_propose(run, bindings))
+
+
+@mcp.tool()
+def culvert_takeoff_compute(run: str) -> str:
+    """Compute the takeoff lines over approved operands (CUL-01, CUL-07): the
+    displayed value comes from the token_valid per-unit rounding row only, and
+    while that rule is still pending every computable line is a full-precision
+    Decimal string flagged chưa chốt with no final total (D-14). Missing
+    operands stay a named state, never a 0 (CUL-05)."""
+    return _dumps(ops.op_culvert_takeoff_compute(run))
+
+
+@mcp.tool()
+def culvert_takeoff_approve(run: str, scope_id: str, reviewer: str) -> str:
+    """Approve ONE line group (official; explicit reviewer required, driver=mcp,
+    MAP-05): the culvert_takeoff row hashes exactly that persisted group, so a
+    later role, formula or rule change stale-dates this scope alone and every
+    other group stays pending — one approve never completes the culvert
+    (D-16, MAP-06)."""
+    return _dumps(
+        ops.op_culvert_takeoff_approve(run, scope_id, reviewer, driver="mcp")
+    )
+
+
+@mcp.tool()
+def culvert_rule_propose(
+    run: str, kind: str, rules: list[dict] | None = None
+) -> str:
+    """Propose ONE rule table kind — kg/m, conversion or rounding (D-07, D-12,
+    D-13). For rounding with no caller rules the survey of the persisted
+    evidence store IS the proposal: candidate {unit, step, basis, examples} rows
+    with no places and no mode; an empty survey writes rules [] and the
+    checkpoint asks. No ledger row (D-11)."""
+    return _dumps(ops.op_culvert_rule_propose(run, kind, rules=rules))
+
+
+@mcp.tool()
+def culvert_rule_approve(run: str, kind: str, reviewer: str) -> str:
+    """Approve ONE rule table kind (official; explicit reviewer required,
+    driver=mcp, MAP-05): the culvert_rule row hashes the stored
+    rules/{kind}.json, so a kg/m edit never stale-dates the rounding approval
+    and editing a table stale-dates its own row and every dependent line
+    (D-07, D-12, MAP-06)."""
+    return _dumps(ops.op_culvert_rule_approve(run, kind, reviewer, driver="mcp"))
+
+
+@mcp.tool()
 async def host_probe(run: str, ctx: Context, root: str | None = None) -> str:
     """Probe the connected client for MCP elicitation support and record the
     observation verbatim into runs/<run>/host_probe.json (MAP-07, D-02, D-11).

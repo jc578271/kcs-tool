@@ -29,8 +29,13 @@ from kcs_core.ops import (
     op_culvert_region_decide,
     op_culvert_region_propose,
     op_culvert_reject,
+    op_culvert_rule_approve,
+    op_culvert_rule_propose,
     op_culvert_scope_approve,
     op_culvert_scope_propose,
+    op_culvert_takeoff_approve,
+    op_culvert_takeoff_compute,
+    op_culvert_takeoff_propose,
     op_culvert_xlsx_read,
     op_confirm,
     op_discover,
@@ -408,6 +413,22 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
             op_culvert_operand_approve(
                 args.run, args.evidence_id, args.reviewer, field_ids=args.field_ids
             )
+        )
+    if args.takeoff_propose:
+        return render_envelope(op_culvert_takeoff_propose(args.run, args.bindings))
+    if args.takeoff_compute:
+        return render_envelope(op_culvert_takeoff_compute(args.run))
+    if args.takeoff_approve:
+        return render_envelope(
+            op_culvert_takeoff_approve(args.run, args.scope_id, args.reviewer)
+        )
+    if args.rule_propose:
+        return render_envelope(
+            op_culvert_rule_propose(args.run, args.kind, rules=args.rules)
+        )
+    if args.rule_approve:
+        return render_envelope(
+            op_culvert_rule_approve(args.run, args.kind, args.reviewer)
         )
     if args.ocr_propose:
         return render_envelope(
@@ -796,7 +817,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_culvert = sub.add_parser(
         "culvert",
-        help="culvert evidence: propose fields, extract-approve, reject, edit (Phase 09)",
+        help="culvert evidence (Phase 09) and takeoff (Phase 11): propose fields, "
+        "extract-approve, reject, edit, propose/compute/approve takeoff lines and "
+        "rule tables",
     )
     p_culvert.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
     culvert_action = p_culvert.add_mutually_exclusive_group(required=True)
@@ -904,6 +927,42 @@ def build_parser() -> argparse.ArgumentParser:
         "(PDF-06, D-14, D-16)",
     )
     culvert_action.add_argument(
+        "--takeoff-propose",
+        action="store_true",
+        help="propose the takeoff line groups from --bindings (JSON list of "
+        "{scope_id, material, component, formula, roles}): the formula is one of "
+        "the named set over role-bearing operands and a proposal approves nothing "
+        "(CUL-01, D-01, D-11)",
+    )
+    culvert_action.add_argument(
+        "--takeoff-compute",
+        action="store_true",
+        help="compute the takeoff lines over approved operands into "
+        "run/culvert/takeoff/results.json; without an approved rounding table the "
+        "values stay full-precision and flagged chưa chốt with no final total "
+        "(CUL-01, CUL-07, D-14)",
+    )
+    culvert_action.add_argument(
+        "--takeoff-approve",
+        action="store_true",
+        help="approve ONE takeoff line group --scope-id with --reviewer; every "
+        "other group stays pending and one approve never completes the culvert "
+        "(D-16)",
+    )
+    culvert_action.add_argument(
+        "--rule-propose",
+        action="store_true",
+        help="propose the --kind rule table (kgm/conversion/rounding); for "
+        "rounding without --rules the D-13 survey of the persisted evidence store "
+        "IS the proposal and selects no places or mode (D-07, D-12, D-13)",
+    )
+    culvert_action.add_argument(
+        "--rule-approve",
+        action="store_true",
+        help="approve the --kind rule table with --reviewer; a later edit "
+        "stale-dates it and every dependent line (D-07, D-12, D-13, MAP-06)",
+    )
+    culvert_action.add_argument(
         "--ocr-propose",
         action="store_true",
         help="OCR label proposals from a kept --region-id (PDF-07): one "
@@ -986,6 +1045,25 @@ def build_parser() -> argparse.ArgumentParser:
         "--patches",
         help="patches JSON string: object with keys value/raw/status/conflict_group "
         "(--edit) or list of {id, op, payload} (--batch-edit; MAP-06, D-15, D-16)",
+    )
+    p_culvert.add_argument(
+        "--bindings",
+        help="takeoff bindings JSON list (--takeoff-propose; CUL-01, D-01)",
+    )
+    p_culvert.add_argument(
+        "--scope-id",
+        help="takeoff line-group id {material}-{component}-{end_or_group} "
+        "(--takeoff-approve; D-16)",
+    )
+    p_culvert.add_argument(
+        "--kind",
+        choices=["kgm", "conversion", "rounding"],
+        help="rule table kind (--rule-propose/--rule-approve; D-07, D-12, D-13)",
+    )
+    p_culvert.add_argument(
+        "--rules",
+        help="caller rules JSON list (--rule-propose): an override of the D-13 "
+        "survey, persisted as given",
     )
     p_culvert.add_argument(
         "--reviewer", default=None, help="reviewer name for approval tokens (required)"
