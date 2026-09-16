@@ -853,14 +853,163 @@ def test_cul05_discover_kgm_from_persisted_cells(tmp_path):
 # CUL-06: joints keep their native unit; conversion only with an approved rule
 # ---------------------------------------------------------------------------
 
+#: The approved joint operands: what ONE joint of each catalog entry uses, and
+#: the APPROVED number of joints — never n_đốt-1 and never a number read off a
+#: joint type name (CUL-06, D-09).
+_JOINT_VALUES = {
+    "unit_volume": "1.2",
+    "count": "6",
+    "unit_volume_b": "3.0",
+    "unit_volume_c": "2.5",
+}
+
+#: The joints this group counts, listed by position so the count can be checked
+#: against the group's own member ids (D-09).
+_JOINT_MEMBERS = ["moi-1", "moi-2", "moi-3", "moi-4", "moi-5", "moi-6"]
+
+
+def _joint_binding(
+    scope_id,
+    unit_volume="unit_volume",
+    count="count",
+    unit="m",
+    joint_type="waterstop",
+    quy_cach="WS-200",
+    member_ids=None,
+    **over,
+) -> dict:
+    """One joint material line: ONE catalog entry per joint × the APPROVED joint
+    count, with the joints listed by id. ``joint_type`` and ``quy_cach`` are
+    IDENTITY — a different makeup or a different quy cách is a different line
+    (CUL-06, D-09, D-10)."""
+    return _binding(
+        scope_id,
+        formula="group_count",
+        roles={
+            "unit_volume": {
+                "evidence_id": f"cul-{unit_volume}",
+                "field_id": f"cul-{unit_volume}",
+                "unit": unit,
+            },
+            "count": {
+                "evidence_id": f"cul-{count}",
+                "field_id": f"cul-{count}",
+                "unit": "cai",
+            },
+        },
+        material=joint_type,
+        component="joint",
+        joint_type=joint_type,
+        quy_cach=quy_cach,
+        member_ids=list(_JOINT_MEMBERS) if member_ids is None else list(member_ids),
+        unit=unit,
+        **over,
+    )
+
+
+#: One approved run-scoped conversion row: the factor carries its own source
+#: basis and the explicit list of lines/quy cách it may be reused on (D-11, D-12).
+_JOINT_CONVERSION = [
+    {
+        "from_unit": "m",
+        "to_unit": "mm",
+        "factor": "1000",
+        "basis": {
+            "sheet": "KL mối nối",
+            "address": "K6",
+            "note": "caller-approved factor with its source (D-11)",
+        },
+        "applies_to": ["moi-noi-waterstop"],
+        "examples": [{"from": "7.2", "to": "7200"}],
+    }
+]
+
+
+def _rounding_rows(units: dict) -> list[dict]:
+    """One approved per-unit/per-step rounding row per unit the fixture uses: a
+    unit with no row leaves its line unrounded and the totals absent (D-13)."""
+    return [
+        {
+            "unit": unit,
+            "step": "line",
+            "places": places,
+            "mode": "ROUND_HALF_UP",
+            "basis": {
+                "sheet": "KL.BT C30",
+                "address": "F5",
+                "note": "caller override (D-13)",
+            },
+            "examples": [{"raw": "0"}],
+        }
+        for unit, places in units.items()
+    ]
+
 
 def test_cul06_joint_native_units_and_conversion(tmp_path):
-    """A joint line keeps the source unit of each material and shows a
-    conversion beside the native quantity only when an approved rule exists
-    (CUL-06, D-10, D-11)."""
-    from kcs_core import takeoff
+    """One joint type is one catalog entry × the APPROVED joint count in the
+    source unit, with the joints listed by id; a second joint type is a second
+    line; and only after approving a conversion row that names this line does the
+    SAME row also show the converted quantity with the factor and its locator —
+    a second display, never a second addend (CUL-06, D-09, D-11, D-12)."""
+    from kcs_core import ops, takeoff
 
     assert "conversion" in takeoff.RULE_KINDS
+
+    run_dir = _culvert_run(tmp_path, dict(_JOINT_VALUES))
+    bindings = [
+        _joint_binding("moi-noi-waterstop"),
+        _joint_binding(
+            "moi-noi-bitum",
+            unit="kg",
+            unit_volume="unit_volume_c",
+            joint_type="bitum",
+            quy_cach="BT-1",
+        ),
+    ]
+    assert ops.op_culvert_takeoff_propose(str(run_dir), bindings)["status"] == "ok"
+    groups = _lines_json(run_dir)["groups"]
+    # two joint TYPES are two lines: a type name never merges two makeups (D-09)
+    assert [g["scope_id"] for g in groups] == ["moi-noi-waterstop", "moi-noi-bitum"]
+    waterstop = groups[0]
+    assert waterstop["component"] == "joint"
+    assert waterstop["joint_type"] == "waterstop"
+    assert waterstop["quy_cach"] == "WS-200"
+    assert waterstop["member_ids"] == _JOINT_MEMBERS
+    assert waterstop["unit"] == "m"  # verbatim, copied off the unit_volume operand
+
+    assert ops.op_culvert_rule_propose(
+        str(run_dir), "rounding", rules=json.dumps(_rounding_rows({"m": 3, "kg": 2}))
+    )["status"] == "ok"
+    assert ops.op_culvert_rule_approve(str(run_dir), "rounding", RV)["status"] == "ok"
+
+    results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    lines = {line["scope_id"]: line for line in results["lines"]}
+    ws = lines["moi-noi-waterstop"]
+    assert ws["formula"] == "group_count"
+    assert ws["unit"] == ws["unit_native"] == "m"
+    assert ws["qty_native"] == "7.2"  # 1.2 m per joint × 6 joints
+    assert ws["member_ids"] == _JOINT_MEMBERS
+    # the count is the APPROVED operand — never n_đốt-1, never the type name
+    assert ws["roles"]["count"]["value"] == "6"
+    assert ws["roles"]["count"]["evidence_id"] == "cul-count"
+    assert ws["roles"]["count"]["value"] != str(len(ws["dot_ids"]) - 1)
+    assert lines["moi-noi-bitum"]["unit_native"] == "kg"
+    assert "qty_converted" not in ws  # no APPROVED conversion row yet (D-11)
+
+    assert ops.op_culvert_rule_propose(
+        str(run_dir), "conversion", rules=json.dumps(_JOINT_CONVERSION)
+    )["status"] == "ok"
+    assert ops.op_culvert_rule_approve(str(run_dir), "conversion", RV)["status"] == "ok"
+    after = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
+    ws = {line["scope_id"]: line for line in after["lines"]}["moi-noi-waterstop"]
+    assert ws["qty_native"] == "7.2"  # the source quantity is untouched
+    assert ws["qty_converted"] == "7200.0"
+    assert ws["unit_converted"] == "mm"
+    assert ws["conversion_rule"]["factor"] == "1000"
+    assert ws["conversion_rule"]["locator"]["address"] == "K6"
+    # the conversion is a second DISPLAY of one line: totals stay native (D-11)
+    assert after["totals"] == {"m": "7.200", "kg": "15.00"}
+    assert "mm" not in after["totals"]
 
 
 def test_cul06_conversion_conflict_and_native_buckets(tmp_path):
