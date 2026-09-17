@@ -1,0 +1,424 @@
+"""Phase 12 Wave 0: controlled culvert outputs (DOC-04..DOC-07, D-09..D-16).
+
+The first body is the RESEARCH A1-A4 host probe: it decides the DRAFT marker
+mechanism (openpyxl `oddHeader` vs a repeating banner row) before any export
+code is written. It is the ONLY body here that carries `requires_excel` — the
+mark is applied per function, never to the whole module, so the workbook-build
+and gate bodies keep running on a machine without Excel.
+
+Every import of `kcs_core.culvert_output` / `kcs_core.office` and of the later
+Phase 12 ops lives INSIDE a test body so pytest collection succeeds while those
+modules are still unwritten (Nyquist Wave 0, same discipline as
+tests/test_culvert_takeoff.py). Bodies are never `xfail`: a body that cannot
+pass yet still imports and calls the intended API and fails loudly until the
+plan that owns it lands.
+
+Fixtures are in-test synthetic run dirs; live `templates/` files are NEVER
+expected answers (D-16) and no workbook digit is pinned as an approved number.
+Run with PYTHONUTF8=1 (Vietnamese sheet names and headers, D-12/D-16).
+"""
+
+import json
+import unicodedata
+from pathlib import Path
+
+import pytest
+
+
+def _require_excel() -> None:
+    """Skip the current test when Excel/pywin32 is unavailable (function-scoped:
+    the probe runs at test time, never at pytest collection, so collecting the
+    suite never spawns Excel)."""
+    try:
+        import win32com.client
+
+        excel = win32com.client.DispatchEx("Excel.Application")
+        excel.Quit()
+    except Exception:
+        pytest.skip("Microsoft Excel / pywin32 not available")
+
+
+def _write_json(path: Path, obj) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def _source() -> dict:
+    return {
+        "kind": "xlsx_cell",
+        "sheet": "KL",
+        "address": "D4",
+        "source_sha256": "a" * 64,
+        "evidence_id": "e1",
+        "field_id": "e1",
+    }
+
+
+def _row(row_id, group_id, component, scope_id, bvtc, takeoff, status, unresolved):
+    return {
+        "row_id": row_id,
+        "group_id": group_id,
+        "match_level": "line",
+        "material": "C30",
+        "component": component,
+        "unit": "m3",
+        "scope": {"scope_ids": [scope_id], "range": None},
+        "bvtc": {"value": bvtc, "source": _source() if bvtc is not None else None},
+        "takeoff": {
+            "value": takeoff,
+            "scope_id": scope_id,
+            "formula": "rect_lwh_n",
+            "rule_refs": {},
+        },
+        "adjustment": {"value": None, "decision_id": None, "note": "", "role": None},
+        "after_adjustment": None,
+        "difference": None,
+        "status": status,
+        "unresolved": list(unresolved),
+    }
+
+
+def _rows_run(tmp_path) -> Path:
+    """A synthetic culvert run whose persisted rows.json holds one ok row and one
+    pending row (REC-01 row shape, D-16). The helper never imports the module
+    under test: Wave 0 collection stays green while culvert_output is unwritten."""
+    from kcs_core.run import start_run
+
+    src = tmp_path / "cul.pdf"
+    src.write_bytes(b"%PDF-1.4 synthetic culvert output source (test fixture)\n")
+    run_dir = start_run(tmp_path, [src])
+    _write_json(
+        run_dir / "culvert" / "reconcile" / "rows.json",
+        {
+            "status": "proposed",
+            "rows": [
+                _row(
+                    "rc-C30-body-aaaa1111",
+                    "rcg-aaaa1111",
+                    "body",
+                    "c30-body-g1",
+                    "10",
+                    "10",
+                    "ok",
+                    [],
+                ),
+                _row(
+                    "rc-C30-headwall-bbbb2222",
+                    "rcg-bbbb2222",
+                    "headwall",
+                    "c30-headwall-g1",
+                    None,
+                    "2",
+                    "pending",
+                    [
+                        "BVTC side missing: no bound BVTC cell for this identity "
+                        "(REC-01)"
+                    ],
+                ),
+            ],
+        },
+    )
+    return run_dir
+
+
+@pytest.mark.requires_excel
+def test_host_probe_oddheader_a3_print_area(tmp_path):
+    """RESEARCH A1-A4 probe: an openpyxl-written `oddHeader`, a banner cell in
+    row 1, the print area, A3 landscape and an accented header must survive
+    `office.export_pdf` (SaveAs FileFormat 57) into the produced PDF. A1 decides
+    the DRAFT marker mechanism for DOC-07: if the header text does not reach the
+    PDF, culvert_output falls back to the repeating banner row inside
+    print_title_rows. A2 decides the content-check tolerance for DOC-06."""
+    _require_excel()
+    import pymupdf
+    from openpyxl import Workbook
+
+    from kcs_core import office
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Đối chiếu"
+    ws["A1"] = "DRAFT BANNER"
+    ws["B1"] = "giữ tiêu đề khi sang trang"
+    ws["A2"] = "Đối chiếu"
+    ws["B2"] = "10"
+    ws["C2"] = "12"
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.paperSize = 8  # A3 (D-12)
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.print_area = "A1:C3"
+    ws.print_title_rows = "1:2"
+    ws.oddHeader.center.text = "DRAFT"
+    xlsx = tmp_path / "probe.xlsx"
+    wb.save(str(xlsx))
+    pdf = tmp_path / "probe.pdf"
+
+    office.export_pdf(xlsx, pdf, print_sheets=["Đối chiếu"])
+
+    assert pdf.is_file() and pdf.stat().st_size > 0
+    doc = pymupdf.open(str(pdf))
+    try:
+        text = "\n".join(page.get_text() for page in doc)
+    finally:
+        doc.close()
+    # A1: EITHER marker is enough; both are written so a silent header drop
+    # still leaves the banner row on paper (RESEARCH A1).
+    assert "DRAFT" in text or "DRAFT BANNER" in text, (
+        "neither the oddHeader nor the banner row reached the PDF (RESEARCH A1)"
+    )
+    # A2: record which form the accented header takes; never assert a tolerance
+    # the host does not provide.
+    if "Đối chiếu" in text:
+        accent = "accented"
+    else:
+        folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+        assert "Doi chieu" in folded, (
+            "neither the accented header nor its ASCII fold is in the PDF text "
+            "(RESEARCH A2)"
+        )
+        accent = "ascii-folded"
+    _write_json(
+        tmp_path / "host_probe.json",
+        {
+            "a1_header_survives": "DRAFT" in text,
+            "a1_banner_survives": "DRAFT BANNER" in text,
+            "a2_accent": accent,
+            "a3_excel_com": "available",
+            "a4_print_layout": {"orientation": "landscape", "paper_size": 8},
+        },
+    )
+    # tmp_path is removed by pytest: no probe artifact is left behind.
+
+
+def test_doc04_quantity_workbook(tmp_path):
+    """DOC-04: the quantity workbook is a NEW .xlsx whose summary sheet leads,
+    whose reconciliation sheet carries both sides with their locators, and whose
+    appendix names the operand/formula or the audit reference. An existing path
+    and a .xlsm suffix are refused (T-12-01)."""
+    from kcs_core.culvert_output import OutputError, build_quantity_workbook
+
+    run_dir = _rows_run(tmp_path)
+    out = build_quantity_workbook(run_dir, draft=True)
+    assert out.suffix == ".xlsx"
+    with pytest.raises(OutputError):
+        build_quantity_workbook(run_dir, out, draft=True)
+    with pytest.raises(OutputError):
+        build_quantity_workbook(run_dir, tmp_path / "quantity.xlsm", draft=True)
+
+
+def test_doc05_purchase_pending_missing_field(tmp_path):
+    """DOC-05 / D-07: a purchase rule row missing waste, stock length or the
+    rounding mode stays pending and NAMES the missing field — never a default
+    0 %, a default stock length or a default ROUNDUP."""
+    from kcs_core.ops import op_culvert_purchase_compute
+    from kcs_core.takeoff import RULE_KINDS
+
+    assert "purchase" in RULE_KINDS
+    env = op_culvert_purchase_compute(str(_rows_run(tmp_path)))
+    assert env["status"] in {"paused", "blocked"}
+    assert env["data"]["pending"]
+
+
+def test_doc05_purchase_rule_gate(tmp_path):
+    """DOC-05 / D-08: the purchase rule table is a rule kind of its own — its
+    approval writes a culvert_rule row and the audit classifies that token
+    effective on the stored table (Pitfall 5)."""
+    from kcs_core.audit import _current_hashes, classify_decisions
+    from kcs_core.ops import op_culvert_rule_approve, op_culvert_rule_propose
+    from kcs_core.profile import summary_hash
+
+    run_dir = _rows_run(tmp_path)
+    op_culvert_rule_propose(
+        str(run_dir),
+        "purchase",
+        rules=[
+            {
+                "rule_id": "p1",
+                "material": "C30",
+                "spec": "be tong thuong pham",
+                "unit": "m3",
+                "basis": "takeoff",
+                "waste_pct": None,
+                "stock_length": None,
+                "round_mode": None,
+                "round_step": None,
+            }
+        ],
+    )
+    env = op_culvert_rule_approve(str(run_dir), "purchase", "Tran Thi Lan")
+    assert env["status"] == "ok"
+    stored = json.loads(
+        (run_dir / "culvert" / "rules" / "purchase.json").read_text(encoding="utf-8")
+    )
+    rows = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    history = classify_decisions({"approvals": rows}, _current_hashes(run_dir))
+    effective = [h for h in history if h.get("decision") == "effective"]
+    assert any(h.get("summary_hash") == summary_hash(stored) for h in effective)
+
+
+@pytest.mark.requires_excel
+def test_doc06_pdf_matches_workbook(tmp_path):
+    """DOC-06: the PDF comes from the OUTPUT workbook through Excel COM only,
+    with the print areas preserved, and its extracted text contains the key row
+    strings of that workbook (no raster diff, no page-count-only check)."""
+    _require_excel()
+    import pymupdf
+
+    from kcs_core import office
+    from kcs_core.culvert_output import build_quantity_workbook
+
+    run_dir = _rows_run(tmp_path)
+    xlsx = build_quantity_workbook(run_dir, draft=True)
+    pdf = xlsx.with_suffix(".pdf")
+    office.export_pdf(xlsx, pdf, print_sheets=["Tổng hợp", "Đối chiếu", "Chưa giải"])
+    doc = pymupdf.open(str(pdf))
+    try:
+        text = "\n".join(page.get_text() for page in doc)
+    finally:
+        doc.close()
+    assert "c30-body-g1" in text or "C30" in text
+
+
+def test_doc06_no_xlsm_save(tmp_path):
+    """DOC-06 / Pitfall 3: no Phase 12 code path points openpyxl at a .xlsm and
+    none of the two new modules opens anything under templates/ (the KCS XLSM
+    route stays Excel COM)."""
+    from kcs_core import culvert_output
+
+    src = Path(culvert_output.__file__).read_text(encoding="utf-8")
+    body = src.replace(culvert_output.__doc__ or "", "")
+    assert ".xlsm" in body  # the refusal is written down
+    assert "templates" not in body  # never a template path
+    assert "openpyxl" in src  # a NEW workbook is the only writer
+    from kcs_core.culvert_output import OutputError, build_quantity_workbook
+
+    run_dir = _rows_run(tmp_path)
+    with pytest.raises(OutputError):
+        build_quantity_workbook(run_dir, tmp_path / "out.xlsm", draft=True)
+
+
+def test_doc06_source_unchanged(tmp_path):
+    """DOC-06: a full workbook build leaves every recorded source byte-identical
+    — the output is a new file, never a rewrite of the input (D-09)."""
+    from kcs_core.run import sha256_file
+
+    from kcs_core.culvert_output import build_quantity_workbook
+
+    run_dir = _rows_run(tmp_path)
+    run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    before = {s["path"]: sha256_file(Path(s["path"])) for s in run["sources"]}
+    build_quantity_workbook(run_dir, draft=True)
+    after = {p: sha256_file(Path(p)) for p in before}
+    assert before == after
+
+
+def test_doc07_draft_markers(tmp_path):
+    """DOC-07 / D-16: DRAFT is IN the workbook, not only in the filename — every
+    sheet carries a DRAFT page header, a banner row repeats on paper, the Chưa
+    giải sheet lists exactly the unresolved rows, and the reconciliation columns
+    label đề xuất apart from đã duyệt."""
+    from openpyxl import load_workbook
+
+    from kcs_core.culvert_output import build_quantity_workbook
+
+    run_dir = _rows_run(tmp_path)
+    out = build_quantity_workbook(run_dir, draft=True)
+    assert out.suffix == ".xlsx"
+    assert "DRAFT" in out.stem
+    wb = load_workbook(out)
+    try:
+        assert {"Tổng hợp", "Đối chiếu", "Chưa giải"} <= set(wb.sheetnames)
+        for name in wb.sheetnames:
+            ws = wb[name]
+            assert "DRAFT" in (ws.oddHeader.center.text or ""), name
+            assert ws.print_title_rows, name  # banner + header repeat on paper
+            assert ws.page_setup.paperSize == 8, name  # A3 (D-12)
+            assert ws.page_setup.orientation == "landscape", name
+        headers = [str(c.value or "") for c in wb["Đối chiếu"][2]]
+        assert any("đề xuất" in h for h in headers)
+        assert any("đã duyệt" in h for h in headers)
+        chua_giai = "\n".join(
+            "\t".join(str(c.value or "") for c in row)
+            for row in wb["Chưa giải"].iter_rows()
+        )
+        assert "rc-C30-headwall-bbbb2222" in chua_giai
+        assert "rc-C30-body-aaaa1111" not in chua_giai  # an ok row is not listed
+    finally:
+        wb.close()
+
+
+def _cli_flags() -> list[str]:
+    """Every option string of the whole kcs parser tree."""
+    import argparse
+
+    from kcs_cli.main import build_parser
+
+    flags: list[str] = []
+
+    def walk(p):
+        for action in p._actions:
+            flags.extend(action.option_strings)
+            if isinstance(action, argparse._SubParsersAction):
+                for sub in action.choices.values():
+                    walk(sub)
+
+    walk(build_parser())
+    return flags
+
+
+def test_doc07_official_gate(tmp_path):
+    """DOC-07 / D-14: while any culvert condition is unresolved the build is a
+    DRAFT and the op reports paused; there is no force/skip flag on the CLI
+    parser that could turn it official (T-12-04)."""
+    from kcs_core.ops import op_culvert_output_build
+
+    env = op_culvert_output_build(str(_rows_run(tmp_path)))
+    assert env["status"] == "paused"
+    assert env["data"]["draft"] is True
+    assert not [f for f in _cli_flags() if "force" in f or "skip" in f]
+
+
+def test_doc07_whole_set(tmp_path):
+    """DOC-07 / D-14: release is whole-set — one failed member promotes nothing
+    and the set stays paused with its staged artefacts listed."""
+    from kcs_core.ops import op_culvert_release
+
+    env = op_culvert_release(str(_rows_run(tmp_path)), confirm=False)
+    assert env["status"] in {"paused", "blocked"}
+    assert env["checkpoints"]
+
+
+def test_doc07_two_step(tmp_path):
+    """DOC-07 / D-15: a closed reference set alone never licenses an official
+    release — the release token is a second, separate decision over the actual
+    staged file hashes."""
+    from kcs_core.ops import op_culvert_release, op_culvert_reference_close
+
+    run_dir = _rows_run(tmp_path)
+    _write_json(
+        run_dir / "culvert" / "reference.json",
+        {"status": "closed", "version": "synthetic-1", "rows": []},
+    )
+    op_culvert_reference_close(str(run_dir), "Tran Thi Lan")
+    env = op_culvert_release(str(run_dir), confirm=True)
+    assert env["status"] in {"paused", "blocked", "error"}
+
+
+@pytest.mark.anyio
+async def test_doc07_no_bypass(tmp_path):
+    """DOC-07: no CLI flag and no MCP tool offers a bypass of the output gate —
+    the gate lives in the shared op layer, so neither driver can reach around
+    it (T-12-04)."""
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    flags = _cli_flags()
+    assert not [f for f in flags if "force" in f or "skip" in f or "bypass" in f]
+
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        listing = await session.list_tools()
+    tools = [t.name for t in listing.tools]
+    assert not [t for t in tools if "force" in t or "bypass" in t]

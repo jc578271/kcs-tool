@@ -618,6 +618,81 @@ async def test_parity_culvert_takeoff(tmp_path):
 
 
 @pytest.mark.anyio
+async def test_parity_culvert_reconcile(tmp_path):
+    """The in-memory MCP culvert_reconcile_propose tool returns the same
+    envelope as op_culvert_reconcile_propose after normalize_payload — one
+    row-proposal producer for both drivers (REC-01, RUN-02, D-12)."""
+    from kcs_core.ops import op_culvert_reconcile_propose
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    src = tmp_path / "cul.pdf"
+    src.write_bytes(b"%PDF-1.4 synthetic culvert reconcile source (test fixture)\n")
+    run_dir = start_run(tmp_path, [src])
+    _write_json(
+        run_dir / "culvert" / "xlsx" / f"{'a' * 8}-KL.json",
+        {
+            "source": str(src),
+            "sha256": "a" * 64,
+            "sheet": "KL",
+            "excerpt": "per-cell data excerpt (synthetic)",
+            "cells": [
+                {
+                    "id": f"{'a' * 8}-x-KL-D4",
+                    "sheet": "KL",
+                    "address": "D4",
+                    "locator": {"sheet": "KL", "address": "D4"},
+                    "raw": "10",
+                    "value": "10",
+                    "formula": None,
+                    "cached": None,
+                    "operands": [],
+                    "issue": None,
+                    "binding": {
+                        "material": "C30",
+                        "component": "body",
+                        "unit": "m3",
+                        "scope_ids": ["c30-body-g1"],
+                    },
+                }
+            ],
+        },
+    )
+    _write_json(
+        run_dir / "culvert" / "takeoff" / "results.json",
+        {
+            "status": "ok",
+            "lines": [
+                {
+                    "scope_id": "c30-body-g1",
+                    "material": "C30",
+                    "component": "body",
+                    "formula": "rect_lwh_n",
+                    "roles": {},
+                    "rollup": None,
+                    "unit": "m3",
+                    "status": "ok",
+                    "qty_native": "12",
+                    "unit_native": "m3",
+                }
+            ],
+            "note": "synthetic",
+        },
+    )
+    op_env = op_culvert_reconcile_propose(str(run_dir))
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "culvert_reconcile_propose", {"run": str(run_dir)}
+        )
+    mcp_env = json.loads(result.content[0].text)
+    assert set(mcp_env) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    op_n = normalize_payload(op_env, base=run_dir)
+    mcp_n = normalize_payload(mcp_env, base=run_dir)
+    assert op_n == mcp_n
+    assert op_n["status"] == "ok"
+
+
+@pytest.mark.anyio
 async def test_parity_culvert_takeoff_edit(tmp_path):
     """The CLI --takeoff-edit / --takeoff-exclusions flags and the
     culvert_takeoff_edit / culvert_takeoff_exclusions MCP tools run the same ops

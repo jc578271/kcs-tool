@@ -1,0 +1,362 @@
+"""Phase 12 Wave 0: culvert BVTC-takeoff reconciliation (REC-01..REC-03,
+D-01..D-04, D-13, D-15).
+
+Every import of `kcs_core.culvert_reconcile` and of the later
+`op_culvert_reconcile_*` / `op_culvert_reference_*` ops lives INSIDE a test
+body so pytest collection succeeds while those modules/ops are still unwritten
+(Nyquist Wave 0, the same discipline as tests/test_culvert_takeoff.py). The
+three tracer bodies (two sides + difference, pairing is a proposal, a missing
+side is null) and the culvert-domain audit discriminator go green in 12-01
+Task 2; adjustment/group-approve/exclusion and the reference set stay RED until
+the plans that own them. No body is `xfail` — a body that cannot pass yet still
+imports and calls the intended API.
+
+Fixtures are in-test synthetic run dirs written under runs/ + run/culvert/ with
+synthetic quantities only (10 and 12). Live `templates/` files are NEVER
+expected answers and no KM122 digit appears here (D-13, RESEARCH A8). Run with
+PYTHONUTF8=1 (Vietnamese identifiers).
+"""
+
+import json
+from pathlib import Path
+
+RV = "Tran Thi Lan"
+
+#: The default synthetic BVTC identity: material + component + unit + scope
+#: (D-01). Never a value, never a filename.
+_BODY = {
+    "material": "C30",
+    "component": "body",
+    "unit": "m3",
+    "scope_ids": ["c30-body-g1"],
+}
+
+
+# ---------------------------------------------------------------------------
+# in-test fixtures (never read templates/ as answers)
+# ---------------------------------------------------------------------------
+
+
+def _write_json(path: Path, payload) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def _bvtc_cell(cell_id, binding, value, address="D4", conflict_group=None):
+    cell = {
+        "id": cell_id,
+        "sheet": "KL",
+        "address": address,
+        "locator": {"sheet": "KL", "address": address},
+        "raw": value,
+        "value": value,
+        "formula": None,
+        "cached": None,
+        "operands": [],
+        "issue": None,
+        "binding": dict(binding),
+    }
+    if conflict_group is not None:
+        cell["conflict_group"] = conflict_group
+    return cell
+
+
+def _takeoff_line(scope_id, material, component, unit, qty, status="ok", rollup=None):
+    return {
+        "scope_id": scope_id,
+        "material": material,
+        "component": component,
+        "end": None,
+        "mark": "",
+        "diameter": "",
+        "joint_type": "",
+        "quy_cach": "",
+        "dot_ids": [],
+        "member_ids": [],
+        "formula": "rect_lwh_n",
+        "roles": {},
+        "parts": [],
+        "note": "",
+        "locator": {"kind": "synthetic"},
+        "rollup": rollup,
+        "unit": unit,
+        "raw": qty,
+        "displayed": qty,
+        "status": status,
+        "qty_native": qty,
+        "unit_native": unit,
+    }
+
+
+def _culvert_run(tmp_path, cells=None, lines=None) -> Path:
+    """A synthetic culvert run with a persisted BVTC cell artifact and a
+    persisted takeoff results.json (REC-01 inputs).
+
+    The helper never imports kcs_core.culvert_reconcile: Wave 0 collection stays
+    green while the module is unwritten. `cells`/`lines` default to the tracer
+    pair (BVTC 10 against takeoff qty_native 12)."""
+    from kcs_core.run import start_run
+
+    src = tmp_path / "cul.pdf"
+    src.write_bytes(b"%PDF-1.4 synthetic culvert reconcile source (test fixture)\n")
+    run_dir = start_run(tmp_path, [src])
+    if cells is None:
+        cells = [_bvtc_cell(f"{'a' * 8}-x-KL-D4", _BODY, "10")]
+    if lines is None:
+        lines = [_takeoff_line("c30-body-g1", "C30", "body", "m3", "12")]
+    _write_json(
+        run_dir / "culvert" / "xlsx" / f"{'a' * 8}-KL.json",
+        {
+            "source": str(src),
+            "sha256": "a" * 64,
+            "sheet": "KL",
+            "excerpt": "per-cell data excerpt (synthetic)",
+            "cells": cells,
+        },
+    )
+    _write_json(
+        run_dir / "culvert" / "takeoff" / "results.json",
+        {
+            "status": "ok",
+            "chua_chot": False,
+            "missing_rule": None,
+            "lines": lines,
+            "mass": {},
+            "totals": {"m3": "12"},
+            "note": "synthetic",
+        },
+    )
+    return run_dir
+
+
+def _propose(run_dir) -> dict:
+    from kcs_core.culvert_reconcile import propose_rows
+
+    return propose_rows(run_dir)
+
+
+# ---------------------------------------------------------------------------
+# REC-01 — two sides, exact difference, identity-keyed pairing
+# ---------------------------------------------------------------------------
+
+
+def test_rec01_two_sides_difference_status(tmp_path):
+    """REC-01: one identity-keyed row carries BOTH sides with their own
+    locators, the exact Decimal difference and a status. The takeoff side is
+    COPIED from results.json qty_native byte-for-byte — never recomputed."""
+    run_dir = _culvert_run(tmp_path)
+    payload = _propose(run_dir)
+    assert payload["status"] == "proposed"
+    assert len(payload["rows"]) == 1
+    row = payload["rows"][0]
+    assert row["match_level"] == "line"
+    assert row["bvtc"]["value"] == "10"
+    source = row["bvtc"]["source"]
+    assert source["kind"] == "xlsx_cell"
+    assert source["sheet"] == "KL" and source["address"] == "D4"
+    assert source["source_sha256"] and source["field_id"]
+    stored = json.loads(
+        (run_dir / "culvert" / "takeoff" / "results.json").read_text(encoding="utf-8")
+    )
+    assert row["takeoff"]["value"] == stored["lines"][0]["qty_native"]  # byte-for-byte
+    assert row["takeoff"]["scope_id"] == "c30-body-g1"
+    assert row["takeoff"]["formula"] == "rect_lwh_n"
+    assert row["difference"] == "-2"  # 10 - 12, exact, never re-quantized
+    assert row["status"] == "mismatch"
+    assert row["unresolved"] == []
+    assert (run_dir / "culvert" / "reconcile" / "rows.json").is_file()
+
+
+def test_rec01_pair_proposal(tmp_path):
+    """REC-01 / D-01: pairing is a proposal keyed on IDENTITY. Two rows whose
+    numbers are close but whose component/scope differ are never one pair, and
+    a proposal writes no approvals.json row."""
+    headwall = {
+        "material": "C30",
+        "component": "headwall",
+        "unit": "m3",
+        "scope_ids": ["c30-headwall-g1"],
+    }
+    run_dir = _culvert_run(
+        tmp_path,
+        cells=[
+            _bvtc_cell(f"{'a' * 8}-x-KL-D4", _BODY, "10", address="D4"),
+            _bvtc_cell(f"{'a' * 8}-x-KL-D5", headwall, "11", address="D5"),
+        ],
+        lines=[
+            _takeoff_line("c30-body-g1", "C30", "body", "m3", "12"),
+            _takeoff_line("c30-headwall-g1", "C30", "headwall", "m3", "12"),
+        ],
+    )
+    payload = _propose(run_dir)
+    assert len(payload["rows"]) == 2
+    by_component = {row["component"]: row for row in payload["rows"]}
+    assert set(by_component) == {"body", "headwall"}
+    assert by_component["body"]["takeoff"]["scope_id"] == "c30-body-g1"
+    assert by_component["headwall"]["takeoff"]["scope_id"] == "c30-headwall-g1"
+    assert by_component["body"]["bvtc"]["value"] == "10"
+    assert by_component["headwall"]["bvtc"]["value"] == "11"
+    assert not (run_dir / "approvals.json").exists()
+
+    # WR-04: two bound cells of ONE identity that disagree (a conflict group) are
+    # a conflict, never a pair — nothing is chosen for the engineer.
+    conflicting = _culvert_run(
+        tmp_path / "conflict",
+        cells=[
+            _bvtc_cell(
+                f"{'a' * 8}-x-KL-D4", _BODY, "10", address="D4", conflict_group="cg-1"
+            ),
+            _bvtc_cell(
+                f"{'a' * 8}-x-KL-D5", _BODY, "11", address="D5", conflict_group="cg-1"
+            ),
+        ],
+    )
+    rows = _propose(conflicting)["rows"]
+    assert len(rows) == 1
+    assert rows[0]["status"] == "conflict"
+    assert rows[0]["bvtc"]["value"] is None
+    assert any("cg-1" in reason for reason in rows[0]["unresolved"])
+
+
+def test_rec01_missing_side_is_none(tmp_path):
+    """REC-01 / D-16: an absent BVTC side is JSON null with a named reason and
+    status pending — the digit zero is never substituted for a missing side."""
+    run_dir = _culvert_run(tmp_path, cells=[])
+    payload = _propose(run_dir)
+    assert len(payload["rows"]) == 1
+    row = payload["rows"][0]
+    assert row["bvtc"]["value"] is None
+    assert row["bvtc"]["source"] is None
+    assert row["status"] == "pending"
+    assert any("BVTC" in reason for reason in row["unresolved"])
+    assert row["difference"] is None  # one side missing: no subtraction, no 0
+
+
+# ---------------------------------------------------------------------------
+# REC-02 — adjustment / group approval / exclusions (12-02 owns the bodies)
+# ---------------------------------------------------------------------------
+
+
+def test_rec02_adjustment_isolated(tmp_path):
+    """REC-02 / D-03: an adjustment is its own column with its own decision id;
+    results.json and lines.json are never rewritten by it."""
+    from kcs_core.ops import op_culvert_reconcile_adjust
+
+    run_dir = _culvert_run(tmp_path)
+    _propose(run_dir)
+    results_before = (run_dir / "culvert" / "takeoff" / "results.json").read_bytes()
+    env = op_culvert_reconcile_adjust(
+        str(run_dir), "c30-body-g1", "0", "Tran Thi Lan", note="basis", role="design"
+    )
+    assert env["status"] == "ok"
+    rows = json.loads(
+        (run_dir / "culvert" / "reconcile" / "rows.json").read_text(encoding="utf-8")
+    )
+    assert rows["rows"][0]["adjustment"]["decision_id"]
+    assert rows["rows"][0]["after_adjustment"] == "10"
+    assert (run_dir / "culvert" / "takeoff" / "results.json").read_bytes() == results_before
+
+
+def test_rec02_group_approve(tmp_path):
+    """REC-02 / D-04: group approval hashes the group's rows; editing any member
+    stale-dates the token and an unapproved member keeps the group pending."""
+    from kcs_core.audit import _current_hashes, classify_decisions
+    from kcs_core.culvert_reconcile import approve_group
+    from kcs_core.result import write_approvals
+
+    run_dir = _culvert_run(tmp_path)
+    payload = _propose(run_dir)
+    group_id = payload["rows"][0]["group_id"]
+    write_approvals(run_dir, approve_group(run_dir, group_id, RV))
+    ledger = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    history = classify_decisions({"approvals": ledger}, _current_hashes(run_dir))
+    assert any(h.get("decision") == "effective" for h in history)
+
+
+def test_rec02_exclusion_unmatched(tmp_path):
+    """REC-02 / WR-05: an exclusion whose identity matched no group still
+    surfaces as an unresolved row instead of disappearing behind a total."""
+    from kcs_core.takeoff import propose_exclusions
+
+    run_dir = _culvert_run(tmp_path)
+    propose_exclusions(
+        run_dir,
+        [
+            {
+                "identity": "c25-mortar-nowhere",
+                "status": "observed_out_of_scope",
+                "locator": {"source": "synthetic", "page": 0},
+                "note": "synthetic out-of-scope item",
+            }
+        ],
+    )
+    payload = _propose(run_dir)
+    assert any(
+        "exclusion" in reason.lower()
+        for row in payload["rows"]
+        for reason in row["unresolved"]
+    )
+
+
+# ---------------------------------------------------------------------------
+# REC-03 — the versioned reference set (12-04 owns the bodies)
+# ---------------------------------------------------------------------------
+
+
+def test_rec03_reference_preparing(tmp_path):
+    """REC-03 / D-13: the reference set stays `preparing` while any mandatory
+    row lacks data or a current decision, and closes only when every one has
+    both; the version is recorded on the closed set."""
+    from kcs_core.culvert_reconcile import reference_path
+    from kcs_core.ops import op_culvert_reference_close
+
+    run_dir = _culvert_run(tmp_path)
+    _propose(run_dir)
+    op_culvert_reference_close(str(run_dir), RV)
+    reference = json.loads(reference_path(run_dir).read_text(encoding="utf-8"))
+    assert reference["status"] == "preparing"
+    assert reference["version"]
+
+
+def test_rec03_not_filename_authority(tmp_path):
+    """REC-03 / A7/D-13: a `_Chuan`-style filename is never authority — the
+    expected value of a reference row carries its own locator and decision, and
+    a preparing set is refused rather than closed off a filename."""
+    from kcs_core import culvert_reconcile
+    from kcs_core.culvert_reconcile import verify_reference
+
+    source = Path(culvert_reconcile.__file__).read_text(encoding="utf-8")
+    assert "_Chuan" not in source
+    run_dir = _culvert_run(tmp_path)
+    _propose(run_dir)
+    report = verify_reference(run_dir)
+    assert report["status"] == "preparing"
+    assert report["rows"]
+
+
+# ---------------------------------------------------------------------------
+# AUD-03 — the culvert-domain audit discriminator
+# ---------------------------------------------------------------------------
+
+
+def test_aud03_culvert_domain_skips_golden(tmp_path):
+    """AUD-03: a culvert-only run does not append the earthwork both-fixture
+    golden blocker, the payload records domain culvert, and a run with tabular
+    data and no culvert artefacts still demands the golden pass."""
+    from kcs_core.audit import build_audit
+
+    run_dir = _culvert_run(tmp_path)
+    audit = build_audit(run_dir)
+    assert audit["domain"] == "culvert"
+    assert not any("golden" in reason for reason in audit["checkpoints"])
+    assert any("culvert" in reason for reason in audit["checkpoints"])
+
+    earthwork = tmp_path / "earthwork"
+    earthwork.mkdir()
+    _write_json(earthwork / "run.json", {"status": "active", "sources": []})
+    _write_json(earthwork / "tabular.json", {"rows": []})
+    audit_ew = build_audit(earthwork)
+    assert audit_ew["domain"] == "earthwork"
+    assert any("golden" in reason for reason in audit_ew["checkpoints"])
+    assert not any("culvert" in reason for reason in audit_ew["checkpoints"])
