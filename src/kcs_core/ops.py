@@ -3695,3 +3695,121 @@ def op_culvert_output_export(run: str, export_id=None) -> dict:
         data={"export_id": str(export_id), "files": converted, "checks": checks},
         artifacts=[item["pdf"] for item in converted],
     )
+
+
+def op_culvert_output_release(
+    run: str, export_id=None, reviewer=None, driver: str = "cli", confirm: bool = True
+) -> dict:
+    """Release ONE staged export set as the whole OFFICIAL set (DOC-07, D-14, D-15).
+
+    `confirm=False` releases nothing: it reports the D-15 step-2 checkpoint so the
+    exact staged set can be reviewed first. With the confirmation, the official
+    reviewer gate runs, then the set is refused as a whole while ANY condition of
+    `culvert_output.official_blockers` or the step-1 reference set is unresolved —
+    the envelope is `paused` (exit 2), the reasons are named, the staged paths are
+    listed and NO ledger row is written, so a half-settled set cannot acquire a
+    release decision. When it does pass, the `culvert_release` decision is written
+    over the ACTUAL staged file hashes and the whole set is promoted at once; a
+    member that fails after that leaves no partial accepted set (D-14, T-12-01).
+
+    There is no skip/force argument on either driver: this op IS the gate
+    (T-12-04)."""
+    run_dir = resolve_run(run)
+    if not confirm:
+        return envelope(
+            "paused",
+            data={"export_id": str(export_id or ""), "confirm": False},
+            checkpoints=[
+                {
+                    "gate": "culvert_release",
+                    "export_id": str(export_id or ""),
+                    "action": "confirm",
+                    "summary": (
+                        "release is the second D-15 decision: review the exact staged "
+                        "set (both xlsx and both pdf) plus the audit it will carry, "
+                        "then confirm over its file hashes — a closed reference set "
+                        "is step 1 and licenses no file"
+                    ),
+                }
+            ],
+        )
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
+    if not str(export_id or "").strip():
+        return envelope(
+            "error",
+            errors=[
+                "--export-id is required with --output-release: a set is selected by "
+                "the id the build recorded, never by newest-file mtime (D-15, "
+                "Pitfall 8)"
+            ],
+        )
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        blockers = culvert_output.reference_blockers(
+            run_dir
+        ) + culvert_output.official_blockers(run_dir, export_id)
+        try:
+            entries = culvert_output.staged_entries(run_dir, export_id)
+        except OutputError:
+            entries = []
+    except (OutputError, ReconcileError, TakeoffError, CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    if blockers:
+        return envelope(
+            "paused",
+            data={
+                "export_id": str(export_id),
+                "draft": True,
+                "blockers": blockers,
+                "files": [entry["name"] for entry in entries],
+            },
+            artifacts=[str(entry["path"]) for entry in entries],
+            checkpoints=[
+                {
+                    "gate": "culvert_release",
+                    "export_id": str(export_id),
+                    "action": "resolve",
+                    "summary": reason,
+                }
+                for reason in blockers
+            ],
+        )
+    manifest = culvert_output.export_manifest(run_dir, export_id)
+    try:
+        write_approvals(
+            run_dir,
+            {
+                "approved": True,
+                "export_id": str(export_id),
+                **official_provenance(
+                    gate="culvert_release",
+                    action="culvert_output_release",
+                    summary_text=(
+                        f"culvert output set {export_id} released as the whole "
+                        "OFFICIAL set (two xlsx, two pdf, one audit)"
+                    ),
+                    canonical_payload=culvert_output.release_payload(export_id, manifest),
+                    reviewer=reviewer,
+                    driver=driver,
+                ),
+            },
+        )
+        paths = culvert_output.promote_set(run_dir, export_id, reviewer, driver=driver)
+    except (OutputError, ReconcileError, TakeoffError, CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok",
+        data={"export_id": str(export_id), "files": [str(path) for path in paths]},
+        artifacts=[str(path) for path in paths],
+    )
+
+
+#: The Wave-0 body calls the release op by this shorter name; one implementation.
+op_culvert_release = op_culvert_output_release

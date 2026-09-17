@@ -19,6 +19,7 @@ Run with PYTHONUTF8=1 (Vietnamese sheet names and headers, D-12/D-16).
 """
 
 import json
+import os
 import unicodedata
 from pathlib import Path
 
@@ -178,6 +179,161 @@ def _write_purchase(run_dir) -> Path:
             "pending": [dict(pending)],
         },
     )
+
+
+def _pdf(path: Path, text: str) -> Path:
+    """A synthetic one-line pdf whose extracted text is `text`.
+
+    DOC-06's content check reads the PAGE, so a whole-set fixture can exercise the
+    gate without opening Excel — `test_doc06_export_pdf_and_content_check` covers
+    the real host path. ASCII only: `culvert_output._in_text` compares as written
+    AND accent-folded, so `Chua giai` satisfies the accented `Chưa giải` marker
+    (RESEARCH A2)."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), text)
+    doc.save(str(path))
+    doc.close()
+    return path
+
+
+def _token(gate: str, summary: dict, **fields) -> dict:
+    """A minimal approved ledger row over one content hash — the D-14/D-15 shape
+    `profile.token_valid` and `audit._current_hashes` read."""
+    from kcs_core.profile import summary_hash
+
+    return {"approved": True, "gate": gate, "summary_hash": summary_hash(summary), **fields}
+
+
+def _purchase_ok(run_dir) -> Path:
+    """A purchase.json whose ONE group is settled: an accepted set is refused
+    while any group is still pending (D-08), so the release fixtures need a table
+    with no pending row."""
+    from kcs_core.culvert_reconcile import purchase_path
+
+    return _write_json(
+        purchase_path(run_dir),
+        {
+            "status": "ok",
+            "missing_rule": None,
+            "rows": [
+                {
+                    "rule_id": "p1",
+                    "material": "C30",
+                    "spec": "be tong",
+                    "unit": "m3",
+                    "basis": "takeoff",
+                    "base_qty": "10",
+                    "waste_pct": "10",
+                    "gross_qty": "11.0",
+                    "stock_length": "6",
+                    "stock_unit": "m",
+                    "round_mode": "ROUND_UP",
+                    "round_step": "1",
+                    "purchase_qty": "2",
+                    "remainder": "-1.0",
+                    "contributors": ["rc-C30-body-aaaa1111"],
+                    "status": "ok",
+                    "unresolved": [],
+                }
+            ],
+            "pending": [],
+        },
+    )
+
+
+def _staging_set(run_dir, export_id="export-A", bad_purchase_pdf=False) -> Path:
+    """Stage the four-file set of ONE export id: the two workbooks built OFFICIAL
+    (draft=False), the two synthic PDFs, and the manifest that records them."""
+    from kcs_core.culvert_output import (
+        build_purchase_workbook,
+        build_quantity_workbook,
+        record_export,
+        staging_dir,
+    )
+
+    staging = staging_dir(run_dir, export_id)
+    staging.mkdir(parents=True, exist_ok=True)
+    build_quantity_workbook(run_dir, staging / "quantity.xlsx", draft=False)
+    build_purchase_workbook(run_dir, staging / "purchase.xlsx", draft=False)
+    _pdf(staging / "quantity.pdf", "Chua giai rc-C30-body-aaaa1111")
+    _pdf(
+        staging / "purchase.pdf",
+        "" if bad_purchase_pdf else "ROUND_UP takeoff C30",
+    )
+    return record_export(
+        run_dir,
+        export_id,
+        draft=False,
+        names={
+            "quantity.xlsx": "quantity",
+            "quantity.pdf": "quantity-pdf",
+            "purchase.xlsx": "purchase",
+            "purchase.pdf": "purchase-pdf",
+        },
+    )
+
+
+def _release_payload(export_id, manifest) -> dict:
+    """The D-15 step-2 payload as the plan writes it out: one export id and the
+    recorded name + sha256 of every file, name-sorted. Built here independently of
+    `culvert_output.release_payload` so a divergence fails the fixture loudly."""
+    return {
+        "export_id": export_id,
+        "files": [
+            {"name": entry["name"], "sha256": entry["sha256"]}
+            for entry in sorted(manifest["files"], key=lambda entry: entry["name"])
+        ],
+    }
+
+
+def _releasable_run(tmp_path, bad_purchase_pdf: bool = False) -> Path:
+    """A synthetic culvert run whose D-14 whole-set conditions ALL hold: a closed
+    and current reference set (step 1), approved purchase/conversion/rounding rule
+    tables, a purchase.json with no pending row, a staged four-file set and the
+    step-2 `culvert_release` decision over its exact hashes.
+
+    Every number is synthetic and no `templates/` file is read (D-16)."""
+    run_dir = _rows_run(tmp_path)
+    # D-15 step 1: the reference set is closed AND its token still hashes it.
+    reference = {
+        "status": "closed",
+        "version": "synthetic-1",
+        "rows": [],
+        "mandatory_scope": {"components": [], "row_ids": []},
+    }
+    _write_json(run_dir / "culvert" / "reference.json", reference)
+    ledger = [_token("culvert_reference", reference)]
+    # D-13: every rule table the release leans on is approved-and-current.
+    for kind, rules in (
+        ("purchase", [{"rule_id": "p1", "material": "C30", "basis": "takeoff"}]),
+        ("conversion", [{"rule_id": "cv1", "unit": "m3"}]),
+        ("rounding", [{"rule_id": "rd1", "places": 2, "mode": "ROUND_HALF_UP"}]),
+    ):
+        table = {"kind": kind, "rules": rules}
+        _write_json(run_dir / "culvert" / "rules" / f"{kind}.json", table)
+        ledger.append(_token("culvert_rule", table, kind=kind))
+    _purchase_ok(run_dir)
+    _staging_set(run_dir, bad_purchase_pdf=bad_purchase_pdf)
+    manifest = json.loads(
+        (
+            run_dir / "culvert" / "output" / "staging" / "export-A" / "export.json"
+        ).read_text(encoding="utf-8")
+    )
+    payload = _release_payload("export-A", manifest)
+    ledger.append(
+        _token(
+            "culvert_release",
+            payload,
+            export_id="export-A",
+            action="culvert_output_release",
+            canonical_payload=payload,
+        )
+    )
+    _write_json(run_dir / "approvals.json", ledger)
+    return run_dir
 
 
 @pytest.mark.requires_excel
@@ -651,6 +807,74 @@ def test_doc07_two_step(tmp_path):
     op_culvert_reference_close(str(run_dir), "Tran Thi Lan")
     env = op_culvert_release(str(run_dir), confirm=True)
     assert env["status"] in {"paused", "blocked", "error"}
+
+
+def test_doc07_promote_whole_set(tmp_path):
+    """DOC-07 / D-14: promote_set copies the released four-file staged set into
+    ONE accepted set that carries the export id, records the sha256 of every
+    member it wrote, and never overwrites an accepted set — a second promotion
+    under the same id lands in -2 with the first set byte-identical."""
+    from kcs_core.culvert_output import accepted_set, promote_set
+    from kcs_core.run import sha256_file
+
+    run_dir = _releasable_run(tmp_path)
+    base = run_dir / "culvert" / "output" / "export-A"
+    base.mkdir(parents=True)
+    (base / "quantity.xlsx").write_bytes(b"an earlier accepted set")  # never replaced
+
+    out = promote_set(run_dir, "export-A", "Tran Thi Lan", "cli")
+    assert len(out) == 6
+    assert {path.parent.name for path in out} == {"export-A-2"}
+    assert (base / "quantity.xlsx").read_bytes() == b"an earlier accepted set"
+
+    current = accepted_set(run_dir, "export-A")
+    assert current is not None and current.name == "export-A-2"
+    assert len([p for p in current.iterdir() if p.is_file()]) == 6
+    manifest = json.loads((current / "export.json").read_text(encoding="utf-8"))
+    assert manifest["export_id"] == "export-A" and manifest["draft"] is False
+    assert {entry["name"] for entry in manifest["files"]} == {
+        "quantity.xlsx",
+        "quantity.pdf",
+        "purchase.xlsx",
+        "purchase.pdf",
+        "audit.json",
+    }
+    for entry in manifest["files"]:
+        assert sha256_file(current / entry["name"]) == entry["sha256"], entry
+
+
+def test_doc07_promote_all_or_nothing(tmp_path):
+    """DOC-07 / D-14 / T-12-01: one failed member promotes NOTHING. A pdf that is
+    not the printed form of its workbook refuses the whole set — the other pair
+    being fine does not promote a part of it."""
+    from kcs_core.culvert_output import OutputError, promote_set
+
+    run_dir = _releasable_run(tmp_path, bad_purchase_pdf=True)
+    with pytest.raises(OutputError) as refused:
+        promote_set(run_dir, "export-A", "Tran Thi Lan", "cli")
+    assert "purchase" in str(refused.value)
+    assert not [p for p in (run_dir / "culvert" / "output").iterdir() if p.name.startswith("export-A")]
+
+
+def test_doc07_promote_by_export_id(tmp_path):
+    """DOC-07 / Pitfall 8: the set is selected by the recorded export id — a
+    sibling staging directory with a much newer clock time is never picked up,
+    and the promoted files come from the id that was asked for."""
+    from kcs_core.culvert_output import promote_set
+
+    run_dir = _releasable_run(tmp_path)
+    newer = run_dir / "culvert" / "output" / "staging" / "export-Z"
+    newer.mkdir(parents=True)
+    manifest = newer / "export.json"
+    manifest.write_text(
+        json.dumps({"export_id": "export-Z", "draft": False, "files": []}),
+        encoding="utf-8",
+    )
+    os.utime(manifest, (10**9, 10**9))  # a clock time no other file can reach
+
+    out = promote_set(run_dir, "export-A", "Tran Thi Lan", "cli")
+    assert {path.parent.name for path in out} == {"export-A"}
+    assert all(path.is_file() and path.stat().st_size > 0 for path in out)
 
 
 @pytest.mark.anyio

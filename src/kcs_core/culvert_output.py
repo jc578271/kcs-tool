@@ -17,6 +17,7 @@ workbook already carries the layout (DOC-06, D-12).
 
 import json
 import re
+import shutil
 import unicodedata
 from decimal import Decimal
 from pathlib import Path
@@ -485,11 +486,20 @@ def _export_id_text(export_id) -> str:
     return text
 
 
+def _staging_path(run_dir, export_id) -> Path:
+    """run/culvert/output/staging/<export_id> — the READ path.
+
+    `staging_dir` additionally re-hashes every recorded source
+    (`pdfimg.require_run_artifact`). The audit builder reads a staged set without
+    touching run.json, so the read path joins and validates the id instead
+    (T-12-06)."""
+    return Path(run_dir).joinpath(*_STAGING_PARTS) / _export_id_text(export_id)
+
+
 def staging_dir(run_dir, export_id) -> Path:
     """run/culvert/output/staging/<export_id>, through the run-artifact guard."""
     return pdfimg.require_run_artifact(
-        Path(run_dir),
-        Path(run_dir).joinpath(*_STAGING_PARTS) / _export_id_text(export_id),
+        Path(run_dir), _staging_path(run_dir, export_id)
     )
 
 
@@ -908,3 +918,379 @@ def content_check(xlsx_path, pdf_path) -> dict:
         "tokens": sorted(set(found)),
         "chars": len(text),
     }
+
+
+# ---------------------------------------------------------------------------
+# D-14/D-15 step 2: the whole-set OFFICIAL release
+# ---------------------------------------------------------------------------
+
+#: The four staged files one export id must hold before the set can be released:
+#: a workbook and ITS OWN pdf, twice (D-09, D-14).
+_RELEASE_KINDS = ("quantity", "purchase", "quantity-pdf", "purchase-pdf")
+
+#: The accepted set's own two sidecars, written last by `promote_set` (D-14).
+_ACCEPTED_AUDIT = "audit.json"
+_ACCEPTED_MANIFEST = "export.json"
+
+
+def export_manifest(run_dir, export_id) -> dict:
+    """The recorded set of ONE export id, or {} when nothing was recorded.
+
+    Selected by the id the build wrote into `export.json` — never by newest-file
+    mtime (Pitfall 8, T-12-06)."""
+    manifest = _load_json(_staging_path(run_dir, export_id) / "export.json")
+    if not isinstance(manifest, dict):
+        return {}
+    if str(manifest.get("export_id") or "") != _export_id_text(export_id):
+        return {}
+    return manifest
+
+
+def staged_entries(run_dir, export_id) -> list[dict]:
+    """Every staged file of one export id, re-hashed against what the export
+    recorded (the `dossier.promote_pair` discipline).
+
+    A missing, empty or changed staged file refuses the WHOLE set before anything
+    is copied: a failed member never rides into an accepted set, and a staged set
+    is never read by clock time (T-12-01, D-14, Pitfall 8)."""
+    manifest = export_manifest(run_dir, export_id)
+    if not manifest:
+        raise OutputError(
+            [
+                f"no recorded export set {export_id!r}: build and export it first "
+                "(kcs culvert --output-build --output-export); a set is selected by "
+                "its recorded id, never by newest-file mtime (Pitfall 8, DOC-06)"
+            ]
+        )
+    staging = _staging_path(run_dir, export_id)
+    entries = []
+    for entry in manifest.get("files") or []:
+        name = str(entry.get("name") or "")
+        path = staging / name
+        if not path.is_file() or path.stat().st_size == 0:
+            raise OutputError(
+                [f"staged {name!r} is missing or empty: the whole set is refused (T-12-01, D-14)"]
+            )
+        digest = sha256_file(path)
+        if digest != str(entry.get("sha256") or ""):
+            raise OutputError(
+                [
+                    f"staged {name!r} changed since export (recorded "
+                    f"{entry.get('sha256')}, current {digest}); refusing to promote "
+                    "any part of the set (T-12-01, D-14)"
+                ]
+            )
+        entries.append(
+            {
+                "name": name,
+                "kind": str(entry.get("kind") or ""),
+                "sha256": digest,
+                "path": path,
+            }
+        )
+    return sorted(entries, key=lambda item: item["name"])
+
+
+def release_payload(export_id, manifest) -> dict:
+    """The D-15 step-2 decision payload: ONE export id and the sha256 the export
+    recorded for every file of that set.
+
+    The exact bytes of the staged set — never a filename, never a page count and
+    never a purchase quantity. Re-exporting a member rewrites the manifest and so
+    produces a DIFFERENT payload: a release decision never inherits content it did
+    not see (D-15)."""
+    return {
+        "export_id": _export_id_text(export_id),
+        "files": [
+            {"name": str(entry.get("name") or ""), "sha256": str(entry.get("sha256") or "")}
+            for entry in sorted(
+                manifest.get("files") or [], key=lambda entry: str(entry.get("name") or "")
+            )
+        ],
+    }
+
+
+def release_token_current(run_dir, payload) -> bool:
+    """True when an approved `culvert_release` row still hashes THIS payload.
+
+    A `culvert_reference` row is a different gate, keyed elsewhere in the audit:
+    a closed reference set is step 1 of D-15 and never satisfies this lookup
+    (Pitfall 7)."""
+    from kcs_core.profile import token_valid
+
+    return any(
+        isinstance(row, dict)
+        and row.get("gate") == "culvert_release"
+        and token_valid(row, payload)
+        for row in _load_json(Path(run_dir) / "approvals.json") or []
+    )
+
+
+def released_export_id(run_dir) -> str | None:
+    """The export id the LAST approved `culvert_release` decision names, or None.
+
+    The accepted set is located by the decision's own payload, never by the
+    newest file on disk (Pitfall 8)."""
+    for row in reversed(_load_json(Path(run_dir) / "approvals.json") or []):
+        if (
+            isinstance(row, dict)
+            and row.get("gate") == "culvert_release"
+            and row.get("approved") is True
+        ):
+            export_id = str((row.get("canonical_payload") or {}).get("export_id") or "")
+            if export_id:
+                return export_id
+    return None
+
+
+def accepted_sets(run_dir, export_id) -> list[Path]:
+    """Every accepted set of one export id, base first then -2, -3 … — the order
+    `promote_set` made them in, never a clock time (Pitfall 8)."""
+    out_dir = Path(run_dir) / "culvert" / "output"
+    base = _export_id_text(export_id)
+    sets = [out_dir / base]
+    n = 2
+    while (out_dir / f"{base}-{n}").is_dir():
+        sets.append(out_dir / f"{base}-{n}")
+        n += 1
+    return [path for path in sets if path.is_dir()]
+
+
+def accepted_set(run_dir, export_id) -> Path | None:
+    """The current accepted set of one export id (the last one promoted), or None."""
+    sets = accepted_sets(run_dir, export_id)
+    return sets[-1] if sets else None
+
+
+def _unique_set_dir(run_dir, export_id) -> Path:
+    """The never-overwritten accepted location for one export id: the base name,
+    else -2, -3 … for the WHOLE set, so no member of an already released set can
+    be collided with (the `dossier._unique_stem_paths` rule, D-14)."""
+    out_dir = Path(run_dir) / "culvert" / "output" / _export_id_text(export_id)
+    candidate, n = out_dir, 2
+    while candidate.exists():
+        candidate = out_dir.parent / f"{out_dir.name}-{n}"
+        n += 1
+    return candidate
+
+
+def reference_blockers(run_dir) -> list[str]:
+    """Why the step-1 reference set does not license a release (D-13, D-15).
+
+    One home for the two reference conditions, shared by the release op and the
+    audit's culvert domain: a set that is not closed, and a set whose
+    `culvert_reference` approval no longer hashes what is on disk, are the same
+    refusal."""
+    from kcs_core.audit import _reference_token_current
+
+    reference = _load_json(Path(run_dir) / "culvert" / "reference.json")
+    if not isinstance(reference, dict) or reference.get("status") != "closed":
+        return ["culvert: reference set is not closed (REC-03, D-13)"]
+    if not _reference_token_current(run_dir, reference):
+        return [
+            "culvert: reference set is closed but its culvert_reference approval "
+            "is not current (D-15 step 1)"
+        ]
+    return []
+
+
+def approved_rule(run_dir, kind: str) -> dict | None:
+    """The stored rule table of one kind, only when an approved `culvert_rule`
+    token still hashes it — read directly.
+
+    A read-only caller (the audit builder) must not go through
+    `takeoff.rule_path`: that guard re-hashes the recorded sources and would write
+    a lock into run.json mid-audit. The content rule is the same one
+    `takeoff._token_valid_rule` applies (D-13)."""
+    from kcs_core.profile import token_valid
+
+    payload = _load_json(Path(run_dir) / "culvert" / "rules" / f"{kind}.json")
+    if not isinstance(payload, dict) or not payload:
+        return None
+    for row in _load_json(Path(run_dir) / "approvals.json") or []:
+        if (
+            isinstance(row, dict)
+            and row.get("gate") == "culvert_rule"
+            and str(row.get("kind") or "") == kind
+            and token_valid(row, payload)
+        ):
+            return payload
+    return None
+
+
+def _staged_pairs(entries: list[dict]) -> dict[str, tuple[Path, Path]]:
+    """The workbook/PDF pairs of a staged set, by the kinds the manifest names."""
+    by_kind = {entry["kind"]: entry["path"] for entry in entries}
+    return {
+        kind: (by_kind[kind], by_kind[f"{kind}-pdf"])
+        for kind in _TARGET_KINDS
+        if kind in by_kind and f"{kind}-pdf" in by_kind
+    }
+
+
+def official_blockers(run_dir, export_id) -> list[str]:
+    """Every D-14 condition that keeps this staged set out of OFFICIAL.
+
+    Empty means the set may be promoted ONCE a current `culvert_release` decision
+    covers its exact file hashes (D-15 step 2). Read-only: it re-hashes the staged
+    set and re-reads the two PDFs, and it never re-hashes the recorded sources, so
+    the audit builder can call it (D-03).
+
+    A member whose bytes moved, a set that is missing a member, a DRAFT set, an
+    ungrounded purchase table, ONE pending purchase group (D-08), a missing
+    purchase artefact, a PDF that is not the printed form of its workbook, or a
+    missing step-2 decision: each is named, none is replaced by a zero or a
+    default, and an earthwork golden is never demanded of a culvert set (AUD-03,
+    Pitfall 1)."""
+    run_dir = Path(run_dir)
+    export_id = _export_id_text(export_id)
+    reasons: list[str] = []
+    run = _load_json(run_dir / "run.json") or {}
+    if run.get("status") != "active":
+        reasons.append(f"sources: run status {run.get('status')}")
+    manifest = export_manifest(run_dir, export_id)
+    if not manifest:
+        reasons.append(
+            f"no recorded export set {export_id!r}: build and export it first "
+            "(kcs culvert --output-build --output-export; Pitfall 8, DOC-06)"
+        )
+        return reasons
+    if bool(manifest.get("draft")):
+        reasons.append(
+            "the staged set is a DRAFT set: a draft preview is never released as the "
+            "whole OFFICIAL set (D-14, D-16)"
+        )
+    if approved_rule(run_dir, "purchase") is None:
+        reasons.append(
+            "no approved-and-current purchase rule table (gate culvert_rule kind "
+            "purchase): an order quantity that no approved rule grounds is never "
+            "released (DOC-05, D-08)"
+        )
+    purchase = _load_json(run_dir / "culvert" / "reconcile" / "purchase.json")
+    if not isinstance(purchase, dict):
+        reasons.append(
+            "culvert purchase quantities are missing (run/culvert/reconcile/"
+            "purchase.json): compute them with kcs culvert --purchase-compute "
+            "(DOC-05, D-09)"
+        )
+    else:
+        for row in purchase.get("rows") or []:
+            if str(row.get("status") or "") != "ok":
+                reasons.append(
+                    "purchase group "
+                    + str(row.get("rule_id") or row.get("material") or "(unnamed)")
+                    + " is pending: "
+                    + ("; ".join(row.get("unresolved") or []) or "no reason recorded")
+                    + " — one settled group never licenses the whole table (D-08)"
+                )
+    try:
+        entries = staged_entries(run_dir, export_id)
+    except OutputError as e:
+        reasons.extend(e.errors)
+        return reasons
+    kinds = {entry["kind"] for entry in entries}
+    for kind in _RELEASE_KINDS:
+        if kind not in kinds:
+            reasons.append(
+                f"the staged set {export_id} holds no {kind}: a release is the whole "
+                "set, never a part (D-14)"
+            )
+    if not reasons:
+        for _kind, (xlsx, pdf) in sorted(_staged_pairs(entries).items()):
+            try:
+                content_check(xlsx, pdf)
+            except OutputError as e:
+                reasons.extend(e.errors)
+    if not reasons and not release_token_current(
+        run_dir, release_payload(export_id, manifest)
+    ):
+        reasons.append(
+            f"the staged set {export_id} holds no approved-and-current "
+            "culvert_release decision over these exact file hashes: step 2 of the "
+            "two-step approval is still missing, and a closed reference set is step "
+            "1 only (D-15, Pitfall 7)"
+        )
+    return reasons
+
+
+def promote_set(run_dir, export_id, reviewer, driver: str = "cli") -> list[Path]:
+    """Promote the WHOLE D-14 set into one accepted, never-overwritten location.
+
+    All or nothing: the four staged files are re-hashed first, `official_blockers`
+    must be empty, and a current `culvert_release` decision must cover those exact
+    hashes (`dossier.promote_pair`'s discipline, extended from a pair to a set).
+    Only then is anything copied — into ONE set directory so no member can collide
+    with an already released file, and any failure deletes what THIS call wrote
+    instead of leaving a partial accepted set (D-14, T-12-01).
+
+    The accepted audit is the pack `audit.audit_payload` builds for the same run —
+    a pack that is still a draft means the promotion never happened. Returns the
+    six paths: two xlsx, two pdf, the audit and the set manifest."""
+    from kcs_core import audit
+
+    run_dir = Path(run_dir)
+    export_id = _export_id_text(export_id)
+    manifest = export_manifest(run_dir, export_id)
+    entries = staged_entries(run_dir, export_id)  # re-hashes before anything
+    reasons = official_blockers(run_dir, export_id)
+    if reasons:
+        raise OutputError(
+            [f"the staged set {export_id} is not releasable (D-14):", *reasons]
+            + ["nothing was promoted"]
+        )
+    if not release_token_current(run_dir, release_payload(export_id, manifest)):
+        raise OutputError(
+            [
+                f"the staged set {export_id} has no approved culvert_release decision "
+                "over its own file hashes: this is step 2 of the two-step approval "
+                "(D-15) and a closed reference set is step 1 only"
+            ]
+        )
+
+    out = _unique_set_dir(run_dir, export_id)
+    kinds = {entry["name"]: entry["kind"] for entry in entries}
+    written: list[Path] = []
+    created = False
+    try:
+        out.mkdir(parents=True)
+        created = True
+        for entry in entries:
+            dest = out / entry["name"]
+            shutil.copy2(entry["path"], dest)
+            written.append(dest)
+        pack = audit.audit_payload(run_dir)
+        if pack.get("kind") != "accepted":
+            raise OutputError(
+                [
+                    "the culvert audit pack is still a draft, so this is not the whole "
+                    "OFFICIAL set: "
+                    + "; ".join(pack.get("checkpoints") or []) or "no reason recorded"
+                ]
+            )
+        _write_json_atomic(out / _ACCEPTED_AUDIT, pack)
+        written.append(out / _ACCEPTED_AUDIT)
+        kinds[_ACCEPTED_AUDIT] = "audit"
+        _write_json_atomic(
+            out / _ACCEPTED_MANIFEST,
+            {
+                "export_id": export_id,
+                "draft": False,
+                "set": out.name,
+                # Five hashes: a manifest cannot carry its own — it is named here so
+                # a reader still sees all six members (D-14).
+                "files": [
+                    {
+                        "name": path.name,
+                        "kind": kinds.get(path.name, "output"),
+                        "sha256": sha256_file(path),
+                    }
+                    for path in sorted(written)
+                ],
+                "manifest": _ACCEPTED_MANIFEST,
+            },
+        )
+    except Exception:
+        if created:
+            shutil.rmtree(out, ignore_errors=True)
+        raise
+    return sorted(written + [out / _ACCEPTED_MANIFEST])

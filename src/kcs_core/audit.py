@@ -671,17 +671,13 @@ def write_audit(run_dir: Path) -> Path:
     return Path(run_dir) / name
 
 
-def build_audit(run_dir: Path) -> dict:
-    """Assemble the audit payload from persisted artifacts and write it: the
-    overwriteable audit-DRAFT.json while any D-03 condition fails, otherwise
-    the immutable audit.json (an existing accepted audit.json is never
-    overwritten — AuditError). Reads run.json, the mapping snapshot,
-    summaries/*.json, areas.json, volume.json, remaining.json,
-    remaining_volume.json, previews/*.json, commit.json, dossier sidecars,
-    golden_state.json and the approval ledgers only — never a source file,
-    never compute_aea/compute_areas (D-01, T-06-04)."""
-    from kcs_core.dossier import _write_json_atomic  # lazy: avoids the audit<->dossier cycle
+def audit_payload(run_dir: Path) -> dict:
+    """Assemble the audit payload WITHOUT writing anything (D-01, T-06-04).
 
+    The whole-set promotion needs the same accepted/draft verdict the pack
+    carries, but it must not leave an accepted `audit.json` behind for a set that
+    then fails to promote — so the verdict is readable on its own and
+    `build_audit` is the only writer (D-14)."""
     run_dir = Path(run_dir)
     run = _load(run_dir / "run.json") or {}
     domain = _run_domain(run_dir)
@@ -726,7 +722,23 @@ def build_audit(run_dir: Path) -> dict:
         "approvals": {"history": history, "effective": effective},
         "checkpoints": checkpoints,
     }
-    if checkpoints:
+    return payload
+
+
+def build_audit(run_dir: Path) -> dict:
+    """Build the audit pack from persisted artifacts and write it: the
+    overwriteable audit-DRAFT.json while any D-03 condition fails, otherwise
+    the immutable audit.json (an existing accepted audit.json is never
+    overwritten — AuditError). Reads run.json, the mapping snapshot,
+    summaries/*.json, areas.json, volume.json, remaining.json,
+    remaining_volume.json, previews/*.json, commit.json, dossier sidecars,
+    golden_state.json and the approval ledgers only — never a source file,
+    never compute_aea/compute_areas (D-01, T-06-04)."""
+    from kcs_core.dossier import _write_json_atomic  # lazy: avoids the audit<->dossier cycle
+
+    run_dir = Path(run_dir)
+    payload = audit_payload(run_dir)
+    if payload["kind"] != "accepted":
         _write_json_atomic(run_dir / "audit-DRAFT.json", payload)
     else:
         accepted = run_dir / "audit.json"
