@@ -473,6 +473,126 @@ def test_cul01_edit_lines_validates_then_rewrites(tmp_path):
     assert [g["scope_id"] for g in _lines_json(run_dir)["groups"]] == ["c30-body-g1"]
 
 
+#: ONE grid evidence with three cells — the D-14 multi-field shape PDF-05 tables
+#: use: an approved license covers cell-L/cell-W, cell-X is extract-confirmed on
+#: the same evidence and off that list.
+_GRID_CELLS = (("cell-L", "5.5"), ("cell-W", "2.0"), ("cell-X", "9.9"))
+
+
+def _grid_operand_license(run_dir, eid="grid-c30", licensed=("cell-L", "cell-W")):
+    """Add a token-valid D-14 multi-field license to an existing culvert run.
+
+    The grid record stores all three cells and is extract-confirmed as a whole;
+    the culvert_operand row licenses ``licensed`` only and its persisted view is
+    written through culvert.operand_view(..., field_ids=[...]) exactly as the
+    Phase 09 approve path does — so the list the takeoff must hash is the STORED
+    license, never a one-field rebuild of the bound field (CR-01, D-14)."""
+    from kcs_core import culvert
+    from kcs_core.profile import summary_hash
+
+    run_dir = Path(run_dir)
+    record = {
+        "evidence_id": eid,
+        "cells": [
+            {
+                "id": fid,
+                "raw": value,
+                "value": value,
+                "locator": {"page": 0, "bbox": ["1", "1", "2", "2"]},
+            }
+            for fid, value in _GRID_CELLS
+        ],
+        "status": "proposed",
+    }
+    _write_json(run_dir / "culvert" / "grids" / f"{eid}.json", record)
+    _write_json(
+        run_dir / "culvert" / "conventions" / f"{eid}.json",
+        {
+            "region_id": eid,
+            "columns": [{"column_id": "col-1", "unit": "unknown", "examples": []}],
+            "status": "proposed",
+        },
+    )
+    view = culvert.operand_view(run_dir, eid, field_ids=list(licensed))
+    culvert.write_operand_view(run_dir, view)
+    rows = _approvals(run_dir)
+    rows.append(
+        {
+            "gate": "culvert_extract",
+            "evidence_id": eid,
+            "field_ids": [fid for fid, _ in _GRID_CELLS],
+            "summary_hash": summary_hash(record),
+            "approved": True,
+            "reviewer": RV,
+        }
+    )
+    rows.append(
+        {
+            "gate": "culvert_operand",
+            "evidence_id": eid,
+            "field_ids": list(view["field_ids"]),
+            "summary_hash": summary_hash(view),
+            "approved": True,
+            "reviewer": RV,
+        }
+    )
+    _write_json(run_dir / "approvals.json", rows)
+    return run_dir
+
+
+def test_cul01_multifield_grid_license(tmp_path):
+    """A token-valid D-14 multi-field (grid) license licenses the takeoff binding
+    of a LISTED cell, while an extract-confirmed cell off that list never enters a
+    formula: length binds grid-c30/cell-L under the caller-supplied role name
+    (D-01), the licensed-but-unbound cell-W is not consumed on its own, and
+    cell-X — extract-confirmed yet unlicensed — resolves operand_not_approved
+    naming the license (CUL-01, D-01, D-14, CR-01)."""
+    from kcs_core import ops, takeoff
+
+    run_dir = _grid_operand_license(_culvert_run(tmp_path))
+    binding = _binding(
+        "c30-body-g1",
+        formula="len_area",
+        roles={
+            "length": {"evidence_id": "grid-c30", "field_id": "cell-L", "unit": "m"},
+            "area": {
+                "evidence_id": "cul-height",
+                "field_id": "cul-height",
+                "unit": "m2",
+            },
+        },
+        dot_ids=["dot-1"],
+    )
+    assert ops.op_culvert_takeoff_propose(str(run_dir), [binding])["status"] == "ok"
+    env = ops.op_culvert_takeoff_compute(str(run_dir))
+    assert env["status"] == "ok", env
+    line = env["data"]["canonical_payload"]["lines"][0]
+    assert line["formula"] == "len_area"
+    # the role names are the CALLER's keys, never the bound field id (D-01)
+    assert set(line["roles"]) == {"length", "area"}
+    # the full-precision Decimal string product 5.5 x 2.0, never a float
+    assert line["raw"] == "11.00"
+    assert {r.get("field_id") for r in line["roles"].values()} == {
+        "cell-L",
+        "cul-height",
+    }
+
+    licensed = takeoff.resolve_operand(
+        run_dir, {"evidence_id": "grid-c30", "field_id": "cell-L"}, role="length"
+    )
+    assert licensed["state"] == "ok", licensed
+    assert licensed["value"] == "5.5"
+    assert licensed["role"] == "length"
+
+    unlicensed = takeoff.resolve_operand(
+        run_dir, {"evidence_id": "grid-c30", "field_id": "cell-X"}, role="length"
+    )
+    assert unlicensed["state"] == "operand_not_approved", unlicensed
+    assert "cell-X" in unlicensed["reason"]
+    assert "license" in unlicensed["reason"]
+    assert "D-14" in unlicensed["reason"]
+
+
 # ---------------------------------------------------------------------------
 # CUL-02: thượng/hạ lưu are two items; a note is never a factor (11-02)
 # ---------------------------------------------------------------------------
