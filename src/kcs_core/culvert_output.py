@@ -1094,6 +1094,54 @@ def reference_blockers(run_dir) -> list[str]:
     return []
 
 
+def draft_blockers(run_dir) -> list[str]:
+    """Why the workbook set is a DRAFT (DOC-07, D-16).
+
+    Draft is unresolved quantities, an unclosed/stale reference set and unsettled
+    purchase quantities — never "this run has not been released yet". The
+    release conditions (`official_blockers`, a released export id) and the audit
+    pack's accepted list are deliberately NOT here: they are what the audit
+    reports, not what a workbook marks, and using them would deadlock the driver
+    path (D-14, D-16)."""
+    run_dir = Path(run_dir)
+    reasons = reference_blockers(run_dir)
+    purchase = _load_json(run_dir / "culvert" / "reconcile" / "purchase.json")
+    if not isinstance(purchase, dict):
+        reasons.append(
+            "culvert purchase quantities are missing (reconcile/purchase.json): "
+            "compute them with kcs culvert --purchase-compute before an order "
+            "workbook can be staged (DOC-05, D-09)"
+        )
+    else:
+        for row in purchase.get("rows") or []:
+            if str(row.get("status") or "") != "ok":
+                reasons.append(
+                    "purchase group "
+                    + str(row.get("rule_id") or row.get("material") or "(unnamed)")
+                    + " is pending: "
+                    + ("; ".join(row.get("unresolved") or []) or "no reason recorded")
+                    + " — one settled group never licenses the whole table (D-08)"
+                )
+    rows = _load_json(run_dir / "culvert" / "reconcile" / "rows.json")
+    if not isinstance(rows, dict):
+        reasons.append(
+            "no culvert reconcile rows: propose them first "
+            "(kcs culvert --reconcile-propose; REC-01, D-01)"
+        )
+    else:
+        for row in _unresolved(rows.get("rows") or []):
+            reasons.append(
+                "culvert row "
+                + str(row.get("row_id") or "(unnamed)")
+                + " is "
+                + str(row.get("status") or "unresolved")
+                + ": "
+                + ("; ".join(row.get("unresolved") or []) or "no reason recorded")
+                + " (D-16)"
+            )
+    return reasons
+
+
 def approved_rule(run_dir, kind: str) -> dict | None:
     """The stored rule table of one kind, only when an approved `culvert_rule`
     token still hashes it — read directly.
@@ -1128,7 +1176,7 @@ def _staged_pairs(entries: list[dict]) -> dict[str, tuple[Path, Path]]:
     }
 
 
-def official_blockers(run_dir, export_id) -> list[str]:
+def official_blockers(run_dir, export_id, *, require_token: bool = True) -> list[str]:
     """Every D-14 condition that keeps this staged set out of OFFICIAL.
 
     Empty means the set may be promoted ONCE a current `culvert_release` decision
@@ -1141,7 +1189,12 @@ def official_blockers(run_dir, export_id) -> list[str]:
     purchase artefact, a PDF that is not the printed form of its workbook, or a
     missing step-2 decision: each is named, none is replaced by a zero or a
     default, and an earthwork golden is never demanded of a culvert set (AUD-03,
-    Pitfall 1)."""
+    Pitfall 1).
+
+    `require_token=False` drops ONLY the missing-step-2 reason: the release op
+    runs the pre-check for the decision it is about to write, and demanding that
+    token there would deadlock it (D-15). `promote_set` and the audit pack keep
+    the default and still require a current decision over these hashes."""
     run_dir = Path(run_dir)
     export_id = _export_id_text(export_id)
     reasons: list[str] = []
@@ -1201,8 +1254,10 @@ def official_blockers(run_dir, export_id) -> list[str]:
                 content_check(xlsx, pdf)
             except OutputError as e:
                 reasons.extend(e.errors)
-    if not reasons and not release_token_current(
-        run_dir, release_payload(export_id, manifest)
+    if (
+        require_token
+        and not reasons
+        and not release_token_current(run_dir, release_payload(export_id, manifest))
     ):
         reasons.append(
             f"the staged set {export_id} holds no approved-and-current "

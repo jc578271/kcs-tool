@@ -27,7 +27,7 @@ from kcs_core import (
     takeoff,
     template_map,
 )
-from kcs_core.audit import AuditError, _culvert_blockers, build_audit
+from kcs_core.audit import AuditError, build_audit
 from kcs_core.area import AreaError, compute_areas, preview_lobe_candidates
 from kcs_core.culvert import CulvertError
 from kcs_core.culvert_output import OutputError
@@ -3597,14 +3597,8 @@ def op_culvert_output_build(run: str) -> dict:
         status = verify_sources(run_dir)
         if status != "active":
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
-        blockers = list(_culvert_blockers(run_dir))
+        blockers = list(culvert_output.draft_blockers(run_dir))
         purchase = culvert_output.purchase_path(run_dir)
-        if not purchase.exists():
-            blockers.append(
-                "culvert purchase quantities are missing (reconcile/purchase.json): "
-                "compute them with kcs culvert --purchase-compute before an order "
-                "workbook can be staged (DOC-05, D-09)"
-            )
         export_id = _new_export_id(run_dir)
         draft = bool(blockers)
         staging = run_dir / "culvert" / "output" / "staging" / export_id
@@ -3750,7 +3744,7 @@ def op_culvert_output_release(
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
         blockers = culvert_output.reference_blockers(
             run_dir
-        ) + culvert_output.official_blockers(run_dir, export_id)
+        ) + culvert_output.official_blockers(run_dir, export_id, require_token=False)
         try:
             entries = culvert_output.staged_entries(run_dir, export_id)
         except OutputError:
@@ -3781,11 +3775,15 @@ def op_culvert_output_release(
         )
     manifest = culvert_output.export_manifest(run_dir, export_id)
     try:
+        payload = culvert_output.release_payload(export_id, manifest)
         write_approvals(
             run_dir,
             {
                 "approved": True,
                 "export_id": str(export_id),
+                # The hash is what licenses the release: it is set here, beside the
+                # provenance, over the EXACT staged hashes this decision sees (D-15).
+                "summary_hash": summary_hash(payload),
                 **official_provenance(
                     gate="culvert_release",
                     action="culvert_output_release",
@@ -3793,7 +3791,7 @@ def op_culvert_output_release(
                         f"culvert output set {export_id} released as the whole "
                         "OFFICIAL set (two xlsx, two pdf, one audit)"
                     ),
-                    canonical_payload=culvert_output.release_payload(export_id, manifest),
+                    canonical_payload=payload,
                     reviewer=reviewer,
                     driver=driver,
                 ),

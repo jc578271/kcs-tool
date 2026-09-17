@@ -147,10 +147,15 @@ def official_provenance(
 def token_valid(token, summary: dict) -> bool:
     """True when the approval token is approved and its hash still matches the
     summary content (D-05, CR-01). Accepts an ApprovalToken or the persisted
-    ledger dict. An unapproved row never licenses compute."""
+    ledger dict. An unapproved row never licenses compute.
+
+    A dict row with no stored hash field fails CLOSED: it matches nothing and
+    never raises — a row that carries no hash licenses nothing (D-15)."""
     if isinstance(token, ApprovalToken):
         return token.approved is True and summary_hash(summary) == token.summary_hash
-    return token.get("approved") is True and summary_hash(summary) == token["summary_hash"]
+    return token.get("approved") is True and summary_hash(summary) == token.get(
+        "summary_hash"
+    )
 
 
 def _load_overrides(run_dir: Path) -> dict:
