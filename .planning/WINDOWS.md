@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 13
+open_count: 16
 waived_count: 0
 fixed_count: 0
-total_count: 13
-last_updated: 2026-09-17T11:23:47.528Z
+total_count: 16
+last_updated: 2026-09-17T11:44:03.474Z
 ---
 
 # Broken Windows Ledger
@@ -28,6 +28,9 @@ last_updated: 2026-09-17T11:23:47.528Z
 | 11 | 12 | deviation | src/kcs_core/ops.py |  | op_culvert_output_build treats a MISSING run/culvert/reconcile/purchase.json as a DRAFT blocker (named in data.blockers) instead of an error, because the green 12-01 test_doc07_official_gate builds a run with no purchase artefact and requires status paused + draft true. The plan's 'output-build requires purchase.json' still holds: the purchase workbook is written ONLY when that file exists | open |  | 2026-09-17T11:23:46.875Z |  |
 | 12 | 12 | deviation | tests/test_culvert_output.py |  | the doc06 PDF+content-check contract lives in a NEW body (test_doc06_export_pdf_and_content_check) instead of being folded into the Wave-0 test_doc06_pdf_matches_workbook / test_doc06_source_unchanged, which keep their assertions byte-for-byte: those build a workbook directly, so there is no staged export.json for export_workbooks_pdf to read | open |  | 2026-09-17T11:23:47.199Z |  |
 | 13 | 12 | deviation | src/kcs_core/culvert_output.py |  | columns are widened to what they hold (capped at 26) because Excel clips a long reference code against its non-empty neighbour at the default width, so the printed main row could not be traced back to the appendix on paper (D-11). Found while checking the exported PDF text | open |  | 2026-09-17T11:23:47.528Z |  |
+| 14 | 12 | deviation | src/kcs_core/ops.py |  | the release op, its all-or-nothing promote and the audit_payload read-only split landed in the Task 1 commit rather than Task 2's: test_doc07_whole_set calls op_culvert_release(..., confirm=False), so Task 1's verify command cannot be green without them | open |  | 2026-09-17T11:43:59.964Z |  |
+| 15 | 12 | deviation | tests/test_kcs_mcp.py |  | test_parity_culvert_reference's final assertion becomes the 12-06 contract: a closed reference set no longer leaves _culvert_blockers empty, so the body now asserts the step-2 refusal verbatim instead of equality with [] (12-04's assertion is superseded, not weakened - it still pins the culvert:reference content key and the absence of a release row) | open |  | 2026-09-17T11:44:03.131Z |  |
+| 16 | 12 | deviation | src/kcs_core/culvert_output.py |  | official_blockers does NOT re-derive the mandatory-row and rule-token conditions from rows.json: a closed reference set can only exist once culvert_reconcile._reference_blockers accepted the whole mandatory scope, and a reference that is not closed is already refused by reference_blockers, so re-checking would duplicate step 1 in a second place that could disagree with it | open |  | 2026-09-17T11:44:03.474Z |  |
 
 ````json
 [
@@ -193,6 +196,45 @@ last_updated: 2026-09-17T11:23:47.528Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-17T11:23:47.528Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 14,
+    "kind": "deviation",
+    "phase": "12",
+    "file": "src/kcs_core/ops.py",
+    "line": null,
+    "description": "the release op, its all-or-nothing promote and the audit_payload read-only split landed in the Task 1 commit rather than Task 2's: test_doc07_whole_set calls op_culvert_release(..., confirm=False), so Task 1's verify command cannot be green without them",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-17T11:43:59.964Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 15,
+    "kind": "deviation",
+    "phase": "12",
+    "file": "tests/test_kcs_mcp.py",
+    "line": null,
+    "description": "test_parity_culvert_reference's final assertion becomes the 12-06 contract: a closed reference set no longer leaves _culvert_blockers empty, so the body now asserts the step-2 refusal verbatim instead of equality with [] (12-04's assertion is superseded, not weakened - it still pins the culvert:reference content key and the absence of a release row)",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-17T11:44:03.131Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 16,
+    "kind": "deviation",
+    "phase": "12",
+    "file": "src/kcs_core/culvert_output.py",
+    "line": null,
+    "description": "official_blockers does NOT re-derive the mandatory-row and rule-token conditions from rows.json: a closed reference set can only exist once culvert_reconcile._reference_blockers accepted the whole mandatory scope, and a reference that is not closed is already refused by reference_blockers, so re-checking would duplicate step 1 in a second place that could disagree with it",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-17T11:44:03.474Z",
     "resolved_at": null,
     "milestone": "v1.1"
   }

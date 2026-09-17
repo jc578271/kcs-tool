@@ -5,17 +5,17 @@ milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 12
 current_phase_name: Reconciliation and Controlled Outputs
 current_plan: 6
-status: executing
-stopped_at: Completed 12-05-PLAN.md
-last_updated: "2026-09-17T11:24:49.657Z"
+status: verifying
+stopped_at: Completed 12-06-PLAN.md
+last_updated: "2026-09-17T11:44:49.850Z"
 last_activity: 2026-09-17
 last_activity_desc: Phase 12 execution started
-state_head: 97828ff893cc861076d1291d94cc7787798a34a7
+state_head: f4ed3fdaeefe9101998aff1ea2d7e99a3e252b0a
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 29
-  completed_plans: 28
+  completed_plans: 29
   percent: 67
 ---
 
@@ -34,7 +34,7 @@ Phase: 12 (Reconciliation and Controlled Outputs) — EXECUTING
 Current Plan: 6
 Total Plans in Phase: 6
 Current Phase: 12
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-09-17 — Phase 12 execution started
 
 Progress: [███████░░░] 67% (milestone v1.1)
@@ -137,6 +137,7 @@ Progress: [███████░░░] 67% (milestone v1.1)
 | Phase 12 P03 | 10 min | 3 tasks | 8 files |
 | Phase 12 P04 | 15m | 3 tasks | 7 files |
 | Phase 12 P05 | 11m | 3 tasks | 6 files |
+| Phase 12 P06 | 21m | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -342,6 +343,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 12]: 12-05: DRAFT is written four ways and the FILE NAME may not contradict it — a draft build refuses a target whose stem does not say DRAFT (D-16)
 - [Phase 12]: 12-05: one export id describes four files through staging/<export_id>/export.json (export_id, draft flag, per-file sha256), selected by id and hash, never by mtime (Pitfall 8)
 - [Phase 12]: 12-05: columns are widened to their content (capped) because Excel clips a long reference code against its neighbour, which made the printed main row untraceable on paper (D-11)
+- [Phase 12]: release is ONE decision over the bytes of a whole staged set: the culvert_release token hashes {export_id, four sha256}, so a re-export of any member stale-dates it instead of licensing bytes it never saw (D-15 step 2)
+- [Phase 12]: promote_set asks audit.audit_payload (read-only) for the accepted/draft verdict instead of build_audit: writing run/audit.json first would leave an immutable accepted audit for a set that then failed to promote
+- [Phase 12]: the audit's culvert gate is keyed culvert:release:{export_id} BEFORE the areas:confirm fall-through, and _culvert_blockers delegates to culvert_output so the pack and the release op can never disagree about OFFICIAL (Pitfall 6)
 
 ### Pending Todos
 
@@ -386,6 +390,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-17T11:24:49.594Z
-Stopped at: Completed 12-05-PLAN.md
+Last session: 2026-09-17T11:44:49.783Z
+Stopped at: Completed 12-06-PLAN.md
 Resume file: None
