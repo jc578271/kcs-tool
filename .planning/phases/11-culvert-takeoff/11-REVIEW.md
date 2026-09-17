@@ -1,6 +1,6 @@
 ---
 phase: 11-culvert-takeoff
-reviewed: 2026-09-16T13:30:41Z
+reviewed: 2026-09-17T01:22:10Z
 depth: standard
 files_reviewed: 8
 files_reviewed_list:
@@ -13,19 +13,18 @@ files_reviewed_list:
   - tests/test_culvert_takeoff.py
   - tests/test_kcs_mcp.py
 findings:
-  critical: 1
+  critical: 0
   warning: 7
   info: 2
-  total: 10
+  total: 9
 status: issues_found
 ---
-
 # Phase 11: Code Review Report
 
-**Reviewed:** 2026-09-16T13:30:41Z
+**Reviewed:** 2026-09-17T01:22:10Z (11-06 gap-closure delta re-review) — supersedes the 2026-09-16T13:30:41Z full-phase review, whose unresolved findings are carried forward below.
 **Depth:** standard
-**Files Reviewed:** 8
-**Status:** issues_found
+**Files Reviewed:** 8 (union of the full-phase scope and the 11-06 delta scope)
+**Status:** issues_found — 0 critical (CR-01 resolved), 7 warning, 2 info
 
 ## Summary
 
@@ -33,11 +32,53 @@ Phase 11’s takeoff kernel is the right shape: CLI and MCP both call `kcs_core.
 
 The ship-stopper is operand licensing: `resolve_operand` hashes a one-field `operand_view`, while approve/audit hash the full licensed `field_ids` list. A grid (or any multi-field) `culvert_operand` token that audit classifies effective will still compute as `missing_operand`. Tests hide this by creating one evidence id per role.
 
-## Narrative Findings (AI reviewer)
+**Update 2026-09-17 (11-06 gap closure):** CR-01 is resolved — see the delta section below. No new findings were introduced by the fix. The 7 warnings and 2 info findings from the full-phase review remain open and unaddressed; they were out of scope for 11-06 and are carried forward verbatim.
+
+---
+
+## Delta Re-Review — 11-06 gap closure (2 files, clean)
+
+Scope: `2520042..HEAD` on `src/kcs_core/takeoff.py` and `tests/test_culvert_takeoff.py`. Depth `standard`, 2 files, status **clean**.
+
+### Summary
+
+Gap-closure delta for plan 11-06 (`resolve_operand` + `test_cul01_multifield_grid_license`). Scope is `diff_base..HEAD` on those two files; prior 11-REVIEW findings are not re-filed unless this delta changed or re-introduced them.
+
+**CR-01 is resolved.** The old one-field rebuild (`operand_view(..., field_ids=[fid])`) is gone. `resolve_operand` now:
+
+1. Recomputes today’s view with `culvert.operand_view(run_dir, eid)` (field_ids omitted). That path re-reads the stored licensed list and re-hashes current evidence + convention content — the same recompute `audit._current_hashes` performs (audit passes `stored["field_ids"]` explicitly; `operand_view` sorts either input into the same four-key dict).
+2. Refuses the bound `fid` if it is not a member of `view["field_ids"]` (`operand_not_approved`, reason names the field, the stored license, and D-14).
+3. Requires a `culvert_operand` row whose `evidence_id` matches, whose `field_ids` also contain `fid`, and whose `token_valid(row, view)` holds against that stored-list view.
+
+The inverse hole is closed: extract-confirmed is still checked first and is not a license. Binding `grid-c30/cell-X` (on the extract list, off the operand list) cannot pass step 2 even though today’s two-field view would `token_valid` against the license row.
+
+Call chain: CLI/MCP → `op_culvert_takeoff_compute` → `takeoff.compute` → `_compute_line` → `_resolve_roles` → `resolve_operand`. No other production caller. Role remains the caller key (D-01). One-field-per-evidence fixtures (`_culvert_run`) still hash a singleton stored list, so existing tests stay on the same path.
+
+`test_cul01_multifield_grid_license` writes the D-14 grid the way Phase 09 approve does (`operand_view(..., field_ids=[cell-L, cell-W])` + `write_operand_view` + matching ledger hash), binds only `cell-L` into `len_area` with `cul-height` as area, asserts raw `"11.00"` and role keys `{length, area}`, then asserts `cell-X` is `operand_not_approved` with `license` / `D-14` in the reason (that wording is the membership branch, not the stale-token branch).
+
+Prior WR-04 (grid-cell `conflict_group` never consulted) is now reachable on this ok path — grids no longer die at `token_valid` — but the conflict_group lines were not part of this delta and stay recorded on the previous review. This plan was forbidden from expanding into that warning.
+
+All reviewed files meet quality standards. No issues found.
+
+---
+
+_Reviewed: 2026-09-17T01:22:10Z_
+_Reviewer: Claude (gsd-code-reviewer)_
+_Depth: standard_
+
+---
 
 ## Critical Issues
 
-### CR-01: Multi-field operand tokens never license a takeoff binding
+### CR-01: Multi-field operand tokens never license a takeoff binding — ✅ RESOLVED 2026-09-17 (11-06)
+
+**Resolution:** The one-field rebuild is gone. `resolve_operand` now recomputes `operand_view(run_dir, eid)` with `field_ids` omitted (the stored licensed list — the same recompute `audit._current_hashes` performs), then requires the bound `fid` to be a member of both `view["field_ids"]` and the matching `culvert_operand` row before `token_valid`, returning `operand_not_approved` (reason naming the field, the license, and D-14) when it is not. The inverse hole is closed too: an extract-confirmed field off the licensed list (`cell-X`) cannot pass the membership gate. Confirmed against source by the 11-06 delta re-review; regression test `tests/test_culvert_takeoff.py::test_cul01_multifield_grid_license`. The fix followed this finding’s own recommended shape. The original diagnostic text is retained below as the historical record.
+
+**Status:** Resolved in `4dfeb75` / `9d83469`. See “Delta Re-Review — 11-06 gap closure” above.
+
+---
+
+
 
 **File:** `src/kcs_core/takeoff.py:249-266`
 **Issue:** `culvert_operand` approval hashes `{evidence_hash, convention_hash, field_ids}` for the **whole** licensed list (`culvert.operand_view(..., field_ids=ids)` then `_operand_token`). Audit recomputes that same view from the stored list (`audit._current_hashes` passes `stored["field_ids"]`). Takeoff instead does:
@@ -52,7 +93,7 @@ token_valid(row, view)
 
 The inverse hole is also unguarded: there is no `fid in licensed_field_ids` check. A fix that only switches to the stored list without that membership test would let any extract-confirmed field on that evidence through.
 
-**Fix:** Recompute today’s view the same way audit does, then require the bound field to be on that license:
+**Fix (as originally recommended):** Recompute today’s view the same way audit does, then require the bound field to be on that license:
 
 ```python
 try:
@@ -81,6 +122,7 @@ if not any(
 ```
 
 Add a test that approves two field ids on one evidence (a grid) and binds only one of them in `rect_lwh_n` / `len_area`.
+
 
 ## Warnings
 
