@@ -863,6 +863,30 @@ def culvert_convention_units(
 
 
 @mcp.tool()
+def culvert_reconcile_propose(run: str) -> str:
+    """Propose the identity-keyed BVTC-bóc tách reconciliation rows into
+    run/culvert/reconcile/rows.json (REC-01, D-01): one row per comparable line
+    with BOTH sides and their own locators, the exact Decimal difference and a
+    status. Pairing is by material + component + unit + sorted scope ids, never
+    by a value or a workbook filename, and a missing side stays JSON null with a
+    named reason rather than a 0 (D-16). This is a PROPOSAL: each row group rides
+    a culvert_reconcile checkpoint and no ledger row is appended (D-11)."""
+    return _dumps(ops.op_culvert_reconcile_propose(run))
+
+
+@mcp.tool()
+def culvert_output_build(run: str) -> str:
+    """Build the quantity + reconciliation workbook (DOC-04) as a NEW .xlsx under
+    run/culvert/output/staging/<export_id>/ — selected by its export id, never by
+    newest-file mtime. It stays DRAFT while any culvert accepted condition is
+    unresolved: every sheet carries a DRAFT page header and a repeating banner
+    row, the Chưa giải sheet lists the unresolved rows, and the op reports paused
+    (exit 2). There is no force/skip argument here or on the CLI (DOC-07, D-16,
+    T-12-04)."""
+    return _dumps(ops.op_culvert_output_build(run))
+
+
+@mcp.tool()
 async def host_probe(run: str, ctx: Context, root: str | None = None) -> str:
     """Probe the connected client for MCP elicitation support and record the
     observation verbatim into runs/<run>/host_probe.json (MAP-07, D-02, D-11).

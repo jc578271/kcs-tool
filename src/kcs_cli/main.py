@@ -23,6 +23,8 @@ from kcs_core.ops import (
     op_culvert_grid_edit,
     op_culvert_grid_propose,
     op_culvert_inventory,
+    op_culvert_output_build,
+    op_culvert_reconcile_propose,
     op_culvert_ocr_grid_propose,
     op_culvert_ocr_propose,
     op_culvert_ocr_switch_propose,
@@ -452,6 +454,10 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
                 args.run, args.region_id, tessdata_dir=args.tessdata_dir, dpi=args.dpi
             )
         )
+    if args.reconcile_propose:
+        return render_envelope(op_culvert_reconcile_propose(args.run))
+    if args.output_build:
+        return render_envelope(op_culvert_output_build(args.run))
     if args.ocr_switch:
         return render_envelope(op_culvert_ocr_switch_propose(args.run, args.region_id))
     if args.ocr_grid:
@@ -833,9 +839,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_culvert = sub.add_parser(
         "culvert",
-        help="culvert evidence (Phase 09) and takeoff (Phase 11): propose fields, "
-        "extract-approve, reject, edit, propose/compute/approve/edit takeoff lines, "
-        "list exclusions and propose/approve/discover rule tables",
+        help="culvert evidence (Phase 09), takeoff (Phase 11) and reconciliation/"
+        "output (Phase 12): propose fields, extract-approve, reject, edit, "
+        "propose/compute/approve/edit takeoff lines, list exclusions, "
+        "propose/approve/discover rule tables, propose reconciliation rows and "
+        "build the DRAFT quantity workbook",
     )
     p_culvert.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
     culvert_action = p_culvert.add_mutually_exclusive_group(required=True)
@@ -1012,6 +1020,23 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="approve the --kind rule table with --reviewer; a later edit "
         "stale-dates it and every dependent line (D-07, D-12, D-13, MAP-06)",
+    )
+    culvert_action.add_argument(
+        "--reconcile-propose",
+        action="store_true",
+        help="propose the identity-keyed BVTC/bóc tách reconciliation rows into "
+        "run/culvert/reconcile/rows.json: two sides with their locators, the "
+        "exact difference and a status per line (REC-01, D-01). Pairing is a "
+        "proposal — this never approves a group, and a missing side stays empty "
+        "rather than 0 (D-16)",
+    )
+    culvert_action.add_argument(
+        "--output-build",
+        action="store_true",
+        help="build the quantity + reconciliation workbook (DOC-04) as a NEW "
+        ".xlsx under run/culvert/output/staging/<export_id>/; it stays DRAFT "
+        "(page header, banner row, Chưa giải sheet) while any culvert condition "
+        "is unresolved and reports paused — there is no skip flag (DOC-07, D-16)",
     )
     culvert_action.add_argument(
         "--ocr-propose",
