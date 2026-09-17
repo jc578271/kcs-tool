@@ -691,26 +691,30 @@ def require_run_artifact(run_dir: Path, path: Path) -> Path:
 
 ---
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Where exactly does the domain discriminator live for the audit/gate split?**
    - What we know: `run.json` records sources with `file_type`/`role`; `tabular.json` exists only for earthwork ingests; culvert runs carry `run/culvert/` artefacts. `audit._accepted_blockers` currently reads `run.json`, `areas.json`, `golden_state.json`, `commit.json`, `dossier/` (`audit.py:312-341`).
    - What's unclear: whether the right discriminator is "`tabular.json` exists", "a culvert artefact exists", or an explicit recorded domain on the run.
    - Recommendation: prefer the observable-artefact discriminator with an explicit precedence (culvert artefacts present → culvert conditions) and record the chosen domain in the audit payload, so a reader can see which condition set was applied. An explicit run-recorded domain would require editing `run.json`'s schema — avoid.
+   - RESOLVED: 12-01 `_run_domain(run_dir)` — culvert if `(run_dir/culvert).is_dir()`, earthwork if `tabular.json` exists, both if both. Golden both-fixture rows append only for earthwork or both. Culvert path never calls `verify_golden`. Domain is recorded on `build_audit` payload. No `run.json` schema change (add-alongside).
 
 2. **Does the reference set replace `verify_golden` for culvert, or sit beside it?**
    - What we know: REC-03 says "golden tests dùng đúng bộ này"; Phase 12 must not demand K95/K98 fixtures.
    - What's unclear: whether Phase 12 must ship a culvert `verify` op that compares `results.json` to the reference set, or only produce and close the reference artefact (with the comparison arriving in Phase 13's EVAL-03).
    - Recommendation: ship a culvert verify that compares per-row displayed values against the closed reference set, because REC-03 says the golden tests use this set — but keep it exercisable with a synthetic labelled set only. This does not close any Phase 13 eval criterion.
+   - RESOLVED: Sit beside. 12-01 leaves `verify_golden` / `FIXTURE_NAMES` untouched. 12-04 ships `verify_reference` (displayed vs expected on a labelled synthetic closed set). This does not close Phase 13 EVAL-03.
 
 3. **How is "phạm vi bắt buộc" (mandatory scope) defined for the OFFICIAL gate?**
    - What we know: `culvert/scope.json` has five components with `confirmed` flags (`culvert.py:23`, `audit.py:474-481`); `op_pending` already lists unconfirmed ones.
    - What's unclear: whether "mandatory scope" for Phase 12 is the confirmed component set, the reconciled row set, or a new explicit list the engineer selects.
    - Recommendation: derive it from the confirmed scope components + the reconciliation rows the engineer kept, and record the derived mandatory list in the reference set so the gate's subject is inspectable. Never derive it from what happens to be complete (D-13: "không đóng nhiều bộ một phần rồi gọi toàn cống là golden").
+   - RESOLVED: 12-04 `mandatory_scope` is confirmed `culvert.SCOPE_COMPONENTS` from `scope.json` plus kept reconcile `row_ids` (status not dropped), recorded on `reference.json`.
 
 4. **Do the two workbooks share the reconciliation rows, or does each derive its own?**
    - What we know: D-09 requires two separate workbooks and one shared export id.
    - Recommendation: one persisted reconciliation artefact is the single source for both; the quantity workbook shows the rows, the purchase workbook shows the material groups derived from the selected basis. The purchase table must never present the takeoff side as the purchase quantity.
+   - RESOLVED: 12-05 — quantity workbook copies `rows.json`; purchase workbook copies `purchase.json` from `compute_purchase`. Writers do not recompute. `op_culvert_output_build` requires `purchase.json` rather than calling `compute_purchase`.
 
 ---
 

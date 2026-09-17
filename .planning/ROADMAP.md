@@ -196,11 +196,11 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1)*
 
-- [ ] 12-02-PLAN.md — Group form, unmatched exclusions, isolated adjustment, group approve (REC-01, REC-02)
+- [ ] 12-02-PLAN.md — Group form, unmatched exclusions, isolated adjustment op, group approve (REC-01, REC-02)
 
 **Wave 3** *(blocked on Wave 2)*
 
-- [ ] 12-03-PLAN.md — RULE_KINDS purchase + --kind, discover_purchase, compute_purchase (DOC-05)
+- [ ] 12-03-PLAN.md — RULE_KINDS purchase + --kind, discover_purchase, purchase compute op (DOC-05)
 
 **Wave 4** *(blocked on Wave 3)*
 
