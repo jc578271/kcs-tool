@@ -217,6 +217,129 @@ def _geometry(run_dir: Path) -> list[dict]:
     return sections
 
 
+def _culvert_rule_ids(run_dir: Path, kind: str) -> tuple[list[str], str | None]:
+    """The rule ids an approved-and-current table of one kind offers, or the
+    pending field naming why it offers none (D-13, AUD-03).
+
+    A row trace has to say which conversion/rounding rule grounds it, and when no
+    approved table does, that is an explicit named pending — never a silently
+    absent key and never a default rule."""
+    from kcs_core.culvert_output import approved_rule
+
+    table = approved_rule(run_dir, kind)
+    if not table:
+        return [], f"{kind} rule table has no approved-and-current token (D-13)"
+    ids = sorted(
+        str(rule.get("rule_id") or "") for rule in table.get("rules") or [] if rule.get("rule_id")
+    )
+    return ids, None if ids else f"{kind} rule table names no rule id (D-13)"
+
+
+def _culvert_rows(run_dir: Path) -> list[dict]:
+    """One trace per reconcile row (AUD-03): the identity, the locator and source
+    sha256 the value was read from, the formula and the operands it names, the
+    conversion and rounding rule ids that ground it, the adjustment decision id
+    and the group decision id — each absent one as an explicit pending field.
+
+    Read from rows.json and the approval ledger only: the path is joined directly
+    because `culvert_reconcile.rows_path` re-hashes the recorded sources and the
+    builder must never mutate run.json (D-01, D-03)."""
+    from kcs_core.culvert_reconcile import _effective_tokens
+
+    payload = _load(run_dir / "culvert" / "reconcile" / "rows.json")
+    if not isinstance(payload, dict):
+        return []
+    tokens = _effective_tokens(run_dir)
+    converted, conversion_pending = _culvert_rule_ids(run_dir, "conversion")
+    rounded, rounding_pending = _culvert_rule_ids(run_dir, "rounding")
+    traces: list[dict] = []
+    for row in payload.get("rows") or []:
+        source = (row.get("bvtc") or {}).get("source") or {}
+        takeoff = row.get("takeoff") or {}
+        refs = takeoff.get("rule_refs") if isinstance(takeoff.get("rule_refs"), dict) else {}
+        group_id = str(row.get("group_id") or "")
+        trace = {
+            "row_id": str(row.get("row_id") or ""),
+            "group_id": group_id,
+            "material": row.get("material"),
+            "component": row.get("component"),
+            "unit": row.get("unit"),
+            "status": str(row.get("status") or ""),
+            "locator": source,
+            "takeoff_scope_id": takeoff.get("scope_id"),
+            "source_sha256": source.get("source_sha256"),
+            "formula": takeoff.get("formula"),
+            "operands": sorted(
+                {
+                    str(value)
+                    for key in ("member_formulas", "roles", "rules")
+                    for value in (refs.get(key) or [])
+                }
+            ),
+            "rule_refs": refs,
+            "conversion_rule_ids": converted,
+            "rounding_rule_ids": rounded,
+            "decision_id": (tokens.get(group_id) or {}).get("summary_hash"),
+            "adjustment_decision_id": (row.get("adjustment") or {}).get("decision_id"),
+            "pending": list(row.get("unresolved") or []),
+        }
+        trace["pending"].extend(
+            field
+            for field, value in (
+                ("formula", trace["formula"]),
+                ("operands", trace["operands"]),
+                ("locator", source.get("address") or source.get("sheet")),
+                ("source_sha256", trace["source_sha256"]),
+                ("decision_id", trace["decision_id"]),
+                ("conversion_rule_ids", converted),
+                ("rounding_rule_ids", rounded),
+            )
+            if not value
+        )
+        for pending in (conversion_pending, rounding_pending):
+            if pending:
+                trace["pending"].append(pending)
+        traces.append(trace)
+    return traces
+
+
+def _culvert_export(run_dir: Path) -> dict | None:
+    """The accepted whole-set export of the released export id (AUD-03, D-14):
+    every member of the accepted directory with its LIVE sha256, the id it was
+    released under and the set directory that holds it — the six files, which is
+    what makes the set auditable rather than merely present.
+
+    Located by the release decision's own export id, never by newest-file mtime
+    (Pitfall 8)."""
+    from kcs_core.culvert_output import accepted_set, released_export_id
+    from kcs_core.run import sha256_file
+
+    export_id = released_export_id(run_dir)
+    if not export_id:
+        return None
+    accepted = accepted_set(run_dir, export_id)
+    if accepted is None:
+        return None
+    manifest = _load(accepted / "export.json") or {}
+    kinds = {
+        str(entry.get("name") or ""): str(entry.get("kind") or "output")
+        for entry in manifest.get("files") or []
+    }
+    return {
+        "export_id": export_id,
+        "set": accepted.name,
+        "files": [
+            {
+                "path": path.name,
+                "sha256": sha256_file(path),
+                "kind": kinds.get(path.name, "manifest"),
+            }
+            for path in sorted(accepted.iterdir())
+            if path.is_file()
+        ],
+    }
+
+
 def _outputs(run_dir: Path) -> dict:
     """Official output identities: the committed DWG output path and the
     promoted dossier pair hashes when present (never file bytes, D-01)."""
@@ -241,6 +364,9 @@ def _outputs(run_dir: Path) -> dict:
             )
     if promoted:
         out["promoted"] = promoted
+    export = _culvert_export(run_dir)
+    if export:
+        out["culvert_export"] = export
     return out
 
 
@@ -757,6 +883,9 @@ def audit_payload(run_dir: Path) -> dict:
             "remaining": _remaining_rows(run_dir),
             "lift": _lift_steps(run_dir),
             "workbook": _workbook_steps(run_dir),
+            # AUD-03: the culvert domain traces its own numbers — one row per
+            # reconcile row, each operand/rule/pending named.
+            "culvert": _culvert_rows(run_dir),
         },
         "outputs": _outputs(run_dir),
         "golden": _golden_rows(run_dir),

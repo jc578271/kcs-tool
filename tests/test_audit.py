@@ -610,3 +610,86 @@ def test_pdf_host_sequence_documents_work_copy():
     assert "drawing/save" not in text
     assert "qsave" not in text
     assert "read-only" in text  # the source open step states read-only
+
+
+def test_aud03_culvert_accepted(tmp_path):
+    """AUD-03 / D-14: a culvert-only run whose whole set was released is audited
+    against the culvert conditions and reaches kind accepted WITHOUT the earthwork
+    both-fixture golden row — the K95/K98 fixtures are simply not demanded of a
+    run that carries none of their data (add-alongside, never a check deletion)."""
+    from kcs_core.audit import build_audit
+    from kcs_core.culvert_output import promote_set
+    from tests.test_culvert_output import _releasable_run
+
+    run_dir = _releasable_run(tmp_path)
+    promote_set(run_dir, "export-A", "Tran Thi Lan", "cli")
+    audit = build_audit(run_dir)
+
+    assert audit["domain"] == "culvert"
+    assert audit["checkpoints"] == []
+    assert audit["kind"] == "accepted"
+    assert not any("golden" in reason for reason in audit["checkpoints"])
+    assert (run_dir / "audit.json").is_file()
+
+
+def test_aud03_culvert_trace(tmp_path):
+    """AUD-03: every culvert number is traceable. Each rows.json row appears in
+    quantities.culvert with its component, locator, source sha256, formula, the
+    operands it names, the conversion and rounding rule ids that ground it and the
+    group decision id — and where one of those is genuinely absent the trace names
+    it in `pending` instead of leaving a hole."""
+    from kcs_core.audit import audit_payload
+
+    from tests.test_culvert_output import _releasable_run
+
+    run_dir = _releasable_run(tmp_path)
+    rows = json.loads(
+        (run_dir / "culvert" / "reconcile" / "rows.json").read_text(encoding="utf-8")
+    )["rows"]
+    traces = audit_payload(run_dir)["quantities"]["culvert"]
+
+    assert [trace["row_id"] for trace in traces] == [row["row_id"] for row in rows]
+    for trace in traces:
+        assert trace["component"] and trace["unit"] and trace["status"]
+        assert trace["locator"] or "locator" in trace["pending"]
+        assert trace["source_sha256"] or "source_sha256" in trace["pending"]
+        assert trace["operands"] or "operands" in trace["pending"]
+        assert trace["conversion_rule_ids"] or "conversion_rule_ids" in trace["pending"]
+        assert trace["rounding_rule_ids"] or "rounding_rule_ids" in trace["pending"]
+        assert trace["decision_id"] or "decision_id" in trace["pending"]
+        assert trace["adjustment_decision_id"] is None  # no adjustment was recorded
+    # The fixtures approve every rule kind, so the ids are real, not pending.
+    assert all(trace["conversion_rule_ids"] for trace in traces)
+    assert all(trace["rounding_rule_ids"] for trace in traces)
+
+
+def test_aud03_culvert_payload(tmp_path):
+    """AUD-03 / DOC-07: outputs.culvert_export names the released export id and
+    the SIX files of the accepted set with their live sha256 — the audit points at
+    the promoted artefacts, it never re-states them from memory."""
+    from kcs_core.audit import audit_payload
+    from kcs_core.culvert_output import promote_set
+    from kcs_core.run import sha256_file
+
+    from tests.test_culvert_output import _releasable_run
+
+    run_dir = _releasable_run(tmp_path)
+    promoted = promote_set(run_dir, "export-A", "Tran Thi Lan", "cli")
+    export = audit_payload(run_dir)["outputs"]["culvert_export"]
+    accepted = run_dir / "culvert" / "output" / "export-A"
+    names = {
+        "quantity.xlsx",
+        "quantity.pdf",
+        "purchase.xlsx",
+        "purchase.pdf",
+        "audit.json",
+        "export.json",
+    }
+
+    assert export["export_id"] == "export-A"
+    assert export["set"] == accepted.name
+    assert {entry["path"] for entry in export["files"]} == names
+    assert {path.name for path in promoted} == names
+    for entry in export["files"]:
+        assert entry["sha256"] == sha256_file(accepted / entry["path"])
+        assert entry["sha256"]  # never an empty hash
