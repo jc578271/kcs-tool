@@ -535,6 +535,35 @@ def test_pdf_token_provenance_current():
     assert row["driver"] == "mcp"
 
 
+def test_aud03_culvert_domain_skips_golden(tmp_path):
+    """AUD-03: a culvert-only run is audited against the culvert accepted
+    conditions — the earthwork both-fixture golden row is not appended, the
+    payload records which domain produced the pack, and a run that carries
+    tabular data still demands the golden pass (add-alongside, D-13)."""
+    from kcs_core.audit import build_audit
+
+    run_dir = tmp_path / "culvert"
+    run_dir.mkdir()
+    _write_json(run_dir / "run.json", {"status": "active", "sources": []})
+    (run_dir / "culvert").mkdir()
+    _write_json(
+        run_dir / "culvert" / "takeoff" / "results.json",
+        {"status": "ok", "lines": [], "note": "synthetic"},
+    )
+    audit = build_audit(run_dir)
+    assert audit["domain"] == "culvert"
+    assert not any("golden" in reason for reason in audit["checkpoints"])
+    assert any("reference set" in reason for reason in audit["checkpoints"])
+
+    earthwork = tmp_path / "earthwork"
+    earthwork.mkdir()
+    _write_json(earthwork / "run.json", {"status": "active", "sources": []})
+    _write_json(earthwork / "tabular.json", {"rows": []})
+    audit_ew = build_audit(earthwork)
+    assert audit_ew["domain"] == "earthwork"
+    assert any("golden" in reason for reason in audit_ew["checkpoints"])
+
+
 def test_pdf_only_run_stays_draft(tmp_path):
     """A run with confirmed PDF areas but no tabular.json writes
     audit-DRAFT.json and never audit.json; verify_golden still fails closed on

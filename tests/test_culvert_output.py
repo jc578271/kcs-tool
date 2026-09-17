@@ -195,18 +195,33 @@ def test_host_probe_oddheader_a3_print_area(tmp_path):
 
 def test_doc04_quantity_workbook(tmp_path):
     """DOC-04: the quantity workbook is a NEW .xlsx whose summary sheet leads,
-    whose reconciliation sheet carries both sides with their locators, and whose
-    appendix names the operand/formula or the audit reference. An existing path
-    and a .xlsm suffix are refused (T-12-01)."""
+    whose reconciliation sheet carries both sides with their locators, and which
+    carries the detail and appendix material a printed page can be checked
+    against. An existing path and a .xlsm suffix are refused (T-12-01)."""
+    from openpyxl import load_workbook
+
     from kcs_core.culvert_output import OutputError, build_quantity_workbook
 
     run_dir = _rows_run(tmp_path)
-    out = build_quantity_workbook(run_dir, draft=True)
-    assert out.suffix == ".xlsx"
+    out = run_dir / "culvert" / "output" / "quantity.xlsx"
+    with pytest.raises(OutputError):
+        build_quantity_workbook(run_dir, run_dir / "culvert" / "output" / "bad.xlsm")
+    built = build_quantity_workbook(run_dir, draft=True)
+    assert built.suffix == ".xlsx"
+    with pytest.raises(OutputError):
+        build_quantity_workbook(run_dir, built, draft=True)
     with pytest.raises(OutputError):
         build_quantity_workbook(run_dir, out, draft=True)
+    out.write_bytes(b"sentinel")
     with pytest.raises(OutputError):
-        build_quantity_workbook(run_dir, tmp_path / "quantity.xlsm", draft=True)
+        build_quantity_workbook(run_dir, out, draft=True)
+    wb = load_workbook(built)
+    try:
+        # D-10: summary first, then the reconciliation, then the detail and the
+        # appendix a printed row is checked against (12-05 owns the full set).
+        assert {"Tổng hợp", "Đối chiếu", "Chi tiết", "Phụ lục"} <= set(wb.sheetnames)
+    finally:
+        wb.close()
 
 
 def test_doc05_purchase_pending_missing_field(tmp_path):
@@ -297,7 +312,9 @@ def test_doc06_no_xlsm_save(tmp_path):
 
     run_dir = _rows_run(tmp_path)
     with pytest.raises(OutputError):
-        build_quantity_workbook(run_dir, tmp_path / "out.xlsm", draft=True)
+        build_quantity_workbook(
+            run_dir, run_dir / "culvert" / "output" / "out.xlsm", draft=True
+        )
 
 
 def test_doc06_source_unchanged(tmp_path):

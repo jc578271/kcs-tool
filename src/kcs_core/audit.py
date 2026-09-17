@@ -309,13 +309,52 @@ def _dossier_blockers(run_dir: Path) -> list[str]:
     return reasons
 
 
-def _accepted_blockers(run_dir: Path) -> list[str]:
+def _run_domain(run_dir: Path) -> str:
+    """Which accepted-conditions set applies, from OBSERVABLE ARTEFACTS only
+    (AUD-03, RESEARCH open question 1): a `culvert/` tree means the culvert
+    domain, a `tabular.json` means the earthwork domain, both means both.
+
+    The discriminator is never a new `run.json` field — recording a domain in
+    the manifest would be a schema change, and a run that carries only PDF
+    evidence belongs to neither and keeps the earthwork conditions it has always
+    had (`none`)."""
+    run_dir = Path(run_dir)
+    has_culvert = (run_dir / "culvert").is_dir()
+    has_earthwork = (run_dir / "tabular.json").exists()
+    if has_culvert and has_earthwork:
+        return "both"
+    if has_culvert:
+        return "culvert"
+    return "earthwork" if has_earthwork else "none"
+
+
+def _culvert_blockers(run_dir: Path) -> list[str]:
+    """The culvert-domain accepted conditions (AUD-03, REC-03/D-13).
+
+    12-01 lands the reference-set condition; the whole-set release conditions
+    (both workbooks, both PDFs, both content checks, the release token over the
+    actual file hashes) arrive with 12-06 beside it."""
+    reference = _load(Path(run_dir) / "culvert" / "reference.json")
+    if not isinstance(reference, dict) or reference.get("status") != "closed":
+        return ["culvert: reference set is not closed (REC-03, D-13)"]
+    return []
+
+
+def _accepted_blockers(run_dir: Path, domain: str | None = None) -> list[str]:
     """Unresolved D-03 conditions that keep the pack a draft. Every gate reads
     persisted JSON only: the recorded run status (never re-hashing sources —
     the builder must not mutate run.json), areas run_status when areas.json
     exists, a fresh both-fixture golden pass with the current fingerprint, the
     lift range token when a commit.json exists, and the dossier promote record
-    when a promoted pair exists (D-03, T-06-04)."""
+    when a promoted pair exists (D-03, T-06-04).
+
+    AUD-03: the both-fixture golden row is an EARTHWORK condition. It is
+    appended unless the run is culvert-only, so a culvert run created from a PDF
+    and an XLSX is never blocked by fixtures it does not have while every run
+    that carries tabular data still demands them (add-alongside, never a check
+    deletion). The culvert domain adds its own conditions instead."""
+    run_dir = Path(run_dir)
+    domain = domain or _run_domain(run_dir)
     reasons: list[str] = []
     run = _load(run_dir / "run.json") or {}
     if run.get("status") != "active":
@@ -324,20 +363,23 @@ def _accepted_blockers(run_dir: Path) -> list[str]:
     if areas is not None and areas.get("run_status") != "complete":
         reasons.append(f"areas: run_status {areas.get('run_status')}")
 
-    state = _load(run_dir / "golden_state.json")
-    rows = state.get("rows") if isinstance(state, dict) else state
-    if not rows:
-        reasons.append("golden: no passing both-fixture verify (run kcs verify)")
-    else:
-        last = rows[-1]
-        if last.get("result") != "pass":
-            reasons.append("golden: latest verify failed (run kcs verify)")
-        elif last.get("fingerprint") != _current_fingerprint():
-            reasons.append("golden: passing fingerprint is stale (re-run kcs verify)")
+    if domain != "culvert":
+        state = _load(run_dir / "golden_state.json")
+        rows = state.get("rows") if isinstance(state, dict) else state
+        if not rows:
+            reasons.append("golden: no passing both-fixture verify (run kcs verify)")
+        else:
+            last = rows[-1]
+            if last.get("result") != "pass":
+                reasons.append("golden: latest verify failed (run kcs verify)")
+            elif last.get("fingerprint") != _current_fingerprint():
+                reasons.append("golden: passing fingerprint is stale (re-run kcs verify)")
 
     if (run_dir / "commit.json").exists():
         reasons.extend(_lift_range_blockers(run_dir))
     reasons.extend(_dossier_blockers(run_dir))
+    if domain in ("culvert", "both"):
+        reasons.extend(_culvert_blockers(run_dir))
     return reasons
 
 
@@ -385,6 +427,12 @@ def _decision_key(ledger: str, row: dict) -> str:
         if gate == "culvert_takeoff":
             scope = row.get("scope_id") or sid
             return f"culvert:takeoff:{scope}" if scope else "culvert:takeoff"
+        # Phase 12 (D-04/D-16): a reconciliation group is its own content key,
+        # registered BEFORE the areas:confirm fall-through so a reconcile token
+        # is never looked up in the earthwork namespace (Pitfall 6).
+        if gate == "culvert_reconcile":
+            group = row.get("group_id") or sid
+            return f"culvert:reconcile:{group}" if group else "culvert:reconcile"
         return f"areas:confirm:{sid}" if sid else "areas:confirm"
     if ledger == "remaining_approvals":
         return "remaining:approve"
@@ -494,6 +542,16 @@ def _current_hashes(run_dir: Path) -> dict[str, str]:
             scope = str(group.get("scope_id") or "")
             if scope:
                 current[f"culvert:takeoff:{scope}"] = summary_hash(group)
+    # Phase 12 (D-04): a culvert_reconcile token matches its group's slice of
+    # rows.json, so editing one group's rows stale-dates only that group.
+    reconcile = _load(run_dir / "culvert" / "reconcile" / "rows.json")
+    if isinstance(reconcile, dict):
+        from kcs_core.culvert_reconcile import group_payload, group_slices
+
+        for group_id, members in group_slices(reconcile.get("rows") or []).items():
+            current[f"culvert:reconcile:{group_id}"] = summary_hash(
+                group_payload(group_id, members)
+            )
     remaining = _load(run_dir / "remaining.json")
     if remaining and remaining.get("remaining_payload_hash"):
         current["remaining:approve"] = remaining["remaining_payload_hash"]
@@ -591,7 +649,8 @@ def build_audit(run_dir: Path) -> dict:
 
     run_dir = Path(run_dir)
     run = _load(run_dir / "run.json") or {}
-    checkpoints = _accepted_blockers(run_dir)
+    domain = _run_domain(run_dir)
+    checkpoints = _accepted_blockers(run_dir, domain)
     ledgers = {name: _load(run_dir / f"{name}.json") or [] for name in LEDGERS}
     history = classify_decisions(ledgers, _current_hashes(run_dir))
     effective: dict[str, dict] = {}
@@ -605,6 +664,9 @@ def build_audit(run_dir: Path) -> dict:
     payload = {
         "schema_version": SCHEMA_VERSION,
         "kind": "draft" if checkpoints else "accepted",
+        # AUD-03: the domain the conditions above were applied for, recorded so a
+        # reader can see WHICH condition set produced this pack.
+        "domain": domain,
         "run_id": run.get("run_id"),
         "sources": [
             {

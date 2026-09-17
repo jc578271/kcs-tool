@@ -17,10 +17,20 @@ from types import SimpleNamespace
 
 from shapely.geometry import Polygon
 
-from kcs_core import culvert, ocrimg, pdfimg, takeoff, template_map
-from kcs_core.audit import AuditError, build_audit
+from kcs_core import (
+    culvert,
+    culvert_output,
+    culvert_reconcile,
+    ocrimg,
+    pdfimg,
+    takeoff,
+    template_map,
+)
+from kcs_core.audit import AuditError, _culvert_blockers, build_audit
 from kcs_core.area import AreaError, compute_areas, preview_lobe_candidates
 from kcs_core.culvert import CulvertError
+from kcs_core.culvert_output import OutputError
+from kcs_core.culvert_reconcile import ReconcileError
 from kcs_core.cad import CadError, parse_dxf, require_working_dxf
 from kcs_core.calc import VolumeError, compute_aea
 from kcs_core.dossier import (
@@ -1384,6 +1394,31 @@ def op_pending(run: str) -> dict:
                     "scope_id": scope_id,
                     "artifact": str(target / "culvert" / "takeoff" / "lines.json"),
                     "action": "approve",
+                }
+            )
+    # Phase 12 (D-04/D-16): a reconciliation group awaits the engineer's keep
+    # until a culvert_reconcile row matches its slice of rows.json.
+    reconcile = _load_json(target / "culvert" / "reconcile" / "rows.json")
+    if isinstance(reconcile, dict):
+        artifact = str(target / "culvert" / "reconcile" / "rows.json")
+        for group_id, members in culvert_reconcile.group_slices(
+            reconcile.get("rows") or []
+        ).items():
+            payload = culvert_reconcile.group_payload(group_id, members)
+            decided = [
+                r
+                for r in rows
+                if r.get("gate") == "culvert_reconcile"
+                and str(r.get("group_id") or "") == group_id
+            ]
+            if any(token_valid(r, payload) for r in decided):
+                continue  # a kept group: the other groups stay pending (D-16)
+            items.append(
+                {
+                    "gate": "culvert_reconcile",
+                    "group_id": group_id,
+                    "artifact": artifact,
+                    "action": "keep",
                 }
             )
     issues_path = target / "culvert" / "issues.json"
@@ -3276,4 +3311,127 @@ def op_audit_export(run: str) -> dict:
         data=payload,
         artifacts=[str(run_dir / name)],
         checkpoints=list(payload.get("checkpoints", [])),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 12 (REC-01, DOC-04..DOC-07, AUD-03): culvert reconciliation and controlled
+# outputs. A proposal never approves (D-11), and every gate lives HERE in the
+# shared op layer, so neither driver can reach around it (T-12-04).
+# ---------------------------------------------------------------------------
+
+
+def _new_export_id(run_dir: Path) -> str:
+    """A fresh export id no staged set can already own (Pitfall 8: a staged set
+    is selected by its recorded export id, never by newest-file mtime)."""
+    base = datetime.now().strftime("%Y%m%d-%H%M%S")
+    staging = Path(run_dir) / "culvert" / "output" / "staging"
+    export_id, n = base, 2
+    while (staging / export_id).exists():
+        export_id = f"{base}-{n}"
+        n += 1
+    return export_id
+
+
+def op_culvert_reconcile_propose(run: str) -> dict:
+    """Propose the identity-keyed BVTC-bóc tách rows (REC-01, D-01).
+
+    Pairing is by material + component + unit + sorted scope ids — never by a
+    value, never by a workbook filename. The takeoff side is COPIED from
+    `takeoff/results.json` and never recomputed, and a missing side stays JSON
+    null with a named reason rather than a 0 (D-16). Nothing is approved: each
+    row group rides a culvert_reconcile checkpoint with action keep (D-04) and
+    no ledger row is appended (D-11)."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        payload = culvert_reconcile.propose_rows(run_dir)
+        target = culvert_reconcile.rows_path(run_dir)
+    except (ReconcileError, TakeoffError, CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    groups = culvert_reconcile.group_slices(payload["rows"])
+    unresolved = [row for row in payload["rows"] if row["status"] != "ok"]
+    triple = _proposal_triple(
+        payload,
+        (
+            f"culvert reconcile proposal: {len(payload['rows'])} row(s), "
+            f"{len(unresolved)} unresolved, nothing approved (D-01)"
+        ),
+    )
+    return envelope(
+        "ok",
+        data=triple,
+        artifacts=[str(target)],
+        checkpoints=[
+            {
+                "gate": "culvert_reconcile",
+                "group_id": group_id,
+                "action": "keep",
+                "summary": (
+                    f"reconcile group {group_id}: {len(members)} row(s), status "
+                    + ", ".join(sorted({str(r['status']) for r in members}))
+                    + " (D-04)"
+                ),
+                "canonical_payload": culvert_reconcile.group_payload(group_id, members),
+                "payload_hash": summary_hash(
+                    culvert_reconcile.group_payload(group_id, members)
+                ),
+            }
+            for group_id, members in groups.items()
+        ],
+    )
+
+
+def op_culvert_output_build(run: str) -> dict:
+    """Build the quantity + reconciliation workbook into its own staging set
+    (DOC-04, DOC-07).
+
+    The workbook is a NEW `.xlsx` under
+    `run/culvert/output/staging/<export_id>/`, with a fresh export id minted per
+    call — the staged set is selected by that id, never by newest-file mtime
+    (Pitfall 8). It stays DRAFT while any culvert accepted condition is
+    unresolved, and a DRAFT build reports status paused (exit 2): there is no
+    force or skip flag on either driver (T-12-04)."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        blockers = _culvert_blockers(run_dir)
+        export_id = _new_export_id(run_dir)
+        draft = bool(blockers)
+        name = "quantity-DRAFT.xlsx" if draft else "quantity.xlsx"
+        out = culvert_output.build_quantity_workbook(
+            run_dir,
+            run_dir / "culvert" / "output" / "staging" / export_id / name,
+            draft=draft,
+        )
+    except (OutputError, ReconcileError, TakeoffError, CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    checkpoints = (
+        [
+            {
+                "gate": "culvert_output",
+                "export_id": export_id,
+                "action": "review",
+                "summary": (
+                    f"export {export_id} is DRAFT: {len(blockers)} culvert "
+                    "condition(s) unresolved; nothing is official (D-14, D-16)"
+                ),
+            }
+        ]
+        if draft
+        else []
+    )
+    return envelope(
+        "paused" if draft else "ok",
+        data={"export_id": export_id, "draft": draft, "blockers": blockers},
+        artifacts=[str(out)],
+        checkpoints=checkpoints,
     )

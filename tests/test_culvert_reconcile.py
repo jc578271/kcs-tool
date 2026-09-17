@@ -98,6 +98,8 @@ def _culvert_run(tmp_path, cells=None, lines=None) -> Path:
     pair (BVTC 10 against takeoff qty_native 12)."""
     from kcs_core.run import start_run
 
+    tmp_path = Path(tmp_path)
+    tmp_path.mkdir(parents=True, exist_ok=True)
     src = tmp_path / "cul.pdf"
     src.write_bytes(b"%PDF-1.4 synthetic culvert reconcile source (test fixture)\n")
     run_dir = start_run(tmp_path, [src])
@@ -164,7 +166,7 @@ def test_rec01_two_sides_difference_status(tmp_path):
     assert row["takeoff"]["formula"] == "rect_lwh_n"
     assert row["difference"] == "-2"  # 10 - 12, exact, never re-quantized
     assert row["status"] == "mismatch"
-    assert row["unresolved"] == []
+    assert row["unresolved"] and any("differ" in r for r in row["unresolved"])
     assert (run_dir / "culvert" / "reconcile" / "rows.json").is_file()
 
 

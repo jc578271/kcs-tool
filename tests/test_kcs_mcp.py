@@ -629,6 +629,8 @@ async def test_parity_culvert_reconcile(tmp_path):
     src = tmp_path / "cul.pdf"
     src.write_bytes(b"%PDF-1.4 synthetic culvert reconcile source (test fixture)\n")
     run_dir = start_run(tmp_path, [src])
+    (run_dir / "culvert" / "xlsx").mkdir(parents=True, exist_ok=True)
+    (run_dir / "culvert" / "takeoff").mkdir(parents=True, exist_ok=True)
     _write_json(
         run_dir / "culvert" / "xlsx" / f"{'a' * 8}-KL.json",
         {
