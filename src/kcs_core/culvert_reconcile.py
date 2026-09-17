@@ -10,26 +10,45 @@ never recomputed here: only a line that is `ok` and not a `rollup: part` may be
 a takeoff quantity, and a line carrying a procurement role is refused rather
 than carried (T-12-10, WR-02).
 
-This module is NOT the earthwork nền balance (`kcs_core.reconcile`): it shares
-that module's shape only — a named error list, Decimal(str) arithmetic and a
-traceable row — and imports none of its operand semantics, AEA or report-cell
-profile. Intermediate values stay full-precision Decimal and reach JSON as
-strings; `difference` is the exact subtraction, never re-quantized (D-15).
+The D-02 group form: when one BVTC total names N takeoff details of the same
+material + component + unit, the row is `match_level: "group"` — `bvtc.value`
+stays that one total (never back-allocated onto a member as an invented design
+value), `takeoff.value` is the Decimal sum of the members that are `ok` and NOT
+`rollup: part` (a part is already inside its parent), and every member stays
+listed by its own scope_id. An exclusion listed in `exclusions.json` whose
+identity matched no takeoff group surfaces as its own unresolved row, because
+`takeoff.compute` keys exclusions by scope_id and would otherwise drop it behind
+a total (WR-05).
+
+An approved adjustment (D-03) is a COLUMN of one row with its own decision id,
+basis and use role — never a write-back into the measured geometry. This module
+is NOT the earthwork nền balance (`kcs_core.reconcile`): it shares that module's
+shape only — a named error list, Decimal(str) arithmetic and a traceable row —
+and imports none of its operand semantics, AEA or report-cell profile.
+Intermediate values stay full-precision Decimal and reach JSON as strings;
+`difference` is the exact subtraction, never re-quantized (D-15).
 """
 
 import hashlib
 import json
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from kcs_core import pdfimg
 from kcs_core.dossier import _write_json_atomic
+from kcs_core.profile import official_provenance, summary_hash
 
 #: The closed row vocabulary (REC-01): a state, never a quantity.
 ROW_STATUS = ("ok", "pending", "mismatch", "conflict")
 
 #: CUL-06/11-06: a commercial bar/pipe count is never a takeoff quantity.
 _PURCHASE_ROLES = ("purchase_qty", "stock_qty", "order_qty")
+
+#: D-03: the closed set of USE roles an approved adjustment may declare. The
+#: after-adjustment column replaces no BVTC/takeoff/`expected` number and no
+#: purchase base by itself — only a role names such a use, and an unknown role
+#: is refused rather than silently accepted as a display value.
+ADJUSTMENT_ROLES = ("display_only", "design", "purchase_base", "reference_expected")
 
 
 class ReconcileError(Exception):
@@ -78,11 +97,15 @@ def rows_path(run_dir) -> Path:
 def group_slices(rows) -> dict[str, list[dict]]:
     """rows.json sliced by group_id — the ONE content key a culvert_reconcile
     token hashes (D-04/D-16), shared by the propose op, `op_pending` and the
-    audit classifier so all three agree on the same content."""
+    audit classifier so all three agree on the same content.
+
+    A row DESELECTED by an earlier group approval (`group_selected: false`) is
+    no longer part of its group's content: it keeps its own status and stays
+    pending, and the group hashes exactly the rows the engineer kept (D-04)."""
     groups: dict[str, list[dict]] = {}
     for row in rows or []:
         group_id = str(row.get("group_id") or "")
-        if group_id:
+        if group_id and row.get("group_selected") is not False:
             groups.setdefault(group_id, []).append(row)
     return groups
 
@@ -205,43 +228,51 @@ def _takeoff_lines(run_dir: Path) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def _row(parts, cells: list[dict], lines: list[dict]) -> dict:
-    material, component, unit, scope_ids = parts
-    unresolved: list[str] = []
-    conflict = False
+def _bvtc_side(cells: list[dict]):
+    """The BVTC side of one identity: (value, source, unresolved, conflict).
 
-    bvtc_value = None
-    bvtc_source = None
+    Shared by the line row and the D-02 group row so both read a bound cell the
+    same way: a bound reading never carries a filename's authority, a disagreeing
+    conflict_group is a conflict rather than a chosen winner (WR-04) and a missing
+    or unclean reading is a named state, never a 0 (D-16)."""
+    unresolved: list[str] = []
     if not cells:
         unresolved.append(
             "BVTC side missing: no bound BVTC reading in run/culvert for this "
             "identity (REC-01)"
         )
-    elif len({c["value"] for c in cells}) > 1:
-        conflict = True
+        return None, None, unresolved, False
+    if len({c["value"] for c in cells}) > 1:
         group = next((c["conflict_group"] for c in cells if c["conflict_group"]), None)
         unresolved.append(
             "the bound BVTC readings of this identity disagree"
             + (f" (conflict_group {group})" if group else "")
             + "; the proposal never picks a winner (WR-04)"
         )
-    else:
-        winner = cells[0]
-        bvtc_value = winner["value"]
-        bvtc_source = winner["source"]
-        if bvtc_value is None:
-            unresolved.append(
-                "BVTC side has no reading in the bound cell "
-                f"({winner['source'].get('sheet')}!{winner['source'].get('address')}); "
-                "a missing reading is never a 0 (D-16)"
-            )
-        elif winner.get("issue"):
-            # Pitfall 4 / 11-REVIEW WR-08: the record says its own reading is
-            # not clean, so the row is a decision item rather than a value.
-            unresolved.append(
-                f"the bound BVTC reading carries the issue {winner['issue']}; "
-                "an unclean reading is never an approved value (D-16)"
-            )
+        return None, None, unresolved, True
+    winner = cells[0]
+    if winner["value"] is None:
+        unresolved.append(
+            "BVTC side has no reading in the bound cell "
+            f"({winner['source'].get('sheet')}!{winner['source'].get('address')}); "
+            "a missing reading is never a 0 (D-16)"
+        )
+    elif winner.get("issue"):
+        # Pitfall 4 / 11-REVIEW WR-08: the record says its own reading is not
+        # clean, so the row is a decision item rather than a value.
+        unresolved.append(
+            f"the bound BVTC reading carries the issue {winner['issue']}; "
+            "an unclean reading is never an approved value (D-16)"
+        )
+    return winner["value"], winner["source"], unresolved, False
+
+
+def _row(parts, cells: list[dict], lines: list[dict]) -> dict:
+    material, component, unit, scope_ids = parts
+    unresolved: list[str] = []
+
+    bvtc_value, bvtc_source, bvtc_unresolved, conflict = _bvtc_side(cells)
+    unresolved.extend(bvtc_unresolved)
 
     takeoff_out = {"value": None, "scope_id": None, "formula": None, "rule_refs": {}}
     takeoff_value = None
@@ -318,12 +349,160 @@ def _row(parts, cells: list[dict], lines: list[dict]) -> dict:
     }
 
 
+def _members(member: dict) -> dict:
+    """One D-02 group member: its OWN scope_id and quantity, its rollup state and
+    its status. No `bvtc` value is invented per member — the BVTC side of a group
+    reconciliation is the one total, never a design value back-allocated onto a
+    detail (D-02)."""
+    return {
+        "scope_id": member["scope_id"],
+        "qty_native": member["qty_native"],
+        "rollup": member["rollup"],
+        "status": member["status"],
+        "reason": member["reason"],
+        "formula": member["formula"],
+    }
+
+
+def _group_row(parts, cells: list[dict], members: list[dict]) -> dict:
+    """D-02: ONE BVTC total against N same-scope takeoff details.
+
+    `match_level: "group"` says out loud that this is a group comparison: the
+    BVTC side is the single total, the takeoff side is the Decimal sum of the
+    members that are `ok` and NOT `rollup: part` (a part is already inside its
+    parent, so it is listed and never added twice), and every member keeps its
+    own scope_id, quantity and status. A member that is not `ok` — WR-01: a
+    parent listed before its children resolves `missing_operand` — leaves the
+    whole group `pending` with that named reason; the digit zero is never
+    substituted for it."""
+    material, component, unit, scope_ids = parts
+    unresolved: list[str] = []
+    bvtc_value, bvtc_source, bvtc_unresolved, conflict = _bvtc_side(cells)
+    unresolved.extend(bvtc_unresolved)
+
+    blocked = [m for m in members if m["status"] != "ok"]
+    addends = [m for m in members if m["status"] == "ok" and m["rollup"] != "part"]
+    takeoff_value = None
+    if blocked:
+        unresolved.append(
+            f"group member {blocked[0]['scope_id']} is {blocked[0]['status']}"
+            + (f": {blocked[0]['reason']}" if blocked[0].get("reason") else "")
+            + "; the group stays pending and a member state is never summed as 0 "
+            "(WR-01, D-02)"
+        )
+    elif not addends:
+        unresolved.append(
+            "every member of this group is rollup: part — a part is already inside "
+            "its parent, so the group has no addend of its own (D-02)"
+        )
+    else:
+        takeoff_value = str(
+            sum((_dec(m["qty_native"]) for m in addends), Decimal(0))
+        )
+
+    difference = None
+    if bvtc_value is not None and takeoff_value is not None:
+        difference = str(_dec(bvtc_value) - _dec(takeoff_value))
+
+    if unresolved:
+        status = "conflict" if conflict else "pending"
+    elif difference is not None and _dec(bvtc_value) == _dec(takeoff_value):
+        status = "ok"
+    else:
+        status = "mismatch"
+        unresolved.append(
+            f"BVTC total {bvtc_value} and the member sum {takeoff_value} differ by "
+            f"{difference}; a difference is a decision, never resolved here (D-01)"
+        )
+
+    digest = hashlib.sha256(
+        _identity(material, component, unit, scope_ids).encode("utf-8")
+    ).hexdigest()
+    return {
+        "row_id": f"rcg-{_slug(material)}-{_slug(component)}-{digest[:8]}",
+        "group_id": f"rcg-{digest[:8]}",
+        "match_level": "group",
+        "material": material,
+        "component": component,
+        "unit": unit,
+        "scope": {
+            "scope_ids": list(scope_ids),
+            "range": cells[0]["range"] if cells else None,
+        },
+        "bvtc": {"value": bvtc_value, "source": bvtc_source},
+        "takeoff": {
+            "value": takeoff_value,
+            "scope_id": None,
+            "formula": "group_sum",
+            "rule_refs": {
+                "member_formulas": sorted(
+                    {str(m["formula"]) for m in members if m["formula"]}
+                )
+            },
+        },
+        "members": [_members(m) for m in members],
+        "adjustment": {"value": None, "decision_id": None, "note": "", "role": None},
+        "after_adjustment": None,
+        "difference": difference,
+        "status": status,
+        "unresolved": unresolved,
+    }
+
+
+def _exclusions(run_dir: Path) -> dict[str, dict]:
+    """The listed out-of-scope identities of this run, by identity (CUL-08).
+
+    Read from the persisted exclusions.json rather than from any in-memory
+    proposal: what the run recorded is what this walk sees."""
+    stored = _load(run_dir / "culvert" / "takeoff" / "exclusions.json") or {}
+    return {
+        str(item.get("identity")): item
+        for item in stored.get("items") or []
+        if isinstance(item, dict) and item.get("identity")
+    }
+
+
+def _exclusion_row(identity: str, item: dict) -> dict:
+    """WR-05: a listed exclusion whose identity matched NO takeoff group.
+
+    `takeoff.compute` applies exclusions by `excluded.get(scope_id)`, so a listed
+    identity that is not exactly a scope_id is persisted and never applied. This
+    row surfaces it independently of the totals: both sides JSON null, status
+    pending, and the reason names the unmatched identity — never a silent drop
+    behind a total and never a computed 0."""
+    digest = hashlib.sha256(f"exclusion:{identity}".encode("utf-8")).hexdigest()
+    return {
+        "row_id": f"rc-exclusion-{digest[:8]}",
+        "group_id": f"rcg-exclusion-{digest[:8]}",
+        "match_level": "exclusion",
+        "material": None,
+        "component": None,
+        "unit": None,
+        "scope": {"scope_ids": [], "range": None},
+        "bvtc": {"value": None, "source": None},
+        "takeoff": {"value": None, "scope_id": None, "formula": None, "rule_refs": {}},
+        "adjustment": {"value": None, "decision_id": None, "note": "", "role": None},
+        "after_adjustment": None,
+        "difference": None,
+        "status": "pending",
+        "unresolved": [
+            f"unmatched exclusion: exclusions.json lists the identity {identity!r} "
+            f"({item.get('status')}) but no takeoff group in this run carries it, "
+            "so the total never applied it; it is surfaced here rather than "
+            "trusted to the totals (WR-05, REC-02)"
+        ],
+    }
+
+
 def propose_rows(run_dir) -> dict:
     """Propose one identity-keyed row per comparable line and write rows.json.
 
     Reads the persisted bound readings and takeoff/results.json only — no
     recompute, no geometry, no approval. A proposal appends no ledger row
-    (D-11)."""
+    (D-11). A BVTC total whose binding names several scopes of one identity
+    becomes ONE `match_level: "group"` row with its members listed (D-02), and a
+    listed exclusion that matched no group becomes its own unresolved row
+    (WR-05)."""
     run_dir = Path(run_dir)
     target = rows_path(run_dir)
 
@@ -334,15 +513,64 @@ def propose_rows(run_dir) -> dict:
         parts.setdefault(key, (cell["material"], cell["component"], cell["unit"], cell["scope_ids"]))
         by_bvtc.setdefault(key, []).append(cell)
     by_takeoff: dict[str, list[dict]] = {}
+    by_scope: dict[str, list[dict]] = {}
     for line in _takeoff_lines(run_dir):
         key = _identity(line["material"], line["component"], line["unit"], line["scope_ids"])
         parts.setdefault(key, (line["material"], line["component"], line["unit"], line["scope_ids"]))
         by_takeoff.setdefault(key, []).append(line)
+        by_scope.setdefault(line["scope_id"], []).append(line)
 
-    rows = [
-        _row(parts[key], by_bvtc.get(key) or [], by_takeoff.get(key) or [])
-        for key in sorted(set(by_bvtc) | set(by_takeoff))
-    ]
+    # D-02: a BVTC cell that NAMES several scopes and matches at least two takeoff
+    # details of its material+component+unit is a group total. A detail that
+    # carries its own BVTC reading is a line pair and never a group member, so a
+    # bound detail can never be absorbed into a group and disappear.
+    rows: list[dict] = []
+    grouped_keys: set[str] = set()
+    grouped_scopes: set[str] = set()
+    for key in sorted(by_bvtc):
+        material, component, unit, scope_ids = parts[key]
+        if len(scope_ids) < 2:
+            continue
+        members: list[dict] = []
+        for scope_id in scope_ids:
+            for line in by_scope.get(scope_id) or []:
+                own_key = _identity(
+                    line["material"], line["component"], line["unit"], line["scope_ids"]
+                )
+                if own_key in by_bvtc:
+                    continue
+                if (line["material"], line["component"], line["unit"]) != (
+                    material,
+                    component,
+                    unit,
+                ):
+                    continue
+                members.append(line)
+        if len(members) < 2:
+            continue
+        grouped_keys.add(key)
+        grouped_scopes.update(m["scope_id"] for m in members)
+        rows.append(_group_row(parts[key], by_bvtc[key], members))
+
+    for key in sorted(set(by_bvtc) | set(by_takeoff)):
+        if key in grouped_keys:
+            continue
+        cells = by_bvtc.get(key) or []
+        lines = [
+            line
+            for line in by_takeoff.get(key) or []
+            if line["scope_id"] not in grouped_scopes
+        ]
+        if not cells and not lines:
+            continue
+        rows.append(_row(parts[key], cells, lines))
+
+    known_scopes = set(by_scope)
+    for identity, item in sorted(_exclusions(run_dir).items()):
+        if identity in known_scopes:
+            continue  # compute already omits it by scope_id: not an unmatched one
+        rows.append(_exclusion_row(identity, item))
+
     payload = {"status": "proposed", "rows": rows}
     _write_json_atomic(target, payload)
     return payload

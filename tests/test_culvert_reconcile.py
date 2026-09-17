@@ -236,6 +236,69 @@ def test_rec01_missing_side_is_none(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# REC-02 — group form, adjustment / exclusions (12-02 owns the bodies)
+# ---------------------------------------------------------------------------
+
+
+def test_rec02_group_form(tmp_path):
+    """REC-02 / D-02: one BVTC total against N same-scope takeoff details is a
+    group row that SAYS it is a group — `match_level: group` with the members
+    listed by their own scope_id, `takeoff.value` the Decimal sum of the ok
+    non-part members (a `rollup: part` child is listed, never added twice), no
+    per-member BVTC value invented and no back-allocation of the total. A member
+    that is not ok (WR-01) leaves the group pending with that named reason and
+    neither side becomes the digit zero."""
+    total = dict(_BODY, scope_ids=["c30-body-g1", "c30-body-g2", "c30-body-g3"])
+    run_dir = _culvert_run(
+        tmp_path,
+        cells=[_bvtc_cell(f"{'a' * 8}-x-KL-D4", total, "10")],
+        lines=[
+            _takeoff_line("c30-body-g1", "C30", "body", "m3", "6"),
+            _takeoff_line("c30-body-g2", "C30", "body", "m3", "4"),
+            _takeoff_line("c30-body-g3", "C30", "body", "m3", "3", rollup="part"),
+        ],
+    )
+    payload = _propose(run_dir)
+    assert len(payload["rows"]) == 1
+    row = payload["rows"][0]
+    assert row["match_level"] == "group"
+    assert row["bvtc"]["value"] == "10"  # the ONE BVTC total, never split
+    assert row["takeoff"]["value"] == "10"  # 6 + 4; the part child is not added
+    assert {m["scope_id"] for m in row["members"]} == {
+        "c30-body-g1",
+        "c30-body-g2",
+        "c30-body-g3",
+    }
+    assert all("bvtc" not in member for member in row["members"])  # no invented value
+    assert row["difference"] == "0"
+    assert row["status"] == "ok"
+
+    # WR-01: a member that is not ok — a parent listed before its children
+    # resolves missing_operand — leaves the whole group pending with that named
+    # reason, and neither side is substituted with a 0.
+    partial = _culvert_run(
+        tmp_path / "partial",
+        cells=[_bvtc_cell(f"{'a' * 8}-x-KL-D4", total, "10")],
+        lines=[
+            _takeoff_line("c30-body-g1", "C30", "body", "m3", "6"),
+            _takeoff_line(
+                "c30-body-g2", "C30", "body", "m3", "4", status="missing_operand"
+            ),
+        ],
+    )
+    row = _propose(partial)["rows"][0]
+    assert row["match_level"] == "group"
+    assert row["takeoff"]["value"] is None  # never a 0
+    assert row["bvtc"]["value"] == "10"
+    assert row["difference"] is None
+    assert row["status"] == "pending"
+    assert any(
+        "c30-body-g2" in reason and "missing_operand" in reason
+        for reason in row["unresolved"]
+    )
+
+
+# ---------------------------------------------------------------------------
 # REC-02 — adjustment / group approval / exclusions (12-02 owns the bodies)
 # ---------------------------------------------------------------------------
 
