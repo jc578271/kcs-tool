@@ -3467,6 +3467,60 @@ def op_culvert_reconcile_approve(
     return envelope("ok", artifacts=[str(run_dir / "approvals.json")])
 
 
+def op_culvert_purchase_compute(run: str) -> dict:
+    """Compute the purchase quantities over the confirmed scope (DOC-05).
+
+    One row per material/spec/unit/basis group, read from the token_valid
+    `purchase` rule table and the persisted reconcile rows: `takeoff.compute` is
+    never called, so an order quantity never replaces a design or takeoff
+    quantity (D-05, T-12-03). A group whose rule leaves a decision field unset, or
+    whose demand cannot be attributed to exactly ONE approved rule — a takeoff
+    line carrying a procurement role included (WR-02) — stays pending and NAMES
+    why, and nothing is defaulted to 0 %, to a bar length or to ROUND_UP (D-07).
+    This is the compute half only: there is no purchase store, no purchase approve
+    op and no skip flag (D-08)."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        payload = culvert_reconcile.compute_purchase(run_dir)
+        target = culvert_reconcile.purchase_path(run_dir)
+    except (ReconcileError, TakeoffError, CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    pending = payload["pending"]
+    triple = _proposal_triple(
+        payload,
+        (
+            f"culvert purchase compute: {len(payload['rows'])} row(s), "
+            f"{len(pending)} pending"
+            + (
+                "; no token_valid purchase rule table yet, so no order quantity is "
+                "grounded (DOC-05, D-07)"
+                if payload["missing_rule"]
+                else ""
+            )
+        ),
+    )
+    return envelope(
+        "ok" if payload["status"] == "ok" else "paused",
+        data={**triple, "status": payload["status"], "pending": pending},
+        artifacts=[str(target)],
+        checkpoints=[
+            {
+                "gate": "culvert_rule",
+                "kind": "purchase",
+                "action": "approve",
+                "rule_id": entry.get("rule_id"),
+                "summary": " ".join(entry.get("unresolved") or []),
+            }
+            for entry in pending
+        ],
+    )
+
+
 def op_culvert_output_build(run: str) -> dict:
     """Build the quantity + reconciliation workbook into its own staging set
     (DOC-04, DOC-07).

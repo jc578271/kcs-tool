@@ -29,12 +29,13 @@ Intermediate values stay full-precision Decimal and reach JSON as strings;
 `difference` is the exact subtraction, never re-quantized (D-15).
 """
 
+import decimal
 import hashlib
 import json
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from kcs_core import pdfimg
+from kcs_core import pdfimg, takeoff
 from kcs_core.dossier import _write_json_atomic
 from kcs_core.profile import official_provenance, summary_hash
 
@@ -588,6 +589,314 @@ def propose_rows(run_dir) -> dict:
 
     payload = {"status": "proposed", "rows": rows}
     _write_json_atomic(target, payload)
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# purchase quantities (DOC-05, D-05..D-08)
+# ---------------------------------------------------------------------------
+
+
+def purchase_path(run_dir) -> Path:
+    """run/culvert/reconcile/purchase.json, through the run-artifact guard."""
+    path = Path(run_dir) / "culvert" / "reconcile" / "purchase.json"
+    return pdfimg.require_run_artifact(run_dir, path)
+
+
+def _purchase_rule_rows(run_dir: Path) -> list[dict] | None:
+    """The token_valid purchase rule rows of this run, or None while the table is
+    missing or still unapproved (D-07): a surveyed table is not usable until the
+    engineer approves it, and an unapproved table never grounds an order number."""
+    if not takeoff._token_valid_rule(run_dir, "purchase"):
+        return None
+    payload = _load(takeoff.rule_path(run_dir, "purchase")) or {}
+    return [row for row in payload.get("rules") or [] if isinstance(row, dict)]
+
+
+def _purchase_base(row: dict, basis: str):
+    """The D-05 base of one demand row on the ONE basis its rule chose.
+
+    `after_adjustment` is used ONLY when the row's adjustment declares
+    `role: purchase_base` — the after-adjustment column is otherwise a display
+    value and never a purchase base (D-03, D-05)."""
+    adjustment = row.get("adjustment") or {}
+    if str(adjustment.get("role") or "") == "purchase_base":
+        return row.get("after_adjustment")
+    return (row.get(basis) or {}).get("value")
+
+
+def _quantize_purchase(value: Decimal, mode_name, step) -> Decimal:
+    """Round a purchase quantity by the rule's own mode and step (D-08).
+
+    The mode is the literal `decimal` name the engineer approved (`ROUND_UP` is
+    away-from-zero, which is Excel's ROUNDUP for positive quantities;
+    `ROUND_HALF_UP` is Excel's ROUND). Never builtin `round()`, never a module
+    constant, and never a mode invented from the workbook's cell format."""
+    mode = getattr(decimal, str(mode_name or ""), None)
+    if mode is None:
+        raise ReconcileError(
+            [
+                f"purchase rounding mode {mode_name!r} is not a decimal rounding "
+                "mode; the order quantity cannot be computed (DOC-05, D-08)"
+            ]
+        )
+    step_value = _dec(step)
+    if step_value <= 0:
+        raise ReconcileError(
+            [
+                f"purchase rounding step {step!r} must be greater than zero; a "
+                "step of 0 would divide by zero (DOC-05, D-08)"
+            ]
+        )
+    return (value / step_value).quantize(Decimal(1), rounding=mode) * step_value
+
+
+def _purchase_row(rule: dict, demand: list[dict]) -> dict:
+    """One purchase row: base, then the loss allowance, then the stock division,
+    then the rounding — with the residue shown as arithmetic only (DOC-05, D-06,
+    D-08).
+
+    A row missing any decision field stays `pending` and NAMES the missing field:
+    the loss allowance is never defaulted to 0 %, the commercial bar length is
+    never defaulted to a length and the rounding is never defaulted to ROUND_UP
+    (D-07). `purchase_qty` and `remainder` stay JSON null rather than becoming the
+    digit zero, and every contributor is listed by its own row_id so one order row
+    can be traced to the exact demand it covers."""
+    contributors = sorted(str(r.get("row_id") or "") for r in demand)
+    row = {
+        "rule_id": str(rule.get("rule_id") or ""),
+        "material": rule.get("material"),
+        "spec": rule.get("spec"),
+        "unit": rule.get("unit"),
+        "basis": rule.get("basis"),
+        "base_qty": None,
+        "waste_pct": None,
+        "gross_qty": None,
+        "stock_length": None,
+        "stock_unit": rule.get("stock_unit"),
+        "round_mode": None,
+        "round_step": None,
+        "purchase_qty": None,
+        "remainder": None,
+        "contributors": contributors,
+        "status": "pending",
+        "unresolved": [],
+    }
+    missing = [f for f in PURCHASE_DECISION_FIELDS if rule.get(f) in (None, "")]
+    if missing:
+        row["unresolved"].append(
+            f"purchase rule {row['rule_id']!r} leaves " + ", ".join(missing) + " unset: "
+            "a missing basis, loss allowance, commercial bar length or rounding rule "
+            "stays MISSING and is named here rather than defaulted to 0 %, to a bar "
+            "length or to ROUND_UP (DOC-05, D-07)"
+        )
+        return row
+
+    basis = str(rule["basis"])
+    if basis not in takeoff.PURCHASE_BASES:
+        row["unresolved"].append(
+            f"purchase rule {row['rule_id']!r} names basis {basis!r}; the only bases "
+            "are " + ", ".join(takeoff.PURCHASE_BASES) + " — one purchase row is ONE "
+            "basis and bvtc is never summed with takeoff (D-05)"
+        )
+        return row
+
+    base_total = Decimal(0)
+    for demand_row in demand:
+        value = _purchase_base(demand_row, basis)
+        if value is None:
+            row["unresolved"].append(
+                f"reconcile row {demand_row.get('row_id')!r} has no {basis} value for "
+                "this purchase row"
+                + (
+                    " (its adjustment does not declare role purchase_base, so the "
+                    "after-adjustment column is not a purchase base — D-03)"
+                    if str((demand_row.get("adjustment") or {}).get("role") or "")
+                    == "purchase_base"
+                    else ""
+                )
+                + "; the digit zero is never substituted (DOC-05, D-05)"
+            )
+            continue
+        base_total += _dec(value)
+    if row["unresolved"]:
+        return row
+
+    try:
+        waste = _dec(rule["waste_pct"])
+        stock = _dec(rule["stock_length"])
+        gross = base_total + (base_total * waste / Decimal(100))
+        purchase_qty = _quantize_purchase(gross / stock, rule["round_mode"], rule["round_step"])
+        # ponytail: `stock_length` is a required decision field above, so the
+        # plan's "no stock division" remainder branch is unreachable here.
+        remainder = gross - purchase_qty * stock
+    except decimal.DecimalException as e:
+        raise ReconcileError(
+            [
+                f"purchase arithmetic failed for rule {row['rule_id']!r} over base "
+                f"{base_total}: {e} (DOC-05, D-08)"
+            ]
+        )
+    row.update(
+        {
+            "base_qty": str(base_total),
+            "waste_pct": str(waste),
+            "gross_qty": str(gross),
+            "stock_length": str(stock),
+            "round_mode": str(rule["round_mode"]),
+            "round_step": str(rule["round_step"]),
+            "purchase_qty": str(purchase_qty),
+            "remainder": str(remainder),
+            "status": "ok",
+        }
+    )
+    return row
+
+
+def _unmatched_purchase_row(row: dict, reason: str) -> dict:
+    """A demand row that cannot become a purchase row, shown as a named pending
+    purchase row rather than dropped (DOC-05, D-06)."""
+    return {
+        "rule_id": None,
+        "material": row.get("material"),
+        "spec": row.get("spec"),
+        "unit": row.get("unit"),
+        "basis": None,
+        "base_qty": None,
+        "waste_pct": None,
+        "gross_qty": None,
+        "stock_length": None,
+        "stock_unit": None,
+        "round_mode": None,
+        "round_step": None,
+        "purchase_qty": None,
+        "remainder": None,
+        "contributors": [str(row.get("row_id") or "")],
+        "status": "pending",
+        "unresolved": [reason],
+    }
+
+
+def compute_purchase(run_dir) -> dict:
+    """Compute one purchase row per material/spec/unit/basis group (DOC-05).
+
+    The table is built from the PERSISTED reconcile rows and the token_valid
+    `purchase` rule table only — `takeoff.compute` is never called and
+    takeoff/results.json is never rewritten, so an order number can never replace
+    the measured design or takeoff quantity (D-05, T-12-03). Demand is the `ok`
+    scope (D-06: a row that is pending, mismatched or in conflict is a decision,
+    not a confirmed quantity) and every such row is attributed to exactly ONE
+    approved rule row: no matching rule, two matching rules or a takeoff line
+    carrying a procurement role (WR-02) leaves a NAMED pending row instead of a
+    base, and one group is always ONE basis (D-05). The remainder is arithmetic
+    residue only — it is never a cutting plan and never proves that a stock length
+    covers every detail (D-08)."""
+    run_dir = Path(run_dir)
+    stored = _load(rows_path(run_dir))
+    rows = (stored or {}).get("rows") or []
+    rules = _purchase_rule_rows(run_dir)
+
+    out: list[dict] = []
+    groups: dict[tuple, dict] = {}
+    for row in rows:
+        if row.get("match_level") == "exclusion":
+            continue  # a listed out-of-scope identity has no orderable identity
+        roles = sorted(
+            str(r)
+            for r in (
+                ((row.get("takeoff") or {}).get("rule_refs") or {}).get("roles") or []
+            )
+        )
+        refused = [r for r in roles if r in _PURCHASE_ROLES]
+        if refused:
+            out.append(
+                _unmatched_purchase_row(
+                    row,
+                    f"reconcile row {row.get('row_id')!r} carries procurement "
+                    "role(s) " + ", ".join(refused) + ": a purchase/stock/order count "
+                    "is never a design or takeoff base, so this row is not copied as "
+                    "demand (WR-02, T-12-10)",
+                )
+            )
+            continue
+        if str(row.get("status") or "") != "ok":
+            continue  # not confirmed demand: visible on the reconciliation output
+        matches = [
+            rule
+            for rule in rules or []
+            if str(rule.get("material")) == str(row.get("material"))
+            and str(rule.get("unit")) == str(row.get("unit"))
+        ]
+        if len(matches) != 1:
+            out.append(
+                _unmatched_purchase_row(
+                    row,
+                    (
+                        "no approved purchase rule row covers material "
+                        f"{row.get('material')!r} unit {row.get('unit')!r}: propose "
+                        "and approve one (kcs culvert --rule-propose --kind purchase)"
+                        if not matches
+                        else f"{len(matches)} approved purchase rule rows cover "
+                        f"material {row.get('material')!r} unit {row.get('unit')!r}; "
+                        "the tool never picks one (D-05, D-06)"
+                    ),
+                )
+            )
+            continue
+        rule = matches[0]
+        key = (
+            str(rule.get("rule_id") or ""),
+            str(rule.get("basis") or ""),
+            str(rule.get("material") or ""),
+            str(rule.get("spec") or ""),
+            str(rule.get("unit") or ""),
+        )
+        groups.setdefault(key, {"rule": rule, "demand": []})["demand"].append(row)
+
+    out.extend(
+        _purchase_row(group["rule"], group["demand"]) for group in groups.values()
+    )
+    out.sort(key=lambda r: (str(r.get("material") or ""), str(r.get("rule_id") or "")))
+    pending: list[dict] = [r for r in out if r["status"] != "ok"]
+    if rules is None:
+        pending.insert(
+            0,
+            {
+                "rule_id": None,
+                "material": None,
+                "spec": None,
+                "unit": None,
+                "basis": None,
+                "base_qty": None,
+                "waste_pct": None,
+                "gross_qty": None,
+                "stock_length": None,
+                "stock_unit": None,
+                "round_mode": None,
+                "round_step": None,
+                "purchase_qty": None,
+                "remainder": None,
+                "contributors": [],
+                "status": "pending",
+                "unresolved": [
+                    "no token_valid purchase rule table for this run: propose and "
+                    "approve one (kcs culvert --rule-propose --kind purchase) before "
+                    "any order quantity is computed (DOC-05, D-07)"
+                ],
+            },
+        )
+    payload = {
+        "status": "ok" if not pending else "pending",
+        "missing_rule": "purchase" if rules is None else None,
+        "rows": out,
+        "pending": pending,
+        "note": (
+            "one row per material/spec/unit/basis group, ONE basis per row, Decimal "
+            "strings; only an ok reconcile row is confirmed demand and only a "
+            "token_valid purchase rule grounds an order quantity (DOC-05, D-05, D-06)"
+        ),
+    }
+    _write_json_atomic(purchase_path(run_dir), payload)
     return payload
 
 

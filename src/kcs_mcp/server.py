@@ -815,11 +815,13 @@ def culvert_takeoff_exclusions(run: str, items: list[dict] | None = None) -> str
 def culvert_rule_propose(
     run: str, kind: str, rules: list[dict] | None = None
 ) -> str:
-    """Propose ONE rule table kind — kg/m, conversion or rounding (D-07, D-12,
-    D-13). For rounding with no caller rules the survey of the persisted
-    evidence store IS the proposal: candidate {unit, step, basis, examples} rows
-    with no places and no mode; an empty survey writes rules [] and the
-    checkpoint asks. No ledger row (D-11)."""
+    """Propose ONE rule table kind — kg/m, conversion, rounding or purchase
+    (D-07, D-12, D-13, DOC-05). For rounding or purchase with no caller rules
+    the survey of the persisted run evidence IS the proposal: rounding candidate
+    {unit, step, basis, examples} rows with no places and no mode, purchase
+    candidates with no basis, loss allowance, commercial bar length or rounding
+    mode; an empty survey writes rules [] and the checkpoint asks. No ledger row
+    (D-11)."""
     return _dumps(ops.op_culvert_rule_propose(run, kind, rules=rules))
 
 
@@ -926,6 +928,24 @@ def culvert_reconcile_adjust(
             run, row_id, value, reviewer, note=note, role=role
         )
     )
+
+
+@mcp.tool()
+def culvert_purchase_compute(run: str) -> str:
+    """Compute the purchase/order quantities into
+    run/culvert/reconcile/purchase.json (DOC-05): one row per
+    material/spec/unit/basis group over the CONFIRMED reconcile scope, with the
+    loss allowance, the commercial stock length and the rounding mode/step read
+    from the approved `purchase` rule table — bvtc and takeoff are never mixed in
+    one row and `takeoff.compute` is never called, so an order quantity never
+    replaces a design or takeoff quantity (D-05, D-06). A rule row that leaves a
+    decision field unset, or demand that cannot be attributed to exactly one
+    approved rule (a takeoff line carrying a procurement role included, WR-02),
+    stays pending and NAMES why: nothing is defaulted to 0 %, to a bar length or
+    to ROUNDUP, the remainder is arithmetic residue only and never a cutting plan,
+    and there is no purchase store, purchase approve op or skip flag
+    (D-07, D-08, T-12-04)."""
+    return _dumps(ops.op_culvert_purchase_compute(run))
 
 
 @mcp.tool()

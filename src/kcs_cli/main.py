@@ -24,6 +24,7 @@ from kcs_core.ops import (
     op_culvert_grid_propose,
     op_culvert_inventory,
     op_culvert_output_build,
+    op_culvert_purchase_compute,
     op_culvert_reconcile_adjust,
     op_culvert_reconcile_approve,
     op_culvert_reconcile_propose,
@@ -475,6 +476,8 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
                 role=args.role or "display_only",
             )
         )
+    if args.purchase_compute:
+        return render_envelope(op_culvert_purchase_compute(args.run))
     if args.output_build:
         return render_envelope(op_culvert_output_build(args.run))
     if args.ocr_switch:
@@ -1065,6 +1068,18 @@ def build_parser() -> argparse.ArgumentParser:
         "(--row-id + --value; optional --role/--note, REC-02, D-03): rows.json is "
         "rewritten and takeoff results are never touched. This is an edit — no "
         "ledger row is appended (D-11)",
+    )
+    culvert_action.add_argument(
+        "--purchase-compute",
+        action="store_true",
+        help="compute the purchase/order quantities into "
+        "run/culvert/reconcile/purchase.json (DOC-05): one row per "
+        "material/spec/unit/basis group over the CONFIRMED reconcile scope, with "
+        "the loss allowance, the commercial stock length and the rounding read "
+        "from the approved --kind purchase rule table. A missing decision field "
+        "or a demand row that cannot be attributed to exactly one approved rule "
+        "stays pending and names why — nothing is defaulted to 0 %, to a bar "
+        "length or to ROUNDUP, and there is no skip flag (D-05..D-08)",
     )
     culvert_action.add_argument(
         "--output-build",

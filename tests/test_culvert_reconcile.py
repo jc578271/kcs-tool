@@ -365,6 +365,96 @@ def test_rec02_exclusion_unmatched(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# DOC-05 — purchase quantities (12-03 owns the body)
+# ---------------------------------------------------------------------------
+
+#: The approved synthetic purchase rule: ONE basis, and every decision grounded
+#: (10 % loss allowance, 6-unit commercial stock length, integer ROUND_UP).
+_PURCHASE_RULE = {
+    "rule_id": "p1",
+    "material": "C30",
+    "spec": "be tong thuong pham",
+    "unit": "m3",
+    "basis": "takeoff",
+    "waste_pct": "10",
+    "stock_length": "6",
+    "stock_unit": "thanh",
+    "round_mode": "ROUND_UP",
+    "round_step": "1",
+}
+
+
+def _agreed_run(tmp_path) -> Path:
+    """A culvert run whose ONE reconcile row agrees on both sides, so it is
+    confirmed demand (DOC-05, D-06)."""
+    return _culvert_run(
+        tmp_path, cells=[_bvtc_cell(f"{'a' * 8}-x-KL-D4", _BODY, "12")]
+    )
+
+
+def test_rec_purchase_compute(tmp_path):
+    """DOC-05 / D-05/D-06/D-08: with an approved purchase rule the order quantity
+    follows base, then the loss allowance, then the stock division, then the
+    rounding — Decimal strings, one basis per row, contributors listed and the
+    residue shown as arithmetic only; the after-adjustment column is a purchase
+    base ONLY when the adjustment says so (D-03)."""
+    from kcs_core.culvert_reconcile import compute_purchase, purchase_path
+    from kcs_core.ops import op_culvert_purchase_compute
+    from kcs_core.result import write_approvals
+    from kcs_core.takeoff import approve_rule, propose_rule
+
+    run_dir = _agreed_run(tmp_path)
+    _propose(run_dir)
+    before = (run_dir / "culvert" / "takeoff" / "results.json").read_bytes()
+
+    propose_rule(run_dir, "purchase", rules=[_PURCHASE_RULE])
+    write_approvals(run_dir, approve_rule(run_dir, "purchase", RV))
+
+    payload = compute_purchase(run_dir)
+    assert payload["status"] == "ok", payload["pending"]
+    row = payload["rows"][0]
+    assert row["status"] == "ok"
+    assert row["basis"] == "takeoff"  # one basis, never mixed
+    assert row["base_qty"] == "12"
+    assert row["waste_pct"] == "10"
+    assert row["gross_qty"] == "13.2"  # base + 10 % of base
+    assert row["purchase_qty"] == "3"  # 13.2 / 6 rounded UP to whole stock units
+    assert row["remainder"] == "-4.8"  # 13.2 - 3 x 6: arithmetic residue only
+    assert len(row["contributors"]) == 1
+    assert row["contributors"][0].startswith("rc-C30-body-")
+
+    stored = json.loads(purchase_path(run_dir).read_text(encoding="utf-8"))
+    assert stored["rows"][0]["purchase_qty"] == "3"
+    # the purchase table never rewrites the takeoff result (T-12-03)
+    assert (run_dir / "culvert" / "takeoff" / "results.json").read_bytes() == before
+
+    # the CLI/MCP driver reaches the same core and reports the same row
+    env = op_culvert_purchase_compute(str(run_dir))
+    assert env["status"] == "ok", env
+    assert env["data"]["canonical_payload"]["rows"][0]["purchase_qty"] == "3"
+
+    # an adjustment is a purchase base ONLY under role purchase_base (D-03)
+    from kcs_core.ops import op_culvert_reconcile_adjust
+
+    assert (
+        op_culvert_reconcile_adjust(
+            str(run_dir), "c30-body-g1", "6", RV, role="display_only"
+        )["status"]
+        == "ok"
+    )
+    assert compute_purchase(run_dir)["rows"][0]["base_qty"] == "12"
+    assert (
+        op_culvert_reconcile_adjust(
+            str(run_dir), "c30-body-g1", "6", RV, role="purchase_base"
+        )["status"]
+        == "ok"
+    )
+    adjusted = compute_purchase(run_dir)["rows"][0]
+    assert adjusted["base_qty"] == "18"  # 12 + 6, the after-adjustment column
+    assert adjusted["purchase_qty"] == "4"  # 19.8 / 6 rounded UP
+
+
+# ---------------------------------------------------------------------------
 # REC-03 — the versioned reference set (12-04 owns the bodies)
 # ---------------------------------------------------------------------------
 
