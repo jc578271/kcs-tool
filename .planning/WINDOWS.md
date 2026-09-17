@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 5
+open_count: 6
 waived_count: 0
 fixed_count: 0
-total_count: 5
-last_updated: 2026-09-16T11:45:49.341Z
+total_count: 6
+last_updated: 2026-09-17T10:38:43.251Z
 ---
 
 # Broken Windows Ledger
@@ -20,6 +20,7 @@ last_updated: 2026-09-16T11:45:49.341Z
 | 3 | 08 | deviation | .planning/phases/08-carryover-gates-and-agy-tracer/evidence/AGY-01-tracer-record.md | 119 | Session screenshots never saved to repo; evidence/screenshots/ empty — honest gap carried from 08-04 | open |  | 2026-09-09T10:09:10.545Z |  |
 | 4 | 10 | skipped-test | tests/test_ocr_runtime.py | 181 | test_ocr_mapping_unrotated_rotation270 skips on this machine (no vie/eng tessdata); runs after the D-09 per-user install (10-04) | open |  | 2026-09-14T05:08:48.831Z |  |
 | 5 | 11 | lint-warning | tests/test_kcs_mcp.py | 823 | pre-existing ruff E741 ambiguous variable name 'l' (predates 11-02; out of scope, left untouched) | open |  | 2026-09-16T11:45:49.341Z |  |
+| 6 | 12 | deviation | src/kcs_core/culvert_reconcile.py |  | after_adjustment is BVTC-based (not takeoff-based as the plan text states); the 12-01 REC-02 acceptance body pins the BVTC reading — reconcile in /gsd-verify-work | open |  | 2026-09-17T10:38:43.251Z |  |
 
 ````json
 [
@@ -81,6 +82,19 @@ last_updated: 2026-09-16T11:45:49.341Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-16T11:45:49.341Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 6,
+    "kind": "deviation",
+    "phase": "12",
+    "file": "src/kcs_core/culvert_reconcile.py",
+    "line": null,
+    "description": "after_adjustment is BVTC-based (not takeoff-based as the plan text states); the 12-01 REC-02 acceptance body pins the BVTC reading — reconcile in /gsd-verify-work",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-17T10:38:43.251Z",
     "resolved_at": null,
     "milestone": "v1.1"
   }
