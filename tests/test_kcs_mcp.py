@@ -319,6 +319,8 @@ INTEGRATE_TOOLS = {
     "culvert_reconcile_adjust",
     "culvert_output_build",
     "culvert_purchase_compute",
+    "culvert_reference_close",
+    "culvert_reference_verify",
     "pending",
     "host_probe",
 }
@@ -354,6 +356,7 @@ PROPOSAL_APPROVE_NAMES = (
     "culvert_rule_approve",
     "culvert_reconcile_propose",
     "culvert_reconcile_approve",
+    "culvert_reference_close",
 )
 
 
@@ -699,6 +702,138 @@ async def test_parity_culvert_reconcile(tmp_path):
     mcp_n = normalize_payload(mcp_env, base=run_dir)
     assert op_n == mcp_n
     assert op_n["status"] == "ok"
+
+
+@pytest.mark.anyio
+async def test_parity_culvert_reference(tmp_path):
+    """The CLI --reference-close/--reference-verify flags and the
+    culvert_reference_close / culvert_reference_verify MCP tools run the same ops
+    over the same core: equal envelopes after normalize_payload, and the closed
+    set's token is its OWN content key — gate culvert_reference is keyed
+    culvert:reference (never the areas:confirm fall-through) and the STEP-1 close
+    writes no culvert_release row, so a closed reference licenses no file
+    (REC-03, D-13, D-15 step 1, RUN-02)."""
+    from kcs_core import culvert_reconcile, ops
+    from kcs_core.audit import (
+        _culvert_blockers,
+        _current_hashes,
+        _decision_key,
+        classify_decisions,
+    )
+    from kcs_core.result import write_approvals
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    src = tmp_path / "cul.pdf"
+    src.write_bytes(b"%PDF-1.4 synthetic culvert reference source (test fixture)\n")
+    run_dir = start_run(tmp_path, [src])
+    (run_dir / "culvert" / "xlsx").mkdir(parents=True, exist_ok=True)
+    (run_dir / "culvert" / "takeoff").mkdir(parents=True, exist_ok=True)
+    _write_json(
+        run_dir / "culvert" / "xlsx" / f"{'a' * 8}-KL.json",
+        {
+            "source": str(src),
+            "sha256": "a" * 64,
+            "sheet": "KL",
+            "excerpt": "per-cell data excerpt (synthetic)",
+            "cells": [
+                {
+                    "id": f"{'a' * 8}-x-KL-D4",
+                    "sheet": "KL",
+                    "address": "D4",
+                    "locator": {"sheet": "KL", "address": "D4"},
+                    "raw": "10",
+                    "value": "10",
+                    "formula": None,
+                    "cached": None,
+                    "operands": [],
+                    "issue": None,
+                    "binding": {
+                        "material": "C30",
+                        "component": "body",
+                        "unit": "m3",
+                        "scope_ids": ["c30-body-g1"],
+                    },
+                }
+            ],
+        },
+    )
+    _write_json(
+        run_dir / "culvert" / "takeoff" / "results.json",
+        {
+            "status": "ok",
+            "lines": [
+                {
+                    "scope_id": "c30-body-g1",
+                    "material": "C30",
+                    "component": "body",
+                    "formula": "rect_lwh_n",
+                    "roles": {},
+                    "rollup": None,
+                    "unit": "m3",
+                    "status": "ok",
+                    "qty_native": "12",
+                    "unit_native": "m3",
+                }
+            ],
+            "note": "synthetic",
+        },
+    )
+    rows = ops.op_culvert_reconcile_propose(str(run_dir))["data"]["canonical_payload"][
+        "rows"
+    ]
+    write_approvals(
+        run_dir,
+        culvert_reconcile.approve_group(run_dir, rows[0]["group_id"], "Tran Thi Lan"),
+    )
+
+    assert (
+        cli_main.main(
+            [
+                "culvert",
+                "--run",
+                str(run_dir),
+                "--reference-close",
+                "--reviewer",
+                "Tran Thi Lan",
+            ]
+        )
+        == 0
+    )
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "culvert_reference_close",
+            {"run": str(run_dir), "reviewer": "Tran Thi Lan"},
+        )
+    mcp_env = json.loads(result.content[0].text)
+    assert set(mcp_env) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    assert mcp_env["data"]["status"] == "closed"
+    assert mcp_env["data"]["version"].startswith("closed-")
+
+    ledger = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    pinned = [row for row in ledger if row.get("gate") == "culvert_reference"]
+    assert pinned and all(row["gate"] != "culvert_release" for row in ledger)
+    assert {_decision_key("approvals", row) for row in pinned} == {"culvert:reference"}
+    history = classify_decisions({"approvals": ledger}, _current_hashes(run_dir))
+    assert any(
+        row.get("gate") == "culvert_reference" and row.get("decision") == "effective"
+        for row in history
+    )
+    assert _culvert_blockers(run_dir) == []
+
+    assert (
+        cli_main.main(["culvert", "--run", str(run_dir), "--reference-verify"]) == 0
+    )
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        verify_env = json.loads(
+            (
+                await session.call_tool(
+                    "culvert_reference_verify", {"run": str(run_dir)}
+                )
+            ).content[0].text
+        )
+    assert verify_env["status"] == "ok"
+    assert verify_env["data"]["verified"] == 1
 
 
 @pytest.mark.anyio

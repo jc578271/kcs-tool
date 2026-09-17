@@ -949,6 +949,34 @@ def culvert_purchase_compute(run: str) -> str:
 
 
 @mcp.tool()
+def culvert_reference_close(run: str, reviewer: str) -> str:
+    """Close the ONE versioned reference set of the whole mandatory scope into
+    run/culvert/reference.json (REC-03, D-13, D-15 step 1): every mandatory row
+    needs both sides, a currently effective culvert_reconcile decision, an
+    expected whose role is bvtc or after_adjustment, a locator carrying the source
+    sha256 it came from, and every rule table present must be approved-and-current.
+    Anything missing rewrites the set as `preparing` with the blockers and closes
+    nothing — a filename, a purchase count and an unresolved conflict are never
+    authority. The official reviewer gate runs first and there is no skip/force
+    argument. Closing is STEP 1: it writes no release token and licenses no file
+    (D-15)."""
+    return _dumps(
+        ops.op_culvert_reference_close(run, reviewer, driver="mcp")
+    )
+
+
+@mcp.tool()
+def culvert_reference_verify(run: str) -> str:
+    """Compare the closed reference set with what the run displays now (REC-03):
+    each pinned row's side and the source sha256 its locator names are re-read,
+    and the FIRST divergence fails naming the row, the expected value, the
+    displayed value and the locator. A set that is not closed is not a golden and
+    reports paused with its blockers. No reviewer gate — reading approves
+    nothing."""
+    return _dumps(ops.op_culvert_reference_verify(run))
+
+
+@mcp.tool()
 async def host_probe(run: str, ctx: Context, root: str | None = None) -> str:
     """Probe the connected client for MCP elicitation support and record the
     observation verbatim into runs/<run>/host_probe.json (MAP-07, D-02, D-11).

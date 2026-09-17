@@ -328,15 +328,38 @@ def _run_domain(run_dir: Path) -> str:
     return "earthwork" if has_earthwork else "none"
 
 
-def _culvert_blockers(run_dir: Path) -> list[str]:
-    """The culvert-domain accepted conditions (AUD-03, REC-03/D-13).
+def _reference_token_current(run_dir: Path, reference: dict) -> bool:
+    """True when the latest approved culvert_reference row still hashes the closed
+    set now on disk (D-15 step 1). A re-close or any edit re-hashes the payload, so
+    a token over content the run no longer holds licenses nothing."""
+    from kcs_core.profile import summary_hash
 
-    12-01 lands the reference-set condition; the whole-set release conditions
-    (both workbooks, both PDFs, both content checks, the release token over the
-    actual file hashes) arrive with 12-06 beside it."""
+    for row in reversed(_load(run_dir / "approvals.json") or []):
+        if (
+            isinstance(row, dict)
+            and row.get("gate") == "culvert_reference"
+            and row.get("approved") is True
+        ):
+            return row.get("summary_hash") == summary_hash(reference)
+    return False
+
+
+def _culvert_blockers(run_dir: Path) -> list[str]:
+    """The culvert-domain accepted conditions (AUD-03, REC-03/D-13, D-15 step 1).
+
+    The reference condition stays until the set is closed AND its culvert_reference
+    token still matches the closed payload — a closed-but-stale step-1 token is not
+    a closed reference. The whole-set release conditions (both workbooks, both
+    PDFs, both content checks, the release token over the actual file hashes)
+    arrive with 12-06 beside it."""
     reference = _load(Path(run_dir) / "culvert" / "reference.json")
     if not isinstance(reference, dict) or reference.get("status") != "closed":
         return ["culvert: reference set is not closed (REC-03, D-13)"]
+    if not _reference_token_current(run_dir, reference):
+        return [
+            "culvert: reference set is closed but its culvert_reference approval "
+            "is not current (D-15 step 1)"
+        ]
     return []
 
 
@@ -433,6 +456,12 @@ def _decision_key(ledger: str, row: dict) -> str:
         if gate == "culvert_reconcile":
             group = row.get("group_id") or sid
             return f"culvert:reconcile:{group}" if group else "culvert:reconcile"
+        # Phase 12 (D-13/D-15 step 1): the closed reference set is ONE content key
+        # of its own, registered BEFORE the areas:confirm fall-through so the
+        # step-1 token can never be read as an earthwork areas confirm and never
+        # inherits another gate's content (Pitfall 6).
+        if gate == "culvert_reference":
+            return "culvert:reference"
         return f"areas:confirm:{sid}" if sid else "areas:confirm"
     if ledger == "remaining_approvals":
         return "remaining:approve"
@@ -552,6 +581,12 @@ def _current_hashes(run_dir: Path) -> dict[str, str]:
             current[f"culvert:reconcile:{group_id}"] = summary_hash(
                 group_payload(group_id, members)
             )
+    # Phase 12 (D-13/D-15 step 1): a culvert_reference token matches the reference
+    # set now on disk, so a re-close or any edit re-hashes it and the step-1 token
+    # stale-dates itself instead of licensing content it never saw.
+    reference = _load(run_dir / "culvert" / "reference.json")
+    if isinstance(reference, dict):
+        current["culvert:reference"] = summary_hash(reference)
     remaining = _load(run_dir / "remaining.json")
     if remaining and remaining.get("remaining_payload_hash"):
         current["remaining:approve"] = remaining["remaining_payload_hash"]

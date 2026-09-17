@@ -33,6 +33,8 @@ from kcs_core.ops import (
     op_culvert_ocr_switch_propose,
     op_culvert_propose,
     op_culvert_region_decide,
+    op_culvert_reference_close,
+    op_culvert_reference_verify,
     op_culvert_region_propose,
     op_culvert_reject,
     op_culvert_rule_approve,
@@ -478,6 +480,10 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
         )
     if args.purchase_compute:
         return render_envelope(op_culvert_purchase_compute(args.run))
+    if args.reference_close:
+        return render_envelope(op_culvert_reference_close(args.run, args.reviewer))
+    if args.reference_verify:
+        return render_envelope(op_culvert_reference_verify(args.run))
     if args.output_build:
         return render_envelope(op_culvert_output_build(args.run))
     if args.ocr_switch:
@@ -1080,6 +1086,25 @@ def build_parser() -> argparse.ArgumentParser:
         "or a demand row that cannot be attributed to exactly one approved rule "
         "stays pending and names why — nothing is defaulted to 0 %, to a bar "
         "length or to ROUNDUP, and there is no skip flag (D-05..D-08)",
+    )
+    culvert_action.add_argument(
+        "--reference-close",
+        action="store_true",
+        help="close the ONE versioned reference set of the whole mandatory scope "
+        "into run/culvert/reference.json (REC-03, D-13): every mandatory row needs "
+        "both sides, a currently effective group decision, a locator-bearing "
+        "expected and a source sha256, so a set that is missing anything is "
+        "rewritten as `preparing` with the blockers instead of closing a part and "
+        "calling it the culvert's golden. Needs --reviewer (D-14). This is D-15 "
+        "STEP 1: it licenses no file and never writes a release token",
+    )
+    culvert_action.add_argument(
+        "--reference-verify",
+        action="store_true",
+        help="compare the closed reference set with what the run displays now "
+        "(REC-03): the first divergent row (expected vs displayed, or a pinned "
+        "source sha that moved) fails and names the row, the values and the "
+        "locator. A set that is not closed reports paused with its blockers",
     )
     culvert_action.add_argument(
         "--output-build",
