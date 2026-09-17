@@ -1339,6 +1339,80 @@ def close_reference(run_dir, reviewer, driver: str = "cli") -> dict:
     return token
 
 
+def _evidence_shas(run_dir: Path) -> dict[str, str]:
+    """The sha256 the BOUND BVTC evidence carries right now, by evidence id
+    (D-13, T-12-02): a reference locator pins the source sha it was read from, so
+    a workbook re-read under a new hash is a divergence, not a check."""
+    return {
+        str(cell["source"].get("evidence_id")): str(
+            cell["source"].get("source_sha256") or ""
+        )
+        for cell in _bound_cells(run_dir)
+    }
+
+
+def verify_reference(run_dir) -> dict:
+    """Compare the reference set with what this run DISPLAYS now (REC-03, D-13).
+
+    A set that is not closed is not a golden: it is reported `preparing` with the
+    rows and blockers it has rather than compared. A closed set pins one expected
+    value per mandatory row with the side it came from and the source sha256 that
+    side was read from; this re-reads both and raises on the FIRST divergence,
+    naming the row, the expected value, what the run now displays and the locator.
+    The test surface is a synthetic labelled fixture only — a live template
+    workbook is never an expected value and no KM122 digit is read."""
+    run_dir = Path(run_dir)
+    stored = _load(Path(run_dir) / "culvert" / "reference.json")
+    scope = _mandatory_scope(run_dir)
+    rows = _reference_rows(run_dir, scope)
+    if not isinstance(stored, dict) or stored.get("status") != "closed":
+        return {
+            "status": "preparing",
+            "version": (stored or {}).get("version"),
+            "mandatory_scope": scope,
+            "rows": rows,
+            "blockers": _reference_blockers(scope, rows, _approved_rules(run_dir)[1]),
+        }
+    current = {str(row["row_id"]): row for row in rows}
+    shas = _evidence_shas(run_dir)
+    problems: list[str] = []
+    for pinned in stored.get("rows") or []:
+        row_id = str(pinned.get("row_id") or "")
+        role = str(pinned.get("role") or "")
+        locator = pinned.get("locator") or {}
+        expected = pinned.get("expected")
+        fresh = current.get(row_id)
+        if fresh is None:
+            problems.append(
+                f"reference row {row_id} is no longer in this run's mandatory "
+                f"scope: the pinned expected {expected!r} describes nothing "
+                f"(locator {locator})"
+            )
+            continue
+        pinned_sha = str(locator.get("source_sha256") or "")
+        now_sha = shas.get(str(locator.get("evidence_id") or ""))
+        if pinned_sha and pinned_sha != now_sha:
+            problems.append(
+                f"reference row {row_id}: the source its locator pins now hashes "
+                f"{now_sha or 'nothing'} instead of {pinned_sha} (locator {locator})"
+            )
+            continue
+        displayed = (fresh.get("sides") or {}).get(role)
+        if str(displayed) != str(expected):
+            problems.append(
+                f"reference row {row_id}: expected {expected!r} but this run "
+                f"displays {displayed!r} for the {role!r} side (locator {locator})"
+            )
+    if problems:
+        raise ReconcileError(problems)
+    return {
+        "status": "closed",
+        "version": stored.get("version"),
+        "rows": stored.get("rows") or [],
+        "verified": len(stored.get("rows") or []),
+    }
+
+
 def approve_group(
     run_dir, group_id, reviewer, driver: str = "cli", row_ids=None
 ) -> dict:

@@ -20,6 +20,8 @@ PYTHONUTF8=1 (Vietnamese identifiers).
 import json
 from pathlib import Path
 
+import pytest
+
 RV = "Tran Thi Lan"
 
 #: The default synthetic BVTC identity: material + component + unit + scope
@@ -91,18 +93,19 @@ def _takeoff_line(
     }
 
 
-def _culvert_run(tmp_path, cells=None, lines=None) -> Path:
+def _culvert_run(tmp_path, cells=None, lines=None, source_name="cul.pdf") -> Path:
     """A synthetic culvert run with a persisted BVTC cell artifact and a
     persisted takeoff results.json (REC-01 inputs).
 
     The helper never imports kcs_core.culvert_reconcile: Wave 0 collection stays
     green while the module is unwritten. `cells`/`lines` default to the tracer
-    pair (BVTC 10 against takeoff qty_native 12)."""
+    pair (BVTC 10 against takeoff qty_native 12). `source_name` only renames the
+    recorded source file — never a fixture knob for the numbers (REC-03)."""
     from kcs_core.run import start_run
 
     tmp_path = Path(tmp_path)
     tmp_path.mkdir(parents=True, exist_ok=True)
-    src = tmp_path / "cul.pdf"
+    src = tmp_path / source_name
     src.write_bytes(b"%PDF-1.4 synthetic culvert reconcile source (test fixture)\n")
     run_dir = start_run(tmp_path, [src])
     if cells is None:
@@ -534,6 +537,99 @@ def test_rec03_not_filename_authority(tmp_path):
     report = verify_reference(run_dir)
     assert report["status"] == "preparing"
     assert report["rows"]
+
+
+def test_rec03_reference_filename_not_authority(tmp_path):
+    """REC-03 / A7 / D-13: a workbook whose stem claims to BE the standard sets no
+    expected value. The expected is the bound cell's locator plus the close
+    decision, so renaming the source stem — same bytes, same sha256 — leaves every
+    expected byte-identical rather than adopting the name as the answer."""
+    from kcs_core.culvert_reconcile import verify_reference
+
+    plain = _culvert_run(tmp_path / "plain")
+    named = _culvert_run(
+        tmp_path / "standard", source_name="BVHC dao dap dot 13_Chuan.xlsx"
+    )
+    for run_dir in (plain, named):
+        _propose(run_dir)
+    left = verify_reference(plain)["rows"]
+    right = verify_reference(named)["rows"]
+    assert [row["expected"] for row in left] == [row["expected"] for row in right]
+    assert [row["expected"] for row in right] == ["10"]
+    for row in right:
+        assert row["role"] == "bvtc"
+        assert row["locator"]["sheet"] == "KL" and row["locator"]["address"] == "D4"
+        assert row["locator"]["source_sha256"] == "a" * 64
+        assert row["decision_id"] is None  # not decided yet, so not closable
+
+
+def test_rec03_reference_verify_synthetic(tmp_path):
+    """REC-03 / D-13: a closed set whose expected 10 is what the run displays
+    verifies ok; the moment the run displays 12 the same set refuses, naming the
+    row, the expected and the displayed value. Synthetic labelled values only."""
+    from kcs_core import culvert_reconcile
+    from kcs_core.culvert_reconcile import ReconcileError, verify_reference
+    from kcs_core.result import write_approvals
+
+    run_dir = _culvert_run(tmp_path)
+    payload = _propose(run_dir)
+    write_approvals(
+        run_dir,
+        culvert_reconcile.approve_group(run_dir, payload["rows"][0]["group_id"], RV),
+    )
+    closed = culvert_reconcile.close_reference(run_dir, RV)
+    assert closed["gate"] == "culvert_reference" and closed["status"] == "closed"
+    report = verify_reference(run_dir)
+    assert report["status"] == "closed" and report["verified"] == 1
+
+    rows = json.loads(
+        (run_dir / "culvert" / "reconcile" / "rows.json").read_text(encoding="utf-8")
+    )
+    rows["rows"][0]["bvtc"]["value"] = "12"  # the run now displays 12
+    _write_json(run_dir / "culvert" / "reconcile" / "rows.json", rows)
+    with pytest.raises(ReconcileError) as err:
+        verify_reference(run_dir)
+    assert "expected '10'" in str(err.value)
+    assert "displays '12'" in str(err.value)
+
+    # D-13/T-12-02: the pinned source sha is re-checked too — a re-read workbook
+    # under a new hash is a divergence, not a silent pass.
+    rows["rows"][0]["bvtc"]["value"] = "10"
+    _write_json(run_dir / "culvert" / "reconcile" / "rows.json", rows)
+    artifact = run_dir / "culvert" / "xlsx" / f"{'a' * 8}-KL.json"
+    stale = json.loads(artifact.read_text(encoding="utf-8"))
+    stale["sha256"] = "b" * 64
+    _write_json(artifact, stale)
+    with pytest.raises(ReconcileError) as err:
+        verify_reference(run_dir)
+    assert "instead of " + "a" * 64 in str(err.value)
+
+
+def test_rec03_reference_conflict_cannot_close(tmp_path):
+    """REC-03 / WR-04: an identity whose bound BVTC readings disagree (a
+    conflict_group) leaves the whole set preparing — an unresolved conflict is
+    never an expected value, and the close names the group."""
+    from kcs_core.culvert_reconcile import reference_path
+    from kcs_core.ops import op_culvert_reference_close
+
+    run_dir = _culvert_run(
+        tmp_path,
+        cells=[
+            _bvtc_cell(
+                f"{'a' * 8}-x-KL-D4", _BODY, "10", address="D4", conflict_group="cg-1"
+            ),
+            _bvtc_cell(
+                f"{'a' * 8}-x-KL-D5", _BODY, "12", address="D5", conflict_group="cg-1"
+            ),
+        ],
+    )
+    _propose(run_dir)
+    env = op_culvert_reference_close(str(run_dir), RV)
+    assert env["status"] == "paused"
+    reference = json.loads(reference_path(run_dir).read_text(encoding="utf-8"))
+    assert reference["status"] == "preparing" and reference["version"]
+    assert any("cg-1" in blocker for blocker in reference["blockers"])
+    assert not (run_dir / "approvals.json").exists()
 
 
 # ---------------------------------------------------------------------------

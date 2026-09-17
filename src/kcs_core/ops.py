@@ -3558,6 +3558,28 @@ def op_culvert_reference_close(run: str, reviewer=None, driver: str = "cli") -> 
     )
 
 
+def op_culvert_reference_verify(run: str) -> dict:
+    """Compare the closed reference set with what the run displays now (REC-03).
+
+    A set that is still preparing reports `paused` with its blockers — it is not a
+    golden yet, so there is nothing to verify against — and a closed set whose
+    displayed value or pinned source sha has moved is an error naming the first
+    divergent row. No reviewer gate: reading the golden approves nothing."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        report = culvert_reconcile.verify_reference(run_dir)
+    except ReconcileError as e:
+        return _error_envelope(e)
+    except (TakeoffError, CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok" if report["status"] == "closed" else "paused", data=report)
+
+
 def op_culvert_output_build(run: str) -> dict:
     """Build the quantity + reconciliation workbook into its own staging set
     (DOC-04, DOC-07).
