@@ -247,23 +247,38 @@ def resolve_operand(run_dir, ref, role=None) -> dict:
             "reason": f"field {fid} is not extract-confirmed (D-14)",
         }
     try:
-        view = culvert.operand_view(run_dir, eid, field_ids=[fid])
+        # field_ids omitted re-reads the STORED licensed list, so the view hashed
+        # here is the same recompute audit._current_hashes uses (D-14). A
+        # one-field rebuild of the bound field would never match a multi-field
+        # token (CR-01), and taking the stored list without the membership test
+        # below would let any extract-confirmed field through instead.
+        view = culvert.operand_view(run_dir, eid)
     except (CulvertError, pdfimg.PdfImgError) as e:
         return {
             **out,
             "state": "operand_not_approved",
             "reason": "; ".join(getattr(e, "errors", None) or [str(e)]),
         }
+    if fid not in set(view.get("field_ids") or []):
+        return {
+            **out,
+            "state": "operand_not_approved",
+            "reason": (
+                f"field {fid} is not on the culvert_operand license for {eid} "
+                f"({', '.join(view.get('field_ids') or []) or 'none'}) (D-14)"
+            ),
+        }
     if not any(
         row.get("gate") == "culvert_operand"
         and str(row.get("evidence_id") or "") == eid
+        and fid in {str(f) for f in (row.get("field_ids") or [])}
         and token_valid(row, view)
         for row in _approval_rows(run_dir)
     ):
         return {
             **out,
             "state": "operand_not_approved",
-            "reason": f"no token_valid culvert_operand row covers {eid} (D-14)",
+            "reason": f"no token_valid culvert_operand row covers {eid} field {fid} (D-14)",
         }
     group = record.get("conflict_group")
     if group:
