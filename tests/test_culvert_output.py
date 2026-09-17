@@ -340,6 +340,54 @@ def _releasable_run(
     return run_dir
 
 
+def _driver_run(tmp_path) -> Path:
+    """A synthetic culvert run an engineer can actually walk to OFFICIAL (DOC-07,
+    D-14, D-15, D-16): settled quantities (ONE ok row, no pending row), a closed
+    and current reference set, the approved purchase/conversion/rounding rule
+    tables, a settled purchase.json — and NO staged set and NO `culvert_release`
+    row. The driver builds the set itself; nothing is pre-planted.
+
+    Every number is synthetic and no `templates/` file is read (D-16)."""
+    run_dir = _rows_run(tmp_path)
+    _write_json(
+        run_dir / "culvert" / "reconcile" / "rows.json",
+        {
+            "status": "proposed",
+            "rows": [
+                _row(
+                    "rc-C30-body-aaaa1111",
+                    "rcg-aaaa1111",
+                    "body",
+                    "c30-body-g1",
+                    "10",
+                    "10",
+                    "ok",
+                    [],
+                )
+            ],
+        },
+    )
+    reference = {
+        "status": "closed",
+        "version": "synthetic-1",
+        "rows": [],
+        "mandatory_scope": {"components": [], "row_ids": []},
+    }
+    _write_json(run_dir / "culvert" / "reference.json", reference)
+    ledger = [_token("culvert_reference", reference)]
+    for kind, rules in (
+        ("purchase", [{"rule_id": "p1", "material": "C30", "basis": "takeoff"}]),
+        ("conversion", [{"rule_id": "cv1", "unit": "m3"}]),
+        ("rounding", [{"rule_id": "rd1", "places": 2, "mode": "ROUND_HALF_UP"}]),
+    ):
+        table = {"kind": kind, "rules": rules}
+        _write_json(run_dir / "culvert" / "rules" / f"{kind}.json", table)
+        ledger.append(_token("culvert_rule", table, kind=kind))
+    _purchase_ok(run_dir)
+    _write_json(run_dir / "approvals.json", ledger)
+    return run_dir
+
+
 @pytest.mark.requires_excel
 def test_host_probe_oddheader_a3_print_area(tmp_path):
     """RESEARCH A1-A4 probe: an openpyxl-written `oddHeader`, a banner cell in
@@ -785,6 +833,73 @@ def test_doc07_official_gate(tmp_path):
     assert env["status"] == "paused"
     assert env["data"]["draft"] is True
     assert not [f for f in _cli_flags() if "force" in f or "skip" in f]
+
+
+def test_doc07_driver_path_release(tmp_path):
+    """DOC-07 / D-14 / D-15 / D-16: the shared op reaches OFFICIAL with nothing
+    planted. Draft is settled quantities/reference/purchase — never "this set has
+    not been released yet" — so the build is non-DRAFT, and the release op writes
+    its OWN `culvert_release` decision over the staged hashes before promoting."""
+    from kcs_core.culvert_output import (
+        record_export,
+        release_payload,
+        staging_dir,
+    )
+    from kcs_core.ops import op_culvert_output_build, op_culvert_output_release
+    from kcs_core.profile import token_valid
+
+    run_dir = _driver_run(tmp_path)
+    built = op_culvert_output_build(str(run_dir))
+    assert built["status"] == "ok", built
+    assert built["data"]["draft"] is False
+    export_id = built["data"]["export_id"]
+    staging = staging_dir(run_dir, export_id)
+    assert (staging / "quantity.xlsx").is_file()
+    assert (staging / "purchase.xlsx").is_file()
+    assert not list(staging.glob("*DRAFT*"))  # D-16: the name is not a draft name
+
+    # The PDF half is host-faked here; record_export ADDS it to the SAME set with
+    # the build envelope's own draft flag (never flipped by the fixture).
+    _pdf(staging / "quantity.pdf", "Chua giai rc-C30-body-aaaa1111")
+    _pdf(staging / "purchase.pdf", "ROUND_UP takeoff C30")
+    record_export(
+        run_dir,
+        export_id,
+        draft=bool(built["data"]["draft"]),
+        names={"quantity.pdf": "quantity-pdf", "purchase.pdf": "purchase-pdf"},
+    )
+
+    ledger = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    assert not [row for row in ledger if row.get("gate") == "culvert_release"]
+
+    env = op_culvert_output_release(str(run_dir), export_id, "Tran Thi Lan")
+    assert env["status"] == "ok", env
+    accepted = run_dir / "culvert" / "output" / export_id
+    assert (accepted / "export.json").is_file()
+
+    manifest = json.loads((staging / "export.json").read_text(encoding="utf-8"))
+    payload = release_payload(export_id, manifest)
+    written = [
+        row
+        for row in json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+        if row.get("gate") == "culvert_release"
+    ]
+    assert len(written) == 1  # the op's own row, not a planted one
+    assert token_valid(written[0], payload)
+
+
+def test_doc07_token_valid_missing_hash():
+    """DOC-07 / D-15 / T-12-05: a ledger dict that carries no stored hash field
+    fails CLOSED — an approved row over nothing licenses nothing and the lookup
+    never raises."""
+    from kcs_core.culvert_output import release_payload
+    from kcs_core.profile import summary_hash, token_valid
+
+    payload = release_payload("export-A", {"export_id": "export-A", "files": []})
+    assert token_valid({"approved": True}, payload) is False
+    assert token_valid({"approved": True, "summary_hash": None}, payload) is False
+    assert token_valid({"summary_hash": summary_hash(payload)}, payload) is False
+    assert token_valid({"approved": True, "summary_hash": summary_hash(payload)}, payload)
 
 
 def test_doc07_whole_set(tmp_path):
