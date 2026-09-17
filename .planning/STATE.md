@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 12
 current_phase_name: Reconciliation and Controlled Outputs
-current_plan: 2
+current_plan: 3
 status: executing
-stopped_at: Completed 12-01-PLAN.md
-last_updated: "2026-09-17T10:14:07.910Z"
+stopped_at: Completed 12-02-PLAN.md
+last_updated: "2026-09-17T10:38:30.669Z"
 last_activity: 2026-09-17
 last_activity_desc: Phase 12 execution started
-state_head: b7fbef094427ab71b29601d7a759388e2327bd5b
+state_head: 697d1787112fa508390865906c7cb480e6d94df6
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 29
-  completed_plans: 24
+  completed_plans: 25
   percent: 67
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-09-17)
 ## Current Position
 
 Phase: 12 (Reconciliation and Controlled Outputs) — EXECUTING
-Current Plan: 2
+Current Plan: 3
 Total Plans in Phase: 6
 Current Phase: 12
 Status: Ready to execute
@@ -133,6 +133,7 @@ Progress: [███████░░░] 67% (milestone v1.1)
 | Phase 11 P5 | 15 | 3 tasks | 7 files |
 | Phase 11 P06 | 5 min | 2 tasks | 2 files |
 | Phase 12 P01 | 22m | 3 tasks | 10 files |
+| Phase 12 P02 | 21m | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -325,6 +326,8 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 12]: DRAFT is carried inside the workbook (per-sheet oddHeader + banner row in print_title_rows), never only in the filename (DOC-07, D-16)
 - [Phase 12]: Culvert audit domain is decided from observable artefacts (run/culvert/ vs tabular.json), so culvert runs drop the earthwork golden blocker without any run.json schema change (AUD-03)
 - [Phase 12]: The culvert:reconcile decision key is registered before the areas:confirm fall-through, and the group token shape is shared by audit._current_hashes and ops.op_pending (Pitfall 6)
+- [Phase 12]: after_adjustment is the BVTC side plus the approved adjustment (both sides required, else JSON null) — the REC-02 acceptance body pins the BVTC reading
+- [Phase 12]: a deselected reconcile row keeps group_selected false: it stays pending in rows.json and leaves the group content hash (D-04)
 
 ### Pending Todos
 
@@ -369,6 +372,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-17T10:14:07.847Z
-Stopped at: Completed 12-01-PLAN.md
+Last session: 2026-09-17T10:38:30.606Z
+Stopped at: Completed 12-02-PLAN.md
 Resume file: None
