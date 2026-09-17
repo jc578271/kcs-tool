@@ -345,22 +345,41 @@ def _reference_token_current(run_dir: Path, reference: dict) -> bool:
 
 
 def _culvert_blockers(run_dir: Path) -> list[str]:
-    """The culvert-domain accepted conditions (AUD-03, REC-03/D-13, D-15 step 1).
+    """The culvert-domain accepted conditions (AUD-03, REC-03/D-13, D-15, D-14).
 
-    The reference condition stays until the set is closed AND its culvert_reference
-    token still matches the closed payload — a closed-but-stale step-1 token is not
-    a closed reference. The whole-set release conditions (both workbooks, both
-    PDFs, both content checks, the release token over the actual file hashes)
-    arrive with 12-06 beside it."""
-    reference = _load(Path(run_dir) / "culvert" / "reference.json")
-    if not isinstance(reference, dict) or reference.get("status") != "closed":
-        return ["culvert: reference set is not closed (REC-03, D-13)"]
-    if not _reference_token_current(run_dir, reference):
-        return [
-            "culvert: reference set is closed but its culvert_reference approval "
-            "is not current (D-15 step 1)"
-        ]
-    return []
+    The step-1 reference condition stays until the set is closed AND its
+    culvert_reference token still matches the closed payload — a closed-but-stale
+    token is not a closed reference. Step 2 is the whole-set release: the staged
+    set's own D-14 conditions (both workbooks, both PDFs, both content checks, the
+    purchase rules and every settled purchase group, the release token over the
+    actual file hashes) and the accepted set that release wrote.
+
+    Both halves come from `culvert_output` so the pack and the release op can never
+    disagree about what OFFICIAL means; nothing here touches the recorded sources,
+    so the builder still never mutates run.json (D-03)."""
+    from kcs_core.culvert_output import (
+        accepted_set,
+        official_blockers,
+        reference_blockers,
+        released_export_id,
+    )
+
+    run_dir = Path(run_dir)
+    reasons = reference_blockers(run_dir)
+    export_id = released_export_id(run_dir)
+    if not export_id:
+        reasons.append(
+            "culvert: no culvert_release decision covers a whole staged set: a "
+            "closed reference set is step 1 only (D-15 step 2)"
+        )
+        return reasons
+    reasons.extend(official_blockers(run_dir, export_id))
+    if accepted_set(run_dir, export_id) is None:
+        reasons.append(
+            f"culvert: released set {export_id} has no accepted output under "
+            "run/culvert/output (D-14)"
+        )
+    return reasons
 
 
 def _accepted_blockers(run_dir: Path, domain: str | None = None) -> list[str]:
@@ -462,6 +481,13 @@ def _decision_key(ledger: str, row: dict) -> str:
         # inherits another gate's content (Pitfall 6).
         if gate == "culvert_reference":
             return "culvert:reference"
+        # Phase 12 (D-14/D-15 step 2): the whole-set release is ONE content key per
+        # export id, registered BEFORE the areas:confirm fall-through so a release
+        # token is never looked up in the earthwork namespace and the step-1
+        # reference token can never satisfy it (Pitfall 6).
+        if gate == "culvert_release":
+            eid = row.get("export_id") or (row.get("canonical_payload") or {}).get("export_id")
+            return f"culvert:release:{eid}" if eid else "culvert:release"
         return f"areas:confirm:{sid}" if sid else "areas:confirm"
     if ledger == "remaining_approvals":
         return "remaining:approve"
@@ -587,6 +613,21 @@ def _current_hashes(run_dir: Path) -> dict[str, str]:
     reference = _load(run_dir / "culvert" / "reference.json")
     if isinstance(reference, dict):
         current["culvert:reference"] = summary_hash(reference)
+    # Phase 12 (D-15 step 2): a culvert_release token matches the sha256 the export
+    # recorded for the whole staged set of its export id — re-exporting any member
+    # rewrites the manifest, so the release stale-dates itself instead of licensing
+    # bytes it never saw.
+    from kcs_core.culvert_output import OutputError, release_payload, staged_entries
+
+    for manifest_path in sorted((run_dir / "culvert" / "output" / "staging").glob("*/export.json")):
+        eid = manifest_path.parent.name
+        try:
+            entries = staged_entries(run_dir, eid)  # re-hashes; reads no source
+        except OutputError:
+            continue  # a member moved: no current hash, so the decision is stale
+        current[f"culvert:release:{eid}"] = summary_hash(
+            release_payload(eid, {"files": entries})
+        )
     remaining = _load(run_dir / "remaining.json")
     if remaining and remaining.get("remaining_payload_hash"):
         current["remaining:approve"] = remaining["remaining_payload_hash"]

@@ -25,6 +25,7 @@ from kcs_core.ops import (
     op_culvert_inventory,
     op_culvert_output_build,
     op_culvert_output_export,
+    op_culvert_output_release,
     op_culvert_purchase_compute,
     op_culvert_reconcile_adjust,
     op_culvert_reconcile_approve,
@@ -489,6 +490,12 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
         return render_envelope(op_culvert_output_build(args.run))
     if args.output_export:
         return render_envelope(op_culvert_output_export(args.run, args.export_id))
+    if args.output_release:
+        return render_envelope(
+            op_culvert_output_release(
+                args.run, args.export_id, args.reviewer, driver="cli"
+            )
+        )
     if args.ocr_switch:
         return render_envelope(op_culvert_ocr_switch_propose(args.run, args.region_id))
     if args.ocr_grid:
@@ -1125,6 +1132,19 @@ def build_parser() -> argparse.ArgumentParser:
         "against the workbook it came from — DRAFT marker, Chưa giải list and an "
         "identity token. An existing pdf is refused and nothing is promoted: the "
         "release gate is its own step (DOC-06, DOC-07, D-15)",
+    )
+    culvert_action.add_argument(
+        "--output-release",
+        action="store_true",
+        help="release the WHOLE staged set of ONE --export-id (run/culvert/"
+        "output/staging/<export_id>/) as the accepted set: both workbooks and "
+        "both PDFs are re-hashed against what the export recorded, the audit the "
+        "set will carry must already be acceptable, and the refusals of a "
+        "reference set that is not closed, a missing or stale purchase rule, any "
+        "pending purchase group and a member whose bytes moved are named in one "
+        "paused envelope — no partial set is ever promoted and an accepted set is "
+        "never overwritten. This is D-15 STEP 2 and needs --reviewer (D-14): a "
+        "closed reference set licenses no file, and there is no skip flag",
     )
     culvert_action.add_argument(
         "--ocr-propose",

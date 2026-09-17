@@ -289,11 +289,14 @@ def _release_payload(export_id, manifest) -> dict:
     }
 
 
-def _releasable_run(tmp_path, bad_purchase_pdf: bool = False) -> Path:
+def _releasable_run(
+    tmp_path, bad_purchase_pdf: bool = False, release_token: bool = True
+) -> Path:
     """A synthetic culvert run whose D-14 whole-set conditions ALL hold: a closed
     and current reference set (step 1), approved purchase/conversion/rounding rule
-    tables, a purchase.json with no pending row, a staged four-file set and the
-    step-2 `culvert_release` decision over its exact hashes.
+    tables, a purchase.json with no pending row, a staged four-file set and — unless
+    `release_token` is false, which leaves the run at step 1 only — the step-2
+    `culvert_release` decision over its exact hashes.
 
     Every number is synthetic and no `templates/` file is read (D-16)."""
     run_dir = _rows_run(tmp_path)
@@ -317,21 +320,22 @@ def _releasable_run(tmp_path, bad_purchase_pdf: bool = False) -> Path:
         ledger.append(_token("culvert_rule", table, kind=kind))
     _purchase_ok(run_dir)
     _staging_set(run_dir, bad_purchase_pdf=bad_purchase_pdf)
-    manifest = json.loads(
-        (
-            run_dir / "culvert" / "output" / "staging" / "export-A" / "export.json"
-        ).read_text(encoding="utf-8")
-    )
-    payload = _release_payload("export-A", manifest)
-    ledger.append(
-        _token(
-            "culvert_release",
-            payload,
-            export_id="export-A",
-            action="culvert_output_release",
-            canonical_payload=payload,
+    if release_token:
+        manifest = json.loads(
+            (
+                run_dir / "culvert" / "output" / "staging" / "export-A" / "export.json"
+            ).read_text(encoding="utf-8")
         )
-    )
+        payload = _release_payload("export-A", manifest)
+        ledger.append(
+            _token(
+                "culvert_release",
+                payload,
+                export_id="export-A",
+                action="culvert_output_release",
+                canonical_payload=payload,
+            )
+        )
     _write_json(run_dir / "approvals.json", ledger)
     return run_dir
 
@@ -875,6 +879,101 @@ def test_doc07_promote_by_export_id(tmp_path):
     out = promote_set(run_dir, "export-A", "Tran Thi Lan", "cli")
     assert {path.parent.name for path in out} == {"export-A"}
     assert all(path.is_file() and path.stat().st_size > 0 for path in out)
+
+
+def test_doc07_release_two_step_token(tmp_path):
+    """DOC-07 / D-15: step 1 licenses nothing. Without a `culvert_release`
+    decision over the staged set's OWN hashes the release is paused, writes no
+    accepted file and no ledger row; the step-2 decision over those exact hashes
+    releases the whole set; rewriting one staged member stale-dates it again."""
+    from kcs_core.audit import _current_hashes, _decision_key, classify_decisions
+    from kcs_core.ops import op_culvert_output_release
+    from kcs_core.profile import summary_hash
+
+    run_dir = _releasable_run(tmp_path, release_token=False)
+    staging = run_dir / "culvert" / "output" / "staging" / "export-A"
+    manifest = json.loads((staging / "export.json").read_text(encoding="utf-8"))
+    payload = _release_payload("export-A", manifest)
+    accepted = run_dir / "culvert" / "output" / "export-A"
+
+    env = op_culvert_output_release(str(run_dir), "export-A", "Tran Thi Lan")
+    assert env["status"] == "paused"
+    assert any("step 2" in reason for reason in env["data"]["blockers"])
+    assert env["data"]["files"] == [e["name"] for e in sorted(manifest["files"], key=lambda e: e["name"])]
+    assert not accepted.exists()
+    ledger = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    assert not [row for row in ledger if row.get("gate") == "culvert_release"]
+
+    decision = _token(
+        "culvert_release",
+        payload,
+        export_id="export-A",
+        action="culvert_output_release",
+        canonical_payload=payload,
+    )
+    _write_json(run_dir / "approvals.json", ledger + [decision])
+    assert _decision_key("approvals", decision) == "culvert:release:export-A"
+    env = op_culvert_output_release(str(run_dir), "export-A", "Tran Thi Lan")
+    assert env["status"] == "ok", env
+    assert (accepted / "export.json").is_file()
+
+    # A re-export rewrites one member: the decision no longer covers the set.
+    assert _current_hashes(run_dir)["culvert:release:export-A"] == summary_hash(payload)
+    (staging / "quantity.xlsx").write_bytes(b"re-exported bytes")
+    refreshed = _current_hashes(run_dir)
+    assert refreshed.get("culvert:release:export-A") != summary_hash(payload)
+    assert classify_decisions({"approvals": [decision]}, refreshed)[0]["decision"] == "stale"
+    env = op_culvert_output_release(str(run_dir), "export-A", "Tran Thi Lan")
+    assert env["status"] == "paused"
+    assert any("changed since export" in reason for reason in env["data"]["blockers"])
+    assert not (run_dir / "culvert" / "output" / "export-A-2").exists()
+
+
+def test_doc07_release_pending_purchase_group(tmp_path):
+    """DOC-07 / D-08 / D-14: ONE settled purchase group does not license the set.
+    A second, pending group keeps the release paused, names it, and leaves both
+    the accepted output and the ledger untouched."""
+    from kcs_core.ops import op_culvert_output_release
+
+    run_dir = _releasable_run(tmp_path)
+    purchase_path = run_dir / "culvert" / "reconcile" / "purchase.json"
+    purchase = json.loads(purchase_path.read_text(encoding="utf-8"))
+    assert purchase["rows"][0]["status"] == "ok"
+    purchase["rows"].append(
+        {
+            "rule_id": "p2",
+            "material": "C25",
+            "status": "pending",
+            "unresolved": ["loss allowance not recorded"],
+        }
+    )
+    _write_json(purchase_path, purchase)
+
+    env = op_culvert_output_release(str(run_dir), "export-A", "Tran Thi Lan")
+    assert env["status"] == "paused"
+    assert any("p2 is pending" in reason for reason in env["data"]["blockers"])
+    assert not (run_dir / "culvert" / "output" / "export-A").exists()
+    ledger = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    assert len([row for row in ledger if row.get("gate") == "culvert_release"]) == 1
+
+
+def test_doc07_release_requires_reviewer(tmp_path):
+    """DOC-07 / D-14 / T-12-05: a release with no named reviewer is an error that
+    promotes nothing — the driver cannot type the approval on the caller's
+    behalf, and the CLI exposes no flag that would."""
+    from kcs_core.ops import op_culvert_output_release
+
+    run_dir = _releasable_run(tmp_path)
+    env = op_culvert_output_release(str(run_dir), "export-A", None)
+    assert env["status"] == "error"
+    assert not (run_dir / "culvert" / "output" / "export-A").exists()
+
+    env = op_culvert_output_release(str(run_dir), None, "Tran Thi Lan")
+    assert env["status"] == "error"
+    assert "--export-id" in env["errors"][0]
+
+    assert "--output-release" in _cli_flags()
+    assert "--skip-release" not in _cli_flags() and "--force" not in _cli_flags()
 
 
 @pytest.mark.anyio

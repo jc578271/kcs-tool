@@ -992,6 +992,23 @@ def culvert_output_export(run: str, export_id: str) -> str:
 
 
 @mcp.tool()
+def culvert_output_release(run: str, export_id: str, reviewer: str) -> str:
+    """Release the WHOLE staged set of ONE export id as the accepted OFFICIAL set
+    (DOC-07, D-14, D-15 step 2): both workbooks and both PDFs are re-hashed
+    against what the export recorded, the audit the set will carry is built from
+    persisted artefacts only, and a reference set that is not closed or whose
+    step-1 token no longer hashes it, a missing or stale purchase rule table, ONE
+    pending purchase group, a member whose bytes moved and a missing content check
+    are all named in a paused envelope. Nothing is promoted until every condition
+    holds and a `culvert_release` decision covers those exact file hashes; an
+    accepted set is never overwritten, and a member that fails afterwards leaves
+    no partial set. The reviewer gate runs first and there is deliberately no
+    skip/force argument here or on the CLI — this tool IS the gate (T-12-04,
+    T-12-05)."""
+    return _dumps(ops.op_culvert_output_release(run, export_id, reviewer, driver="mcp"))
+
+
+@mcp.tool()
 async def host_probe(run: str, ctx: Context, root: str | None = None) -> str:
     """Probe the connected client for MCP elicitation support and record the
     observation verbatim into runs/<run>/host_probe.json (MAP-07, D-02, D-11).

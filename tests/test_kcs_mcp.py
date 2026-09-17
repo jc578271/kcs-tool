@@ -319,6 +319,7 @@ INTEGRATE_TOOLS = {
     "culvert_reconcile_adjust",
     "culvert_output_build",
     "culvert_output_export",
+    "culvert_output_release",
     "culvert_purchase_compute",
     "culvert_reference_close",
     "culvert_reference_verify",
@@ -358,6 +359,7 @@ PROPOSAL_APPROVE_NAMES = (
     "culvert_reconcile_propose",
     "culvert_reconcile_approve",
     "culvert_reference_close",
+    "culvert_output_release",
 )
 
 
@@ -820,7 +822,12 @@ async def test_parity_culvert_reference(tmp_path):
         row.get("gate") == "culvert_reference" and row.get("decision") == "effective"
         for row in history
     )
-    assert _culvert_blockers(run_dir) == []
+    # Step 1 is not acceptance: the closed reference set leaves the pack a draft
+    # until the whole staged set carries its own culvert_release decision (D-15).
+    assert _culvert_blockers(run_dir) == [
+        "culvert: no culvert_release decision covers a whole staged set: a "
+        "closed reference set is step 1 only (D-15 step 2)"
+    ]
 
     assert (
         cli_main.main(["culvert", "--run", str(run_dir), "--reference-verify"]) == 0
