@@ -19,7 +19,7 @@ v1.1 đưa kỹ sư KCS từ PDF vector hoặc scan rõ đến bảng khối lư
 - [x] **Phase 08: Carryover Gates and AGY Tracer** - Khóa regression nền, nhận diện lại lỗi PDF nền còn mở, và lần đầu AGY thật gọi KCS MCP tới checkpoint có người duyệt (completed 2026-09-09)
 - [x] **Phase 09: Vector PDF and XLSX Evidence** - Đề xuất có nguồn từ PDF vector và Excel cống, có sửa/từ chối/duyệt và hiệu lực quyết định (completed 2026-09-11)
 - [x] **Phase 10: Clear-Scan OCR and Uncertainty** - Scan rõ và bảng raster qua OCR cục bộ có duyệt, dữ liệu không chắc chắn bị nêu thay vì bị đoán hộ (completed 2026-09-14)
-- [ ] **Phase 11: Culvert Takeoff** - Bê tông, đá dăm, cốt thép, mối nối theo cấu kiện từ toán hạng đã duyệt, không AEA
+- [x] **Phase 11: Culvert Takeoff** - Bê tông, đá dăm, cốt thép, mối nối theo cấu kiện từ toán hạng đã duyệt, không AEA (completed 2026-09-17)
 - [ ] **Phase 12: Reconciliation and Controlled Outputs** - Đối chiếu trung thực, xuất khối lượng/vật tư/đặt hàng Excel + PDF, cổng DRAFT/OFFICIAL và audit cống
 - [ ] **Phase 13: Independent Acceptance and AGY E2E** - Đo chất lượng trên hold-out độc lập và luồng đầy đủ trong AGY thật với CLI/MCP cùng số
 
@@ -149,7 +149,7 @@ Plans:
   4. Kỹ sư tính vật liệu mối nối theo loại và số mối đã xác nhận, giữ nguyên đơn vị gốc của waterstop, bitum, thép/ống/nắp/cao su; mọi chuyển đổi tấm–m², lít, mét, cái hay đơn vị mua chỉ xảy ra khi có dữ liệu và quy tắc được duyệt
   5. Kỹ sư xem và duyệt quy tắc làm tròn riêng cho m³, mét, kg/tấn và đơn vị mua trước khi chốt kết quả (tính bằng Decimal, giữ độ chính xác trung gian, lưu JSON dạng chuỗi, không áp mặc định quy tắc AEA 2 số lẻ); kỹ sư thấy vữa M100, móng giật cấp C25 và hạng mục nhận ra ngoài phạm vi trên danh sách loại trừ có nguồn với nhãn `observed_out_of_scope` — không bị biến thành 0 đã tính hay âm thầm cộng vào tổng
 
-**Plans:** 6/6 plans executed (5 executed, 1 gap-closure)
+**Plans:** 6/6 plans complete
 
 **Wave 1**
 
@@ -235,7 +235,7 @@ Phases execute in numeric order: 08 → 09 → 10 → 11 → 12 → 13. Phase 11
 | 08. Carryover Gates and AGY Tracer | 5/5 | Complete   | 2026-09-09 |
 | 09. Vector PDF and XLSX Evidence | 7/7 | Complete    | 2026-09-11 |
 | 10. Clear-Scan OCR and Uncertainty | 5/5 | Complete    | 2026-09-14 |
-| 11. Culvert Takeoff | 6/6 | In Progress|  |
+| 11. Culvert Takeoff | 6/6 | Complete    | 2026-09-17 |
 | 12. Reconciliation and Controlled Outputs | 0/TBD | Not started | - |
 | 13. Independent Acceptance and AGY E2E | 0/TBD | Not started | - |
 
