@@ -2,20 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
-current_phase: 12 — Reconciliation and Controlled Outputs
+current_phase: 12
 current_phase_name: Reconciliation and Controlled Outputs
-current_plan: Not started
+current_plan: 2
 status: executing
-stopped_at: Phase 12 context gathered
-last_updated: "2026-09-17T09:49:29.341Z"
+stopped_at: Completed 12-01-PLAN.md
+last_updated: "2026-09-17T10:14:07.910Z"
 last_activity: 2026-09-17
-last_activity_desc: Phase 11 complete, transitioned to Phase 12
-state_head: 9e1d0dab2f5ce1fbb9f567369170b0a277c1bac2
+last_activity_desc: Phase 12 execution started
+state_head: b7fbef094427ab71b29601d7a759388e2327bd5b
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 29
-  completed_plans: 23
+  completed_plans: 24
   percent: 67
 ---
 
@@ -30,12 +30,12 @@ See: .planning/PROJECT.md (updated 2026-09-17)
 
 ## Current Position
 
-Phase: 12 (Reconciliation and Controlled Outputs) — READY TO EXECUTE
-Current Plan: Not started
+Phase: 12 (Reconciliation and Controlled Outputs) — EXECUTING
+Current Plan: 2
 Total Plans in Phase: 6
-Current Phase: 12 — Reconciliation and Controlled Outputs
+Current Phase: 12
 Status: Ready to execute
-Last activity: 2026-09-17 — Phase 11 complete, transitioned to Phase 12
+Last activity: 2026-09-17 — Phase 12 execution started
 
 Progress: [███████░░░] 67% (milestone v1.1)
 
@@ -132,6 +132,7 @@ Progress: [███████░░░] 67% (milestone v1.1)
 | Phase 11 P04 | 26min | 3 tasks | 2 files |
 | Phase 11 P5 | 15 | 3 tasks | 7 files |
 | Phase 11 P06 | 5 min | 2 tasks | 2 files |
+| Phase 12 P01 | 22m | 3 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -321,6 +322,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 11]: effective defaults to total_by_rule from the approved rounding table; the difference is the exact Decimal subtraction, never re-quantized (D-15, T-11-04)
 - [Phase 11]: 11-06: resolve_operand recomputes operand_view with field_ids OMITTED, so the view hashed for token_valid is the stored licensed list - the same recompute audit._current_hashes performs - and a Phase 09/10 multi-field (grid) token the audit classifies effective can no longer be refused by the calculation path (CUL-01, D-14, CR-01) — summary_hash includes field_ids, so the former one-element rebuild of the bound field never matched a two-field grid token; the fix is alignment with the audit hash, not a second license model.
 - [Phase 11]: 11-06: the bound field_id must be a member of the licensed list AND of the matching culvert_operand row BEFORE token_valid - extract-confirmed is not an operand license, so a cell confirmed on the same evidence but off the list stays operand_not_approved, and an approved singleton row can never license a sibling cell (CUL-01, D-14, D-01) — Closes the inverse hole CR-01 named: the stored list without membership would have let any extract-confirmed field on that evidence into a formula.
+- [Phase 12]: DRAFT is carried inside the workbook (per-sheet oddHeader + banner row in print_title_rows), never only in the filename (DOC-07, D-16)
+- [Phase 12]: Culvert audit domain is decided from observable artefacts (run/culvert/ vs tabular.json), so culvert runs drop the earthwork golden blocker without any run.json schema change (AUD-03)
+- [Phase 12]: The culvert:reconcile decision key is registered before the areas:confirm fall-through, and the group token shape is shared by audit._current_hashes and ops.op_pending (Pitfall 6)
 
 ### Pending Todos
 
@@ -365,6 +369,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-17T04:12:35.314Z
-Stopped at: Phase 12 context gathered
-Resume file: .planning/phases/12-reconciliation-and-controlled-outputs/12-CONTEXT.md
+Last session: 2026-09-17T10:14:07.847Z
+Stopped at: Completed 12-01-PLAN.md
+Resume file: None
