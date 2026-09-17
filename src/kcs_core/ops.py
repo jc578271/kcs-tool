@@ -2574,12 +2574,13 @@ def op_culvert_takeoff_exclusions(run: str, items=None) -> dict:
 
 
 def op_culvert_rule_propose(run: str, kind, rules=None) -> dict:
-    """Propose ONE rule table kind (D-07, D-12, D-13): kg/m, conversion or
-    rounding. For rounding with no caller --rules the D-13 survey of the persisted
-    evidence store IS the proposal — candidate {unit, step, basis, examples} rows
-    with no places and no mode; an empty survey writes rules [] and the checkpoint
-    asks. A caller rules list is an override and is persisted as given. No ledger
-    row (D-11)."""
+    """Propose ONE rule table kind (D-07, D-12, D-13, DOC-05): kg/m, conversion,
+    rounding or purchase. For rounding or purchase with no caller --rules the
+    survey of the persisted run evidence IS the proposal — candidate rounding
+    {unit, step, basis, examples} rows with no places and no mode, or candidate
+    purchase rows with no basis, waste, stock length or rounding mode; an empty
+    survey writes rules [] and the checkpoint asks. A caller rules list is an
+    override and is persisted as given. No ledger row (D-11)."""
     run_dir = resolve_run(run)
     if not kind:
         return envelope(
@@ -2601,15 +2602,20 @@ def op_culvert_rule_propose(run: str, kind, rules=None) -> dict:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError, TypeError) as e:
         return envelope("error", errors=[str(e)])
-    survey = str(kind) == "rounding" and parsed is None
+    survey = str(kind) in ("rounding", "purchase") and parsed is None
     triple = _proposal_triple(
         payload,
         (
             f"culvert {payload['kind']} rule proposal ({payload['version']}): "
             f"{len(payload['rules'])} row(s)"
             + (
-                "; D-13 survey of persisted evidence, no places or mode selected "
-                "(the engineer decides)"
+                (
+                    "; D-13 survey of persisted evidence, no places or mode selected "
+                    "(the engineer decides)"
+                    if str(kind) == "rounding"
+                    else "; D-07 survey of persisted run evidence, no basis, waste, "
+                    "stock length or rounding mode selected (the engineer decides)"
+                )
                 if survey
                 else "; caller-supplied rules, persisted as given (D-13 override)"
             )

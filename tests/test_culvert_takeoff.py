@@ -1098,6 +1098,7 @@ def test_cul06_joint_native_units_and_conversion(tmp_path):
     from kcs_core import ops, takeoff
 
     assert "conversion" in takeoff.RULE_KINDS
+    assert "purchase" in takeoff.RULE_KINDS
 
     run_dir = _culvert_run(tmp_path, dict(_JOINT_VALUES))
     bindings = [
@@ -1467,6 +1468,52 @@ def test_cul07_rounding_survey_proposes_candidates(tmp_path):
     results = ops.op_culvert_takeoff_compute(str(run_dir))["data"]["canonical_payload"]
     assert results["status"] == "ok"
     assert results["lines"][0]["displayed"] == "66.000"
+
+
+def test_doc05_purchase_survey_never_invents_a_default(tmp_path):
+    """DOC-05 / D-07: the purchase rule kind is surveyed from the PERSISTED run
+    evidence and proposes candidates — it never fills a basis, a waste
+    percentage, a stock length or a rounding mode, and the proposal rides the
+    survey checkpoint rather than reporting caller-supplied rules."""
+    from kcs_core import ops, takeoff
+
+    run_dir = _culvert_run(tmp_path)
+    rows = takeoff.discover_purchase(run_dir)
+    assert rows, "the persisted evidence store must yield candidates (D-07)"
+    for row in rows:
+        assert row["basis"] is None
+        assert row["waste_pct"] is None
+        assert row["stock_length"] is None
+        assert row["stock_unit"] is None
+        assert row["round_mode"] is None
+        assert row["round_step"] is None
+        assert row["source"], "every candidate carries its own locator (D-07)"
+
+    env = ops.op_culvert_rule_propose(str(run_dir), "purchase")
+    assert env["status"] == "ok", env
+    assert "D-07 survey" in env["data"]["summary"]
+    assert "caller-supplied" not in env["data"]["summary"]
+    stored = json.loads(
+        (Path(run_dir) / "culvert" / "rules" / "purchase.json").read_text(encoding="utf-8")
+    )
+    assert stored["status"] == "proposed"
+    assert stored["kind"] == "purchase"
+    assert stored["rules"] == rows
+
+    # an empty survey invents nothing: rules [] and the checkpoint asks (D-07)
+    empty_root = tmp_path / "empty"
+    empty_root.mkdir(parents=True, exist_ok=True)
+    empty = _culvert_run(empty_root)
+    (Path(empty) / "culvert" / "proposals").rename(Path(empty) / "culvert" / "held")
+    empty_env = ops.op_culvert_rule_propose(str(empty), "purchase")
+    assert empty_env["status"] == "ok", empty_env
+    empty_stored = json.loads(
+        (Path(empty) / "culvert" / "rules" / "purchase.json").read_text(encoding="utf-8")
+    )
+    assert empty_stored["rules"] == []
+
+    # an unknown kind is still refused, purchase did not widen the vocabulary
+    assert ops.op_culvert_rule_propose(str(run_dir), "discount")["status"] == "error"
 
 
 def test_cul07_two_totals_and_difference(tmp_path):

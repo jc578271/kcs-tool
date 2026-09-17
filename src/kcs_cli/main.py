@@ -1175,8 +1175,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_culvert.add_argument(
         "--kind",
-        choices=["kgm", "conversion", "rounding"],
-        help="rule table kind (--rule-propose/--rule-approve; D-07, D-12, D-13)",
+        choices=["kgm", "conversion", "rounding", "purchase"],
+        help="rule table kind (--rule-propose/--rule-approve; D-07, D-12, D-13, "
+        "DOC-05: the four names of takeoff.RULE_KINDS, purchase included)",
     )
     p_culvert.add_argument(
         "--units",

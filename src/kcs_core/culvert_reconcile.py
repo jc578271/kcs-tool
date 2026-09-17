@@ -50,6 +50,21 @@ _PURCHASE_ROLES = ("purchase_qty", "stock_qty", "order_qty")
 #: is refused rather than silently accepted as a display value.
 ADJUSTMENT_ROLES = ("display_only", "design", "purchase_base", "reference_expected")
 
+#: DOC-05/D-07: the decision fields ONE purchase rule row must name. The survey
+#: (`takeoff.discover_purchase`) emits them JSON null and `compute_purchase`
+#: reads them, so the proposal's row shape and the reader that consumes it share
+#: this ONE list and can never drift apart. `basis` is the D-05 choice of exactly
+#: one of bvtc or takeoff; the rest are the loss allowance, the commercial stock
+#: length/unit and the rounding mode/step the engineer still has to ground.
+PURCHASE_DECISION_FIELDS = (
+    "basis",
+    "waste_pct",
+    "stock_length",
+    "stock_unit",
+    "round_mode",
+    "round_step",
+)
+
 
 class ReconcileError(Exception):
     """Every problem of one call, collected — never a partial write (V5)."""

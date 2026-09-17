@@ -16,6 +16,7 @@ evidence only (A6, T-11-10).
 """
 
 import decimal
+import hashlib
 import json
 import re
 from decimal import Decimal
@@ -101,7 +102,15 @@ LINE_STATUS = (
     "adjustment_note",
 )
 
-RULE_KINDS = ("kgm", "conversion", "rounding")
+#: D-07/D-12: the closed rule-table kinds. ``purchase`` is the fourth one (DOC-05):
+#: it is the SAME `rules/{kind}.json` lifecycle — propose, approve, content-hash,
+#: stale-date — never a second purchase store and never its own approve op. The
+#: CLI ``--kind`` choices must list these same names in the same change.
+RULE_KINDS = ("kgm", "conversion", "rounding", "purchase")
+
+#: DOC-05/D-05: the closed set of purchase bases. ONE basis per rule row — bvtc
+#: and takeoff are never summed into, or mixed within, one purchase quantity.
+PURCHASE_BASES = ("bvtc", "takeoff")
 
 _ADDRESS = re.compile(r"^([A-Z]+)(\d+)$")
 #: D-07: a diameter token in a recorded cell is a LEAD (D16, Ø16, 16), never a
@@ -771,6 +780,135 @@ def discover_rounding(run_dir) -> list[dict]:
     return candidates
 
 
+def _purchase_candidate(binding: dict, raw, record: dict, locator: dict) -> dict:
+    """One surveyed purchase candidate (DOC-05, D-07).
+
+    Only what the RECORD itself already names is carried: its material/unit
+    binding, the spec it recorded and its locator. Every decision the engineer
+    has not made is JSON ``null``, because the survey has no ground for any of
+    them (D-07). The decision field NAMES come from the reader that consumes
+    them, so the proposal's row shape and `compute_purchase` cannot drift apart;
+    the import is function-local because `culvert_reconcile` already imports this
+    module at load time."""
+    from kcs_core.culvert_reconcile import PURCHASE_DECISION_FIELDS
+
+    digest = hashlib.sha256(
+        json.dumps(locator, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    return {
+        "rule_id": f"pur-{digest[:8]}",
+        "material": binding.get("material"),
+        "spec": record.get("spec") or record.get("quy_cach"),
+        "unit": binding.get("unit"),
+        **dict.fromkeys(PURCHASE_DECISION_FIELDS),
+        "source": locator,
+        "examples": [] if raw in (None, "") else [{"raw": str(raw)}],
+        "note": (
+            "surveyed from the persisted run evidence only: no basis, no loss "
+            "allowance, no commercial bar/pipe length and no rounding mode was "
+            "invented, and the engineer decides each one (DOC-05, D-07)"
+        ),
+    }
+
+
+def discover_purchase(run_dir) -> list[dict]:
+    """Survey the PERSISTED run evidence for purchase candidates (DOC-05, D-07).
+
+    One candidate per quantity record ALREADY in the run — a run/culvert/xlsx
+    cell, a run/culvert/grids cell or a run/culvert/proposals field — each with
+    its own source locator. The engineer's own documents are never opened here
+    (T-11-10) and no document is added to the run: what the run recorded is what
+    this walk sees. A candidate grounds NO decision: a default 0 % loss
+    allowance, a default commercial bar length and a default ROUND_UP are exactly
+    what D-07 forbids, so an empty survey returns [] and leaves the checkpoint to
+    ask."""
+    run_dir = Path(run_dir)
+    candidates: list[dict] = []
+    for sub, kind in (("xlsx", "xlsx_cell"), ("grids", "pdf_grid")):
+        directory = run_dir / "culvert" / sub
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.glob("*.json")):
+            pdfimg.require_run_artifact(run_dir, path)
+            payload = _load(path) or {}
+            sheet = payload.get("sheet")
+            grid_id = str(payload.get("grid_id") or path.stem) if sub == "grids" else None
+            for cell in payload.get("cells") or []:
+                if not isinstance(cell, dict):
+                    continue
+                cached = cell.get("cached")
+                raw = cached if cached not in (None, "") else cell.get("value")
+                if cell.get("formula") is None and raw in (None, ""):
+                    continue  # a label/header row carries no quantity to order
+                binding = cell.get("binding")
+                locator_rect = cell.get("locator") or {}
+                candidates.append(
+                    _purchase_candidate(
+                        binding if isinstance(binding, dict) else {},
+                        raw,
+                        cell,
+                        {
+                            "kind": kind,
+                            "sheet": sheet if kind == "xlsx_cell" else None,
+                            "address": cell.get("address") if kind == "xlsx_cell" else None,
+                            "page": locator_rect.get("page") if kind != "xlsx_cell" else None,
+                            "rect": locator_rect.get("bbox") if kind != "xlsx_cell" else None,
+                            "grid_id": grid_id,
+                            "cell_id": cell.get("id"),
+                            "source_sha256": payload.get("sha256"),
+                        },
+                    )
+                )
+    proposals = run_dir / "culvert" / "proposals"
+    if proposals.is_dir():
+        for path in sorted(proposals.glob("*.json")):
+            pdfimg.require_run_artifact(run_dir, path)
+            data = _load(path) or {}
+            raw = data.get("value") if data.get("value") not in (None, "") else data.get("raw")
+            if raw in (None, ""):
+                continue  # a recorded field with no reading orders nothing
+            binding = data.get("binding")
+            locator = data.get("locator") or {}
+            candidates.append(
+                _purchase_candidate(
+                    binding if isinstance(binding, dict) else {},
+                    raw,
+                    data,
+                    {
+                        "kind": "pdf_field",
+                        "page": locator.get("page") or data.get("page"),
+                        "rect": locator.get("bbox") or data.get("bbox"),
+                        "evidence_id": data.get("evidence_id") or path.stem,
+                        "source_sha256": data.get("sha256"),
+                    },
+                )
+            )
+    return candidates
+
+
+def _purchase_rule_errors(payload: dict) -> list[str]:
+    """D-05: a purchase rule row that IS grounded names exactly ONE basis.
+
+    ``bvtc`` and ``takeoff`` are the only two; a mixed or unknown basis is
+    refused rather than carried, because one purchase row is never two bases. A
+    row whose basis is simply not stated yet is left alone — D-07 says a missing
+    ground stays missing, so compute leaves that row pending and names the
+    field instead of the table refusing the engineer's unfinished survey."""
+    errors: list[str] = []
+    for row in payload.get("rules") or []:
+        if not isinstance(row, dict):
+            continue
+        basis = row.get("basis")
+        if basis is None or str(basis) in PURCHASE_BASES:
+            continue
+        errors.append(
+            f"purchase rule {row.get('rule_id') or row.get('material')!r} names basis "
+            f"{basis!r}; the only bases are " + ", ".join(PURCHASE_BASES) +
+            " — one row is one basis, never mixed (D-05)"
+        )
+    return errors
+
+
 def _next_version(run_dir: Path, kind: str) -> str:
     stored = _load(rule_path(run_dir, kind)) or {}
     current = str(stored.get("version") or "")
@@ -781,11 +919,12 @@ def _next_version(run_dir: Path, kind: str) -> str:
 def propose_rule(run_dir, kind, rules=None) -> dict:
     """Write run/culvert/rules/{kind}.json as a PROPOSAL (D-07, D-12, D-13).
 
-    ``kind`` is one of RULE_KINDS. For kind ``rounding`` with no caller rules the
-    D-13 survey runs and its candidate rows ARE the proposal — an empty survey
-    writes rules [] and leaves the checkpoint to ask rather than inventing places
-    or modes. A caller-supplied rules list is an override and is persisted as
-    given. No ledger row is appended."""
+    ``kind`` is one of RULE_KINDS. For kind ``rounding`` or ``purchase`` with no
+    caller rules the D-13/D-07 survey runs and its candidate rows ARE the
+    proposal — an empty survey writes rules [] and leaves the checkpoint to ask
+    rather than inventing places, modes, a basis, a loss allowance or a
+    commercial bar length. A caller-supplied rules list is an override and is
+    persisted as given. No ledger row is appended."""
     run_dir = Path(run_dir)
     kind = _valid_id(kind, "rule kind")
     if kind not in RULE_KINDS:
@@ -794,21 +933,30 @@ def propose_rule(run_dir, kind, rules=None) -> dict:
         )
     if rules is not None and not isinstance(rules, list):
         raise TakeoffError([f"--rules for kind {kind} must be a JSON list (D-13)"])
-    if rules is None and kind == "rounding":
-        candidates = discover_rounding(run_dir)
+    if rules is None and kind in ("rounding", "purchase"):
+        candidates = (
+            discover_rounding(run_dir) if kind == "rounding" else discover_purchase(run_dir)
+        )
         rules_out = candidates
-        source_locators = [
-            {"sheet": c["basis"]["sheet"], "address": c["basis"]["address"]}
-            for c in candidates
-        ]
-        basis = {
-            "note": (
+        if kind == "rounding":
+            source_locators = [
+                {"sheet": c["basis"]["sheet"], "address": c["basis"]["address"]}
+                for c in candidates
+            ]
+            basis_note = (
                 "D-13 survey of the persisted evidence store: unit/step candidates "
                 "with a display-only number_format basis, no places and no mode "
                 "selected"
-            ),
-            "candidate_count": len(candidates),
-        }
+            )
+        else:
+            source_locators = [c["source"] for c in candidates]
+            basis_note = (
+                "D-07 survey of the persisted run evidence: material/spec/unit "
+                "candidates with their own locators and NO decision grounded — no "
+                "basis, no loss allowance, no commercial bar length and no rounding "
+                "mode selected (the engineer decides)"
+            )
+        basis = {"note": basis_note, "candidate_count": len(candidates)}
         examples = [e for c in candidates for e in c["examples"]]
     else:
         rules_out = list(rules or [])
@@ -1602,6 +1750,8 @@ def approve_rule(run_dir, kind, reviewer, driver: str = "cli") -> dict:
         raise TakeoffError(
             [f"no {kind} rule table: propose it first (kcs culvert --rule-propose --kind {kind})"]
         )
+    if kind == "purchase" and (basis_errors := _purchase_rule_errors(payload)):
+        raise TakeoffError(basis_errors)
     row = {
         "kind": kind,
         "summary_hash": summary_hash(payload),
