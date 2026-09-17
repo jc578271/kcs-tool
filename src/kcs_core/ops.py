@@ -3386,6 +3386,42 @@ def op_culvert_reconcile_propose(run: str) -> dict:
     )
 
 
+def op_culvert_reconcile_adjust(
+    run: str, row_id=None, value=None, reviewer=None, note: str = "", role: str = "display_only"
+) -> dict:
+    """Record an approved adjustment on ONE named row (REC-02, D-03).
+
+    `--row-id` may be a row_id or the scope_id that addresses exactly one row;
+    anything else (none, or many) refuses the whole call. The value is a Decimal
+    string and the role names the closed vocabulary of what the after-adjustment
+    column is FOR. This is an EDIT: no ledger row is appended (D-11), and only
+    rows.json is rewritten — `takeoff/results.json` and `lines.json` are handed
+    to no writer (T-12-03)."""
+    run_dir = resolve_run(run)
+    if not row_id or value is None or value == "":
+        return envelope(
+            "error",
+            errors=[
+                "--row-id and --value are required with --reconcile-adjust; "
+                "roles: " + ", ".join(culvert_reconcile.ADJUSTMENT_ROLES) + " (REC-02)"
+            ],
+        )
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        culvert_reconcile.apply_adjustment(
+            run_dir, row_id, value, note=note, role=role, reviewer=reviewer
+        )
+    except (ReconcileError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok", artifacts=[str(culvert_reconcile.rows_path(run_dir))]
+    )
+
+
 def op_culvert_output_build(run: str) -> dict:
     """Build the quantity + reconciliation workbook into its own staging set
     (DOC-04, DOC-07).

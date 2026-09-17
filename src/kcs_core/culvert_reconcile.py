@@ -574,3 +574,128 @@ def propose_rows(run_dir) -> dict:
     payload = {"status": "proposed", "rows": rows}
     _write_json_atomic(target, payload)
     return payload
+
+
+# ---------------------------------------------------------------------------
+# the adjustment column (D-03) and the group decision (D-04)
+# ---------------------------------------------------------------------------
+
+
+def _find_row(rows: list[dict], row_id) -> dict:
+    """The ONE row a row_id names (T-12-03).
+
+    An engineer is shown a row_id and a scope_id, so a row is addressed by
+    either — plus a group's scope ids and its member scope ids. Anything but
+    exactly one match refuses the whole call: an adjustment must never land on a
+    row the engineer did not name."""
+    key = str(row_id or "")
+    matched: list[dict] = []
+    for row in rows or []:
+        scope_ids = [
+            str(s) for s in ((row.get("scope") or {}).get("scope_ids") or [])
+        ]
+        member_ids = [str(m.get("scope_id") or "") for m in row.get("members") or []]
+        if key and key in {
+            str(row.get("row_id") or ""),
+            str((row.get("takeoff") or {}).get("scope_id") or ""),
+            *scope_ids,
+            *member_ids,
+        }:
+            matched.append(row)
+    if len(matched) != 1:
+        raise ReconcileError(
+            [
+                f"no single reconciliation row named {key!r} in rows.json "
+                f"({len(matched)} match(es)); propose the rows first "
+                "(kcs culvert --reconcile-propose) and name the row_id or its "
+                "scope_id (REC-02, T-12-03)"
+            ]
+        )
+    return matched[0]
+
+
+def _after_adjustment(row: dict, amount: Decimal):
+    """The D-03 after-adjustment column, computed into the ROW only, or JSON null.
+
+    The column is the BVTC side plus the approved adjustment and nothing else: it
+    replaces no `bvtc`, `takeoff` or `expected` value and no purchase base by
+    itself — only a known `role` names such a use (D-03) — and it is written into
+    no total. Both sides must be present: a row whose takeoff side is missing
+    stays JSON null rather than becoming the BVTC number alone, and the digit
+    zero is never substituted. The arithmetic (10 + 0 = 10) is the REC-02
+    acceptance body's contract."""
+    bvtc = (row.get("bvtc") or {}).get("value")
+    takeoff = (row.get("takeoff") or {}).get("value")
+    if bvtc is None or takeoff is None:
+        return None
+    return str(_dec(bvtc) + amount)
+
+
+def apply_adjustment(
+    run_dir, row_id, value, note="", role="display_only", reviewer=None
+) -> dict:
+    """Record an approved adjustment in its own column (REC-02, D-03).
+
+    Only rows.json is rewritten: the addressed row's `adjustment` carries the
+    Decimal string, the basis note, the use role and a decision id hashed over
+    the row identity and this decision, so a different value, note, role or
+    reviewer is a different decision. `difference` keeps the PRE-adjustment exact
+    subtraction, `results.json` and `lines.json` are never opened, and no ledger
+    row is appended — an adjustment is a decision recorded on a row, not an
+    approval of it (D-11, T-12-03)."""
+    run_dir = Path(run_dir)
+    role = str(role or "display_only")
+    if role not in ADJUSTMENT_ROLES:
+        raise ReconcileError(
+            [
+                f"unknown adjustment role {role!r}; roles: "
+                + ", ".join(ADJUSTMENT_ROLES)
+                + " — the after-adjustment column replaces no BVTC/takeoff/"
+                "expected number and no purchase base unless a known role names "
+                "that use (D-03)"
+            ]
+        )
+    key = str(row_id or "")
+    if not key:
+        raise ReconcileError(["an adjustment needs the row_id it adjusts (REC-02)"])
+    try:
+        amount = _dec(value)
+    except (InvalidOperation, TypeError, ValueError):
+        raise ReconcileError(
+            [f"adjustment value {value!r} is not a Decimal string (REC-02)"]
+        )
+    payload = _load(rows_path(run_dir))
+    if not isinstance(payload, dict) or not payload.get("rows"):
+        raise ReconcileError(
+            [
+                "no reconciliation rows to adjust: propose them first "
+                "(kcs culvert --reconcile-propose; REC-02)"
+            ]
+        )
+    row = _find_row(payload["rows"], key)
+    scope_ids = (row.get("scope") or {}).get("scope_ids") or []
+    decision_id = summary_hash(
+        {
+            "row_id": row.get("row_id"),
+            "identity": [
+                row.get("material"),
+                row.get("component"),
+                row.get("unit"),
+                [str(s) for s in scope_ids],
+            ],
+            "value": str(amount),
+            "note": str(note or ""),
+            "role": role,
+            "reviewer": str(reviewer or ""),
+        }
+    )[:16]
+    row["adjustment"] = {
+        "value": str(amount),
+        "decision_id": decision_id,
+        "note": str(note or ""),
+        "role": role,
+        "reviewer": str(reviewer or ""),
+    }
+    row["after_adjustment"] = _after_adjustment(row, amount)
+    _write_json_atomic(rows_path(run_dir), payload)
+    return payload
