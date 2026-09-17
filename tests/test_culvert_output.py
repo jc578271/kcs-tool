@@ -224,6 +224,156 @@ def test_doc04_quantity_workbook(tmp_path):
         wb.close()
 
 
+def test_doc04_purchase_workbook(tmp_path):
+    """DOC-04/DOC-05/D-09: the second workbook is the purchase/order book — its
+    own .xlsx, copied from purchase.json and never recomputed, sharing ONE
+    export id with the quantity book. No sheet of it labels a column BVTC or
+    bóc tách, no sheet of the quantity book carries an order count, a pending
+    row keeps a JSON null quantity rather than a 0, and a missing purchase.json
+    is refused by name instead of defaulted."""
+    from openpyxl import load_workbook
+
+    from kcs_core.culvert_output import (
+        OutputError,
+        build_purchase_workbook,
+        build_quantity_workbook,
+    )
+
+    run_dir = _rows_run(tmp_path)
+    from kcs_core.culvert_reconcile import purchase_path
+
+    with pytest.raises(OutputError) as refused:
+        build_purchase_workbook(run_dir, draft=True)
+    assert "purchase" in str(refused.value)  # names the missing artefact
+
+    _write_json(
+        purchase_path(run_dir),
+        {
+            "status": "pending",
+            "missing_rule": None,
+            "rows": [
+                {
+                    "rule_id": "p1",
+                    "material": "C30",
+                    "spec": "be tong",
+                    "unit": "m3",
+                    "basis": "takeoff",
+                    "base_qty": "10",
+                    "waste_pct": "10",
+                    "gross_qty": "11.0",
+                    "stock_length": "6",
+                    "stock_unit": "m",
+                    "round_mode": "ROUND_UP",
+                    "round_step": "1",
+                    "purchase_qty": "2",
+                    "remainder": "-1.0",
+                    "contributors": ["rc-C30-body-aaaa1111"],
+                    "status": "ok",
+                    "unresolved": [],
+                },
+                {
+                    "rule_id": None,
+                    "material": "C30",
+                    "spec": None,
+                    "unit": "m3",
+                    "basis": None,
+                    "base_qty": None,
+                    "waste_pct": None,
+                    "gross_qty": None,
+                    "stock_length": None,
+                    "stock_unit": None,
+                    "round_mode": None,
+                    "round_step": None,
+                    "purchase_qty": None,
+                    "remainder": None,
+                    "contributors": [],
+                    "status": "pending",
+                    "unresolved": ["no token_valid purchase rule table for this run"],
+                },
+            ],
+            "pending": [
+                {
+                    "rule_id": None,
+                    "material": "C30",
+                    "spec": None,
+                    "unit": "m3",
+                    "basis": None,
+                    "base_qty": None,
+                    "waste_pct": None,
+                    "gross_qty": None,
+                    "stock_length": None,
+                    "stock_unit": None,
+                    "round_mode": None,
+                    "round_step": None,
+                    "purchase_qty": None,
+                    "remainder": None,
+                    "contributors": [],
+                    "status": "pending",
+                    "unresolved": ["no token_valid purchase rule table for this run"],
+                },
+            ],
+        },
+    )
+
+    with pytest.raises(OutputError):
+        build_purchase_workbook(
+            run_dir, run_dir / "culvert" / "output" / "out.xlsm", draft=True
+        )
+    built = build_purchase_workbook(run_dir, draft=True)
+    assert built.suffix == ".xlsx" and "DRAFT" in built.stem
+    with pytest.raises(OutputError):
+        build_purchase_workbook(run_dir, built, draft=True)
+    with pytest.raises(OutputError):
+        build_purchase_workbook(
+            run_dir, run_dir / "culvert" / "output" / "purchase.xlsx", draft=True
+        )
+
+    wb = load_workbook(built)
+    try:
+        assert {"Vật tư", "Phụ lục", "Chưa giải"} <= set(wb.sheetnames)
+        for name in wb.sheetnames:
+            ws = wb[name]
+            assert "DRAFT" in (ws.oddHeader.center.text or ""), name
+            assert ws.page_setup.paperSize == 8, name
+            assert ws.page_setup.orientation == "landscape", name
+            labels = [str(c.value or "") for c in ws[2]]  # banner row, then header
+            assert not [x for x in labels if "BVTC" in x or "bóc tách" in x], labels
+        headers = [str(c.value or "") for c in wb["Vật tư"][2]]
+        qty_col = headers.index("Số mua (đề xuất)")
+        by_rule = {
+            str(row[0].value or ""): row for row in wb["Vật tư"].iter_rows(min_row=3)
+        }
+        assert by_rule["p1"][qty_col].value == 2.0
+        assert by_rule[""][qty_col].value is None  # pending: never a 0
+        chua_giai = "\n".join(
+            "\t".join(str(c.value if c.value is not None else "") for c in row)
+            for row in wb["Chưa giải"].iter_rows()
+        )
+        assert "no token_valid purchase rule table" in chua_giai
+    finally:
+        wb.close()
+
+    quantity = build_quantity_workbook(run_dir, draft=True)
+    qwb = load_workbook(quantity)
+    try:
+        doi_chieu = [str(c.value or "") for c in qwb["Đối chiếu"][2]]
+        assert not [x for x in doi_chieu if "Số mua" in x or "purchase" in x]
+    finally:
+        qwb.close()
+
+    from kcs_core.ops import op_culvert_output_build
+
+    env = op_culvert_output_build(str(run_dir))
+    assert env["status"] == "paused" and env["data"]["draft"] is True
+    staging = (
+        run_dir / "culvert" / "output" / "staging" / env["data"]["export_id"]
+    )
+    manifest = json.loads((staging / "export.json").read_text(encoding="utf-8"))
+    assert {f["kind"] for f in manifest["files"]} == {"quantity", "purchase"}
+    for entry in manifest["files"]:
+        assert (staging / entry["name"]).is_file(), entry
+
+
 def test_doc05_purchase_pending_missing_field(tmp_path):
     """DOC-05 / D-07: a purchase rule row missing waste, stock length or the
     rounding mode stays pending and NAMES the missing field — never a default

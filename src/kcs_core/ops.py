@@ -3581,29 +3581,49 @@ def op_culvert_reference_verify(run: str) -> dict:
 
 
 def op_culvert_output_build(run: str) -> dict:
-    """Build the quantity + reconciliation workbook into its own staging set
-    (DOC-04, DOC-07).
+    """Build the TWO workbooks of one export set (DOC-04, DOC-05, DOC-07).
 
-    The workbook is a NEW `.xlsx` under
-    `run/culvert/output/staging/<export_id>/`, with a fresh export id minted per
-    call — the staged set is selected by that id, never by newest-file mtime
-    (Pitfall 8). It stays DRAFT while any culvert accepted condition is
-    unresolved, and a DRAFT build reports status paused (exit 2): there is no
-    force or skip flag on either driver (T-12-04)."""
+    Both are NEW `.xlsx` files under `run/culvert/output/staging/<export_id>/`,
+    with a fresh export id minted per call, and the set is recorded in that
+    directory's `export.json` — selected by the id and its hashes, never by
+    newest-file mtime (Pitfall 8, D-09). The purchase/order workbook is written
+    ONLY when `run/culvert/reconcile/purchase.json` already exists: a missing
+    purchase artefact keeps the whole set DRAFT and is named, and nothing is
+    recomputed from it (D-09, D-05). The set stays DRAFT while any culvert
+    accepted condition is unresolved, and a DRAFT build reports status paused
+    (exit 2): there is no force or skip flag on either driver (T-12-04)."""
     run_dir = resolve_run(run)
     try:
         status = verify_sources(run_dir)
         if status != "active":
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
-        blockers = _culvert_blockers(run_dir)
+        blockers = list(_culvert_blockers(run_dir))
+        purchase = culvert_output.purchase_path(run_dir)
+        if not purchase.exists():
+            blockers.append(
+                "culvert purchase quantities are missing (reconcile/purchase.json): "
+                "compute them with kcs culvert --purchase-compute before an order "
+                "workbook can be staged (DOC-05, D-09)"
+            )
         export_id = _new_export_id(run_dir)
         draft = bool(blockers)
-        name = "quantity-DRAFT.xlsx" if draft else "quantity.xlsx"
-        out = culvert_output.build_quantity_workbook(
+        staging = run_dir / "culvert" / "output" / "staging" / export_id
+        quantity = culvert_output.build_quantity_workbook(
             run_dir,
-            run_dir / "culvert" / "output" / "staging" / export_id / name,
+            staging / ("quantity-DRAFT.xlsx" if draft else "quantity.xlsx"),
             draft=draft,
         )
+        written = [quantity]
+        kinds = {quantity.name: "quantity"}
+        if purchase.exists():
+            built = culvert_output.build_purchase_workbook(
+                run_dir,
+                staging / ("purchase-DRAFT.xlsx" if draft else "purchase.xlsx"),
+                draft=draft,
+            )
+            written.append(built)
+            kinds[built.name] = "purchase"
+        culvert_output.record_export(run_dir, export_id, draft=draft, names=kinds)
     except (OutputError, ReconcileError, TakeoffError, CulvertError, PdfImgError) as e:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError, TypeError) as e:
@@ -3626,6 +3646,6 @@ def op_culvert_output_build(run: str) -> dict:
     return envelope(
         "paused" if draft else "ok",
         data={"export_id": export_id, "draft": draft, "blockers": blockers},
-        artifacts=[str(out)],
+        artifacts=[str(path) for path in written],
         checkpoints=checkpoints,
     )
