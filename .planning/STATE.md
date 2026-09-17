@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 12
 current_phase_name: Reconciliation and Controlled Outputs
-current_plan: 3
+current_plan: 4
 status: executing
-stopped_at: Completed 12-02-PLAN.md
-last_updated: "2026-09-17T10:38:30.669Z"
+stopped_at: Completed 12-03-PLAN.md
+last_updated: "2026-09-17T10:52:05.506Z"
 last_activity: 2026-09-17
 last_activity_desc: Phase 12 execution started
-state_head: 697d1787112fa508390865906c7cb480e6d94df6
+state_head: 08988d263ed602b321e3fa9c203e51136056273e
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 29
-  completed_plans: 25
+  completed_plans: 26
   percent: 67
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-09-17)
 ## Current Position
 
 Phase: 12 (Reconciliation and Controlled Outputs) — EXECUTING
-Current Plan: 3
+Current Plan: 4
 Total Plans in Phase: 6
 Current Phase: 12
 Status: Ready to execute
@@ -134,6 +134,7 @@ Progress: [███████░░░] 67% (milestone v1.1)
 | Phase 11 P06 | 5 min | 2 tasks | 2 files |
 | Phase 12 P01 | 22m | 3 tasks | 10 files |
 | Phase 12 P02 | 21m | 3 tasks | 6 files |
+| Phase 12 P03 | 10 min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -328,6 +329,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 12]: The culvert:reconcile decision key is registered before the areas:confirm fall-through, and the group token shape is shared by audit._current_hashes and ops.op_pending (Pitfall 6)
 - [Phase 12]: after_adjustment is the BVTC side plus the approved adjustment (both sides required, else JSON null) — the REC-02 acceptance body pins the BVTC reading
 - [Phase 12]: a deselected reconcile row keeps group_selected false: it stays pending in rows.json and leaves the group content hash (D-04)
+- [Phase 12]: purchase is a fourth RULE_KINDS entry, not a store of its own: propose/approve/content-hash/stale-date/audit key are already generic over kind, so there is no purchase ledger and no purchase approve op (D-07)
+- [Phase 12]: the survey grounds NOTHING: basis, waste_pct, stock_length, stock_unit, round_mode and round_step stay JSON null, and compute names whichever is missing rather than defaulting to 0 percent, to a bar length or to ROUND_UP (D-07)
+- [Phase 12]: demand is the ok reconcile scope (D-06) and a row is attributed to exactly ONE approved rule row; no match, two matches and a WR-02 procurement role each leave a named pending row rather than a base
 
 ### Pending Todos
 
@@ -372,6 +376,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-17T10:38:30.606Z
-Stopped at: Completed 12-02-PLAN.md
+Last session: 2026-09-17T10:52:05.443Z
+Stopped at: Completed 12-03-PLAN.md
 Resume file: None

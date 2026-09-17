@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 6
+open_count: 7
 waived_count: 0
 fixed_count: 0
-total_count: 6
-last_updated: 2026-09-17T10:38:43.251Z
+total_count: 7
+last_updated: 2026-09-17T10:51:21.527Z
 ---
 
 # Broken Windows Ledger
@@ -21,6 +21,7 @@ last_updated: 2026-09-17T10:38:43.251Z
 | 4 | 10 | skipped-test | tests/test_ocr_runtime.py | 181 | test_ocr_mapping_unrotated_rotation270 skips on this machine (no vie/eng tessdata); runs after the D-09 per-user install (10-04) | open |  | 2026-09-14T05:08:48.831Z |  |
 | 5 | 11 | lint-warning | tests/test_kcs_mcp.py | 823 | pre-existing ruff E741 ambiguous variable name 'l' (predates 11-02; out of scope, left untouched) | open |  | 2026-09-16T11:45:49.341Z |  |
 | 6 | 12 | deviation | src/kcs_core/culvert_reconcile.py |  | after_adjustment is BVTC-based (not takeoff-based as the plan text states); the 12-01 REC-02 acceptance body pins the BVTC reading — reconcile in /gsd-verify-work | open |  | 2026-09-17T10:38:43.251Z |  |
+| 7 | 12 | deviation | src/kcs_core/culvert_reconcile.py |  | PURCHASE_DECISION_FIELDS had to land in culvert_reconcile.py during Task 1: the Phase 11 CUL-04 source guard forbids the purchase vocabulary inside takeoff.py, so the surveyed row shape is named beside its reader instead | open |  | 2026-09-17T10:51:21.527Z |  |
 
 ````json
 [
@@ -95,6 +96,19 @@ last_updated: 2026-09-17T10:38:43.251Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-17T10:38:43.251Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 7,
+    "kind": "deviation",
+    "phase": "12",
+    "file": "src/kcs_core/culvert_reconcile.py",
+    "line": null,
+    "description": "PURCHASE_DECISION_FIELDS had to land in culvert_reconcile.py during Task 1: the Phase 11 CUL-04 source guard forbids the purchase vocabulary inside takeoff.py, so the surveyed row shape is named beside its reader instead",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-17T10:51:21.527Z",
     "resolved_at": null,
     "milestone": "v1.1"
   }

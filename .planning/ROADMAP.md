@@ -188,7 +188,7 @@ Plans:
   4. Kỹ sư xuất workbook XLSX mới chứa bảng khối lượng theo cấu kiện/vật liệu và bảng đối chiếu có đơn vị, công thức/toán hạng hoặc tham chiếu audit cùng locator nguồn, xuất riêng bảng vật tư/đặt hàng từ cơ sở thiết kế hoặc bóc tách đã chọn và duyệt (ghi rõ hao hụt, chiều dài thanh/ống thương phẩm, làm tròn số mua và đơn vị), rồi xuất PDF đúng nội dung workbook đầu ra bằng Excel COM bảo toàn vùng in — nguồn và các đầu ra đã chấp thuận trước đó không bị ghi đè, số mua không thay thế khối lượng thiết kế/bóc tách
   5. Kỹ sư thấy DRAFT có watermark và danh sách chưa giải ngay trong workbook/PDF khi còn vấn đề, và OFFICIAL chỉ được phát hành khi toàn bộ phạm vi bắt buộc có dữ liệu, quyết định hiện hành và kiểm tra đạt; số thiếu không biến thành 0, các dòng chưa giải không bị bỏ để giả tổng đầy đủ, và CLI/MCP không có đường bỏ qua cổng này; audit pack cống cho phép truy mỗi số ra hash nguồn, trang/vùng/ô, cấu kiện, toán hạng, công thức, chuyển đơn vị, làm tròn và quyết định duyệt, đánh giá đầy đủ theo domain cống mà không đòi fixture K95/K98 không liên quan nhưng vẫn giữ các kiểm tra an toàn dùng chung
 
-**Plans:** 2/6 plans executed
+**Plans:** 3/6 plans executed
 
 **Wave 1**
 
@@ -200,7 +200,7 @@ Plans:
 
 **Wave 3** *(blocked on Wave 2)*
 
-- [ ] 12-03-PLAN.md — RULE_KINDS purchase + --kind, discover_purchase, purchase compute op (DOC-05)
+- [x] 12-03-PLAN.md — RULE_KINDS purchase + --kind, discover_purchase, purchase compute op (DOC-05)
 
 **Wave 4** *(blocked on Wave 3)*
 
@@ -260,7 +260,7 @@ Phases execute in numeric order: 08 → 09 → 10 → 11 → 12 → 13. Phase 11
 | 09. Vector PDF and XLSX Evidence | 7/7 | Complete    | 2026-09-11 |
 | 10. Clear-Scan OCR and Uncertainty | 5/5 | Complete    | 2026-09-14 |
 | 11. Culvert Takeoff | 6/6 | Complete    | 2026-09-17 |
-| 12. Reconciliation and Controlled Outputs | 2/6 | In Progress|  |
+| 12. Reconciliation and Controlled Outputs | 3/6 | In Progress|  |
 | 13. Independent Acceptance and AGY E2E | 0/TBD | Not started | - |
 
 ## Coverage

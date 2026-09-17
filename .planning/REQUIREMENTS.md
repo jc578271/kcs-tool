@@ -68,7 +68,7 @@ Mỗi ID dưới đây phải được ánh xạ đúng một phase bắt đầu
 ### G. Khối lượng, vật tư và xuất có kiểm soát
 
 - [ ] **DOC-04**: Kỹ sư xuất workbook XLSX mới chứa bảng khối lượng theo cấu kiện/vật liệu và bảng đối chiếu, có đơn vị, công thức/toán hạng hoặc tham chiếu audit cùng locator nguồn; nguồn và các đầu ra đã được chấp thuận trước đó không bị ghi đè.
-- [ ] **DOC-05**: Kỹ sư xuất bảng vật tư/đặt hàng riêng từ cơ sở thiết kế hoặc bóc tách đã chọn và duyệt, ghi rõ hao hụt, chiều dài thanh/ống thương phẩm, làm tròn số mua và đơn vị; số mua không thay thế khối lượng thiết kế hoặc bóc tách.
+- [x] **DOC-05**: Kỹ sư xuất bảng vật tư/đặt hàng riêng từ cơ sở thiết kế hoặc bóc tách đã chọn và duyệt, ghi rõ hao hụt, chiều dài thanh/ống thương phẩm, làm tròn số mua và đơn vị; số mua không thay thế khối lượng thiết kế hoặc bóc tách.
 - [ ] **DOC-06**: Kỹ sư xuất PDF đúng bảng khối lượng/đối chiếu/vật tư của workbook đầu ra bằng Excel COM, bảo toàn vùng in và kiểm tra nội dung khớp Excel; không viết lại nguồn hoặc dùng openpyxl lưu KCS XLSM.
 - [ ] **DOC-07**: Kỹ sư được xuất DRAFT có watermark và danh sách chưa giải khi còn vấn đề, nhưng chỉ phát hành OFFICIAL khi toàn bộ phạm vi bắt buộc có dữ liệu, quyết định hiện hành và kiểm tra đạt; số thiếu không biến thành 0, các dòng chưa giải không bị bỏ để giả tổng đầy đủ, CLI/MCP không có đường bỏ qua cổng này.
 - [x] **AUD-03**: Kỹ sư mở audit pack cống để truy mỗi số ra hash nguồn, trang/vùng/ô, cấu kiện, toán hạng, công thức, chuyển đơn vị, làm tròn và quyết định duyệt; đánh giá đầy đủ theo domain cống mà không đòi fixture K95/K98 không liên quan, đồng thời không bỏ các kiểm tra an toàn dùng chung.
@@ -179,7 +179,7 @@ Giữ backlog cũ, chưa ánh xạ vào roadmap v1.1. `PDF-01` đã được nâ
 | REC-02 | Phase 12 | Complete |
 | REC-03 | Phase 12 | Pending |
 | DOC-04 | Phase 12 | Pending |
-| DOC-05 | Phase 12 | Pending |
+| DOC-05 | Phase 12 | Complete |
 | DOC-06 | Phase 12 | Pending |
 | DOC-07 | Phase 12 | Pending |
 | AUD-03 | Phase 12 | Complete |
