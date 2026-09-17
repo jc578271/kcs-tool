@@ -51,6 +51,11 @@ _PURCHASE_ROLES = ("purchase_qty", "stock_qty", "order_qty")
 #: is refused rather than silently accepted as a display value.
 ADJUSTMENT_ROLES = ("display_only", "design", "purchase_base", "reference_expected")
 
+#: D-13: the closed set of roles ONE reference expected may carry. A
+#: purchase/stock/order count is not one of them — an order number is never a
+#: golden expected value, and a filename never sets one either.
+REFERENCE_ROLES = ("bvtc", "takeoff", "after_adjustment")
+
 #: DOC-05/D-07: the decision fields ONE purchase rule row must name. The survey
 #: (`takeoff.discover_purchase`) emits them JSON null and `compute_purchase`
 #: reads them, so the proposal's row shape and the reader that consumes it share
@@ -1023,6 +1028,315 @@ def apply_adjustment(
     row["after_adjustment"] = _after_adjustment(row, amount)
     _write_json_atomic(rows_path(run_dir), payload)
     return payload
+
+
+# ---------------------------------------------------------------------------
+# the versioned reference set (REC-03, D-13, D-15 step 1)
+# ---------------------------------------------------------------------------
+
+
+def reference_path(run_dir) -> Path:
+    """run/culvert/reference.json, through the run-artifact guard (T-12-06)."""
+    path = Path(run_dir) / "culvert" / "reference.json"
+    return pdfimg.require_run_artifact(run_dir, path)
+
+
+def _mandatory_scope(run_dir: Path) -> dict:
+    """The D-13 mandatory scope of this run: the CONFIRMED culvert components plus
+    the reconcile rows the engineer kept (`group_slices`). Derived from what the run
+    RECORDED, never from what happens to be complete — otherwise the set would
+    shrink to whatever is done and call a partial golden the whole culvert."""
+    from kcs_core.culvert import SCOPE_COMPONENTS
+
+    scope = _load(run_dir / "culvert" / "scope.json") or {}
+    components = [
+        comp
+        for comp in SCOPE_COMPONENTS
+        if isinstance(scope.get(comp), dict) and scope[comp].get("confirmed") is True
+    ]
+    stored = _load(rows_path(run_dir)) or {}
+    row_ids = sorted(
+        str(row.get("row_id") or "")
+        for members in group_slices(stored.get("rows")).values()
+        for row in members
+    )
+    return {"components": components, "row_ids": row_ids}
+
+
+def _recorded_sources(run_dir: Path) -> list[dict]:
+    """Every source this run recorded, with what it IS (D-13): the reference set
+    names its sources beside its numbers. Only run.json's own records — no file is
+    opened and nothing is inferred from a name."""
+    manifest = _load(run_dir / "run.json") or {}
+    return [
+        {
+            "path": str(rec.get("path") or ""),
+            "sha256": str(rec.get("sha256") or ""),
+            "role": Path(str(rec.get("path") or "")).suffix.lstrip(".").lower()
+            or "source",
+        }
+        for rec in manifest.get("sources") or []
+        if isinstance(rec, dict)
+    ]
+
+
+def _approved_rules(run_dir: Path) -> tuple[list[dict], list[str]]:
+    """The approved rule tables of this run by kind, plus a blocker for every table
+    that is present but not approved-and-current: a golden grounded on a rule set
+    nobody approved is not a golden (D-13)."""
+    approved: list[dict] = []
+    blockers: list[str] = []
+    if not (run_dir / "culvert" / "rules").is_dir():
+        return approved, blockers
+    for kind in takeoff.RULE_KINDS:
+        path = takeoff.rule_path(run_dir, kind)
+        if not Path(path).exists():
+            continue
+        if not takeoff._token_valid_rule(run_dir, kind):
+            blockers.append(
+                f"rule table {kind} has no approved-and-current token; approve it "
+                "before the reference set closes (D-13)"
+            )
+            continue
+        approved.append({"kind": kind, "summary_hash": summary_hash(_load(path) or {})})
+    return approved, blockers
+
+
+def _effective_tokens(run_dir: Path) -> dict[str, dict]:
+    """The culvert_reconcile rows that ARE a current decision for their group
+    (D-13/D-15 step 1): approved, and still equal to that group's content now. A
+    stale, superseded or rejected row is not a decision at all, so it closes
+    nothing — the same `effective` the audit classifier reports."""
+    from kcs_core.audit import _current_hashes
+
+    current = _current_hashes(run_dir)
+    out: dict[str, dict] = {}
+    for row in _load(run_dir / "approvals.json") or []:
+        if not isinstance(row, dict) or row.get("gate") != "culvert_reconcile":
+            continue
+        group_id = str(row.get("group_id") or "")
+        if row.get("approved") is True and current.get(
+            f"culvert:reconcile:{group_id}"
+        ) == row.get("summary_hash"):
+            out[group_id] = row  # the append-only ledger: the last current row wins
+    return out
+
+
+def _expected_of(row: dict) -> dict:
+    """Which value OF ONE ROW is the golden's expected, and where it is (D-13).
+
+    The expected is the APPROVED BVTC design value, or the after-adjustment column
+    when that row's decision declares `role: reference_expected` and so names that
+    use itself (D-03). A takeoff measurement is never picked on its own and a
+    purchase count never at all — and a row whose chosen side is empty gets JSON
+    null with no locator, so the close can name what is missing instead of pinning
+    a 0. Nothing here reads a filename."""
+    adjustment = row.get("adjustment") or {}
+    bvtc_source = (row.get("bvtc") or {}).get("source") or {}
+    if str(adjustment.get("role") or "") == "reference_expected":
+        return {
+            "expected": row.get("after_adjustment"),
+            "role": "after_adjustment",
+            "locator": {
+                **bvtc_source,
+                "kind": "adjustment",
+                "decision_id": adjustment.get("decision_id"),
+                "note": adjustment.get("note") or "",
+            },
+        }
+    value = (row.get("bvtc") or {}).get("value")
+    if value is None:
+        return {"expected": None, "role": None, "locator": None}
+    return {"expected": value, "role": "bvtc", "locator": bvtc_source}
+
+
+def _reference_rows(run_dir: Path, scope: dict) -> list[dict]:
+    """One reference row per mandatory reconcile row (D-13): its expected value
+    with the role, the cell/page locator that carries the source sha256 it was
+    read from, the decision id that grounds it, and the three sides as the run
+    displays them today."""
+    stored = _load(rows_path(run_dir)) or {}
+    by_id = {str(r.get("row_id") or ""): r for r in stored.get("rows") or []}
+    tokens = _effective_tokens(run_dir)
+    out: list[dict] = []
+    for row_id in scope["row_ids"]:
+        row = by_id.get(row_id)
+        if row is None:
+            out.append(
+                {
+                    "row_id": row_id,
+                    "expected": None,
+                    "role": None,
+                    "locator": None,
+                    "decision_id": None,
+                    "status": "gone",
+                    "sides": {},
+                    "reason": (
+                        "the reconcile row this reference row pinned is no longer "
+                        "in rows.json"
+                    ),
+                }
+            )
+            continue
+        picked = _expected_of(row)
+        token = tokens.get(str(row.get("group_id") or "")) or {}
+        out.append(
+            {
+                "row_id": row_id,
+                "expected": picked["expected"],
+                "role": picked["role"],
+                "locator": picked["locator"],
+                "decision_id": token.get("summary_hash"),
+                "status": str(row.get("status") or ""),
+                "sides": {
+                    "bvtc": (row.get("bvtc") or {}).get("value"),
+                    "takeoff": (row.get("takeoff") or {}).get("value"),
+                    "after_adjustment": row.get("after_adjustment"),
+                },
+                "reason": " ".join(row.get("unresolved") or []) or None,
+            }
+        )
+    return out
+
+
+def _reference_blockers(scope: dict, rows: list[dict], rules_blockers: list) -> list[str]:
+    """Why this run's reference set cannot close yet, one line per blocker (D-13).
+
+    All-or-nothing: every mandatory row needs data on BOTH sides (so no row status
+    pending or conflict — a missing side, a disagreeing conflict_group and a
+    non-clean recorded issue all leave the row pending or conflict and are named
+    here by the row's own reason), a currently effective decision, and an expected
+    whose role is in the closed vocabulary with a locator carrying the source
+    sha256 it came from. Never a purchase count and never a filename."""
+    blockers: list[str] = list(rules_blockers)
+    if not rows and not scope["components"]:
+        blockers.append(
+            "the mandatory scope of this run is empty: there is nothing to close, "
+            "and an empty set is never called the whole culvert's golden (D-13)"
+        )
+    for row in rows:
+        row_id = row["row_id"]
+        if row["decision_id"] is None:
+            blockers.append(
+                f"mandatory row {row_id} has no currently effective "
+                "culvert_reconcile decision: approve its group and keep the row "
+                "before the reference set closes (D-13, D-15 step 1)"
+            )
+        if row["status"] in ("pending", "conflict"):
+            blockers.append(
+                f"mandatory row {row_id} is {row['status']}: {row['reason']}"
+            )
+            continue
+        if row["expected"] is None:
+            blockers.append(
+                f"mandatory row {row_id} has no BVTC or after-adjustment value to "
+                "pin as its expected; a missing side is never a 0 (D-16)"
+            )
+            continue
+        if row["role"] not in REFERENCE_ROLES:
+            blockers.append(
+                f"mandatory row {row_id} expected carries role {row['role']!r}; "
+                "roles: "
+                + ", ".join(REFERENCE_ROLES)
+                + " — a purchase/stock/order count is never an expected (D-13, "
+                "DOC-05)"
+            )
+            continue
+        if not (row["locator"] or {}).get("source_sha256"):
+            blockers.append(
+                f"mandatory row {row_id} expected carries no source sha256 in its "
+                "locator: a value whose source cannot be pinned is not a golden "
+                "(D-13, T-12-02)"
+            )
+    return blockers
+
+
+def _reference_facts(run_dir: Path) -> tuple[dict, list[str]]:
+    """The whole reference payload this run's persisted artefacts add up to, plus
+    the blockers that keep it preparing (D-13). Nothing here is approved."""
+    scope = _mandatory_scope(run_dir)
+    rules, rules_blockers = _approved_rules(run_dir)
+    rows = _reference_rows(run_dir, scope)
+    blockers = _reference_blockers(scope, rows, rules_blockers)
+    body = {
+        "sources": _recorded_sources(run_dir),
+        "rows": rows,
+        "rules": rules,
+        "mandatory_scope": scope,
+    }
+    return body, blockers
+
+
+def _stamp(status: str, body: dict, blockers: list) -> dict:
+    """The payload with its status and version. The version is derived from the
+    CONTENT, so the same set is the same version: re-closing an unchanged set
+    rewrites one identical artefact instead of minting a version nobody can
+    distinguish, and a token over it stays current."""
+    return {
+        **body,
+        "status": status,
+        "version": f"{status}-{summary_hash(body)[:12]}",
+        "blockers": list(blockers),
+    }
+
+
+def prepare_reference(run_dir) -> dict:
+    """Write the reference set as PREPARING (D-13): the whole derived payload with
+    the status that says out loud it is not a golden yet. Called on every refused
+    close, so a run that cannot close still shows the engineer exactly what is
+    missing."""
+    run_dir = Path(run_dir)
+    body, blockers = _reference_facts(run_dir)
+    payload = _stamp("preparing", body, blockers)
+    _write_json_atomic(reference_path(run_dir), payload)
+    return payload
+
+
+def close_reference(run_dir, reviewer, driver: str = "cli") -> dict:
+    """Close the ONE versioned reference set of this run (REC-03, D-13, D-15 step 1).
+
+    One unit, never a partial golden: the whole mandatory scope must be ready
+    (`_reference_blockers`), and a refusal rewrites the set as preparing and raises
+    with the first blockers instead of closing what is done. On success the set is
+    `closed` with the version, the sources and their sha256, one row per expected
+    carrying its role, locator, source sha256 and decision id, and the approved rule
+    tables. The token is gate culvert_reference — the STEP-1 gate: it licenses no
+    file, and `culvert_release` is never written here (D-15)."""
+    run_dir = Path(run_dir)
+    body, blockers = _reference_facts(run_dir)
+    if blockers:
+        _write_json_atomic(reference_path(run_dir), _stamp("preparing", body, blockers))
+        raise ReconcileError(
+            [
+                f"the reference set stays preparing: {len(blockers)} blocker(s) over "
+                f"{len(body['mandatory_scope']['row_ids'])} mandatory row(s)",
+                *blockers,
+            ]
+        )
+    payload = _stamp("closed", body, [])
+    _write_json_atomic(reference_path(run_dir), payload)
+    token = {
+        "status": "closed",
+        "version": payload["version"],
+        "summary_hash": summary_hash(payload),
+        "approved": True,
+        "gate": "culvert_reference",
+    }
+    token.update(
+        official_provenance(
+            "culvert_reference",
+            "culvert_reference_close",
+            (
+                f"culvert reference set {payload['version']} closed: "
+                f"{len(body['rows'])} row(s) over "
+                f"{len(body['mandatory_scope']['components'])} confirmed component(s)"
+            ),
+            payload,
+            reviewer,
+            driver=driver,
+        )
+    )
+    return token
 
 
 def approve_group(

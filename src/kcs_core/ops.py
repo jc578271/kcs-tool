@@ -23,6 +23,7 @@ from kcs_core import (
     culvert_reconcile,
     ocrimg,
     pdfimg,
+    reconcile,
     takeoff,
     template_map,
 )
@@ -81,7 +82,7 @@ from kcs_core.profile import (
     summary_hash,
     token_valid,
 )
-from kcs_core.reconcile import ReconcileError, ReconcileMapping, reconcile_run
+from kcs_core.reconcile import ReconcileMapping, reconcile_run
 from kcs_core.result import (
     _to_dict,
     load_tabular,
@@ -469,7 +470,7 @@ def op_remaining(
             end=end,
             finalize=finalize,
         )
-    except ReconcileError as e:
+    except reconcile.ReconcileError as e:
         return _error_envelope(e)
     except (OSError, ValueError) as e:
         return envelope("error", errors=[str(e)])
@@ -3518,6 +3519,42 @@ def op_culvert_purchase_compute(run: str) -> dict:
             }
             for entry in pending
         ],
+    )
+
+
+def op_culvert_reference_close(run: str, reviewer=None, driver: str = "cli") -> dict:
+    """Close the ONE versioned reference set of the run (REC-03, D-13, D-15 step 1).
+
+    The official reviewer gate runs FIRST, then the whole mandatory scope is
+    checked as one unit: a refused close rewrites reference.json as `preparing`
+    with the blockers and appends NO approvals row, because a partial set is never
+    a golden. A successful close appends the culvert_reference token — the STEP-1
+    gate only: it writes no release token and licenses no file (D-15)."""
+    run_dir = resolve_run(run)
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        target = culvert_reconcile.reference_path(run_dir)
+        token = culvert_reconcile.close_reference(run_dir, reviewer, driver=driver)
+    except ReconcileError as e:
+        return envelope(
+            "paused", data={"status": "preparing", "blockers": list(e.errors)}
+        )
+    except (TakeoffError, CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    try:
+        write_approvals(run_dir, token)
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok",
+        data={"status": "closed", "version": token["version"]},
+        artifacts=[str(target), str(run_dir / "approvals.json")],
     )
 
 
