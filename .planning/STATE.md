@@ -23,16 +23,16 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-09-11)
+See: .planning/PROJECT.md (updated 2026-09-17)
 
 **Core value:** Tạo ra số liệu khối lượng nền đường và vật liệu cống có thể kiểm chứng tới nguồn đầu vào, khớp bộ số mẫu đã duyệt sau quy tắc làm tròn tương ứng.
-**Current focus:** Phase 11 — Culvert Takeoff
+**Current focus:** Phase 12 — Reconciliation and Controlled Outputs
 
 ## Current Position
 
-Phase: 11 (Culvert Takeoff) — EXECUTING
+Phase: 12 (Reconciliation and Controlled Outputs) — READY TO PLAN
 Current Plan: Not started
-Total Plans in Phase: 6
+Total Plans in Phase: 0
 Current Phase: 12 — Reconciliation and Controlled Outputs
 Status: Ready to plan
 Last activity: 2026-09-17 — Phase 11 complete, transitioned to Phase 12
@@ -191,6 +191,15 @@ Decisions are logged in PROJECT.md Key Decisions table.
   deleted; the pinned requires_tessdata mapping test passes against the real engine
   (full suite 443 passed / 0 failed / 0 skipped).
 
+**Decisions v1.1 execution (2026-09-17, Phase 11):**
+
+- 11-01: Line unit comes from `_FORMULA_UNITS` (m3 for the four volumetric formulas) rather than an extra unit key, keeping the pinned `lines.json` group shape exact; a rounding table is usable only with a `token_valid culvert_rule kind=rounding` row AND at least one row carrying both `places` and `mode` — two disagreeing rows for one (unit, step) raise `TakeoffError` instead of picking a winner (CUL-07, D-14).
+- 11-02: The D-02 collapse key is the operand SOURCE of every role (evidence_id/field_id/unit), not a re-resolved number: two rows reading the same source with a different value are one đốt, two rows reading different sources never merge; `group_count` stays the only count multiplier, so `dot_ids` never doubles the scope (CUL-01/02, D-02).
+- 11-03: `steel_len` joined FORMULAS with exactly three roles; mark and diameter ride the group and line as IDENTITY so a ký hiệu can never multiply a length. A discovered kg/m table is never usable for mass until `culvert_rule kind=kgm` is token_valid — `missing_mass` names `kgm` rather than rounding (CUL-05, D-05/D-08).
+- 11-04: `joint_type` and `quy_cach` went into `_collapse_key` rather than a split rule (the key IS the identity); totals key on `unit_native` so D-10's "unlike units are never added" is structural, not a coincidence of `line['unit']`; a conversion row with a matching from_unit but no basis is refused, naming the missing source (CUL-06, D-10/D-11).
+- 11-05: The D-15 pair rides INSIDE `results['totals']` as four named keys, each keyed per native unit (m3 and m never added into one number); a unit with no approved (unit, step total) row gets NO rule total and is listed in `missing_total_rule`; `difference` keeps the exact Decimal of the subtraction rather than re-quantizing (CUL-07, D-15).
+- 11-06: `operand_view` is called with `field_ids` omitted so the stored licensed list is re-read — the same recompute `audit._current_hashes` performs, keeping takeoff and the audit classifier on one hash; the bound `field_id` must be a member of that list AND of the matching `culvert_operand` row BEFORE `token_valid`, because extract-confirmed is not an operand license (CUL-01, D-01/D-14, closes CR-01).
+
 **Decisions v1.1 planning (2026-09-09):**
 
 - Người dùng duyệt roadmap v1.1 ngày 2026-09-09: 6 phase (08 Carryover Gates and AGY Tracer, 09 Vector PDF and XLSX Evidence, 10 Clear-Scan OCR and Uncertainty, 11 Culvert Takeoff, 12 Reconciliation and Controlled Outputs, 13 Independent Acceptance and AGY E2E); 38/38 yêu cầu ánh xạ đúng một phase. Sẵn sàng lập plan Phase 08; đây là duyệt planning, không phải duyệt số liệu hay nghiệm thu.
@@ -328,6 +337,13 @@ None yet.
 - ⚠️ Chưa có hold-out độc lập được duyệt ⇒ EVAL-01/02 ghi `accuracy_not_demonstrated`; Phase 13 chưa hoàn thành. Mốc thu thập 2 vector + 2 scan rõ thật là khuyến nghị, không phải cam kết giao mẫu của người dùng.
 - ~~OCR host (Tesseract + tessdata vie/eng) chưa có trên máy~~: Đã giải quyết trong Phase 10 (10-04) — engine Tesseract bundle trong wheel pymupdf; tessdata_fast vie/eng đã cài per-user qua `ocr --setup --confirm` có xin phép (provenance sha256 trong `%LOCALAPPDATA%/kcs-tool/ocr.json`); `ocr --status` ready + smoke ok. Việc còn mở: thử đọc OCR thật (D-12, kỹ sư chọn vùng nhỏ) và đo chất lượng grouping trên scan BOQ thật (Phase 13).
 
+**Phase 11 (mới, chưa giải):**
+
+- ⚠️ [Phase 11] `11-REVIEW.md` còn mở 7 warning + 2 info (WR-01..WR-08, IN-01/IN-02), 0 critical sau khi 11-06 đóng CR-01. Đã ghi nhận, chưa plan xử lý.
+- ⚠️ [Phase 11] WR-04 trở nên THỰC SỰ với tới được: `conflict_group` của cell lưới không bao giờ chặn toán hạng takeoff, trước đây lưới luôn chết ở `token_valid` nên nhánh này không tới được. 11-06 bị cấm mở rộng vào warning này.
+- ⚠️ [Phase 11] WR-02: `edit_lines set_role` không lặp lại guard `purchase_qty/stock_qty/order_qty` mà `propose_lines` có — đường sửa dòng có thể gắn một role mua hàng mà đường đề xuất từ chối.
+- ⚠️ [Phase 11] Hai advisory `coincidental_reliance` từ verifier: (a) exclusions khớp chỉ theo `scope_id`, test CUL-08 chỉ pass vì identity == scope_id == 'm100-mortar'; (b) `sum_parts` đi một lượt nên parts phải đứng trước parent, test chỉ pass vì fixture xếp vậy.
+
 **v1 (lịch sử, giữ nguyên):**
 
 - ⚠️ [Phase 5, deferred] 05-REVIEW warnings: failed `--pdf` leaves staged PDF and `--approve-pdf` picks newest by mtime (WR-04); D-07 `--template` explicit path keeps donor data in unmapped regions (WR-03); non-numeric remaining fields raise raw exceptions. Documented as accepted risks in 05-SECURITY.md.
@@ -349,6 +365,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-17T01:02:40.122Z
+Last session: 2026-09-17T01:29:11.849Z
 Stopped at: Phase 11 complete, ready to plan Phase 12
 Resume file: None
