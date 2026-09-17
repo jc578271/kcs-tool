@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 12
 current_phase_name: Reconciliation and Controlled Outputs
-current_plan: 4
+current_plan: 5
 status: executing
-stopped_at: Completed 12-03-PLAN.md
-last_updated: "2026-09-17T10:52:05.506Z"
+stopped_at: Completed 12-04-PLAN.md
+last_updated: "2026-09-17T11:07:56.587Z"
 last_activity: 2026-09-17
 last_activity_desc: Phase 12 execution started
-state_head: 08988d263ed602b321e3fa9c203e51136056273e
+state_head: 8ef7ac6b43da5f3211bae97b4710b70b048a570d
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 29
-  completed_plans: 26
+  completed_plans: 27
   percent: 67
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-09-17)
 ## Current Position
 
 Phase: 12 (Reconciliation and Controlled Outputs) — EXECUTING
-Current Plan: 4
+Current Plan: 5
 Total Plans in Phase: 6
 Current Phase: 12
 Status: Ready to execute
@@ -135,6 +135,7 @@ Progress: [███████░░░] 67% (milestone v1.1)
 | Phase 12 P01 | 22m | 3 tasks | 10 files |
 | Phase 12 P02 | 21m | 3 tasks | 6 files |
 | Phase 12 P03 | 10 min | 3 tasks | 8 files |
+| Phase 12 P04 | 15m | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -332,6 +333,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 12]: purchase is a fourth RULE_KINDS entry, not a store of its own: propose/approve/content-hash/stale-date/audit key are already generic over kind, so there is no purchase ledger and no purchase approve op (D-07)
 - [Phase 12]: the survey grounds NOTHING: basis, waste_pct, stock_length, stock_unit, round_mode and round_step stay JSON null, and compute names whichever is missing rather than defaulting to 0 percent, to a bar length or to ROUND_UP (D-07)
 - [Phase 12]: demand is the ok reconcile scope (D-06) and a row is attributed to exactly ONE approved rule row; no match, two matches and a WR-02 procurement role each leave a named pending row rather than a base
+- [Phase 12]: The culvert reference set closes as ONE versioned artefact over the whole mandatory scope: a pending/conflict row, a missing effective decision or an unpinned expected keeps it preparing, because a partial golden is not a golden (REC-03, D-13)
+- [Phase 12]: An expected value is the approved BVTC design value (or the after-adjustment column when a decision declares role reference_expected) plus a locator and the source sha256 it was read from; a filename, a purchase count and an unresolved conflict are never authority
+- [Phase 12]: Closing the reference is D-15 step 1 only: gate culvert_reference keyed culvert:reference, no culvert_release row, no file promotion, and the culvert audit stays blocked until the set is closed AND its token still hashes the payload
 
 ### Pending Todos
 
@@ -376,6 +380,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-17T10:52:05.443Z
-Stopped at: Completed 12-03-PLAN.md
+Last session: 2026-09-17T11:07:56.525Z
+Stopped at: Completed 12-04-PLAN.md
 Resume file: None

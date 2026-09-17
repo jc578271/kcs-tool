@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 7
+open_count: 9
 waived_count: 0
 fixed_count: 0
-total_count: 7
-last_updated: 2026-09-17T10:51:21.527Z
+total_count: 9
+last_updated: 2026-09-17T11:07:14.565Z
 ---
 
 # Broken Windows Ledger
@@ -22,6 +22,8 @@ last_updated: 2026-09-17T10:51:21.527Z
 | 5 | 11 | lint-warning | tests/test_kcs_mcp.py | 823 | pre-existing ruff E741 ambiguous variable name 'l' (predates 11-02; out of scope, left untouched) | open |  | 2026-09-16T11:45:49.341Z |  |
 | 6 | 12 | deviation | src/kcs_core/culvert_reconcile.py |  | after_adjustment is BVTC-based (not takeoff-based as the plan text states); the 12-01 REC-02 acceptance body pins the BVTC reading — reconcile in /gsd-verify-work | open |  | 2026-09-17T10:38:43.251Z |  |
 | 7 | 12 | deviation | src/kcs_core/culvert_reconcile.py |  | PURCHASE_DECISION_FIELDS had to land in culvert_reconcile.py during Task 1: the Phase 11 CUL-04 source guard forbids the purchase vocabulary inside takeoff.py, so the surveyed row shape is named beside its reader instead | open |  | 2026-09-17T10:51:21.527Z |  |
+| 8 | 12 | deviation | src/kcs_core/ops.py |  | a second ReconcileError class (kcs_core.reconcile) shadowed the culvert one in ops.py imports, so culvert reconcile refusals (--reconcile-adjust and the new reference close) escaped as unhandled exceptions instead of envelopes; the earthwork handler is now qualified and the culvert one keeps the bare name (fixed in 12-04 Task 1, b43416c) | open |  | 2026-09-17T11:07:11.652Z |  |
+| 9 | 12 | deviation | src/kcs_core/culvert_reconcile.py |  | verify_reference RETURNS a preparing report (status/rows/blockers) instead of raising on a not-yet-closed set, because the 12-01 REC-03 Wave-0 body asserts report['status'] == 'preparing'; only a CLOSED set that diverges raises. The op maps preparing to a paused envelope (exit 2). The plan interfaces text said a preparing set raises | open |  | 2026-09-17T11:07:14.565Z |  |
 
 ````json
 [
@@ -109,6 +111,32 @@ last_updated: 2026-09-17T10:51:21.527Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-17T10:51:21.527Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 8,
+    "kind": "deviation",
+    "phase": "12",
+    "file": "src/kcs_core/ops.py",
+    "line": null,
+    "description": "a second ReconcileError class (kcs_core.reconcile) shadowed the culvert one in ops.py imports, so culvert reconcile refusals (--reconcile-adjust and the new reference close) escaped as unhandled exceptions instead of envelopes; the earthwork handler is now qualified and the culvert one keeps the bare name (fixed in 12-04 Task 1, b43416c)",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-17T11:07:11.652Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 9,
+    "kind": "deviation",
+    "phase": "12",
+    "file": "src/kcs_core/culvert_reconcile.py",
+    "line": null,
+    "description": "verify_reference RETURNS a preparing report (status/rows/blockers) instead of raising on a not-yet-closed set, because the 12-01 REC-03 Wave-0 body asserts report['status'] == 'preparing'; only a CLOSED set that diverges raises. The op maps preparing to a paused envelope (exit 2). The plan interfaces text said a preparing set raises",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-17T11:07:14.565Z",
     "resolved_at": null,
     "milestone": "v1.1"
   }
