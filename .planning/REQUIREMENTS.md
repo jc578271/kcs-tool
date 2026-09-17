@@ -61,17 +61,17 @@ Mỗi ID dưới đây phải được ánh xạ đúng một phase bắt đầu
 
 ### F. Đối chiếu và bộ tham chiếu được duyệt
 
-- [x] **REC-01**: Kỹ sư đối chiếu BVTC với bóc tách theo đúng cấu kiện/vật liệu/đơn vị/phạm vi, xem giá trị hai phía, chênh lệch và trạng thái từng dòng; không chỉ so một tổng cuối hoặc tự chọn phía gần số mong muốn.
-- [x] **REC-02**: Kỹ sư ghi quyết định và căn cứ xử lý từng mâu thuẫn, gồm khác phạm vi, sheet lẫn, ghi chú trái giá trị và dòng điều chỉnh; điều chỉnh phải tách khỏi hình học đo, vấn đề chưa giải vẫn hiện rõ và không được “sửa cho khớp”.
-- [x] **REC-03**: Kỹ sư đóng bộ tham chiếu cống có phiên bản sau khi duyệt nguồn, phạm vi, quy tắc và các quyết định liên quan, với expected value truy tới dòng/cell/trang; golden tests dùng bộ này, không dùng tên `_Chuan.xlsx`, số mua hàng hay mâu thuẫn chưa giải làm thẩm quyền.
+- [ ] **REC-01**: Kỹ sư đối chiếu BVTC với bóc tách theo đúng cấu kiện/vật liệu/đơn vị/phạm vi, xem giá trị hai phía, chênh lệch và trạng thái từng dòng; không chỉ so một tổng cuối hoặc tự chọn phía gần số mong muốn.
+- [ ] **REC-02**: Kỹ sư ghi quyết định và căn cứ xử lý từng mâu thuẫn, gồm khác phạm vi, sheet lẫn, ghi chú trái giá trị và dòng điều chỉnh; điều chỉnh phải tách khỏi hình học đo, vấn đề chưa giải vẫn hiện rõ và không được “sửa cho khớp”.
+- [ ] **REC-03**: Kỹ sư đóng bộ tham chiếu cống có phiên bản sau khi duyệt nguồn, phạm vi, quy tắc và các quyết định liên quan, với expected value truy tới dòng/cell/trang; golden tests dùng bộ này, không dùng tên `_Chuan.xlsx`, số mua hàng hay mâu thuẫn chưa giải làm thẩm quyền.
 
 ### G. Khối lượng, vật tư và xuất có kiểm soát
 
-- [x] **DOC-04**: Kỹ sư xuất workbook XLSX mới chứa bảng khối lượng theo cấu kiện/vật liệu và bảng đối chiếu, có đơn vị, công thức/toán hạng hoặc tham chiếu audit cùng locator nguồn; nguồn và các đầu ra đã được chấp thuận trước đó không bị ghi đè.
-- [x] **DOC-05**: Kỹ sư xuất bảng vật tư/đặt hàng riêng từ cơ sở thiết kế hoặc bóc tách đã chọn và duyệt, ghi rõ hao hụt, chiều dài thanh/ống thương phẩm, làm tròn số mua và đơn vị; số mua không thay thế khối lượng thiết kế hoặc bóc tách.
-- [x] **DOC-06**: Kỹ sư xuất PDF đúng bảng khối lượng/đối chiếu/vật tư của workbook đầu ra bằng Excel COM, bảo toàn vùng in và kiểm tra nội dung khớp Excel; không viết lại nguồn hoặc dùng openpyxl lưu KCS XLSM.
-- [x] **DOC-07**: Kỹ sư được xuất DRAFT có watermark và danh sách chưa giải khi còn vấn đề, nhưng chỉ phát hành OFFICIAL khi toàn bộ phạm vi bắt buộc có dữ liệu, quyết định hiện hành và kiểm tra đạt; số thiếu không biến thành 0, các dòng chưa giải không bị bỏ để giả tổng đầy đủ, CLI/MCP không có đường bỏ qua cổng này.
-- [x] **AUD-03**: Kỹ sư mở audit pack cống để truy mỗi số ra hash nguồn, trang/vùng/ô, cấu kiện, toán hạng, công thức, chuyển đơn vị, làm tròn và quyết định duyệt; đánh giá đầy đủ theo domain cống mà không đòi fixture K95/K98 không liên quan, đồng thời không bỏ các kiểm tra an toàn dùng chung.
+- [ ] **DOC-04**: Kỹ sư xuất workbook XLSX mới chứa bảng khối lượng theo cấu kiện/vật liệu và bảng đối chiếu, có đơn vị, công thức/toán hạng hoặc tham chiếu audit cùng locator nguồn; nguồn và các đầu ra đã được chấp thuận trước đó không bị ghi đè.
+- [ ] **DOC-05**: Kỹ sư xuất bảng vật tư/đặt hàng riêng từ cơ sở thiết kế hoặc bóc tách đã chọn và duyệt, ghi rõ hao hụt, chiều dài thanh/ống thương phẩm, làm tròn số mua và đơn vị; số mua không thay thế khối lượng thiết kế hoặc bóc tách.
+- [ ] **DOC-06**: Kỹ sư xuất PDF đúng bảng khối lượng/đối chiếu/vật tư của workbook đầu ra bằng Excel COM, bảo toàn vùng in và kiểm tra nội dung khớp Excel; không viết lại nguồn hoặc dùng openpyxl lưu KCS XLSM.
+- [ ] **DOC-07**: Kỹ sư được xuất DRAFT có watermark và danh sách chưa giải khi còn vấn đề, nhưng chỉ phát hành OFFICIAL khi toàn bộ phạm vi bắt buộc có dữ liệu, quyết định hiện hành và kiểm tra đạt; số thiếu không biến thành 0, các dòng chưa giải không bị bỏ để giả tổng đầy đủ, CLI/MCP không có đường bỏ qua cổng này.
+- [ ] **AUD-03**: Kỹ sư mở audit pack cống để truy mỗi số ra hash nguồn, trang/vùng/ô, cấu kiện, toán hạng, công thức, chuyển đơn vị, làm tròn và quyết định duyệt; đánh giá đầy đủ theo domain cống mà không đòi fixture K95/K98 không liên quan, đồng thời không bỏ các kiểm tra an toàn dùng chung.
 
 ### H. AGY thực tế và một lõi CLI/MCP
 
@@ -175,14 +175,14 @@ Giữ backlog cũ, chưa ánh xạ vào roadmap v1.1. `PDF-01` đã được nâ
 | CUL-06 | Phase 11 | Complete |
 | CUL-07 | Phase 11 | Complete |
 | CUL-08 | Phase 11 | Complete |
-| REC-01 | Phase 12 | Complete |
-| REC-02 | Phase 12 | Complete |
-| REC-03 | Phase 12 | Complete |
-| DOC-04 | Phase 12 | Complete |
-| DOC-05 | Phase 12 | Complete |
-| DOC-06 | Phase 12 | Complete |
-| DOC-07 | Phase 12 | Complete |
-| AUD-03 | Phase 12 | Complete |
+| REC-01 | Phase 12 | Gaps Found |
+| REC-02 | Phase 12 | Gaps Found |
+| REC-03 | Phase 12 | Gaps Found |
+| DOC-04 | Phase 12 | Gaps Found |
+| DOC-05 | Phase 12 | Gaps Found |
+| DOC-06 | Phase 12 | Gaps Found |
+| DOC-07 | Phase 12 | Gaps Found |
+| AUD-03 | Phase 12 | Gaps Found |
 | EVAL-01 | Phase 13 | Pending |
 | EVAL-02 | Phase 13 | Pending |
 | EVAL-03 | Phase 13 | Pending |
