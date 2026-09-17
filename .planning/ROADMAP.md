@@ -149,7 +149,7 @@ Plans:
   4. Kỹ sư tính vật liệu mối nối theo loại và số mối đã xác nhận, giữ nguyên đơn vị gốc của waterstop, bitum, thép/ống/nắp/cao su; mọi chuyển đổi tấm–m², lít, mét, cái hay đơn vị mua chỉ xảy ra khi có dữ liệu và quy tắc được duyệt
   5. Kỹ sư xem và duyệt quy tắc làm tròn riêng cho m³, mét, kg/tấn và đơn vị mua trước khi chốt kết quả (tính bằng Decimal, giữ độ chính xác trung gian, lưu JSON dạng chuỗi, không áp mặc định quy tắc AEA 2 số lẻ); kỹ sư thấy vữa M100, móng giật cấp C25 và hạng mục nhận ra ngoài phạm vi trên danh sách loại trừ có nguồn với nhãn `observed_out_of_scope` — không bị biến thành 0 đã tính hay âm thầm cộng vào tổng
 
-**Plans:** 6 plans (5 executed, 1 gap-closure)
+**Plans:** 6/6 plans executed (5 executed, 1 gap-closure)
 
 **Wave 1**
 
@@ -173,7 +173,7 @@ Plans:
 
 **Wave 6** *(gap closure; blocked on Wave 5)*
 
-- [ ] 11-06-PLAN.md — CR-01: multi-field grid operand license + fid membership (CUL-01)
+- [x] 11-06-PLAN.md — CR-01: multi-field grid operand license + fid membership (CUL-01)
 
 ### Phase 12: Reconciliation and Controlled Outputs
 
@@ -235,7 +235,7 @@ Phases execute in numeric order: 08 → 09 → 10 → 11 → 12 → 13. Phase 11
 | 08. Carryover Gates and AGY Tracer | 5/5 | Complete   | 2026-09-09 |
 | 09. Vector PDF and XLSX Evidence | 7/7 | Complete    | 2026-09-11 |
 | 10. Clear-Scan OCR and Uncertainty | 5/5 | Complete    | 2026-09-14 |
-| 11. Culvert Takeoff | 5/6 | In Progress|  |
+| 11. Culvert Takeoff | 6/6 | In Progress|  |
 | 12. Reconciliation and Controlled Outputs | 0/TBD | Not started | - |
 | 13. Independent Acceptance and AGY E2E | 0/TBD | Not started | - |
 

@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 11
 current_phase_name: Culvert Takeoff
-current_plan: 5
+current_plan: 2
 status: executing
-stopped_at: Completed 11-05-PLAN.md
-last_updated: "2026-09-16T14:35:22.405Z"
-last_activity: 2026-09-16
+stopped_at: Completed 11-06-PLAN.md
+last_updated: "2026-09-17T01:03:54.013Z"
+last_activity: 2026-09-17
 last_activity_desc: Phase 11 execution started
-state_head: acd1794dabd8292864d7fad9cb708d2df61be0ab
+state_head: 9d83469272eda0fa46deb25ba38c0d57c03dc298
 progress:
   total_phases: 6
   completed_phases: 3
   total_plans: 23
-  completed_plans: 22
+  completed_plans: 23
   percent: 50
 ---
 
@@ -30,12 +30,12 @@ See: .planning/PROJECT.md (updated 2026-09-11)
 
 ## Current Position
 
-Phase: 11 (Culvert Takeoff) — READY TO EXECUTE
-Current Plan: 5
+Phase: 11 (Culvert Takeoff) — EXECUTING
+Current Plan: 2
 Total Plans in Phase: 6
 Current Phase: 11
 Status: Ready to execute
-Last activity: 2026-09-16 — Phase 11 execution started
+Last activity: 2026-09-17 — Phase 11 execution started
 
 Progress: [█████░░░░░] 50% (milestone v1.1)
 
@@ -130,6 +130,7 @@ Progress: [█████░░░░░] 50% (milestone v1.1)
 | Phase 11 P03 | 16min | 3 tasks | 6 files |
 | Phase 11 P04 | 26min | 3 tasks | 2 files |
 | Phase 11 P5 | 15 | 3 tasks | 7 files |
+| Phase 11 P06 | 5 min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -308,6 +309,8 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 11]: A convention unit is widened only from the closed CONVENTION_UNITS set with every column_id validated against the stored table first; an unknown name writes nothing and the rewrite stale-dates the convention token and closes the operand gate (D-13, MAP-06)
 - [Phase 11]: The D-15 pair rides inside results.totals per native unit with a named missing_total_rule list, so unlike units are never added and a missing total row is never borrowed (D-15)
 - [Phase 11]: effective defaults to total_by_rule from the approved rounding table; the difference is the exact Decimal subtraction, never re-quantized (D-15, T-11-04)
+- [Phase 11]: 11-06: resolve_operand recomputes operand_view with field_ids OMITTED, so the view hashed for token_valid is the stored licensed list - the same recompute audit._current_hashes performs - and a Phase 09/10 multi-field (grid) token the audit classifies effective can no longer be refused by the calculation path (CUL-01, D-14, CR-01) — summary_hash includes field_ids, so the former one-element rebuild of the bound field never matched a two-field grid token; the fix is alignment with the audit hash, not a second license model.
+- [Phase 11]: 11-06: the bound field_id must be a member of the licensed list AND of the matching culvert_operand row BEFORE token_valid - extract-confirmed is not an operand license, so a cell confirmed on the same evidence but off the list stays operand_not_approved, and an approved singleton row can never license a sibling cell (CUL-01, D-14, D-01) — Closes the inverse hole CR-01 named: the stored list without membership would have let any extract-confirmed field on that evidence into a formula.
 
 ### Pending Todos
 
@@ -345,6 +348,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-16T13:10:30.346Z
-Stopped at: Completed 11-05-PLAN.md
+Last session: 2026-09-17T01:02:40.122Z
+Stopped at: Completed 11-06-PLAN.md
 Resume file: None
