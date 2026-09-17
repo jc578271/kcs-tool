@@ -3422,6 +3422,45 @@ def op_culvert_reconcile_adjust(
     )
 
 
+def op_culvert_reconcile_approve(
+    run: str, group_id=None, reviewer=None, row_ids=None, driver: str = "cli"
+) -> dict:
+    """Approve ONE reconcile group (REC-02, D-04): the official reviewer gate runs
+    FIRST, then the culvert_reconcile row content-hashes the group's slice of
+    rows.json, so editing any member stale-dates the group and only that group.
+    `--row-ids` is a JSON list (or comma-separated list) of the rows the engineer
+    kept; a row not named is deselected, stays pending and leaves the hash."""
+    run_dir = resolve_run(run)
+    if not group_id:
+        return envelope(
+            "error",
+            errors=["--group-id is required with --reconcile-approve (D-04)"],
+        )
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
+    keep, parse_error = _takeoff_json(row_ids, "--row-ids")
+    if parse_error is not None:
+        return parse_error
+    if isinstance(keep, str):
+        keep = [t.strip() for t in keep.split(",") if t.strip()]
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        token = culvert_reconcile.approve_group(
+            run_dir, group_id, reviewer, driver=driver, row_ids=keep
+        )
+    except (ReconcileError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    try:
+        write_approvals(run_dir, token)
+    except (OSError, ValueError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", artifacts=[str(run_dir / "approvals.json")])
+
+
 def op_culvert_output_build(run: str) -> dict:
     """Build the quantity + reconciliation workbook into its own staging set
     (DOC-04, DOC-07).

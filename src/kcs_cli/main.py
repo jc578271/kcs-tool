@@ -24,6 +24,8 @@ from kcs_core.ops import (
     op_culvert_grid_propose,
     op_culvert_inventory,
     op_culvert_output_build,
+    op_culvert_reconcile_adjust,
+    op_culvert_reconcile_approve,
     op_culvert_reconcile_propose,
     op_culvert_ocr_grid_propose,
     op_culvert_ocr_propose,
@@ -456,6 +458,23 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
         )
     if args.reconcile_propose:
         return render_envelope(op_culvert_reconcile_propose(args.run))
+    if args.reconcile_approve:
+        return render_envelope(
+            op_culvert_reconcile_approve(
+                args.run, args.group_id, args.reviewer, row_ids=args.row_ids
+            )
+        )
+    if args.reconcile_adjust:
+        return render_envelope(
+            op_culvert_reconcile_adjust(
+                args.run,
+                args.row_id,
+                args.value,
+                args.reviewer,
+                note=args.note or "",
+                role=args.role or "display_only",
+            )
+        )
     if args.output_build:
         return render_envelope(op_culvert_output_build(args.run))
     if args.ocr_switch:
@@ -1031,6 +1050,23 @@ def build_parser() -> argparse.ArgumentParser:
         "rather than 0 (D-16)",
     )
     culvert_action.add_argument(
+        "--reconcile-approve",
+        action="store_true",
+        help="approve ONE reconcile group (--group-id, official --reviewer) into "
+        "approvals.json: the token content-hashes that group's slice of rows.json, "
+        "so editing any member stale-dates the group and only that group (REC-02, "
+        "D-04). --row-ids keeps only the rows the engineer names; a row left out "
+        "is deselected, stays pending and leaves the hash",
+    )
+    culvert_action.add_argument(
+        "--reconcile-adjust",
+        action="store_true",
+        help="record an approved adjustment in its own column on ONE named row "
+        "(--row-id + --value; optional --role/--note, REC-02, D-03): rows.json is "
+        "rewritten and takeoff results are never touched. This is an edit — no "
+        "ledger row is appended (D-11)",
+    )
+    culvert_action.add_argument(
         "--output-build",
         action="store_true",
         help="build the quantity + reconciliation workbook (DOC-04) as a NEW "
@@ -1151,6 +1187,33 @@ def build_parser() -> argparse.ArgumentParser:
         "--rules",
         help="caller rules JSON list (--rule-propose): an override of the D-13 "
         "survey, persisted as given",
+    )
+    p_culvert.add_argument(
+        "--group-id",
+        help="reconcile group id from rows.json (--reconcile-approve; REC-02, D-04)",
+    )
+    p_culvert.add_argument(
+        "--row-ids",
+        help="reconcile row ids to KEEP in the group as a JSON list or "
+        "comma-separated list (--reconcile-approve): a row not named is "
+        "deselected and stays pending (D-04)",
+    )
+    p_culvert.add_argument(
+        "--row-id",
+        help="the ONE reconcile row_id or scope_id an adjustment lands on "
+        "(--reconcile-adjust; anything else refuses, T-12-03)",
+    )
+    p_culvert.add_argument(
+        "--value",
+        help="adjustment value as a Decimal string (--reconcile-adjust; REC-02)",
+    )
+    p_culvert.add_argument(
+        "--role",
+        help="what the after-adjustment column is for (--reconcile-adjust): "
+        "display_only (default), design, purchase_base, reference_expected (D-03)",
+    )
+    p_culvert.add_argument(
+        "--note", help="basis note recorded with an adjustment (--reconcile-adjust)"
     )
     p_culvert.add_argument(
         "--reviewer", default=None, help="reviewer name for approval tokens (required)"

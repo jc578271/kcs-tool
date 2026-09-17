@@ -315,6 +315,8 @@ INTEGRATE_TOOLS = {
     "culvert_rule_approve",
     "culvert_rule_discover_kgm",
     "culvert_reconcile_propose",
+    "culvert_reconcile_approve",
+    "culvert_reconcile_adjust",
     "culvert_output_build",
     "pending",
     "host_probe",
@@ -350,6 +352,7 @@ PROPOSAL_APPROVE_NAMES = (
     "culvert_rule_propose",
     "culvert_rule_approve",
     "culvert_reconcile_propose",
+    "culvert_reconcile_approve",
 )
 
 

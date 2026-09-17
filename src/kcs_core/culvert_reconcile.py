@@ -699,3 +699,88 @@ def apply_adjustment(
     row["after_adjustment"] = _after_adjustment(row, amount)
     _write_json_atomic(rows_path(run_dir), payload)
     return payload
+
+
+def approve_group(
+    run_dir, group_id, reviewer, driver: str = "cli", row_ids=None
+) -> dict:
+    """The culvert_reconcile row over ONE group of rows (REC-02, D-04).
+
+    The token hashes `group_payload(group_id, members)` — the SAME content shape
+    `audit._current_hashes` and `op_pending` use — so editing any member
+    stale-dates this group and no other, and only this group's rows are touched.
+    `row_ids` deselects the rows the engineer did not keep: a deselected row stays
+    in rows.json with its own status (still pending), leaves the group hash, and
+    is re-selectable by a later call, so an unapproved member is never silently
+    counted. Rows.json is rewritten only when a selection actually changed."""
+    run_dir = Path(run_dir)
+    group_id = str(group_id or "")
+    if not group_id:
+        raise ReconcileError(
+            ["--group-id is required with --reconcile-approve (D-04)"]
+        )
+    payload = _load(rows_path(run_dir))
+    rows = (payload or {}).get("rows") or []
+    if not rows:
+        raise ReconcileError(
+            [
+                "no reconciliation rows to approve: propose them first "
+                "(kcs culvert --reconcile-propose; REC-02)"
+            ]
+        )
+    selected = None if row_ids is None else {str(r) for r in row_ids}
+    if selected is not None:
+        unknown = sorted(selected - {str(r.get("row_id") or "") for r in rows})
+        if unknown:
+            raise ReconcileError(
+                [
+                    f"no reconciliation row named {u!r} in rows.json; a group "
+                    "approval selects only rows that exist (D-04)"
+                    for u in unknown
+                ]
+            )
+    touched = False
+    for row in rows:
+        if str(row.get("group_id") or "") != group_id:
+            continue
+        kept = True if selected is None else str(row.get("row_id") or "") in selected
+        if row.get("group_selected") is not kept:
+            touched = True
+        row["group_selected"] = kept
+    members = group_slices(rows).get(group_id) or []
+    if not members:
+        raise ReconcileError(
+            [
+                f"group {group_id!r} has no selected row in rows.json; nothing "
+                "to approve (D-04)"
+            ]
+        )
+    if touched:
+        _write_json_atomic(rows_path(run_dir), payload)
+    content = group_payload(group_id, members)
+    kept_ids = sorted(str(r.get("row_id") or "") for r in members)
+    dropped = len([r for r in rows if str(r.get("group_id") or "") == group_id]) - len(
+        members
+    )
+    token = {
+        "group_id": group_id,
+        "row_ids": kept_ids,
+        "summary_hash": summary_hash(content),
+        "approved": True,
+        "gate": "culvert_reconcile",
+        "reviewer": reviewer,
+    }
+    token.update(
+        official_provenance(
+            "culvert_reconcile",
+            "culvert_reconcile_approve",
+            (
+                f"reconcile group {group_id} approved with {len(members)} row(s)"
+                + (f"; {dropped} row(s) deselected and still pending" if dropped else "")
+            ),
+            content,
+            reviewer,
+            driver=driver,
+        )
+    )
+    return token

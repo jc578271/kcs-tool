@@ -887,6 +887,48 @@ def culvert_output_build(run: str) -> str:
 
 
 @mcp.tool()
+def culvert_reconcile_approve(
+    run: str,
+    group_id: str,
+    reviewer: str,
+    row_ids: list[str] | str | None = None,
+) -> str:
+    """Approve ONE reconcile group into approvals.json (REC-02, D-04): the token
+    content-hashes that group's slice of run/culvert/reconcile/rows.json, so
+    editing any member stale-dates this group and only this group. row_ids KEEPS
+    only the rows the engineer names — a row left out is deselected, stays
+    pending and leaves the group hash. The official reviewer gate runs first and
+    there is no skip/force argument (D-14, T-12-04)."""
+    return _dumps(
+        ops.op_culvert_reconcile_approve(
+            run, group_id, reviewer, row_ids=row_ids, driver="mcp"
+        )
+    )
+
+
+@mcp.tool()
+def culvert_reconcile_adjust(
+    run: str,
+    row_id: str,
+    value: str,
+    reviewer: str | None = None,
+    note: str = "",
+    role: str = "display_only",
+) -> str:
+    """Record an approved adjustment in its OWN column on ONE named row (REC-02,
+    D-03): row_id is a row_id or the scope_id that addresses exactly one row —
+    anything else refuses the whole call (T-12-03). value is a Decimal string and
+    role names what the after-adjustment column is for (display_only, design,
+    purchase_base, reference_expected). Only rows.json is rewritten; takeoff
+    results are never touched and no ledger row is appended (D-11)."""
+    return _dumps(
+        ops.op_culvert_reconcile_adjust(
+            run, row_id, value, reviewer, note=note, role=role
+        )
+    )
+
+
+@mcp.tool()
 async def host_probe(run: str, ctx: Context, root: str | None = None) -> str:
     """Probe the connected client for MCP elicitation support and record the
     observation verbatim into runs/<run>/host_probe.json (MAP-07, D-02, D-11).
