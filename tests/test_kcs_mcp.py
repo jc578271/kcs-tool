@@ -318,6 +318,7 @@ INTEGRATE_TOOLS = {
     "culvert_reconcile_approve",
     "culvert_reconcile_adjust",
     "culvert_output_build",
+    "culvert_output_export",
     "culvert_purchase_compute",
     "culvert_reference_close",
     "culvert_reference_verify",

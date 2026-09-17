@@ -977,6 +977,21 @@ def culvert_reference_verify(run: str) -> str:
 
 
 @mcp.tool()
+def culvert_output_export(run: str, export_id: str) -> str:
+    """Export the staged workbooks of ONE export id to PDF and check them
+    (DOC-06, DOC-07): the host converts through office.export_pdf only (SaveAs
+    FileFormat 57) because the layout, print areas and DRAFT markers are already
+    on the workbook, and each PDF is read back with pymupdf against the workbook
+    it came from — DRAFT marker, Chưa giải list and at least one identity/material
+    token, so a silent host drop is an error and never a pass. The set is
+    selected by export_id, never by newest-file mtime; an existing pdf is
+    refused, no file is promoted and no approvals row is written — the
+    whole-set release gate is its own step and there is no skip/force argument
+    here or on the CLI (DOC-06, D-15, T-12-04)."""
+    return _dumps(ops.op_culvert_output_export(run, export_id))
+
+
+@mcp.tool()
 async def host_probe(run: str, ctx: Context, root: str | None = None) -> str:
     """Probe the connected client for MCP elicitation support and record the
     observation verbatim into runs/<run>/host_probe.json (MAP-07, D-02, D-11).

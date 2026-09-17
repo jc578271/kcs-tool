@@ -3649,3 +3649,49 @@ def op_culvert_output_build(run: str) -> dict:
         artifacts=[str(path) for path in written],
         checkpoints=checkpoints,
     )
+
+
+def op_culvert_output_export(run: str, export_id=None) -> dict:
+    """Export the staged workbooks of ONE export id to PDF and check them
+    (DOC-06, DOC-07).
+
+    The host converts through `office.export_pdf` only (SaveAs FileFormat 57,
+    the one working host API here): layout, print areas and DRAFT markers are
+    already ON the workbook, so nothing is re-imposed and the host is never
+    asked to render anything of its own. Each PDF is read back with pymupdf and
+    compared with the workbook it came from — DRAFT marker, Chưa giải list and
+    at least one identity/material token — so a silent host drop is an error,
+    not a pass. The set is selected by `--export-id`, never by newest-file
+    mtime. This is the export half only: it promotes no file, writes no
+    approvals row and leaves the release gate to its own step (D-15, T-12-04)."""
+    run_dir = resolve_run(run)
+    if not str(export_id or "").strip():
+        return envelope(
+            "error",
+            errors=[
+                "--export-id is required with --output-export: an export set is "
+                "selected by the id the build recorded, never by newest-file "
+                "mtime (DOC-06, Pitfall 8)"
+            ],
+        )
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        converted = culvert_output.export_workbooks_pdf(run_dir, export_id)
+        checks = [
+            {
+                "kind": item["kind"],
+                **culvert_output.content_check(item["xlsx"], item["pdf"]),
+            }
+            for item in converted
+        ]
+    except (OutputError, ReconcileError, TakeoffError, CulvertError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok",
+        data={"export_id": str(export_id), "files": converted, "checks": checks},
+        artifacts=[item["pdf"] for item in converted],
+    )

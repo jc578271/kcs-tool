@@ -24,6 +24,7 @@ from kcs_core.ops import (
     op_culvert_grid_propose,
     op_culvert_inventory,
     op_culvert_output_build,
+    op_culvert_output_export,
     op_culvert_purchase_compute,
     op_culvert_reconcile_adjust,
     op_culvert_reconcile_approve,
@@ -486,6 +487,8 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
         return render_envelope(op_culvert_reference_verify(args.run))
     if args.output_build:
         return render_envelope(op_culvert_output_build(args.run))
+    if args.output_export:
+        return render_envelope(op_culvert_output_export(args.run, args.export_id))
     if args.ocr_switch:
         return render_envelope(op_culvert_ocr_switch_propose(args.run, args.region_id))
     if args.ocr_grid:
@@ -1115,6 +1118,15 @@ def build_parser() -> argparse.ArgumentParser:
         "is unresolved and reports paused — there is no skip flag (DOC-07, D-16)",
     )
     culvert_action.add_argument(
+        "--output-export",
+        action="store_true",
+        help="export the staged workbooks of ONE --export-id to PDF through "
+        "Excel COM (SaveAs FileFormat 57) and read each PDF back with pymupdf "
+        "against the workbook it came from — DRAFT marker, Chưa giải list and an "
+        "identity token. An existing pdf is refused and nothing is promoted: the "
+        "release gate is its own step (DOC-06, DOC-07, D-15)",
+    )
+    culvert_action.add_argument(
         "--ocr-propose",
         action="store_true",
         help="OCR label proposals from a kept --region-id (PDF-07): one "
@@ -1181,6 +1193,13 @@ def build_parser() -> argparse.ArgumentParser:
         "(--edit-grid; D-06)",
     )
     p_culvert.add_argument("--evidence-id", help="culvert evidence id (approve/reject/edit)")
+    p_culvert.add_argument(
+        "--export-id",
+        default=None,
+        help="the export id the build recorded (run/culvert/output/staging/"
+        "<export_id>/export.json) — an export set is selected by THIS id, never "
+        "by newest-file mtime (--output-export; DOC-06, Pitfall 8)",
+    )
     p_culvert.add_argument(
         "--tessdata-dir",
         help="explicit tessdata directory (--ocr-propose; the per-user resolve "

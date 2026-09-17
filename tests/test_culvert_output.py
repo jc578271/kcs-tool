@@ -122,6 +122,64 @@ def _rows_run(tmp_path) -> Path:
     return run_dir
 
 
+def _write_purchase(run_dir) -> Path:
+    """A synthetic purchase.json beside the synthetic rows: one ok order row
+    (material C30 over the takeoff basis, 10 -> +10 % -> /6 -> ROUND_UP -> 2)
+    and one missing-rule row that must stay pending with a NULL quantity
+    (DOC-05, D-07). The writer copies this file and recomputes nothing."""
+    from kcs_core.culvert_reconcile import purchase_path
+
+    pending = {
+        "rule_id": None,
+        "material": "C30",
+        "spec": None,
+        "unit": "m3",
+        "basis": None,
+        "base_qty": None,
+        "waste_pct": None,
+        "gross_qty": None,
+        "stock_length": None,
+        "stock_unit": None,
+        "round_mode": None,
+        "round_step": None,
+        "purchase_qty": None,
+        "remainder": None,
+        "contributors": [],
+        "status": "pending",
+        "unresolved": ["no token_valid purchase rule table for this run"],
+    }
+    return _write_json(
+        purchase_path(run_dir),
+        {
+            "status": "pending",
+            "missing_rule": None,
+            "rows": [
+                {
+                    "rule_id": "p1",
+                    "material": "C30",
+                    "spec": "be tong",
+                    "unit": "m3",
+                    "basis": "takeoff",
+                    "base_qty": "10",
+                    "waste_pct": "10",
+                    "gross_qty": "11.0",
+                    "stock_length": "6",
+                    "stock_unit": "m",
+                    "round_mode": "ROUND_UP",
+                    "round_step": "1",
+                    "purchase_qty": "2",
+                    "remainder": "-1.0",
+                    "contributors": ["rc-C30-body-aaaa1111"],
+                    "status": "ok",
+                    "unresolved": [],
+                },
+                dict(pending),
+            ],
+            "pending": [dict(pending)],
+        },
+    )
+
+
 @pytest.mark.requires_excel
 def test_host_probe_oddheader_a3_print_area(tmp_path):
     """RESEARCH A1-A4 probe: an openpyxl-written `oddHeader`, a banner cell in
@@ -240,80 +298,11 @@ def test_doc04_purchase_workbook(tmp_path):
     )
 
     run_dir = _rows_run(tmp_path)
-    from kcs_core.culvert_reconcile import purchase_path
-
     with pytest.raises(OutputError) as refused:
         build_purchase_workbook(run_dir, draft=True)
     assert "purchase" in str(refused.value)  # names the missing artefact
 
-    _write_json(
-        purchase_path(run_dir),
-        {
-            "status": "pending",
-            "missing_rule": None,
-            "rows": [
-                {
-                    "rule_id": "p1",
-                    "material": "C30",
-                    "spec": "be tong",
-                    "unit": "m3",
-                    "basis": "takeoff",
-                    "base_qty": "10",
-                    "waste_pct": "10",
-                    "gross_qty": "11.0",
-                    "stock_length": "6",
-                    "stock_unit": "m",
-                    "round_mode": "ROUND_UP",
-                    "round_step": "1",
-                    "purchase_qty": "2",
-                    "remainder": "-1.0",
-                    "contributors": ["rc-C30-body-aaaa1111"],
-                    "status": "ok",
-                    "unresolved": [],
-                },
-                {
-                    "rule_id": None,
-                    "material": "C30",
-                    "spec": None,
-                    "unit": "m3",
-                    "basis": None,
-                    "base_qty": None,
-                    "waste_pct": None,
-                    "gross_qty": None,
-                    "stock_length": None,
-                    "stock_unit": None,
-                    "round_mode": None,
-                    "round_step": None,
-                    "purchase_qty": None,
-                    "remainder": None,
-                    "contributors": [],
-                    "status": "pending",
-                    "unresolved": ["no token_valid purchase rule table for this run"],
-                },
-            ],
-            "pending": [
-                {
-                    "rule_id": None,
-                    "material": "C30",
-                    "spec": None,
-                    "unit": "m3",
-                    "basis": None,
-                    "base_qty": None,
-                    "waste_pct": None,
-                    "gross_qty": None,
-                    "stock_length": None,
-                    "stock_unit": None,
-                    "round_mode": None,
-                    "round_step": None,
-                    "purchase_qty": None,
-                    "remainder": None,
-                    "contributors": [],
-                    "status": "pending",
-                    "unresolved": ["no token_valid purchase rule table for this run"],
-                },
-            ],
-        },
-    )
+    _write_purchase(run_dir)
 
     with pytest.raises(OutputError):
         build_purchase_workbook(
@@ -466,6 +455,25 @@ def test_doc06_no_xlsm_save(tmp_path):
             run_dir, run_dir / "culvert" / "output" / "out.xlsm", draft=True
         )
 
+    # the exporter is never pointed at a non-.xlsx staged file either: only the
+    # NEW output workbooks are converted, and no path here opens a template
+    from kcs_core.culvert_output import export_workbooks_pdf, staging_dir
+
+    staging = staging_dir(run_dir, "synthetic-1")
+    staging.mkdir(parents=True, exist_ok=True)
+    (staging / "export.json").write_text(
+        json.dumps(
+            {
+                "export_id": "synthetic-1",
+                "draft": True,
+                "files": [{"name": "out.xlsm", "kind": "quantity", "sha256": ""}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(OutputError):
+        export_workbooks_pdf(run_dir, "synthetic-1")
+
 
 def test_doc06_source_unchanged(tmp_path):
     """DOC-06: a full workbook build leaves every recorded source byte-identical
@@ -480,6 +488,77 @@ def test_doc06_source_unchanged(tmp_path):
     build_quantity_workbook(run_dir, draft=True)
     after = {p: sha256_file(Path(p)) for p in before}
     assert before == after
+
+
+def test_doc06_output_export_flags(tmp_path):
+    """DOC-06/D-15: both drivers reach the export through the SAME op — the CLI
+    has one --output-export switch and one --export-id selector, and neither
+    driver carries a skip/force/bypass escape (T-12-04)."""
+    flags = _cli_flags()
+    assert "--output-export" in flags and "--export-id" in flags
+    assert not [f for f in flags if "force" in f or "skip" in f or "bypass" in f]
+
+
+@pytest.mark.requires_excel
+def test_doc06_export_pdf_and_content_check(tmp_path):
+    """DOC-06/DOC-07/D-09: op_culvert_output_build then op_culvert_output_export
+    produce the two PDFs of ONE export id through office.export_pdf, and each
+    PDF is read back against the workbook it came from — the DRAFT marker, the
+    Chưa giải list and an identity token are ON the paper. The recorded set
+    carries all four file hashes, the sources stay byte-identical, and a second
+    export of the same set is refused rather than overwritten."""
+    _require_excel()
+    import pymupdf
+
+    from kcs_core.culvert_output import (
+        OutputError,
+        content_check,
+        export_workbooks_pdf,
+        staging_dir,
+    )
+    from kcs_core.ops import op_culvert_output_build, op_culvert_output_export
+    from kcs_core.run import sha256_file
+
+    run_dir = _rows_run(tmp_path)
+    _write_purchase(run_dir)
+    run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    before = {s["path"]: sha256_file(Path(s["path"])) for s in run["sources"]}
+
+    built = op_culvert_output_build(str(run_dir))
+    assert built["status"] == "paused", built
+    export_id = built["data"]["export_id"]
+    env = op_culvert_output_export(str(run_dir), export_id)
+    assert env["status"] == "ok", env
+    assert {c["kind"] for c in env["data"]["checks"]} == {"quantity", "purchase"}
+    assert all(
+        c["draft"] and c["unresolved"] and c["tokens"] for c in env["data"]["checks"]
+    )
+
+    staging = staging_dir(run_dir, export_id)
+    manifest = json.loads((staging / "export.json").read_text(encoding="utf-8"))
+    assert {f["kind"] for f in manifest["files"]} == {
+        "quantity",
+        "purchase",
+        "quantity-pdf",
+        "purchase-pdf",
+    }
+    for entry in manifest["files"]:
+        assert sha256_file(staging / entry["name"]) == entry["sha256"], entry
+
+    doc = pymupdf.open(str(staging / "quantity-DRAFT.pdf"))
+    try:
+        text = "\n".join(page.get_text() for page in doc)
+    finally:
+        doc.close()
+    folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    assert "DRAFT" in text  # the marker reaches paper, not only the file name
+    assert "rc-C30-body-aaaa1111" in text  # an identity of the workbook
+    assert "chua giai" in folded.lower()  # the unresolved list is printed too
+
+    assert {p: sha256_file(Path(p)) for p in before} == before  # D-09: read-only
+    with pytest.raises(OutputError):
+        export_workbooks_pdf(run_dir, export_id)  # never overwrite a pdf
+    assert content_check(staging / "purchase-DRAFT.xlsx", staging / "purchase-DRAFT.pdf")
 
 
 def test_doc07_draft_markers(tmp_path):

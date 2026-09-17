@@ -262,11 +262,29 @@ def _sheet(wb: Workbook, title: str, headers: list[str], draft: bool, first: boo
     return ws
 
 
+def _fit_columns(ws, max_width: int = 26) -> None:
+    """Widen each column to what it actually holds, capped.
+
+    D-11 asks for a main row whose reference code and locator can be checked ON
+    PAPER; at the default width Excel clips a code against its non-empty
+    neighbour, so the printed row could not be traced back to the appendix.
+    The cap keeps the sheet printable on one A3 page width (D-12: never shrink
+    the type to fit)."""
+    for column in ws.iter_cols():
+        letter = get_column_letter(column[0].column)
+        longest = max(
+            (len(str(cell.value)) for cell in column if cell.value is not None),
+            default=0,
+        )
+        ws.column_dimensions[letter].width = max(10, min(longest + 2, max_width))
+
+
 def _append(ws, table: list[list]) -> None:
     for line in table:
         ws.append(line)
     last_col = get_column_letter(max(ws.max_column, 1))
     ws.print_area = f"A1:{last_col}{max(ws.max_row, 1)}"
+    _fit_columns(ws)
 
 
 def _fill_tong_hop(rows: list[dict]) -> list[list]:
@@ -756,6 +774,14 @@ def export_workbooks_pdf(run_dir, export_id) -> list[dict]:
     converted = []
     for entry in staged:
         source = staging / str(entry.get("name"))
+        if source.suffix.lower() != ".xlsx":
+            raise OutputError(
+                [
+                    f"staged export {source.name!r} is not a .xlsx: this exporter "
+                    "converts only the NEW output workbooks, never a KCS template "
+                    "(T-12-01, DOC-06)"
+                ]
+            )
         pdf = source.with_suffix(".pdf")
         if pdf.exists():
             raise OutputError(
@@ -847,9 +873,9 @@ def content_check(xlsx_path, pdf_path) -> dict:
         unresolved = False
         if "Chưa giải" in wb.sheetnames:
             unresolved = any(
-                row and row[0] not in (None, "")
+                [cell for cell in row if cell not in (None, "")]
                 for row in wb["Chưa giải"].iter_rows(
-                    min_row=header_row + 1, max_col=1, values_only=True
+                    min_row=header_row + 1, values_only=True
                 )
             )
     finally:
