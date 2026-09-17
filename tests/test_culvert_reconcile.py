@@ -62,7 +62,9 @@ def _bvtc_cell(cell_id, binding, value, address="D4", conflict_group=None):
     return cell
 
 
-def _takeoff_line(scope_id, material, component, unit, qty, status="ok", rollup=None):
+def _takeoff_line(
+    scope_id, material, component, unit, qty, status="ok", rollup=None, roles=None
+):
     return {
         "scope_id": scope_id,
         "material": material,
@@ -75,7 +77,7 @@ def _takeoff_line(scope_id, material, component, unit, qty, status="ok", rollup=
         "dot_ids": [],
         "member_ids": [],
         "formula": "rect_lwh_n",
-        "roles": {},
+        "roles": dict(roles or {}),
         "parts": [],
         "note": "",
         "locator": {"kind": "synthetic"},
@@ -452,6 +454,50 @@ def test_rec_purchase_compute(tmp_path):
     adjusted = compute_purchase(run_dir)["rows"][0]
     assert adjusted["base_qty"] == "18"  # 12 + 6, the after-adjustment column
     assert adjusted["purchase_qty"] == "4"  # 19.8 / 6 rounded UP
+
+
+def test_rec_purchase_pending_names_the_missing_field(tmp_path):
+    """DOC-05 / D-07 / WR-02: a rule row that leaves a decision field unset
+    leaves the purchase row pending and NAMES that field — the order quantity
+    stays JSON null rather than becoming a 0 % default — and a takeoff line
+    carrying a procurement role is never copied as the base."""
+    from kcs_core.culvert_reconcile import compute_purchase
+    from kcs_core.result import write_approvals
+    from kcs_core.takeoff import approve_rule, propose_rule
+
+    run_dir = _agreed_run(tmp_path)
+    _propose(run_dir)
+    propose_rule(run_dir, "purchase", rules=[{**_PURCHASE_RULE, "waste_pct": None}])
+    write_approvals(run_dir, approve_rule(run_dir, "purchase", RV))
+    payload = compute_purchase(run_dir)
+    assert payload["status"] == "pending"
+    row = payload["rows"][0]
+    assert "waste_pct" in " ".join(row["unresolved"])
+    assert row["purchase_qty"] is None
+    assert row["remainder"] is None
+
+    # WR-02: a line carrying purchase_qty is never the design or takeoff base
+    wr02 = _culvert_run(
+        tmp_path / "wr02",
+        cells=[_bvtc_cell(f"{'a' * 8}-x-KL-D4", _BODY, "12")],
+        lines=[
+            _takeoff_line(
+                "c30-body-g1",
+                "C30",
+                "body",
+                "m3",
+                "12",
+                roles={"purchase_qty": "cul-purchase"},
+            )
+        ],
+    )
+    _propose(wr02)
+    propose_rule(wr02, "purchase", rules=[_PURCHASE_RULE])
+    write_approvals(wr02, approve_rule(wr02, "purchase", RV))
+    refused = compute_purchase(wr02)
+    assert refused["status"] == "pending"
+    assert "procurement" in " ".join(refused["rows"][0]["unresolved"])
+    assert refused["rows"][0]["purchase_qty"] is None
 
 
 # ---------------------------------------------------------------------------
