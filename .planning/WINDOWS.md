@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 9
+open_count: 13
 waived_count: 0
 fixed_count: 0
-total_count: 9
-last_updated: 2026-09-17T11:07:14.565Z
+total_count: 13
+last_updated: 2026-09-17T11:23:47.528Z
 ---
 
 # Broken Windows Ledger
@@ -24,6 +24,10 @@ last_updated: 2026-09-17T11:07:14.565Z
 | 7 | 12 | deviation | src/kcs_core/culvert_reconcile.py |  | PURCHASE_DECISION_FIELDS had to land in culvert_reconcile.py during Task 1: the Phase 11 CUL-04 source guard forbids the purchase vocabulary inside takeoff.py, so the surveyed row shape is named beside its reader instead | open |  | 2026-09-17T10:51:21.527Z |  |
 | 8 | 12 | deviation | src/kcs_core/ops.py |  | a second ReconcileError class (kcs_core.reconcile) shadowed the culvert one in ops.py imports, so culvert reconcile refusals (--reconcile-adjust and the new reference close) escaped as unhandled exceptions instead of envelopes; the earthwork handler is now qualified and the culvert one keeps the bare name (fixed in 12-04 Task 1, b43416c) | open |  | 2026-09-17T11:07:11.652Z |  |
 | 9 | 12 | deviation | src/kcs_core/culvert_reconcile.py |  | verify_reference RETURNS a preparing report (status/rows/blockers) instead of raising on a not-yet-closed set, because the 12-01 REC-03 Wave-0 body asserts report['status'] == 'preparing'; only a CLOSED set that diverges raises. The op maps preparing to a paused envelope (exit 2). The plan interfaces text said a preparing set raises | open |  | 2026-09-17T11:07:14.565Z |  |
+| 10 | 12 | deviation | src/kcs_core/culvert_output.py |  | build_quantity_workbook refuses a draft=True target whose name does not say DRAFT: the 12-01 test_doc04_quantity_workbook body requires OutputError for run/culvert/output/quantity.xlsx before it exists, and the plan's refusal list (existing path / xlsm / locked run) does not name this arm. It is the D-16 complement: a draft file may not carry an approved-looking name | open |  | 2026-09-17T11:23:42.634Z |  |
+| 11 | 12 | deviation | src/kcs_core/ops.py |  | op_culvert_output_build treats a MISSING run/culvert/reconcile/purchase.json as a DRAFT blocker (named in data.blockers) instead of an error, because the green 12-01 test_doc07_official_gate builds a run with no purchase artefact and requires status paused + draft true. The plan's 'output-build requires purchase.json' still holds: the purchase workbook is written ONLY when that file exists | open |  | 2026-09-17T11:23:46.875Z |  |
+| 12 | 12 | deviation | tests/test_culvert_output.py |  | the doc06 PDF+content-check contract lives in a NEW body (test_doc06_export_pdf_and_content_check) instead of being folded into the Wave-0 test_doc06_pdf_matches_workbook / test_doc06_source_unchanged, which keep their assertions byte-for-byte: those build a workbook directly, so there is no staged export.json for export_workbooks_pdf to read | open |  | 2026-09-17T11:23:47.199Z |  |
+| 13 | 12 | deviation | src/kcs_core/culvert_output.py |  | columns are widened to what they hold (capped at 26) because Excel clips a long reference code against its non-empty neighbour at the default width, so the printed main row could not be traced back to the appendix on paper (D-11). Found while checking the exported PDF text | open |  | 2026-09-17T11:23:47.528Z |  |
 
 ````json
 [
@@ -137,6 +141,58 @@ last_updated: 2026-09-17T11:07:14.565Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-17T11:07:14.565Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 10,
+    "kind": "deviation",
+    "phase": "12",
+    "file": "src/kcs_core/culvert_output.py",
+    "line": null,
+    "description": "build_quantity_workbook refuses a draft=True target whose name does not say DRAFT: the 12-01 test_doc04_quantity_workbook body requires OutputError for run/culvert/output/quantity.xlsx before it exists, and the plan's refusal list (existing path / xlsm / locked run) does not name this arm. It is the D-16 complement: a draft file may not carry an approved-looking name",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-17T11:23:42.634Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 11,
+    "kind": "deviation",
+    "phase": "12",
+    "file": "src/kcs_core/ops.py",
+    "line": null,
+    "description": "op_culvert_output_build treats a MISSING run/culvert/reconcile/purchase.json as a DRAFT blocker (named in data.blockers) instead of an error, because the green 12-01 test_doc07_official_gate builds a run with no purchase artefact and requires status paused + draft true. The plan's 'output-build requires purchase.json' still holds: the purchase workbook is written ONLY when that file exists",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-17T11:23:46.875Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 12,
+    "kind": "deviation",
+    "phase": "12",
+    "file": "tests/test_culvert_output.py",
+    "line": null,
+    "description": "the doc06 PDF+content-check contract lives in a NEW body (test_doc06_export_pdf_and_content_check) instead of being folded into the Wave-0 test_doc06_pdf_matches_workbook / test_doc06_source_unchanged, which keep their assertions byte-for-byte: those build a workbook directly, so there is no staged export.json for export_workbooks_pdf to read",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-17T11:23:47.199Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 13,
+    "kind": "deviation",
+    "phase": "12",
+    "file": "src/kcs_core/culvert_output.py",
+    "line": null,
+    "description": "columns are widened to what they hold (capped at 26) because Excel clips a long reference code against its non-empty neighbour at the default width, so the printed main row could not be traced back to the appendix on paper (D-11). Found while checking the exported PDF text",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-17T11:23:47.528Z",
     "resolved_at": null,
     "milestone": "v1.1"
   }

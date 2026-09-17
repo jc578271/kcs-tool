@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 12
 current_phase_name: Reconciliation and Controlled Outputs
-current_plan: 5
+current_plan: 6
 status: executing
-stopped_at: Completed 12-04-PLAN.md
-last_updated: "2026-09-17T11:07:56.587Z"
+stopped_at: Completed 12-05-PLAN.md
+last_updated: "2026-09-17T11:24:49.657Z"
 last_activity: 2026-09-17
 last_activity_desc: Phase 12 execution started
-state_head: 8ef7ac6b43da5f3211bae97b4710b70b048a570d
+state_head: 97828ff893cc861076d1291d94cc7787798a34a7
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 29
-  completed_plans: 27
+  completed_plans: 28
   percent: 67
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-09-17)
 ## Current Position
 
 Phase: 12 (Reconciliation and Controlled Outputs) — EXECUTING
-Current Plan: 5
+Current Plan: 6
 Total Plans in Phase: 6
 Current Phase: 12
 Status: Ready to execute
@@ -136,6 +136,7 @@ Progress: [███████░░░] 67% (milestone v1.1)
 | Phase 12 P02 | 21m | 3 tasks | 6 files |
 | Phase 12 P03 | 10 min | 3 tasks | 8 files |
 | Phase 12 P04 | 15m | 3 tasks | 7 files |
+| Phase 12 P05 | 11m | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -336,6 +337,11 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 12]: The culvert reference set closes as ONE versioned artefact over the whole mandatory scope: a pending/conflict row, a missing effective decision or an unpinned expected keeps it preparing, because a partial golden is not a golden (REC-03, D-13)
 - [Phase 12]: An expected value is the approved BVTC design value (or the after-adjustment column when a decision declares role reference_expected) plus a locator and the source sha256 it was read from; a filename, a purchase count and an unresolved conflict are never authority
 - [Phase 12]: Closing the reference is D-15 step 1 only: gate culvert_reference keyed culvert:reference, no culvert_release row, no file promotion, and the culvert audit stays blocked until the set is closed AND its token still hashes the payload
+- [Phase 12]: 12-05: the purchase book COPIES reconcile/purchase.json and refuses a run that has none, by name — a writer that recomputed would be a second numeric path (D-05, D-09)
+- [Phase 12]: 12-05: a missing purchase.json keeps the whole export DRAFT and is named in data.blockers instead of raising, so the set says what it is missing (D-14)
+- [Phase 12]: 12-05: DRAFT is written four ways and the FILE NAME may not contradict it — a draft build refuses a target whose stem does not say DRAFT (D-16)
+- [Phase 12]: 12-05: one export id describes four files through staging/<export_id>/export.json (export_id, draft flag, per-file sha256), selected by id and hash, never by mtime (Pitfall 8)
+- [Phase 12]: 12-05: columns are widened to their content (capped) because Excel clips a long reference code against its neighbour, which made the printed main row untraceable on paper (D-11)
 
 ### Pending Todos
 
@@ -380,6 +386,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-17T11:07:56.525Z
-Stopped at: Completed 12-04-PLAN.md
+Last session: 2026-09-17T11:24:49.594Z
+Stopped at: Completed 12-05-PLAN.md
 Resume file: None
