@@ -997,13 +997,13 @@ def test_doc07_promote_by_export_id(tmp_path):
 
 
 def test_doc07_release_two_step_token(tmp_path):
-    """DOC-07 / D-15: step 1 licenses nothing. Without a `culvert_release`
-    decision over the staged set's OWN hashes the release is paused, writes no
-    accepted file and no ledger row; the step-2 decision over those exact hashes
-    releases the whole set; rewriting one staged member stale-dates it again."""
+    """DOC-07 / D-15: step 1 licenses nothing, and step 2 is the release op's own
+    decision over the staged set's OWN hashes — with no planted ledger row the
+    first release writes that decision and promotes the whole set, and rewriting
+    one staged member stale-dates it again."""
     from kcs_core.audit import _current_hashes, _decision_key, classify_decisions
     from kcs_core.ops import op_culvert_output_release
-    from kcs_core.profile import summary_hash
+    from kcs_core.profile import summary_hash, token_valid
 
     run_dir = _releasable_run(tmp_path, release_token=False)
     staging = run_dir / "culvert" / "output" / "staging" / "export-A"
@@ -1011,26 +1011,19 @@ def test_doc07_release_two_step_token(tmp_path):
     payload = _release_payload("export-A", manifest)
     accepted = run_dir / "culvert" / "output" / "export-A"
 
-    env = op_culvert_output_release(str(run_dir), "export-A", "Tran Thi Lan")
-    assert env["status"] == "paused"
-    assert any("step 2" in reason for reason in env["data"]["blockers"])
-    assert env["data"]["files"] == [e["name"] for e in sorted(manifest["files"], key=lambda e: e["name"])]
-    assert not accepted.exists()
-    ledger = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
-    assert not [row for row in ledger if row.get("gate") == "culvert_release"]
-
-    decision = _token(
-        "culvert_release",
-        payload,
-        export_id="export-A",
-        action="culvert_output_release",
-        canonical_payload=payload,
-    )
-    _write_json(run_dir / "approvals.json", ledger + [decision])
-    assert _decision_key("approvals", decision) == "culvert:release:export-A"
+    # No planted row: the op writes the step-2 decision itself and releases.
     env = op_culvert_output_release(str(run_dir), "export-A", "Tran Thi Lan")
     assert env["status"] == "ok", env
     assert (accepted / "export.json").is_file()
+    written = [
+        row
+        for row in json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+        if row.get("gate") == "culvert_release"
+    ]
+    assert len(written) == 1
+    decision = written[0]
+    assert token_valid(decision, payload)
+    assert _decision_key("approvals", decision) == "culvert:release:export-A"
 
     # A re-export rewrites one member: the decision no longer covers the set.
     assert _current_hashes(run_dir)["culvert:release:export-A"] == summary_hash(payload)
