@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 12
 current_phase_name: Reconciliation and Controlled Outputs
-current_plan: 6
+current_plan: 7
 status: executing
-stopped_at: Completed 12-06-PLAN.md
-last_updated: "2026-09-17T13:06:51.047Z"
+stopped_at: Completed 12-07-PLAN.md
+last_updated: "2026-09-17T15:05:31.341Z"
 last_activity: 2026-09-17
 last_activity_desc: Phase 12 execution started
-state_head: 3f36330ccbe7aa0469b387f9198f42b1c5f134db
+state_head: dd55d322afa74ce710a8c54356241eafe5ab123e
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 30
-  completed_plans: 29
+  completed_plans: 30
   percent: 67
 ---
 
@@ -30,8 +30,8 @@ See: .planning/PROJECT.md (updated 2026-09-17)
 
 ## Current Position
 
-Phase: 12 (Reconciliation and Controlled Outputs) — READY TO EXECUTE
-Current Plan: 6
+Phase: 12 (Reconciliation and Controlled Outputs) — EXECUTING
+Current Plan: 7
 Total Plans in Phase: 7
 Current Phase: 12
 Status: Ready to execute
@@ -138,6 +138,7 @@ Progress: [███████░░░] 67% (milestone v1.1)
 | Phase 12 P04 | 15m | 3 tasks | 7 files |
 | Phase 12 P05 | 11m | 3 tasks | 6 files |
 | Phase 12 P06 | 21m | 3 tasks | 8 files |
+| Phase 12 P07 | 10 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -346,6 +347,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 12]: release is ONE decision over the bytes of a whole staged set: the culvert_release token hashes {export_id, four sha256}, so a re-export of any member stale-dates it instead of licensing bytes it never saw (D-15 step 2)
 - [Phase 12]: promote_set asks audit.audit_payload (read-only) for the accepted/draft verdict instead of build_audit: writing run/audit.json first would leave an immutable accepted audit for a set that then failed to promote
 - [Phase 12]: the audit's culvert gate is keyed culvert:release:{export_id} BEFORE the areas:confirm fall-through, and _culvert_blockers delegates to culvert_output so the pack and the release op can never disagree about OFFICIAL (Pitfall 6)
+- [Phase 12]: 12-07: draft_blockers owns the workbook DRAFT flag (unresolved rows / unclosed-or-stale reference / unsettled purchase); the audit pack's accepted-condition list stays in audit.py and never gates a workbook (D-16)
+- [Phase 12]: 12-07: the release pre-check runs official_blockers(require_token=False); promote_set and audit._culvert_blockers keep the default True, so exactly one call site relaxes the step-2 requirement (D-15)
+- [Phase 12]: 12-07: op_culvert_output_release sets summary_hash(release_payload) on its own culvert_release row (official_provenance unchanged); profile.token_valid reads the dict hash field with .get, so a hashless approved row fails closed (D-15)
 
 ### Pending Todos
 
@@ -390,6 +394,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-17T11:44:49.783Z
-Stopped at: Completed 12-06-PLAN.md
+Last session: 2026-09-17T15:05:31.274Z
+Stopped at: Completed 12-07-PLAN.md
 Resume file: None
