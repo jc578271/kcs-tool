@@ -188,7 +188,7 @@ Plans:
   4. Kỹ sư xuất workbook XLSX mới chứa bảng khối lượng theo cấu kiện/vật liệu và bảng đối chiếu có đơn vị, công thức/toán hạng hoặc tham chiếu audit cùng locator nguồn, xuất riêng bảng vật tư/đặt hàng từ cơ sở thiết kế hoặc bóc tách đã chọn và duyệt (ghi rõ hao hụt, chiều dài thanh/ống thương phẩm, làm tròn số mua và đơn vị), rồi xuất PDF đúng nội dung workbook đầu ra bằng Excel COM bảo toàn vùng in — nguồn và các đầu ra đã chấp thuận trước đó không bị ghi đè, số mua không thay thế khối lượng thiết kế/bóc tách
   5. Kỹ sư thấy DRAFT có watermark và danh sách chưa giải ngay trong workbook/PDF khi còn vấn đề, và OFFICIAL chỉ được phát hành khi toàn bộ phạm vi bắt buộc có dữ liệu, quyết định hiện hành và kiểm tra đạt; số thiếu không biến thành 0, các dòng chưa giải không bị bỏ để giả tổng đầy đủ, và CLI/MCP không có đường bỏ qua cổng này; audit pack cống cho phép truy mỗi số ra hash nguồn, trang/vùng/ô, cấu kiện, toán hạng, công thức, chuyển đơn vị, làm tròn và quyết định duyệt, đánh giá đầy đủ theo domain cống mà không đòi fixture K95/K98 không liên quan nhưng vẫn giữ các kiểm tra an toàn dùng chung
 
-**Plans:** 8/8 plans executed
+**Plans:** 9 plans
 
 **Wave 1**
 
@@ -221,6 +221,10 @@ Plans:
 **Wave 8** *(gap closure, blocked on Wave 7)*
 
 - [x] 12-08-PLAN.md — Unsettled purchase pending/status keeps DRAFT and blocks OFFICIAL (DOC-07)
+
+**Wave 9** *(gap closure, blocked on Wave 8)*
+
+- [ ] 12-09-PLAN.md — Stale purchase rule after re-approve keeps DRAFT and blocks OFFICIAL (DOC-07)
 
 ### Phase 13: Independent Acceptance and AGY E2E
 
