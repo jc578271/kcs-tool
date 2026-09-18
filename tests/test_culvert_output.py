@@ -888,6 +888,127 @@ def test_doc07_driver_path_release(tmp_path):
     assert token_valid(written[0], payload)
 
 
+def test_doc07_driver_path_pending_purchase_sentinel(tmp_path):
+    """DOC-07 / D-08 / D-14 / D-16: an engineer who computed purchase too early —
+    no ok demand, no approved purchase rule — and then settled every OTHER
+    condition without recomputing still cannot reach OFFICIAL. compute_purchase
+    records the no-rule sentinel in `pending` only (rows stays empty), so the
+    DRAFT and release predicates must read the file-level status and the pending
+    set, not rows alone. This body never calls `_purchase_ok` and never
+    recomputes purchase after the rule is approved: that is the hole it pins."""
+    from kcs_core.culvert_output import draft_blockers, record_export, staging_dir
+    from kcs_core.culvert_reconcile import compute_purchase
+    from kcs_core.ops import op_culvert_output_build, op_culvert_output_release
+
+    run_dir = _rows_run(tmp_path)
+    # (a) only the pending headwall is on the table: no ok demand at all.
+    _write_json(
+        run_dir / "culvert" / "reconcile" / "rows.json",
+        {
+            "status": "proposed",
+            "rows": [
+                _row(
+                    "rc-C30-headwall-bbbb2222",
+                    "rcg-bbbb2222",
+                    "headwall",
+                    "c30-headwall-g1",
+                    None,
+                    "2",
+                    "pending",
+                    [
+                        "BVTC side missing: no bound BVTC cell for this identity "
+                        "(REC-01)"
+                    ],
+                )
+            ],
+        },
+    )
+
+    # (b) no approved rule table and no ok demand: the sentinel lands in pending.
+    payload = compute_purchase(run_dir)
+    assert payload["rows"] == [], payload
+    assert payload["status"] == "pending", payload
+    assert payload["pending"], payload
+    assert any(
+        "no token_valid purchase rule table" in " ".join(entry.get("unresolved") or [])
+        for entry in payload["pending"]
+    ), payload
+
+    # (c) settle the quantity side so no reconcile row can be the blocker.
+    _write_json(
+        run_dir / "culvert" / "reconcile" / "rows.json",
+        {
+            "status": "proposed",
+            "rows": [
+                _row(
+                    "rc-C30-body-aaaa1111",
+                    "rcg-aaaa1111",
+                    "body",
+                    "c30-body-g1",
+                    "10",
+                    "10",
+                    "ok",
+                    [],
+                )
+            ],
+        },
+    )
+    # (d) step 1 closed and current, every rule table approved — purchase.json is
+    #     left exactly as compute_purchase wrote it, never recomputed.
+    reference = {
+        "status": "closed",
+        "version": "synthetic-1",
+        "rows": [],
+        "mandatory_scope": {"components": [], "row_ids": []},
+    }
+    _write_json(run_dir / "culvert" / "reference.json", reference)
+    ledger = [_token("culvert_reference", reference)]
+    for kind, rules in (
+        ("purchase", [{"rule_id": "p1", "material": "C30", "basis": "takeoff"}]),
+        ("conversion", [{"rule_id": "cv1", "unit": "m3"}]),
+        ("rounding", [{"rule_id": "rd1", "places": 2, "mode": "ROUND_HALF_UP"}]),
+    ):
+        table = {"kind": kind, "rules": rules}
+        _write_json(run_dir / "culvert" / "rules" / f"{kind}.json", table)
+        ledger.append(_token("culvert_rule", table, kind=kind))
+    _write_json(run_dir / "approvals.json", ledger)
+
+    # (e) an unsettled purchase table keeps the whole build DRAFT.
+    built = op_culvert_output_build(str(run_dir))
+    assert built["status"] == "paused", built
+    assert built["data"]["draft"] is True, built
+    export_id = built["data"]["export_id"]
+    staging = staging_dir(run_dir, export_id)
+    assert (staging / "purchase-DRAFT.xlsx").is_file()
+    reasons = draft_blockers(run_dir)
+    assert reasons, "an unsettled purchase pending/status is not a draft reason"
+    assert any(
+        "no token_valid purchase rule table" in reason or "pending" in reason
+        for reason in reasons
+    ), reasons
+
+    # (f) the PDF half is host-faked; the recorded set keeps the build's own flag.
+    _pdf(staging / "quantity.pdf", "Chua giai rc-C30-body-aaaa1111")
+    _pdf(staging / "purchase.pdf", "ROUND_UP takeoff C30")
+    record_export(
+        run_dir,
+        export_id,
+        draft=bool(built["data"]["draft"]),
+        names={"quantity.pdf": "quantity-pdf", "purchase.pdf": "purchase-pdf"},
+    )
+
+    # (g) and it cannot be promoted OFFICIAL.
+    env = op_culvert_output_release(str(run_dir), export_id, "Tran Thi Lan")
+    assert env["status"] == "paused", env
+    assert not (run_dir / "culvert" / "output" / export_id / "export.json").exists()
+    written = [
+        row
+        for row in json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+        if row.get("gate") == "culvert_release"
+    ]
+    assert written == []
+
+
 def test_doc07_token_valid_missing_hash():
     """DOC-07 / D-15 / T-12-05: a ledger dict that carries no stored hash field
     fails CLOSED — an approved row over nothing licenses nothing and the lookup
