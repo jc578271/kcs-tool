@@ -1094,6 +1094,38 @@ def reference_blockers(run_dir) -> list[str]:
     return []
 
 
+def _purchase_unsettled(purchase: dict) -> list[str]:
+    """Why a PRESENT purchase table is unsettled (DOC-07, D-08, D-16).
+
+    One home for the pending set `build_purchase_workbook` already lists on Chưa
+    giải, shared by `draft_blockers` and `official_blockers` so the two cannot
+    drift: a file-level status other than `ok` (missing or empty counts) plus
+    every row OR pending entry whose status is not `ok`. `compute_purchase`
+    records the no-approved-rule sentinel in `pending` only — `rows` stays empty
+    when there is no ok demand — so a rows-only walk lets an unsettled table
+    build a non-DRAFT set and promote the whole set OFFICIAL."""
+    reasons: list[str] = []
+    status = str(purchase.get("status") or "")
+    if status != "ok":
+        reasons.append(
+            "purchase table status is "
+            + (status or "missing")
+            + ": unsettled purchase quantities keep the set DRAFT and out of "
+            "OFFICIAL (DOC-07, D-08, D-16)"
+        )
+    for row in list(purchase.get("rows") or []) + list(purchase.get("pending") or []):
+        if not isinstance(row, dict) or str(row.get("status") or "") == "ok":
+            continue
+        reasons.append(
+            "purchase group "
+            + str(row.get("rule_id") or row.get("material") or "(unnamed)")
+            + " is pending: "
+            + ("; ".join(row.get("unresolved") or []) or "no reason recorded")
+            + " — one settled group never licenses the whole table (D-08)"
+        )
+    return reasons
+
+
 def draft_blockers(run_dir) -> list[str]:
     """Why the workbook set is a DRAFT (DOC-07, D-16).
 
@@ -1113,15 +1145,7 @@ def draft_blockers(run_dir) -> list[str]:
             "workbook can be staged (DOC-05, D-09)"
         )
     else:
-        for row in purchase.get("rows") or []:
-            if str(row.get("status") or "") != "ok":
-                reasons.append(
-                    "purchase group "
-                    + str(row.get("rule_id") or row.get("material") or "(unnamed)")
-                    + " is pending: "
-                    + ("; ".join(row.get("unresolved") or []) or "no reason recorded")
-                    + " — one settled group never licenses the whole table (D-08)"
-                )
+        reasons.extend(_purchase_unsettled(purchase))
     rows = _load_json(run_dir / "culvert" / "reconcile" / "rows.json")
     if not isinstance(rows, dict):
         reasons.append(
@@ -1185,11 +1209,11 @@ def official_blockers(run_dir, export_id, *, require_token: bool = True) -> list
     the audit builder can call it (D-03).
 
     A member whose bytes moved, a set that is missing a member, a DRAFT set, an
-    ungrounded purchase table, ONE pending purchase group (D-08), a missing
-    purchase artefact, a PDF that is not the printed form of its workbook, or a
-    missing step-2 decision: each is named, none is replaced by a zero or a
-    default, and an earthwork golden is never demanded of a culvert set (AUD-03,
-    Pitfall 1).
+    ungrounded purchase table, an unsettled purchase table or ONE pending
+    purchase group (D-08), a missing purchase artefact, a PDF that is not the
+    printed form of its workbook, or a missing step-2 decision: each is named,
+    none is replaced by a zero or a default, and an earthwork golden is never
+    demanded of a culvert set (AUD-03, Pitfall 1).
 
     `require_token=False` drops ONLY the missing-step-2 reason: the release op
     runs the pre-check for the decision it is about to write, and demanding that
@@ -1227,15 +1251,7 @@ def official_blockers(run_dir, export_id, *, require_token: bool = True) -> list
             "(DOC-05, D-09)"
         )
     else:
-        for row in purchase.get("rows") or []:
-            if str(row.get("status") or "") != "ok":
-                reasons.append(
-                    "purchase group "
-                    + str(row.get("rule_id") or row.get("material") or "(unnamed)")
-                    + " is pending: "
-                    + ("; ".join(row.get("unresolved") or []) or "no reason recorded")
-                    + " — one settled group never licenses the whole table (D-08)"
-                )
+        reasons.extend(_purchase_unsettled(purchase))
     try:
         entries = staged_entries(run_dir, export_id)
     except OutputError as e:
