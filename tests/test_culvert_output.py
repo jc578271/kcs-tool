@@ -1009,6 +1009,143 @@ def test_doc07_driver_path_pending_purchase_sentinel(tmp_path):
     assert written == []
 
 
+def test_doc07_driver_path_stale_purchase_rule(tmp_path):
+    """DOC-07 / D-08 / D-14 / D-16: a purchase table computed under a purchase rule
+    that has since been RE-APPROVED with a different decision field is still an
+    unsettled table. The engineer re-proposes and re-approves the SAME rule_id with
+    one field changed (waste_pct 10 -> 0) and never recomputes, so purchase.json
+    keeps the old digits — nothing in the artefact says it is stale. The DRAFT and
+    OFFICIAL predicates must therefore compare the persisted ok row against the
+    table that is approved NOW. This body never calls `_purchase_ok` (that fixture
+    plants a settled table matching the OLD fields) and never recomputes purchase
+    after the re-approve: that is the hole it pins."""
+    from kcs_core.culvert_output import draft_blockers, record_export, staging_dir
+    from kcs_core.culvert_reconcile import compute_purchase
+    from kcs_core.ops import (
+        op_culvert_output_build,
+        op_culvert_output_release,
+        op_culvert_rule_approve,
+        op_culvert_rule_propose,
+    )
+
+    run_dir = _rows_run(tmp_path)
+    # (a) only the ok body is on the table, so quantity cannot be the blocker.
+    _write_json(
+        run_dir / "culvert" / "reconcile" / "rows.json",
+        {
+            "status": "proposed",
+            "rows": [
+                _row(
+                    "rc-C30-body-aaaa1111",
+                    "rcg-aaaa1111",
+                    "body",
+                    "c30-body-g1",
+                    "10",
+                    "10",
+                    "ok",
+                    [],
+                )
+            ],
+        },
+    )
+
+    # (b) step 1 closed and current, conversion/rounding approved. No purchase
+    #     table is planted: it is proposed and approved below, the way an engineer
+    #     actually grounds a rule (D-07).
+    reference = {
+        "status": "closed",
+        "version": "synthetic-1",
+        "rows": [],
+        "mandatory_scope": {"components": [], "row_ids": []},
+    }
+    _write_json(run_dir / "culvert" / "reference.json", reference)
+    ledger = [_token("culvert_reference", reference)]
+    for kind, rules in (
+        ("conversion", [{"rule_id": "cv1", "unit": "m3"}]),
+        ("rounding", [{"rule_id": "rd1", "places": 2, "mode": "ROUND_HALF_UP"}]),
+    ):
+        table = {"kind": kind, "rules": rules}
+        _write_json(run_dir / "culvert" / "rules" / f"{kind}.json", table)
+        ledger.append(_token("culvert_rule", table, kind=kind))
+    _write_json(run_dir / "approvals.json", ledger)
+
+    # (c) a FULL p1: every PURCHASE_DECISION_FIELDS value is grounded, so
+    #     compute_purchase writes an ok row instead of a pending one. A pending
+    #     row here would mean the fixture had not isolated this gap (D-07).
+    p1 = {
+        "rule_id": "p1",
+        "material": "C30",
+        "spec": "be tong",
+        "unit": "m3",
+        "basis": "takeoff",
+        "waste_pct": "10",
+        "stock_length": "6",
+        "stock_unit": "m",
+        "round_mode": "ROUND_UP",
+        "round_step": "1",
+    }
+    proposed = op_culvert_rule_propose(str(run_dir), "purchase", rules=[dict(p1)])
+    assert proposed["status"] == "ok", proposed
+    approved = op_culvert_rule_approve(str(run_dir), "purchase", "Tran Thi Lan")
+    assert approved["status"] == "ok", approved
+
+    # (d) the table is computed and settled under p1.
+    payload = compute_purchase(run_dir)
+    assert payload["status"] == "ok", payload
+    assert payload["pending"] == [], payload
+    assert [
+        (row["status"], row["waste_pct"], row["purchase_qty"])
+        for row in payload["rows"]
+    ] == [("ok", "10", "2")], payload
+
+    # (e) the SAME rule_id is re-approved with ONE decision field changed, and
+    #     purchase is never recomputed. waste 0 with stock 6 still rounds to the
+    #     same 2, so the disagreement — not a changed digit — is the gap.
+    reproposed = op_culvert_rule_propose(
+        str(run_dir), "purchase", rules=[{**p1, "waste_pct": "0"}]
+    )
+    assert reproposed["status"] == "ok", reproposed
+    reapproved = op_culvert_rule_approve(str(run_dir), "purchase", "Tran Thi Lan")
+    assert reapproved["status"] == "ok", reapproved
+    stored = json.loads(
+        (run_dir / "culvert" / "reconcile" / "purchase.json").read_text(encoding="utf-8")
+    )
+    assert stored["rows"][0]["waste_pct"] == "10", stored  # never rewritten
+
+    # (f) the re-approve left a current culvert_rule token over the NEW table; the
+    #     reference/conversion/rounding tokens from (b) still stand.
+    # (g) the whole build stays DRAFT and names the superseded table.
+    built = op_culvert_output_build(str(run_dir))
+    assert built["status"] == "paused", built
+    assert built["data"]["draft"] is True, built
+    export_id = built["data"]["export_id"]
+    staging = staging_dir(run_dir, export_id)
+    assert (staging / "purchase-DRAFT.xlsx").is_file()
+    reasons = draft_blockers(run_dir)
+    assert any("different purchase rule table" in reason for reason in reasons), reasons
+
+    # (h) the PDF half is host-faked; the recorded set keeps the build's own flag.
+    _pdf(staging / "quantity.pdf", "Chua giai rc-C30-body-aaaa1111")
+    _pdf(staging / "purchase.pdf", "ROUND_UP takeoff C30")
+    record_export(
+        run_dir,
+        export_id,
+        draft=bool(built["data"]["draft"]),
+        names={"quantity.pdf": "quantity-pdf", "purchase.pdf": "purchase-pdf"},
+    )
+
+    # (i) and the whole set cannot be promoted OFFICIAL.
+    env = op_culvert_output_release(str(run_dir), export_id, "Tran Thi Lan")
+    assert env["status"] == "paused", env
+    assert not (run_dir / "culvert" / "output" / export_id / "export.json").exists()
+    written = [
+        row
+        for row in json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+        if row.get("gate") == "culvert_release"
+    ]
+    assert written == []
+
+
 def test_doc07_token_valid_missing_hash():
     """DOC-07 / D-15 / T-12-05: a ledger dict that carries no stored hash field
     fails CLOSED — an approved row over nothing licenses nothing and the lookup
