@@ -1094,16 +1094,21 @@ def reference_blockers(run_dir) -> list[str]:
     return []
 
 
-def _purchase_unsettled(purchase: dict) -> list[str]:
+def _purchase_unsettled(purchase: dict, current_table: dict | None) -> list[str]:
     """Why a PRESENT purchase table is unsettled (DOC-07, D-08, D-16).
 
     One home for the pending set `build_purchase_workbook` already lists on Chưa
     giải, shared by `draft_blockers` and `official_blockers` so the two cannot
-    drift: a file-level status other than `ok` (missing or empty counts) plus
-    every row OR pending entry whose status is not `ok`. `compute_purchase`
-    records the no-approved-rule sentinel in `pending` only — `rows` stays empty
-    when there is no ok demand — so a rows-only walk lets an unsettled table
-    build a non-DRAFT set and promote the whole set OFFICIAL."""
+    drift: a file-level status other than `ok` (missing or empty counts), every
+    row OR pending entry whose status is not `ok`, and — when `current_table`
+    is the approved purchase rule table — every persisted `ok` row whose
+    `PURCHASE_DECISION_FIELDS` no longer agree with the rule that is approved
+    NOW. `compute_purchase` records the no-approved-rule sentinel in `pending`
+    only — `rows` stays empty when there is no ok demand — so a rows-only walk
+    lets an unsettled table build a non-DRAFT set and promote the whole set
+    OFFICIAL. Re-approving a corrected rule does not rewrite purchase.json, so
+    the field comparison against the current table is the only thing that can
+    see a superseded order number (D-08)."""
     reasons: list[str] = []
     status = str(purchase.get("status") or "")
     if status != "ok":
@@ -1123,6 +1128,30 @@ def _purchase_unsettled(purchase: dict) -> list[str]:
             + ("; ".join(row.get("unresolved") or []) or "no reason recorded")
             + " — one settled group never licenses the whole table (D-08)"
         )
+    if isinstance(current_table, dict):
+        from kcs_core.culvert_reconcile import PURCHASE_DECISION_FIELDS
+
+        rules = {
+            str(rule.get("rule_id") or ""): rule
+            for rule in current_table.get("rules") or []
+            if isinstance(rule, dict)
+        }
+        for row in purchase.get("rows") or []:
+            if not isinstance(row, dict) or str(row.get("status") or "") != "ok":
+                continue
+            rule = rules.get(str(row.get("rule_id") or ""))
+            if rule is not None and all(
+                str(row.get(field) or "") == str(rule.get(field) or "")
+                for field in PURCHASE_DECISION_FIELDS
+            ):
+                continue
+            reasons.append(
+                "purchase group "
+                + str(row.get("rule_id") or row.get("material") or "(unnamed)")
+                + " was computed under a different purchase rule table than the one "
+                "now approved: recompute it with kcs culvert --purchase-compute "
+                "before this set can leave DRAFT (DOC-05, D-07, D-08)"
+            )
     return reasons
 
 
@@ -1130,11 +1159,12 @@ def draft_blockers(run_dir) -> list[str]:
     """Why the workbook set is a DRAFT (DOC-07, D-16).
 
     Draft is unresolved quantities, an unclosed/stale reference set and unsettled
-    purchase quantities — never "this run has not been released yet". The
-    release conditions (`official_blockers`, a released export id) and the audit
-    pack's accepted list are deliberately NOT here: they are what the audit
-    reports, not what a workbook marks, and using them would deadlock the driver
-    path (D-14, D-16)."""
+    purchase quantities — including an order table computed under a purchase rule
+    that has since been re-approved with different decision fields — never "this
+    run has not been released yet". The release conditions (`official_blockers`, a
+    released export id) and the audit pack's accepted list are deliberately NOT
+    here: they are what the audit reports, not what a workbook marks, and using
+    them would deadlock the driver path (D-14, D-16)."""
     run_dir = Path(run_dir)
     reasons = reference_blockers(run_dir)
     purchase = _load_json(run_dir / "culvert" / "reconcile" / "purchase.json")
@@ -1145,7 +1175,9 @@ def draft_blockers(run_dir) -> list[str]:
             "workbook can be staged (DOC-05, D-09)"
         )
     else:
-        reasons.extend(_purchase_unsettled(purchase))
+        # read-only current-table fetch: `approved_rule` joins the stored table
+        # directly, never through the takeoff writer that would lock run.json.
+        reasons.extend(_purchase_unsettled(purchase, approved_rule(run_dir, "purchase")))
     rows = _load_json(run_dir / "culvert" / "reconcile" / "rows.json")
     if not isinstance(rows, dict):
         reasons.append(
@@ -1237,7 +1269,8 @@ def official_blockers(run_dir, export_id, *, require_token: bool = True) -> list
             "the staged set is a DRAFT set: a draft preview is never released as the "
             "whole OFFICIAL set (D-14, D-16)"
         )
-    if approved_rule(run_dir, "purchase") is None:
+    purchase_table = approved_rule(run_dir, "purchase")
+    if purchase_table is None:
         reasons.append(
             "no approved-and-current purchase rule table (gate culvert_rule kind "
             "purchase): an order quantity that no approved rule grounds is never "
@@ -1251,7 +1284,7 @@ def official_blockers(run_dir, export_id, *, require_token: bool = True) -> list
             "(DOC-05, D-09)"
         )
     else:
-        reasons.extend(_purchase_unsettled(purchase))
+        reasons.extend(_purchase_unsettled(purchase, purchase_table))
     try:
         entries = staged_entries(run_dir, export_id)
     except OutputError as e:

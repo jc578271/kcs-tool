@@ -311,7 +311,24 @@ def _releasable_run(
     ledger = [_token("culvert_reference", reference)]
     # D-13: every rule table the release leans on is approved-and-current.
     for kind, rules in (
-        ("purchase", [{"rule_id": "p1", "material": "C30", "basis": "takeoff"}]),
+        # The planted p1 carries the SAME PURCHASE_DECISION_FIELDS values
+        # `_purchase_ok` writes into its settled row, so the settled path still
+        # string-compares equal against the table that is approved now (D-08).
+        (
+            "purchase",
+            [
+                {
+                    "rule_id": "p1",
+                    "material": "C30",
+                    "basis": "takeoff",
+                    "waste_pct": "10",
+                    "stock_length": "6",
+                    "stock_unit": "m",
+                    "round_mode": "ROUND_UP",
+                    "round_step": "1",
+                }
+            ],
+        ),
         ("conversion", [{"rule_id": "cv1", "unit": "m3"}]),
         ("rounding", [{"rule_id": "rd1", "places": 2, "mode": "ROUND_HALF_UP"}]),
     ):
@@ -376,7 +393,24 @@ def _driver_run(tmp_path) -> Path:
     _write_json(run_dir / "culvert" / "reference.json", reference)
     ledger = [_token("culvert_reference", reference)]
     for kind, rules in (
-        ("purchase", [{"rule_id": "p1", "material": "C30", "basis": "takeoff"}]),
+        # The planted p1 carries the SAME PURCHASE_DECISION_FIELDS values
+        # `_purchase_ok` writes into its settled row, so the settled path still
+        # string-compares equal against the table that is approved now (D-08).
+        (
+            "purchase",
+            [
+                {
+                    "rule_id": "p1",
+                    "material": "C30",
+                    "basis": "takeoff",
+                    "waste_pct": "10",
+                    "stock_length": "6",
+                    "stock_unit": "m",
+                    "round_mode": "ROUND_UP",
+                    "round_step": "1",
+                }
+            ],
+        ),
         ("conversion", [{"rule_id": "cv1", "unit": "m3"}]),
         ("rounding", [{"rule_id": "rd1", "places": 2, "mode": "ROUND_HALF_UP"}]),
     ):
@@ -964,7 +998,24 @@ def test_doc07_driver_path_pending_purchase_sentinel(tmp_path):
     _write_json(run_dir / "culvert" / "reference.json", reference)
     ledger = [_token("culvert_reference", reference)]
     for kind, rules in (
-        ("purchase", [{"rule_id": "p1", "material": "C30", "basis": "takeoff"}]),
+        # The planted p1 carries the SAME PURCHASE_DECISION_FIELDS values
+        # `_purchase_ok` writes into its settled row, so the settled path still
+        # string-compares equal against the table that is approved now (D-08).
+        (
+            "purchase",
+            [
+                {
+                    "rule_id": "p1",
+                    "material": "C30",
+                    "basis": "takeoff",
+                    "waste_pct": "10",
+                    "stock_length": "6",
+                    "stock_unit": "m",
+                    "round_mode": "ROUND_UP",
+                    "round_step": "1",
+                }
+            ],
+        ),
         ("conversion", [{"rule_id": "cv1", "unit": "m3"}]),
         ("rounding", [{"rule_id": "rd1", "places": 2, "mode": "ROUND_HALF_UP"}]),
     ):
