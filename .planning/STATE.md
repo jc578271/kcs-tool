@@ -6,16 +6,16 @@ current_phase: 12
 current_phase_name: Reconciliation and Controlled Outputs
 current_plan: 2
 status: executing
-stopped_at: Completed 12-08-PLAN.md
-last_updated: "2026-09-18T14:54:30.876Z"
+stopped_at: Completed 12-09-PLAN.md
+last_updated: "2026-09-18T15:57:32.866Z"
 last_activity: 2026-09-18
 last_activity_desc: Phase 12 execution started
-state_head: 2814cb53f7dac0683ad3d86aeea9522ae5f9f29d
+state_head: eac6e19fcad76fe7626796f8e5cdc01b034c2c64
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 32
-  completed_plans: 31
+  completed_plans: 32
   percent: 67
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-17)
 
 ## Current Position
 
-Phase: 12 (Reconciliation and Controlled Outputs) — READY TO EXECUTE
+Phase: 12 (Reconciliation and Controlled Outputs) — EXECUTING
 Current Plan: 2
 Total Plans in Phase: 9
 Current Phase: 12
@@ -140,6 +140,7 @@ Progress: [███████░░░] 67% (milestone v1.1)
 | Phase 12 P06 | 21m | 3 tasks | 8 files |
 | Phase 12 P07 | 10 min | 3 tasks | 4 files |
 | Phase 12 P08 | 3 min | 3 tasks | 2 files |
+| Phase 12 P09 | 4 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -353,6 +354,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 12]: 12-07: op_culvert_output_release sets summary_hash(release_payload) on its own culvert_release row (official_provenance unchanged); profile.token_valid reads the dict hash field with .get, so a hashless approved row fails closed (D-15)
 - [Phase 12]: One _purchase_unsettled helper beside draft_blockers is called by BOTH the DRAFT and OFFICIAL predicates, so the two gates cannot drift (D-08, D-16)
 - [Phase 12]: Unsettled purchase means the file-level status (missing/empty counts) plus every rows OR pending entry not ok — the compute_purchase no-rule sentinel lives in pending only, so rows alone was the hole
+- [Phase 12]: The purchase-unsettled helper takes the currently-approved rule table as an argument; the callers fetch it once through the read-only approved_rule join, so a read-only predicate never locks run.json (D-08)
+- [Phase 12]: PURCHASE_DECISION_FIELDS is imported function-locally from culvert_reconcile instead of restated in culvert_output, so a proposal row shape and the reader that checks it cannot drift (D-08)
+- [Phase 12]: A table computed under a superseded purchase rule reads as unsettled: the compare is on the approved field values, not on the digits, so waste_pct 10 vs 0 disagrees even though both round to purchase_qty 2 (D-08, D-16)
 
 ### Pending Todos
 
@@ -397,6 +401,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-18T11:55:18.712Z
-Stopped at: Completed 12-08-PLAN.md
+Last session: 2026-09-18T15:57:27.114Z
+Stopped at: Completed 12-09-PLAN.md
 Resume file: None
