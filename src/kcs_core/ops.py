@@ -4042,3 +4042,97 @@ def op_eval_report(run: str) -> dict:
             if label not in {"measured_pass", "below_threshold"}
         ],
     )
+
+
+def op_eval_host_log(run: str, db) -> dict:
+    """Extract the host's OWN record of the calls it made (AGY-02, D-07).
+
+    `ok` means the extract was RECORDED — never that a human confirmed anything
+    and never that the tool call succeeded: the rows are what the host logged, and
+    the artefact labels itself `printable_string_not_schema_stable` because the
+    conversation payload is a protobuf blob (D-07). The store is read through a
+    `mode=ro` sqlite URI and is byte-identical afterwards (T-13-01); the extract
+    lands at `run/eval/host_log.json`, hashed by `db_sha256`."""
+    run_dir = resolve_run(run)
+    if not db:
+        return envelope(
+            "error",
+            errors=["no AGY conversation store given: pass --db PATH (D-07)"],
+        )
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        out = kcs_eval.extract_host_log(db, kcs_eval.host_log_path(run_dir))
+        extract = kcs_eval._load_json(out) or {}
+    except EvalError as e:
+        return _error_envelope(e)
+    except PdfImgError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    rows = list(extract.get("rows") or [])
+    return envelope(
+        "ok",
+        data={**extract, "n_rows": len(rows)},
+        artifacts=[str(out)],
+    )
+
+
+def op_eval_parity(run: str) -> dict:
+    """Compare the CLI and MCP step lists this run recorded (RUN-02, D-08).
+
+    The two lists are `run/eval/{cli,mcp}_steps.json`, one entry per command the
+    engineer ran on that driver; the comparison is `kcs_core.eval.parity_table`,
+    which drops the transport keys and nothing else and names the FIRST diverging
+    step. `ok` means the two drivers ended every compared step on the same
+    status/data/errors/checkpoints — a divergence is `paused` with the step named,
+    and a missing or stale list pauses with the path it expected rather than
+    reporting a comparison that never happened. This op replays nothing: it reads
+    what was recorded, so it can never mint a second approval."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        lists = {
+            driver: kcs_eval._load_json(kcs_eval.steps_path(run_dir, driver))
+            for driver in ("cli", "mcp")
+        }
+    except EvalError as e:
+        return _error_envelope(e)
+    except PdfImgError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    missing = [driver for driver, steps in lists.items() if steps is None]
+    if missing:
+        return envelope(
+            "paused",
+            data={"match": False, "diverging_step": None, "n_steps": 0, "steps": [],
+                  "missing_drivers": missing},
+            checkpoints=[
+                f"no recorded step list at {kcs_eval.steps_path(run_dir, driver)} — run "
+                "the same commands on both drivers and record them before comparing "
+                "(RUN-02, D-08)"
+                for driver in missing
+            ],
+        )
+    table = kcs_eval.parity_table(lists["cli"], lists["mcp"])
+    diverging = next((step for step in table["steps"] if not step["match"]), None)
+    return envelope(
+        "ok" if table["match"] else "paused",
+        data=table,
+        artifacts=[
+            str(kcs_eval.steps_path(run_dir, "cli")),
+            str(kcs_eval.steps_path(run_dir, "mcp")),
+        ],
+        checkpoints=(
+            []
+            if diverging is None
+            else [
+                f"cli/mcp diverge at step {diverging['name']}: "
+                f"{', '.join(diverging['differences'])} (RUN-02, D-08)"
+            ]
+        ),
+    )

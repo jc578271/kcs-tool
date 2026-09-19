@@ -62,7 +62,9 @@ from kcs_core.ops import (
     op_eval_catalog,
     op_eval_designate,
     op_eval_gold_sheet,
+    op_eval_host_log,
     op_eval_lock,
+    op_eval_parity,
     op_eval_report,
     op_eval_score,
     op_ingest,
@@ -548,6 +550,10 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         return render_envelope(op_eval_lock(args.run, args.reviewer))
     if args.score:
         return render_envelope(op_eval_score(args.run))
+    if args.host_log:
+        return render_envelope(op_eval_host_log(args.run, args.db))
+    if args.parity_table:
+        return render_envelope(op_eval_parity(args.run))
     return render_envelope(op_eval_report(args.run))
 
 
@@ -1438,6 +1444,26 @@ def build_parser() -> argparse.ArgumentParser:
         "run/eval/scores.json and append run/eval/score_history.json; an empty "
         "denominator is cannot_score and stays paused, never a hundred (EVAL-02, "
         "D-13)",
+    )
+    eval_action.add_argument(
+        "--host-log",
+        action="store_true",
+        help="extract the host's own record of the calls it made from the AGY "
+        "conversation store given by --db; the store is read-only and the extract "
+        "is labelled printable_string_not_schema_stable (AGY-02, D-07)",
+    )
+    p_eval.add_argument(
+        "--db",
+        type=Path,
+        help="the AGY conversation sqlite for --host-log, opened mode=ro and never "
+        "written (T-13-01)",
+    )
+    eval_action.add_argument(
+        "--parity-table",
+        action="store_true",
+        help="compare the recorded CLI and MCP step lists of this run and name the "
+        "first diverging step; a missing list pauses instead of inventing a "
+        "comparison, and nothing is replayed (RUN-02, D-08)",
     )
     p_eval.set_defaults(func=_cmd_eval)
 

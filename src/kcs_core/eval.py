@@ -1525,6 +1525,16 @@ def unresolved_critical(run_dir, export_id) -> dict:
 HOST_LOG_KIND = "printable_string_not_schema_stable"
 
 
+def host_log_path(run_dir) -> Path:
+    """run/eval/host_log.json — the recorded extract of the host's own calls."""
+    return Path(run_dir) / "eval" / "host_log.json"
+
+
+def steps_path(run_dir, driver: str) -> Path:
+    """run/eval/{driver}_steps.json — one driver's recorded step list (D-08)."""
+    return Path(run_dir) / "eval" / f"{driver}_steps.json"
+
+
 def _balanced_end(text: str, start: int) -> int | None:
     """The index of the `}` that closes the `{` at `start`, or None when the run
     is unbalanced (a truncated payload)."""

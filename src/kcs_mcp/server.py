@@ -1072,6 +1072,28 @@ def eval_score(run: str) -> str:
 
 
 @mcp.tool()
+def eval_host_log(run: str, db: str) -> str:
+    """Extract the host's OWN record of the calls it made from the AGY
+    conversation store (AGY-02, D-07). ok means the extract was RECORDED — never
+    that a human confirmed anything; the store is opened read-only (`mode=ro`) and
+    is byte-identical afterwards, and the artefact labels its rows
+    `printable_string_not_schema_stable` because the conversation payload has no
+    schema to read (T-13-01)."""
+    return _dumps(ops.op_eval_host_log(run, db))
+
+
+@mcp.tool()
+def eval_parity(run: str) -> str:
+    """Compare the CLI and MCP step lists this run recorded and name the FIRST
+    diverging step after the normalize_payload transport exclusions and nothing
+    else (RUN-02, D-08). ok means the two drivers agreed on every compared
+    status/data/errors/checkpoints; a divergence is PAUSED with the step named, and
+    a missing step list pauses too. This tool replays nothing, so it can never mint
+    a second approval."""
+    return _dumps(ops.op_eval_parity(run))
+
+
+@mcp.tool()
 async def host_probe(run: str, ctx: Context, root: str | None = None) -> str:
     """Probe the connected client for MCP elicitation support and record the
     observation verbatim into runs/<run>/host_probe.json (MAP-07, D-02, D-11).
