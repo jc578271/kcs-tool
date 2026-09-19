@@ -2026,6 +2026,133 @@ def test_elicitation_accept_without_round_trip_is_refused():
         )
 
 
+class _FakeElicitCtx:
+    """An in-process stand-in for FastMCP's Context (AGY-02, D-05): the helper
+    reads only `session` and `elicit`, so no live AGY session is needed to prove
+    the mapping. `session=False` reproduces a client with no session at all."""
+
+    def __init__(self, result=None, error=None, session=True):
+        self.session = object() if session else None
+        self._result = result
+        self._error = error
+
+    async def elicit(self, message, schema):
+        if self._error is not None:
+            raise self._error
+        return self._result
+
+
+def _elicitation_result(action, ack=True):
+    """The SDK's own result types, so the helper is proven against the installed
+    `mcp` classes rather than a hand-rolled lookalike."""
+    from mcp.server.elicitation import (
+        AcceptedElicitation,
+        CancelledElicitation,
+        DeclinedElicitation,
+    )
+    from kcs_mcp.server import Probe
+
+    if action == "accept":
+        return AcceptedElicitation[Probe](action="accept", data=Probe(ack=ack))
+    if action == "decline":
+        return DeclinedElicitation()
+    return CancelledElicitation()
+
+
+@pytest.mark.anyio
+async def test_elicitation_helper_accept_is_certifiable():
+    """AGY-02 / D-05: an SDK `accept` becomes mechanism elicitation with the
+    action, the message hash and the time of the host round-trip — the only
+    shape `official_provenance` certifies as human."""
+    from kcs_core.profile import official_provenance, summary_hash
+    from kcs_mcp.server import _elicited_evidence
+
+    message = "Duyệt bộ tham chiếu? / Approve the reference set?"
+    block = await _elicited_evidence(
+        _FakeElicitCtx(result=_elicitation_result("accept")), message
+    )
+
+    assert block["mechanism"] == "elicitation"
+    assert block["human_confirmed"] is True
+    assert block["elicitation"]["action"] == "accept"
+    assert block["elicitation"]["message_hash"] == summary_hash({"message": message})
+    assert block["elicitation"]["at"]
+    certified = official_provenance(
+        "culvert_reference", "close", message, {"rows": []}, PDF_RV,
+        driver="mcp", human_evidence=block,
+    )
+    assert certified["human_evidence"]["human_confirmed"] is True
+
+
+@pytest.mark.anyio
+async def test_elicitation_helper_decline_stays_agent_param():
+    """AGY-02 / D-05: a declined round-trip is recorded as a decline and never
+    becomes an approval."""
+    from kcs_core.profile import official_provenance
+    from kcs_mcp.server import _elicited_evidence
+
+    block = await _elicited_evidence(
+        _FakeElicitCtx(result=_elicitation_result("decline")), "Duyệt?"
+    )
+
+    assert block["mechanism"] == "agent_param"
+    assert block["human_confirmed"] is False
+    assert block["elicitation"]["action"] == "decline"
+    certified = official_provenance(
+        "culvert_reference", "close", "summary", {"rows": []}, PDF_RV,
+        driver="mcp", human_evidence=block,
+    )
+    assert certified["human_evidence"]["human_confirmed"] is False
+
+
+@pytest.mark.anyio
+async def test_elicitation_helper_cancel_is_not_accept():
+    """AGY-02 / D-05: a cancelled round-trip stays agent_param with action
+    cancel — RESEARCH Pitfall 5, a probe cancel is not a business accept."""
+    from kcs_mcp.server import _elicited_evidence
+
+    block = await _elicited_evidence(
+        _FakeElicitCtx(result=_elicitation_result("cancel")), "Duyệt?"
+    )
+
+    assert block == {
+        "mechanism": "agent_param",
+        "human_confirmed": False,
+        "elicitation": {"action": "cancel"},
+    }
+
+
+@pytest.mark.anyio
+async def test_elicitation_helper_error_stays_agent_param():
+    """AGY-02 / D-05: a client without elicitation (or any raise) is recorded as
+    an error and approves nothing, exactly like host_probe."""
+    from kcs_mcp.server import _elicited_evidence
+
+    block = await _elicited_evidence(
+        _FakeElicitCtx(error=RuntimeError("Method not found")), "Duyệt?"
+    )
+
+    assert block["mechanism"] == "agent_param"
+    assert block["human_confirmed"] is False
+    assert block["elicitation"]["action"] == "error"
+    assert "Method not found" in block["elicitation"]["detail"]
+
+
+@pytest.mark.anyio
+async def test_elicitation_helper_without_session_stays_agent_param():
+    """AGY-02 / D-05: no session means no host round-trip was possible, so the
+    honest default stands instead of a synthesized accept."""
+    from kcs_mcp.server import _elicited_evidence
+
+    block = await _elicited_evidence(
+        _FakeElicitCtx(result=_elicitation_result("accept"), session=False), "Duyệt?"
+    )
+
+    assert block["mechanism"] == "agent_param"
+    assert block["human_confirmed"] is False
+    assert block["elicitation"]["action"] == "error"
+
+
 def _agys_conversation_store(tmp_path):
     """An in-test AGY-shaped conversation store: one readable step whose payload
     is a printable `call_mcp_tool` fragment (AGY-02, D-07). Synthetic bytes."""
