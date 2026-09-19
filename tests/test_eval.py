@@ -511,14 +511,44 @@ def test_one_to_one_extra_is_error(tmp_path):
 
 
 def test_group_split_vector_vs_raster(tmp_path):
-    """EVAL-02 / D-13: vector and raster score in separate groups; a table read
-    from an embedded image is scan even on a file that also has vector text."""
+    """EVAL-02 / D-13 / PDF-02: vector and raster score in separate groups; a table
+    read out of an embedded image is its own `table` series inside the scan group,
+    so title-block label text never lifts a table score."""
     from kcs_core import eval as kcs_eval
 
-    run_dir = _locked_catalog_run(tmp_path, group="scan")
+    run_dir = _locked_score_run(tmp_path, group="scan")
+    # an embedded image table: a persisted OCR grid cell beside the vector words
+    rect = ["0", "0", "5", "5"]
+    cell = {
+        "id": "c0",
+        "row": 0,
+        "col": 0,
+        "raw": "12",
+        "value": "12",
+        "locator": {"page": 1, "bbox": rect},
+        "status": "ok",
+    }
+    _write_json(
+        run_dir / "culvert" / "grids" / "g-1.json",
+        {
+            "grid_id": "g-1",
+            "region_id": "g-1",
+            "page": 1,
+            "status": "proposed",
+            "cells": [cell],
+            "extractor_original": {"cells": [dict(cell)], "title_row": [], "unit_row": []},
+        },
+    )
+
     scores = kcs_eval.score(run_dir)
     assert set(scores["groups"]) == {"vector", "scan"}
-    assert scores["groups"]["scan"]["kind"] in {"label", "table"}
+    scan = scores["groups"]["scan"]
+    assert scan["kind"] in {"label", "table"}
+    assert scan["kind"] == "label"  # the words dominate; the table stays a series
+    assert scan["label"]["n_records"] == 3
+    assert scan["table"]["n_records"] == 1
+    assert scores["groups"]["vector"]["status"] == "cannot_score"
+    assert scores["groups"]["vector"]["denominator"] == "0"
 
 
 def test_manual_rate_from_raw_diff(tmp_path):
@@ -547,13 +577,91 @@ def test_thresholds_simultaneous_and(tmp_path):
     assert kcs_eval.THRESHOLDS["vector"] == {"exactness": "0.98", "coverage": "0.80"}
     assert kcs_eval.THRESHOLDS["scan"] == {"exactness": "0.95", "coverage": "0.70"}
 
-    run_dir = _locked_catalog_run(tmp_path)
+    # coverage reaches its threshold while exactness does not: the group is
+    # below_threshold, not a partial pass (the AND is simultaneous)
+    run_dir = _locked_score_run(tmp_path)
     scores = kcs_eval.score(run_dir)
     group = scores["groups"]["vector"]
+    assert group["coverage"] == "1"
     if group["status"] == "measured_pass":
         assert group["exactness"] >= "0.98" and group["coverage"] >= "0.80"
     else:
         assert group["status"] in {"below_threshold", "cannot_score"}
+
+
+def test_score_accompanying_metrics_and_history(tmp_path):
+    """EVAL-02 / D-13 / D-14 / D-16: Điểm reports the sample-size limits, the
+    separate label vs table series and `gt_correct` as correct over ALL gold
+    critical fields — while pass/fail still ANDs exactness with coverage only; a
+    scored pass that misses a threshold stays in the append-only history and a
+    gold-dispute ticket never rewrites gold.json."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _locked_score_run(tmp_path)
+    scores = kcs_eval.score(run_dir)
+
+    limits = scores["sample_limits"]
+    assert set(limits) == {
+        "n_documents",
+        "n_fields",
+        "n_fields_per_document",
+        "note",
+    }
+    assert limits["n_documents"] == 1
+    assert limits["n_fields"] == 2
+    assert "not fully independent" in limits["note"]
+
+    group = scores["groups"]["vector"]
+    # 1 exact reading of 3 non-abstain readings; both gold fields are covered;
+    # exactly one reading was typed over by the engineer (D-02)
+    assert group["exactness"] < "0.98"
+    assert group["coverage"] == "1"
+    assert group["gt_correct"] == "0.5"
+    assert group["status"] == "below_threshold"
+    assert group["kind"] == "label"
+    assert scores["status"] == "below_threshold"
+    assert scores["manual_rate"] == "1"
+    assert scores["manual_share"].startswith("0.333")
+
+    # the two reading kinds are separate series under the group; an empty series
+    # cannot be scored at all
+    for kind in ("label", "table"):
+        assert set(group[kind]) >= {
+            "status",
+            "exactness",
+            "coverage",
+            "gt_correct",
+            "n_records",
+        }
+    assert group["label"]["n_records"] == 3
+    assert group["label"]["exactness"] == group["exactness"]
+    assert group["table"]["status"] == "cannot_score"
+    assert group["table"]["exactness"] is None
+
+    # the score artefact carries the same payload as the return value
+    stored = json.loads((run_dir / "eval" / "scores.json").read_text(encoding="utf-8"))
+    assert stored["status"] == "below_threshold"
+    assert stored["groups"]["vector"]["exactness"] == group["exactness"]
+
+    # history is append-only: a later pass adds a row and never erases the failed
+    # one (D-13, D-14)
+    kcs_eval.append_score_history(run_dir, scores)
+    kcs_eval.append_score_history(run_dir, {**scores, "status": "measured_pass"})
+    rows = json.loads(
+        (run_dir / "eval" / "score_history.json").read_text(encoding="utf-8")
+    )["rows"]
+    assert [row["status"] for row in rows] == ["below_threshold", "measured_pass"]
+    assert rows[0]["groups"]["vector"] == "below_threshold"
+
+    # a D-16 gold-dispute ticket is appended beside the locked gold, never over it
+    gold_before = (run_dir / "eval" / "gold.json").read_bytes()
+    kcs_eval.append_gold_dispute(run_dir, "f-2", "đơn vị ở phiếu đáp án cần kiểm lại")
+    disputes = json.loads(
+        (run_dir / "eval" / "gold_disputes.json").read_text(encoding="utf-8")
+    )["rows"]
+    assert [row["field_id"] for row in disputes] == ["f-2"]
+    assert disputes[0]["score_version"] == scores["score_version"]
+    assert (run_dir / "eval" / "gold.json").read_bytes() == gold_before
 
 
 # ---------------------------------------------------------------------------
