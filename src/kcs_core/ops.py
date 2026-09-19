@@ -1519,6 +1519,7 @@ def op_culvert_scope_approve(
     include_ids=None,
     exclude_ids=None,
     driver: str = "cli",
+    human_evidence: dict | None = None,
 ) -> dict:
     """Confirm ONE culvert scope component (D-04): the official reviewer gate
     runs first, then only that component's confirmed/include_ids/exclude_ids
@@ -1544,7 +1545,13 @@ def op_culvert_scope_approve(
         if status != "active":
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
         token = culvert.approve_scope_component(
-            run_dir, component, ids, excl, reviewer, driver=driver
+            run_dir,
+            component,
+            ids,
+            excl,
+            reviewer,
+            driver=driver,
+            human_evidence=human_evidence,
         )
     except (CulvertError, PdfImgError) as e:
         return _error_envelope(e)
@@ -1977,7 +1984,12 @@ def op_culvert_ocr_grid_propose(
 
 
 def op_culvert_extract_approve(
-    run: str, evidence_id, reviewer=None, field_ids=None, driver: str = "cli"
+    run: str,
+    evidence_id,
+    reviewer=None,
+    field_ids=None,
+    driver: str = "cli",
+    human_evidence: dict | None = None,
 ) -> dict:
     """Approve one culvert extract proposal (MAP-05, D-14): the official
     reviewer gate runs first, then field_ids must be a non-empty subset of the
@@ -2030,6 +2042,7 @@ def op_culvert_extract_approve(
                 reviewer,
                 driver,
                 field_ids=[str(i) for i in ids],
+                human_evidence=human_evidence,
             ),
         )
     except (OSError, ValueError) as e:
@@ -2038,7 +2051,12 @@ def op_culvert_extract_approve(
 
 
 def op_culvert_reject(
-    run: str, evidence_id, reason: str | None = None, reviewer=None, driver: str = "cli"
+    run: str,
+    evidence_id,
+    reason: str | None = None,
+    reviewer=None,
+    driver: str = "cli",
+    human_evidence: dict | None = None,
 ) -> dict:
     """Record a culvert extract refusal as an append-only approvals.json row
     (MAP-05, D-04): reviewer gate and reason required, provenance splatted at
@@ -2065,6 +2083,7 @@ def op_culvert_reject(
                 driver,
                 approved=False,
                 reason=reason,
+                human_evidence=human_evidence,
             ),
         )
     except (OSError, ValueError) as e:
@@ -2196,7 +2215,11 @@ def op_culvert_convention_propose(run: str, region_id) -> dict:
 
 
 def op_culvert_convention_approve(
-    run: str, region_id, reviewer=None, driver: str = "cli"
+    run: str,
+    region_id,
+    reviewer=None,
+    driver: str = "cli",
+    human_evidence: dict | None = None,
 ) -> dict:
     """Confirm one culvert convention table (PDF-06, D-13): the official
     reviewer gate runs first, then the culvert_convention token hashes the
@@ -2215,7 +2238,13 @@ def op_culvert_convention_approve(
         status = verify_sources(run_dir)
         if status != "active":
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
-        token = culvert.approve_conventions(run_dir, str(region_id), reviewer, driver=driver)
+        token = culvert.approve_conventions(
+            run_dir,
+            str(region_id),
+            reviewer,
+            driver=driver,
+            human_evidence=human_evidence,
+        )
     except (CulvertError, PdfImgError) as e:
         return _error_envelope(e)
     except (OSError, ValueError) as e:
@@ -2234,7 +2263,12 @@ def op_culvert_convention_approve(
 
 
 def op_culvert_operand_approve(
-    run: str, evidence_id, reviewer=None, field_ids=None, driver: str = "cli"
+    run: str,
+    evidence_id,
+    reviewer=None,
+    field_ids=None,
+    driver: str = "cli",
+    human_evidence: dict | None = None,
 ) -> dict:
     """Approve named fields of one extract-confirmed evidence as operand-eligible
     (PDF-06, D-13, D-14, D-16): the official reviewer gate runs first, then a
@@ -2329,7 +2363,13 @@ def op_culvert_operand_approve(
         view_path = culvert.write_operand_view(run_dir, view)
         write_approvals(
             run_dir,
-            culvert._operand_token(str(evidence_id), view, reviewer, driver),
+            culvert._operand_token(
+                str(evidence_id),
+                view,
+                reviewer,
+                driver,
+                human_evidence=human_evidence,
+            ),
         )
     except (CulvertError, PdfImgError) as e:
         return _error_envelope(e)

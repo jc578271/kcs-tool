@@ -540,12 +540,18 @@ def culvert_scope_propose(run: str) -> str:
 
 
 @mcp.tool()
-def culvert_scope_approve(
-    run: str, reviewer: str, component: str, include_ids: list[str], exclude_ids: list[str]
+async def culvert_scope_approve(
+    run: str,
+    reviewer: str,
+    component: str,
+    include_ids: list[str],
+    exclude_ids: list[str],
+    ctx: Context,
 ) -> str:
     """Confirm one culvert scope component (official; explicit reviewer
     required, driver=mcp, D-04): only that component's confirmed/include/exclude
-    are rewritten and the token hashes that component's slice of scope.json."""
+    are rewritten and the token hashes that component's slice of scope.json.
+    The D-05 host round-trip outcome rides the token (AGY-02)."""
     return _dumps(
         ops.op_culvert_scope_approve(
             run,
@@ -554,6 +560,10 @@ def culvert_scope_approve(
             include_ids=include_ids,
             exclude_ids=exclude_ids,
             driver="mcp",
+            human_evidence=await _elicited_evidence(
+                ctx,
+                f"Duyệt phạm vi {component}? / Approve the {component} scope component?",
+            ),
         )
     )
 
@@ -692,25 +702,47 @@ def culvert_ocr_switch_propose(run: str, region_id: str) -> str:
 
 
 @mcp.tool()
-def culvert_extract_approve(
-    run: str, evidence_id: str, reviewer: str, field_ids: list[str]
+async def culvert_extract_approve(
+    run: str, evidence_id: str, reviewer: str, field_ids: list[str], ctx: Context
 ) -> str:
     """Approve one culvert extract proposal (official; explicit reviewer
     required, driver=mcp, MAP-05). field_ids is the explicit field list (D-14):
-    unknown ids error naming candidates and omitted fields stay proposed."""
+    unknown ids error naming candidates and omitted fields stay proposed. The
+    D-05 host round-trip runs first and its outcome rides the ledger row — only
+    a host `accept` certifies a human action (AGY-02)."""
     return _dumps(
         ops.op_culvert_extract_approve(
-            run, evidence_id, reviewer, field_ids=field_ids, driver="mcp"
+            run,
+            evidence_id,
+            reviewer,
+            field_ids=field_ids,
+            driver="mcp",
+            human_evidence=await _elicited_evidence(
+                ctx, f"Duyệt trích xuất {evidence_id}? / Approve extract {evidence_id}?"
+            ),
         )
     )
 
 
 @mcp.tool()
-def culvert_reject(run: str, evidence_id: str, reason: str, reviewer: str) -> str:
+async def culvert_reject(
+    run: str, evidence_id: str, reason: str, reviewer: str, ctx: Context
+) -> str:
     """Record one culvert extract refusal as an append-only approvals.json row
-    (official; explicit reviewer required, driver=mcp, MAP-05/D-04)."""
+    (official; explicit reviewer required, driver=mcp, MAP-05/D-04). The D-05
+    round-trip outcome rides the row; a cancel is recorded as cancel and is
+    never coerced into an accept (AGY-02)."""
     return _dumps(
-        ops.op_culvert_reject(run, evidence_id, reason, reviewer=reviewer, driver="mcp")
+        ops.op_culvert_reject(
+            run,
+            evidence_id,
+            reason,
+            reviewer=reviewer,
+            driver="mcp",
+            human_evidence=await _elicited_evidence(
+                ctx, f"Từ chối trích xuất {evidence_id}? / Refuse extract {evidence_id}?"
+            ),
+        )
     )
 
 
@@ -734,27 +766,47 @@ def culvert_convention_propose(run: str, region_id: str) -> str:
 
 
 @mcp.tool()
-def culvert_convention_approve(run: str, region_id: str, reviewer: str) -> str:
+async def culvert_convention_approve(
+    run: str, region_id: str, reviewer: str, ctx: Context
+) -> str:
     """Approve one convention table (official; explicit reviewer required,
     driver=mcp, MAP-05): approving conventions approves NO value and writes no
-    extract or operand row (PDF-06, D-13, T-09-01)."""
+    extract or operand row (PDF-06, D-13, T-09-01). The D-05 host round-trip
+    outcome rides the token (AGY-02)."""
     return _dumps(
-        ops.op_culvert_convention_approve(run, region_id, reviewer, driver="mcp")
+        ops.op_culvert_convention_approve(
+            run,
+            region_id,
+            reviewer,
+            driver="mcp",
+            human_evidence=await _elicited_evidence(
+                ctx,
+                f"Duyệt quy ước vùng {region_id}? / Approve region {region_id} conventions?",
+            ),
+        )
     )
 
 
 @mcp.tool()
-def culvert_operand_approve(
-    run: str, evidence_id: str, reviewer: str, field_ids: list[str]
+async def culvert_operand_approve(
+    run: str, evidence_id: str, reviewer: str, field_ids: list[str], ctx: Context
 ) -> str:
     """Approve the operand reading of extract-confirmed fields of one evidence
     record (official; driver=mcp, MAP-05): gated on a token_valid
     culvert_convention row for the same region (PDF-06, D-13) and refused while
     the record's conflict_group still disagrees — both values stay stored
-    (D-14, D-16, T-09-05)."""
+    (D-14, D-16, T-09-05). The D-05 host round-trip outcome rides the token
+    (AGY-02)."""
     return _dumps(
         ops.op_culvert_operand_approve(
-            run, evidence_id, reviewer, field_ids=field_ids, driver="mcp"
+            run,
+            evidence_id,
+            reviewer,
+            field_ids=field_ids,
+            driver="mcp",
+            human_evidence=await _elicited_evidence(
+                ctx, f"Duyệt toán hạng {evidence_id}? / Approve operands {evidence_id}?"
+            ),
         )
     )
 

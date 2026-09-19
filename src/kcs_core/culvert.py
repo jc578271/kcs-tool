@@ -1377,11 +1377,15 @@ def _culvert_token(
     approved: bool = True,
     reason: str | None = None,
     field_ids=None,
+    human_evidence: dict | None = None,
 ) -> dict:
     """The row shape classify_decisions reads as current: D-14 provenance
     splatted at ROW level exactly like pdfimg._pdf_token, with evidence_id
     instead of section (MAP-05). field_ids (D-14) records exactly the field
-    list the approve named — it rides the row, never the hashed payload."""
+    list the approve named — it rides the row, never the hashed payload.
+    human_evidence (D-05) is the host round-trip the MCP approve observed; the
+    default stays the honest agent_param block and the core still refuses an
+    unbacked human_confirmed=true."""
     row = {
         "evidence_id": evidence_id,
         "summary_hash": summary_hash(payload),
@@ -1405,6 +1409,7 @@ def _culvert_token(
             payload,
             reviewer,
             driver=driver,
+            human_evidence=human_evidence,
         )
     )
     return row
@@ -1768,6 +1773,7 @@ def approve_scope_component(
     exclude_ids,
     reviewer: str,
     driver: str = "cli",
+    human_evidence: dict | None = None,
 ) -> dict:
     """Confirm ONE component (D-04): rewrite only that component's
     confirmed/include_ids/exclude_ids, leave every other component untouched,
@@ -1799,10 +1805,16 @@ def approve_scope_component(
     scope_path.write_text(
         json.dumps(scope, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    return _scope_token(component, block, reviewer, driver)
+    return _scope_token(component, block, reviewer, driver, human_evidence=human_evidence)
 
 
-def _scope_token(component: str, block: dict, reviewer: str, driver: str) -> dict:
+def _scope_token(
+    component: str,
+    block: dict,
+    reviewer: str,
+    driver: str,
+    human_evidence: dict | None = None,
+) -> dict:
     """The culvert_scope row shape audit._decision_key reads as
     culvert:scope:{component}: the hash covers that component's slice of
     scope.json only, so approving another component never stale-dates this
@@ -1822,6 +1834,7 @@ def _scope_token(component: str, block: dict, reviewer: str, driver: str) -> dic
             block,
             reviewer,
             driver=driver,
+            human_evidence=human_evidence,
         )
     )
     return row
@@ -2628,7 +2641,13 @@ def propose_conventions(run_dir: Path, region_id: str) -> dict:
     return payload
 
 
-def approve_conventions(run_dir: Path, region_id: str, reviewer: str, driver: str = "cli") -> dict:
+def approve_conventions(
+    run_dir: Path,
+    region_id: str,
+    reviewer: str,
+    driver: str = "cli",
+    human_evidence: dict | None = None,
+) -> dict:
     """The culvert_convention token over the stored convention table (D-13): the
     convention JSON is NOT rewritten — approve does not change content, so
     token_valid keeps checking the current table and a re-proposal alone
@@ -2653,6 +2672,7 @@ def approve_conventions(run_dir: Path, region_id: str, reviewer: str, driver: st
             conv,
             reviewer,
             driver=driver,
+            human_evidence=human_evidence,
         )
     )
     return row
@@ -2847,7 +2867,13 @@ def write_operand_view(run_dir: Path, view: dict) -> Path:
     return path
 
 
-def _operand_token(evidence_id: str, view: dict, reviewer: str, driver: str) -> dict:
+def _operand_token(
+    evidence_id: str,
+    view: dict,
+    reviewer: str,
+    driver: str,
+    human_evidence: dict | None = None,
+) -> dict:
     """The culvert_operand row shape audit._decision_key reads as
     culvert:operand:{id}, hashed on {evidence, convention, field_ids} — distinct
     from culvert:extract:{id} and areas:confirm (T-09-07)."""
@@ -2870,6 +2896,7 @@ def _operand_token(evidence_id: str, view: dict, reviewer: str, driver: str) -> 
             view,
             reviewer,
             driver=driver,
+            human_evidence=human_evidence,
         )
     )
     return row
