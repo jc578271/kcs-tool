@@ -1280,10 +1280,12 @@ async def test_culvert_propose_extract_approve_envelope(tmp_path):
     assert rows[0]["reviewer"] == "Lan"
     assert rows[0]["driver"] == "mcp"
     assert rows[0]["gate"] == "culvert_extract"
-    assert rows[0]["human_evidence"] == {
-        "mechanism": "agent_param",
-        "human_confirmed": False,
-    }
+    # The tool runs the elicitation round-trip itself (13-05): the in-memory
+    # client has no callback, so the outcome is recorded as an error and the row
+    # is still the honest agent_param default — never a synthesized accept.
+    assert rows[0]["human_evidence"]["mechanism"] == "agent_param"
+    assert rows[0]["human_evidence"]["human_confirmed"] is False
+    assert rows[0]["human_evidence"]["elicitation"]["action"] == "error"
 
 
 @pytest.mark.anyio
@@ -2151,6 +2153,160 @@ async def test_elicitation_helper_without_session_stays_agent_param():
     assert block["mechanism"] == "agent_param"
     assert block["human_confirmed"] is False
     assert block["elicitation"]["action"] == "error"
+
+
+def _accepted_evidence_block(message):
+    """The block an accepted host round-trip produces (the shape
+    `_elicited_evidence` returns, built by hand so the token writers can be
+    proven independently of a live AGY session)."""
+    from kcs_core.profile import summary_hash
+
+    return {
+        "mechanism": "elicitation",
+        "human_confirmed": True,
+        "elicitation": {
+            "action": "accept",
+            "message_hash": summary_hash({"message": message}),
+            "at": "2026-09-20T09:00:00+07:00",
+        },
+    }
+
+
+def _culvert_evidence_id(tmp_path):
+    """A proposed culvert evidence record with its id (the E2E path entry)."""
+    from kcs_core import ops
+
+    src = _culvert_bytes(tmp_path / "culvert.pdf")
+    run_dir = start_run(tmp_path, [src])
+    env = ops.op_culvert_propose(str(run_dir), str(src), 0, CULVERT_RECT)
+    assert env["status"] == "ok", env
+    eid = json.loads(Path(env["artifacts"][0]).read_text(encoding="utf-8"))["evidence_id"]
+    return run_dir, eid
+
+
+def test_elicitation_block_rides_extract_convention_and_operand_tokens(tmp_path):
+    """AGY-02 / D-05: an accepted host round-trip passed to the extract,
+    convention and operand approves is stored verbatim on each ledger row, so
+    the audit reads the action the human actually took."""
+    from kcs_core import ops
+
+    run_dir, eid = _culvert_evidence_id(tmp_path)
+    block = _accepted_evidence_block("Duyệt trường trích xuất? / Approve these fields?")
+
+    assert (
+        ops.op_culvert_extract_approve(
+            str(run_dir), eid, "Lan", [eid], human_evidence=block
+        )["status"]
+        == "ok"
+    )
+    assert ops.op_culvert_convention_propose(str(run_dir), eid)["status"] == "ok"
+    assert (
+        ops.op_culvert_convention_approve(str(run_dir), eid, "Lan", human_evidence=block)[
+            "status"
+        ]
+        == "ok"
+    )
+    assert (
+        ops.op_culvert_operand_approve(str(run_dir), eid, "Lan", [eid], human_evidence=block)[
+            "status"
+        ]
+        == "ok"
+    )
+
+    rows = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    assert [row["gate"] for row in rows] == [
+        "culvert_extract",
+        "culvert_convention",
+        "culvert_operand",
+    ]
+    for row in rows:
+        assert row["human_evidence"] == block, row["gate"]
+
+
+def test_elicitation_absent_keeps_the_honest_default_on_cli(tmp_path):
+    """AGY-02 / D-05: neither the op default nor the CLI records a host
+    round-trip — a caller-typed reviewer stays agent_param, unchanged (D-08)."""
+    from kcs_core import ops
+
+    run_dir, eid = _culvert_evidence_id(tmp_path)
+    assert (
+        cli_main.main(
+            [
+                "culvert",
+                "--run",
+                str(run_dir),
+                "--approve-extract",
+                "--evidence-id",
+                eid,
+                "--field-ids",
+                eid,
+                "--reviewer",
+                "Lan",
+            ]
+        )
+        == 0
+    )
+    rows = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    assert rows[-1]["driver"] == "cli"
+    assert rows[-1]["human_evidence"] == {
+        "mechanism": "agent_param",
+        "human_confirmed": False,
+    }
+
+    assert ops.op_culvert_convention_propose(str(run_dir), eid)["status"] == "ok"
+    assert ops.op_culvert_convention_approve(str(run_dir), eid, "Lan")["status"] == "ok"
+    rows = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    assert rows[-1]["human_evidence"] == {
+        "mechanism": "agent_param",
+        "human_confirmed": False,
+    }
+
+
+def test_elicitation_unbacked_confirmation_is_refused_on_the_e2e_path(tmp_path):
+    """AGY-02 / T-13-01: an agent-built human_confirmed=true with no elicitation
+    round-trip is refused by the core, and the refused approve writes no row."""
+    from kcs_core import ops
+
+    run_dir, eid = _culvert_evidence_id(tmp_path)
+    refused = ops.op_culvert_extract_approve(
+        str(run_dir),
+        eid,
+        "Lan",
+        [eid],
+        human_evidence={"mechanism": "agent_param", "human_confirmed": True},
+    )
+    assert refused["status"] == "error", refused
+    assert any("elicitation" in e for e in refused["errors"]), refused["errors"]
+    assert not (run_dir / "approvals.json").exists()
+
+
+@pytest.mark.anyio
+async def test_elicitation_outcome_rides_an_mcp_approve_tool(tmp_path):
+    """AGY-02 / D-05: the approve tools themselves run the round-trip. An
+    in-memory client has no elicitation callback, so the outcome is recorded as
+    an error and the row stays agent_param — never a synthesized accept."""
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    run_dir, eid = _culvert_evidence_id(tmp_path)
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "culvert_extract_approve",
+            {
+                "run": str(run_dir),
+                "evidence_id": eid,
+                "reviewer": "Lan",
+                "field_ids": [eid],
+            },
+        )
+        env = json.loads(result.content[0].text)
+        assert env["status"] == "ok", env
+
+    row = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))[-1]
+    assert row["driver"] == "mcp"
+    assert row["human_evidence"]["mechanism"] == "agent_param"
+    assert row["human_evidence"]["human_confirmed"] is False
+    assert row["human_evidence"]["elicitation"]["action"] == "error"
 
 
 def _agys_conversation_store(tmp_path):
