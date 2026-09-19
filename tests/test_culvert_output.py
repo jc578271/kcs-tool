@@ -1197,6 +1197,138 @@ def test_doc07_driver_path_stale_purchase_rule(tmp_path):
     assert written == []
 
 
+def test_doc07_driver_path_json_number_zero(tmp_path):
+    """DOC-07 / D-07 / D-08 / D-14 / D-16: a currently-approved purchase rule whose
+    `waste_pct` is the JSON NUMBER 0 — the shape `--rules` json.loads and the MCP
+    `list[dict]` payload actually produce — is a CURRENT decision, not a missing
+    one. D-07 forbids defaulting a MISSING waste to 0 %; it does not forbid an
+    explicit 0 %. `compute_purchase` grounds it (`not in (None, "")`) and persists
+    `"0"`, so the DRAFT/OFFICIAL compare must treat only None as empty — otherwise
+    the whole set can never leave DRAFT and the recompute the reason names cannot
+    clear it. Nothing is pre-planted here (the settled-path fixture plants
+    STRINGS) and purchase is never recomputed after the approve: the integer-0
+    table IS the point."""
+    from kcs_core.culvert_output import draft_blockers, record_export, staging_dir
+    from kcs_core.culvert_reconcile import compute_purchase
+    from kcs_core.ops import (
+        op_culvert_output_build,
+        op_culvert_output_release,
+        op_culvert_rule_approve,
+        op_culvert_rule_propose,
+    )
+
+    run_dir = _rows_run(tmp_path)
+    # (a) only the ok body is on the table, so quantity cannot be the blocker.
+    _write_json(
+        run_dir / "culvert" / "reconcile" / "rows.json",
+        {
+            "status": "proposed",
+            "rows": [
+                _row(
+                    "rc-C30-body-aaaa1111",
+                    "rcg-aaaa1111",
+                    "body",
+                    "c30-body-g1",
+                    "10",
+                    "10",
+                    "ok",
+                    [],
+                )
+            ],
+        },
+    )
+
+    # (b) step 1 closed and current, conversion/rounding approved. No purchase
+    #     table is planted: it is proposed and approved below, the way an engineer
+    #     actually grounds a rule (D-07).
+    reference = {
+        "status": "closed",
+        "version": "synthetic-1",
+        "rows": [],
+        "mandatory_scope": {"components": [], "row_ids": []},
+    }
+    _write_json(run_dir / "culvert" / "reference.json", reference)
+    ledger = [_token("culvert_reference", reference)]
+    for kind, rules in (
+        ("conversion", [{"rule_id": "cv1", "unit": "m3"}]),
+        ("rounding", [{"rule_id": "rd1", "places": 2, "mode": "ROUND_HALF_UP"}]),
+    ):
+        table = {"kind": kind, "rules": rules}
+        _write_json(run_dir / "culvert" / "rules" / f"{kind}.json", table)
+        ledger.append(_token("culvert_rule", table, kind=kind))
+    _write_json(run_dir / "approvals.json", ledger)
+
+    # (c) a FULL p1 whose decision fields are JSON NUMBERS where a number is legal
+    #     (D-07): waste_pct 0, stock_length 6, round_step 1. A pending row here
+    #     would mean the fixture had not isolated this gap.
+    p1 = {
+        "rule_id": "p1",
+        "material": "C30",
+        "spec": "be tong",
+        "unit": "m3",
+        "basis": "takeoff",
+        "waste_pct": 0,
+        "stock_length": 6,
+        "stock_unit": "m",
+        "round_mode": "ROUND_UP",
+        "round_step": 1,
+    }
+    proposed = op_culvert_rule_propose(str(run_dir), "purchase", rules=[dict(p1)])
+    assert proposed["status"] == "ok", proposed
+    approved = op_culvert_rule_approve(str(run_dir), "purchase", "Tran Thi Lan")
+    assert approved["status"] == "ok", approved
+
+    # (d) the table computes and settles: an explicit 0 % is grounded, not missing.
+    payload = compute_purchase(run_dir)
+    assert payload["status"] == "ok", payload
+    assert payload["pending"] == [], payload
+    assert [
+        (row["status"], row["waste_pct"], row["purchase_qty"])
+        for row in payload["rows"]
+    ] == [("ok", "0", "2")], payload
+
+    # (e) no re-propose, no re-approve, no recompute: the approve persisted the
+    #     caller list as given, so the CURRENT table's waste_pct is still the int 0.
+    stored_rule = json.loads(
+        (run_dir / "culvert" / "rules" / "purchase.json").read_text(encoding="utf-8")
+    )
+    assert stored_rule["rules"][0]["waste_pct"] == 0, stored_rule
+    assert isinstance(stored_rule["rules"][0]["waste_pct"], int), stored_rule
+
+    # (f) the whole build is OFFICIAL — no different-table / recompute reason.
+    reasons = draft_blockers(run_dir)
+    assert not [r for r in reasons if "different purchase rule table" in r], reasons
+    built = op_culvert_output_build(str(run_dir))
+    assert built["status"] == "ok", built
+    assert built["data"]["draft"] is False, built
+    export_id = built["data"]["export_id"]
+    staging = staging_dir(run_dir, export_id)
+    assert (staging / "purchase.xlsx").is_file()
+    assert not list(staging.glob("*DRAFT*"))
+
+    # (g) the PDF half is host-faked; record_export ADDS it to the SAME set with
+    #     the build envelope's own draft flag (never flipped by the fixture).
+    _pdf(staging / "quantity.pdf", "Chua giai rc-C30-body-aaaa1111")
+    _pdf(staging / "purchase.pdf", "ROUND_UP takeoff C30")
+    record_export(
+        run_dir,
+        export_id,
+        draft=bool(built["data"]["draft"]),
+        names={"quantity.pdf": "quantity-pdf", "purchase.pdf": "purchase-pdf"},
+    )
+
+    # (h) and the whole set promotes OFFICIAL through the shared op.
+    env = op_culvert_output_release(str(run_dir), export_id, "Tran Thi Lan")
+    assert env["status"] == "ok", env
+    assert (run_dir / "culvert" / "output" / export_id / "export.json").is_file()
+    written = [
+        row
+        for row in json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+        if row.get("gate") == "culvert_release"
+    ]
+    assert len(written) == 1, written
+
+
 def test_doc07_token_valid_missing_hash():
     """DOC-07 / D-15 / T-12-05: a ledger dict that carries no stored hash field
     fails CLOSED — an approved row over nothing licenses nothing and the lookup
