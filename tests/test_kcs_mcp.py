@@ -1715,6 +1715,139 @@ async def test_parity_eval_catalog(tmp_path, capsys):
     )
 
 
+def _eval_designated_run(tmp_path, answers=None):
+    """A synthetic run over one tiny in-test PDF whose recorded source is
+    DESIGNATED as a vector hold-out, with the blank answer sheet written. When
+    `answers` is given the ENGINEER answers it in-test (never an extractor
+    reading, D-02). No template and no KM122 digit is ever read."""
+    from kcs_core import ops
+
+    run_dir = _eval_source_run(tmp_path)
+    source = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["sources"][0]
+    assert (
+        ops.op_eval_designate(str(run_dir), [source["path"]], "vector")["status"]
+        == "paused"
+    )
+
+    sheet = run_dir / "eval" / "gold.xlsx"
+    assert ops.op_eval_gold_sheet(str(run_dir), str(sheet))["status"] == "ok"
+    if answers:
+        from openpyxl import load_workbook
+
+        wb = load_workbook(sheet)
+        ws = wb[wb.sheetnames[0]]
+        headers = [str(c.value) for c in ws[1]]
+        ws.cell(row=2, column=headers.index("value") + 1).value = answers["f-1"]
+        wb.save(str(sheet))
+        wb.close()
+    return run_dir
+
+
+@pytest.mark.anyio
+async def test_parity_eval_gold_sheet(tmp_path, capsys):
+    """RUN-02 / D-08: op_eval_gold_sheet, `kcs eval --gold-sheet` and the MCP
+    eval_gold_sheet tool hand the engineer the SAME blank sheet — equal envelopes
+    after normalize_payload, the sheet path in artifacts, the sheet on disk — and
+    one op serves all three (D-02, D-03)."""
+    from kcs_core import ops
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    op_run = _eval_designated_run(tmp_path)
+    cli_run = _eval_designated_run(tmp_path)
+    mcp_run = _eval_designated_run(tmp_path)
+
+    op_env = ops.op_eval_gold_sheet(str(op_run), str(op_run / "eval" / "gold.xlsx"))
+    assert op_env["status"] == "ok", op_env
+
+    assert (
+        cli_main.main(
+            [
+                "eval",
+                "--run",
+                str(cli_run),
+                "--gold-sheet",
+                "--output",
+                str(cli_run / "eval" / "gold.xlsx"),
+            ]
+        )
+        == 0
+    )
+    assert "gold.xlsx" in capsys.readouterr().out
+
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "eval_gold_sheet",
+            {"run": str(mcp_run), "output": str(mcp_run / "eval" / "gold.xlsx")},
+        )
+    mcp_env = json.loads(result.content[0].text)
+    assert mcp_env["status"] == "ok", mcp_env
+
+    for env, run_dir in ((op_env, op_run), (mcp_env, mcp_run)):
+        assert normalize_payload(env, base=run_dir)["artifacts"] == ["eval/gold.xlsx"]
+    assert normalize_payload(op_env, base=op_run) == normalize_payload(
+        mcp_env, base=mcp_run
+    )
+    for run_dir in (op_run, cli_run, mcp_run):
+        assert (run_dir / "eval" / "gold.xlsx").is_file()
+
+
+@pytest.mark.anyio
+async def test_parity_eval_lock(tmp_path, capsys):
+    """RUN-02 / D-08 / D-04: op_eval_lock, `kcs eval --lock` and the MCP eval_lock
+    tool agree after normalize_payload when the lock is handed a FILLED sheet and
+    NO pre-written gold.json — the op ingests the sheet, records the D-04 recheck
+    with the supplied reviewer and locks, on all three drivers."""
+    from kcs_core import ops
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    op_run = _eval_designated_run(tmp_path, answers={"f-1": "10"})
+    cli_run = _eval_designated_run(tmp_path, answers={"f-1": "10"})
+    mcp_run = _eval_designated_run(tmp_path, answers={"f-1": "10"})
+    for run_dir in (op_run, cli_run, mcp_run):
+        assert not (run_dir / "eval" / "gold.json").exists()
+
+    op_env = ops.op_eval_lock(str(op_run), PDF_RV)
+    assert op_env["status"] == "ok", op_env
+    assert op_env["data"]["status"] == "locked"
+    assert op_env["data"]["recheck"]["reviewer"] == PDF_RV
+    assert (op_run / "eval" / "gold.json").is_file()
+
+    assert (
+        cli_main.main(["eval", "--run", str(cli_run), "--lock", "--reviewer", PDF_RV])
+        == 0
+    )
+
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "eval_lock", {"run": str(mcp_run), "reviewer": PDF_RV}
+        )
+    mcp_env = json.loads(result.content[0].text)
+    assert mcp_env["status"] == "ok", mcp_env
+    assert normalize_payload(op_env, base=op_run) == normalize_payload(
+        mcp_env, base=mcp_run
+    )
+
+
+def test_eval_lock_without_reviewer_is_error(tmp_path):
+    """D-04 / T-13-03: `--lock` without a reviewer, or with confirm_section's
+    generic identity 'human', is refused BEFORE anything is written — filling the
+    sheet is not the lock, and a lock is never attributed to nobody."""
+    from kcs_core import ops
+
+    run_dir = _eval_designated_run(tmp_path, answers={"f-1": "10"})
+
+    for reviewer in (None, "", "human"):
+        env = ops.op_eval_lock(str(run_dir), reviewer)
+        assert env["status"] == "error", env
+        assert any("reviewer" in msg for msg in env["errors"]), env["errors"]
+
+    assert not (run_dir / "eval" / "gold.json").exists()
+    stored = json.loads((run_dir / "eval" / "catalog.json").read_text(encoding="utf-8"))
+    assert stored["status"] == "preparing"
+
+
 def test_elicitation_accept_records_human_evidence():
     """AGY-02 / D-02: an elicitation `accept` is the only mechanism that may set
     human_confirmed true, and only with the action plus the message hash and time
