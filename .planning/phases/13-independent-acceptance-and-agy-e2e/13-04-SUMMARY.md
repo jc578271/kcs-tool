@@ -27,7 +27,7 @@ affects: [13-06, 13-07]
 actuals:
   tokens: 17245
   tasks: 3
-  commits: 6
+  commits: 9
   plan_head_before: 3f1b51a
 
 tech-stack:
@@ -186,7 +186,7 @@ Each task was one RED commit followed by one GREEN commit:
    - `a212894` (test) — failing host-log and parity driver contracts
    - `e5571a9` (feat) — `op_eval_host_log`, `op_eval_parity`, CLI flags, MCP tools before `host_probe`
 
-**Plan metadata:** this SUMMARY + STATE.md + ROADMAP.md + REQUIREMENTS.md (docs commit)
+**Plan metadata:** `0c000f2` (this SUMMARY + `deferred-items.md`) and `f1a67e6` (STATE.md + ROADMAP.md + WINDOWS.md)
 
 ## Files Created/Modified
 
@@ -237,7 +237,7 @@ Each task was one RED commit followed by one GREEN commit:
 
 - **An `Edit` briefly deleted `def regions_dir(run_dir) -> Path:`** while inserting the new report section, leaving an orphaned docstring. Spotted immediately by reading the surrounding lines and restored in the same task, together with the EVAL-03 / AGY-02 / RUN-02 sections. No commit ever contained the broken state.
 - **The Wave-0 substring guard** (`"pytest" not in text.lower()`) constrains every report string: no evidence line, blocker or checkpoint introduced by this plan names a test file or test name, so D-10 compliance is enforced by the existing 13-01 contract rather than by review.
-- **`requirements.ready-ids` reports `0/5`** for this plan: EVAL-01/EVAL-02/EVAL-03/AGY-02/RUN-02 are each declared by several plans in Phase 13 (13-06 and 13-07 among them), so the shared-ID gate (#2388) keeps REQUIREMENTS.md from flipping any of them to Complete until the last declaring plan has its SUMMARY. This plan deliberately did **not** force the checkboxes.
+- **`requirements.ready-ids` reports `0/5`** for this plan: EVAL-01/EVAL-02/EVAL-03/AGY-02/RUN-02 are each declared by several plans in Phase 13 (13-06 and 13-07 among them), so the shared-ID gate (#2388) keeps REQUIREMENTS.md from flipping any of them to Complete until the last declaring plan has its SUMMARY. `requirements mark-complete` nevertheless applied all five (it does not consult that gate), which would have claimed EVAL-02's measured thresholds and AGY-02's real-AGY run as satisfied; the REQUIREMENTS.md change was reverted with a targeted `git checkout -- .planning/REQUIREMENTS.md` and the five IDs stay **Pending**.
 - **The realized diff is ~17.2K tokens against a 60K estimate** (confidence `low`). The estimate assumed three separate adapter layers; the actual work reuses one predicate, one extractor and one comparator, and the drivers are thin wrappers.
 - **`ruff check` reports one E741 in `tests/test_kcs_mcp.py:1129`** (`l = ...` in `_pdf_pick`). Pre-existing since `dec9eee` (phase 07) and outside this plan's diff, so it was not touched; logged to the phase's `deferred-items.md`.
 - **Full suite: 555 passed, 0 failed** (13-03 left 544 passed / 4 failed, the four failures being this plan's Wave-0 names, which now pass).
@@ -270,5 +270,5 @@ None - no new network endpoint, auth path or trust-boundary schema. The one new 
 - `13-04-SUMMARY.md` exists on disk
 - All six task commits exist (`a675dcf`, `05e103d`, `2d41020`, `889e6ea`, `a212894`, `e5571a9`)
 - Task verifies re-run after GREEN: `-k evidence_links` 1 passed; `test_unresolved_predicate_d10_status_from_scores_and_reference` 1 passed; `test_typed_tools_not_dispatcher`+`test_parity_eval_host_log` 2 passed; `-k "unresolved_predicate or host_log or parity_table"` 5 passed; `test_culvert_reconcile.py -k reference` 4 passed; `test_culvert_output.py -k doc07` 17 passed; full suite 555 passed
-- `commits: 6` measured from the persisted ledger base `3f1b51a` (`git rev-list --count 3f1b51a..HEAD`), not narrated
+- `commits: 9` measured from the persisted ledger base `3f1b51a` (`git rev-list --count 3f1b51a..HEAD` = 6 task commits + 2 docs commits + the correction commit that carries this line), not narrated
 - `actuals.tokens: 17245` = chars/4 over the realized diff (`git diff 3f1b51a..HEAD -- src tests` = 68979 chars)
