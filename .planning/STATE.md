@@ -6,16 +6,16 @@ current_phase: 12
 current_phase_name: Reconciliation and Controlled Outputs
 current_plan: 2
 status: executing
-stopped_at: Completed 12-09-PLAN.md
-last_updated: "2026-09-19T02:05:31.016Z"
-last_activity: 2026-09-18
+stopped_at: Completed 12-10-PLAN.md
+last_updated: "2026-09-19T02:26:09.857Z"
+last_activity: 2026-09-19
 last_activity_desc: Phase 12 execution started
-state_head: b522e09cb1965b979dd1e54d66c91a9016fbf794
+state_head: 28cc8723ae5e609ec771ec3dbfd39224f6b5e1dd
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 33
-  completed_plans: 32
+  completed_plans: 33
   percent: 67
 ---
 
@@ -30,12 +30,12 @@ See: .planning/PROJECT.md (updated 2026-09-17)
 
 ## Current Position
 
-Phase: 12 (Reconciliation and Controlled Outputs) — READY TO EXECUTE
+Phase: 12 (Reconciliation and Controlled Outputs) — EXECUTING
 Current Plan: 2
 Total Plans in Phase: 10
 Current Phase: 12
 Status: Ready to execute
-Last activity: 2026-09-18 — Phase 12 execution started
+Last activity: 2026-09-19 — Phase 12 execution started
 
 Progress: [███████░░░] 67% (milestone v1.1)
 
@@ -141,6 +141,7 @@ Progress: [███████░░░] 67% (milestone v1.1)
 | Phase 12 P07 | 10 min | 3 tasks | 4 files |
 | Phase 12 P08 | 3 min | 3 tasks | 2 files |
 | Phase 12 P09 | 4 min | 3 tasks | 2 files |
+| Phase 12 P10 | 6min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -357,6 +358,8 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 12]: The purchase-unsettled helper takes the currently-approved rule table as an argument; the callers fetch it once through the read-only approved_rule join, so a read-only predicate never locks run.json (D-08)
 - [Phase 12]: PURCHASE_DECISION_FIELDS is imported function-locally from culvert_reconcile instead of restated in culvert_output, so a proposal row shape and the reader that checks it cannot drift (D-08)
 - [Phase 12]: A table computed under a superseded purchase rule reads as unsettled: the compare is on the approved field values, not on the digits, so waste_pct 10 vs 0 disagrees even though both round to purchase_qty 2 (D-08, D-16)
+- [Phase 12]: 12-10: the PURCHASE_DECISION_FIELDS compare inside the shared _purchase_unsettled is None-as-empty (plus Decimal-equal when both present texts parse), never falsy-as-empty, so a grounded JSON number 0 / 0.0 settles against the persisted "0" while the 12-09 string CR-02 pair ("10" vs "0") and a missing/empty waste still keep the set DRAFT — one helper behind both draft_blockers and official_blockers, changed in place, no second gate and no new artefact binding (DOC-07, D-07, D-08, D-16)
+- [Phase 12]: 12-10: the optional helper-matrix (interfaces item 6) is pinned as a sibling test test_doc07_purchase_field_compare_is_none_as_empty rather than folded into the driver-path body, because float 0.0, None and the empty string are each named must_haves truths that the driver-path test alone cannot evidence; task 3 was read-only regression and made no commit, so its evidence rides 12-10-SUMMARY instead of an empty commit
 
 ### Pending Todos
 
@@ -401,6 +404,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-18T15:57:27.114Z
-Stopped at: Completed 12-09-PLAN.md
+Last session: 2026-09-19T02:26:09.785Z
+Stopped at: Completed 12-10-PLAN.md
 Resume file: None

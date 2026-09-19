@@ -228,7 +228,7 @@ Plans:
 
 **Wave 10** *(gap closure, blocked on Wave 9)*
 
-- [ ] 12-10-PLAN.md — JSON-number 0 % waste is a current decision; DRAFT can clear and OFFICIAL can promote (DOC-07)
+- [x] 12-10-PLAN.md — JSON-number 0 % waste is a current decision; DRAFT can clear and OFFICIAL can promote (DOC-07)
 
 ### Phase 13: Independent Acceptance and AGY E2E
 
