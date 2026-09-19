@@ -1009,6 +1009,29 @@ def culvert_output_release(run: str, export_id: str, reviewer: str) -> str:
 
 
 @mcp.tool()
+def eval_catalog(run: str) -> str:
+    """Prepare (or refresh) the scoring catalogue `run/eval/catalog.json` before
+    any evaluation (EVAL-01, D-01). A catalogue with no designated hold-out is
+    `accuracy_not_demonstrated` and the envelope is PAUSED with the blocker as its
+    checkpoint — never ok, because nothing is measured yet (D-10). This tool
+    approves nothing: locking the catalogue is a separate, human-rechecked step
+    and there is no skip or force argument here or on the CLI (T-13-03)."""
+    return _dumps(ops.op_eval_catalog(run))
+
+
+@mcp.tool()
+def eval_report(run: str) -> str:
+    """Write the acceptance report as a NEW Markdown file plus a NEW `.xlsx`
+    under `run/eval/`, opening with the D-10 per-requirement status table
+    (conclusion, evidence, blockers) for EVAL-01/02/03, AGY-02 and RUN-02
+    (EVAL-01, D-09, D-10). `paused` while EVAL-01 is still
+    accuracy_not_demonstrated: writing the report measures nothing, so ok never
+    means the acceptance passed. No PDF is produced for this report (D-09) and
+    an existing report path is refused — a corrected report is a new file."""
+    return _dumps(ops.op_eval_report(run))
+
+
+@mcp.tool()
 async def host_probe(run: str, ctx: Context, root: str | None = None) -> str:
     """Probe the connected client for MCP elicitation support and record the
     observation verbatim into runs/<run>/host_probe.json (MAP-07, D-02, D-11).

@@ -21,6 +21,7 @@ from kcs_core import (
     culvert,
     culvert_output,
     culvert_reconcile,
+    eval as kcs_eval,
     ocrimg,
     pdfimg,
     reconcile,
@@ -47,6 +48,7 @@ from kcs_core.dossier import (
     write_checking,
     write_dossier_approvals,
 )
+from kcs_core.eval import EvalError
 from kcs_core.geometry import (
     GeometryError,
     Region,
@@ -3811,3 +3813,73 @@ def op_culvert_output_release(
 
 #: The Wave-0 body calls the release op by this shorter name; one implementation.
 op_culvert_release = op_culvert_output_release
+
+
+# ---------------------------------------------------------------------------
+# EVAL-01: the scoring catalogue and the D-09/D-10 acceptance report
+# ---------------------------------------------------------------------------
+
+
+def op_eval_catalog(run: str) -> dict:
+    """Prepare (or refresh) the scoring catalogue of this run (EVAL-01).
+
+    The catalogue is written as `accuracy_not_demonstrated` when no independent
+    hold-out has been designated, and that reports `paused` (exit 2) with the
+    blocker as its checkpoint — NEVER `ok`, because there is nothing measured yet
+    (D-01, D-10). `ok` is reachable only for a catalog whose content still hashes
+    to the version it was locked at; locking itself is a later, separately
+    approved step and this op approves nothing (D-04, T-13-03)."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        catalog = kcs_eval.prepare_catalog(run_dir)
+    except EvalError as e:
+        return _error_envelope(e)
+    except PdfImgError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok" if catalog["status"] == "locked" else "paused",
+        data={**catalog, "label": kcs_eval.catalog_label(catalog["status"])},
+        artifacts=[str(kcs_eval.catalog_path(run_dir))],
+        checkpoints=list(catalog.get("blockers") or []),
+    )
+
+
+def op_eval_report(run: str) -> dict:
+    """Write the D-09 acceptance report: a NEW Markdown file plus a NEW `.xlsx`
+    opening with the D-10 per-requirement status table (D-09, D-10).
+
+    `paused` while EVAL-01 still reads accuracy_not_demonstrated or otherwise
+    unmeasured — writing the report is not measuring anything, so `ok` never
+    means the acceptance passed and no PDF is produced for this report (D-09).
+    No reviewer gate: a report approves nothing (T-13-03)."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        report = kcs_eval.write_report(run_dir)
+    except EvalError as e:
+        return _error_envelope(e)
+    except PdfImgError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    measured = report["requirements"].get("EVAL-01") in {
+        "measured_pass",
+        "below_threshold",
+    }
+    return envelope(
+        "ok" if measured else "paused",
+        data=report,
+        artifacts=[report["markdown"], report["workbook"]],
+        checkpoints=[
+            f"{req}: {label}"
+            for req, label in report["requirements"].items()
+            if label not in {"measured_pass", "below_threshold"}
+        ],
+    )

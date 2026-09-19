@@ -98,9 +98,12 @@ def _locked_catalog_run(tmp_path, sources=(), regions=(), group="vector") -> Pat
 
 
 def test_catalog_unlocked_accuracy_not_demonstrated(tmp_path):
-    """EVAL-01 / D-01: a catalog with no designated hold-out samples writes
-    status accuracy_not_demonstrated and the op reports it PAUSED with a
-    checkpoint naming D-01 — never ok, never a hundred score (D-10)."""
+    """EVAL-01 / D-01 / D-09 / D-10: a catalog with no designated hold-out
+    samples writes status accuracy_not_demonstrated and the op reports it PAUSED
+    with a checkpoint naming D-01 — never ok, never a hundred score; and the
+    acceptance report opens with the D-10 per-requirement table, writes NO PDF,
+    and refuses to overwrite itself."""
+    from kcs_cli import main as cli_main
     from kcs_core import eval as kcs_eval
     from kcs_core import ops
 
@@ -118,6 +121,39 @@ def test_catalog_unlocked_accuracy_not_demonstrated(tmp_path):
     assert env["data"]["label"] == "accuracy_not_demonstrated"
     assert any("D-01" in cp for cp in env["checkpoints"])
     assert env["status"] != "ok"
+    assert cli_main.main(["eval", "--run", str(run_dir), "--catalog"]) == 2
+
+    # The report is the D-10 head, not a single PASS, and never a PDF (D-09).
+    assert cli_main.main(["eval", "--run", str(run_dir), "--report"]) == 2
+    md = run_dir / "eval" / "report.md"
+    text = md.read_text(encoding="utf-8")
+    first_table = next(line for line in text.splitlines() if line.startswith("|"))
+    assert first_table == "| ID | Status | Evidence | Blockers |"
+    assert "| EVAL-01 | accuracy_not_demonstrated |" in text
+    for req in ("EVAL-02", "EVAL-03", "AGY-02", "RUN-02"):
+        assert f"| {req} | not_measured |" in text
+    assert "pytest" not in text.lower()  # a technical test name is not evidence (D-10)
+
+    from openpyxl import load_workbook
+
+    wb = load_workbook(run_dir / "eval" / "report.xlsx")
+    assert wb.sheetnames == ["Trạng thái", "Điểm", "Lỗi"]
+    assert [c.value for c in wb["Trạng thái"][1]] == ["ID", "Status", "Evidence", "Blockers"]
+    assert [c.value for c in wb["Lỗi"][1]] == [
+        "file",
+        "page",
+        "region",
+        "error_class",
+        "gold",
+        "extractor_original",
+        "locator_gold",
+        "locator_extractor",
+        "image",
+    ]
+    wb.close()
+    assert not list((run_dir / "eval").glob("*.pdf"))  # D-09: no report PDF
+    # a report is a NEW artefact: re-running against the same path is refused (D-16)
+    assert ops.op_eval_report(str(run_dir))["status"] == "error"
 
 
 # ---------------------------------------------------------------------------

@@ -323,6 +323,8 @@ INTEGRATE_TOOLS = {
     "culvert_purchase_compute",
     "culvert_reference_close",
     "culvert_reference_verify",
+    "eval_catalog",
+    "eval_report",
     "pending",
     "host_probe",
 }
@@ -1722,7 +1724,7 @@ def test_elicitation_accept_records_human_evidence():
         "close",
         message,
         {"rows": []},
-        RV,
+        PDF_RV,
         driver="mcp",
         human_evidence={
             "mechanism": "elicitation",
@@ -1750,7 +1752,7 @@ def test_elicitation_decline_stays_honest():
         "close",
         "summary",
         {"rows": []},
-        RV,
+        PDF_RV,
         driver="mcp",
         human_evidence={
             "mechanism": "agent_param",
@@ -1775,7 +1777,7 @@ def test_elicitation_cancel_is_not_accept():
         "close",
         "summary",
         {"rows": []},
-        RV,
+        PDF_RV,
         human_evidence={
             "mechanism": "agent_param",
             "human_confirmed": False,
@@ -1797,6 +1799,6 @@ def test_elicitation_accept_without_round_trip_is_refused():
             "close",
             "summary",
             {"rows": []},
-            RV,
+            PDF_RV,
             human_evidence={"mechanism": "agent_param", "human_confirmed": True},
         )

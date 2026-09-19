@@ -59,6 +59,8 @@ from kcs_core.ops import (
     op_dossier_manifest,
     op_dossier_pdf,
     op_dossier_select,
+    op_eval_catalog,
+    op_eval_report,
     op_ingest,
     op_lift_approve_range,
     op_lift_approve_section,
@@ -523,6 +525,15 @@ def _cmd_ocr(args: argparse.Namespace) -> int:
 
 def _cmd_areas(args: argparse.Namespace) -> int:
     return render_envelope(op_areas(args.run))
+
+
+def _cmd_eval(args: argparse.Namespace) -> int:
+    """kcs eval --run DIR --catalog | --report: the independent-acceptance
+    adapters (EVAL-01, D-01, D-09, D-10). Both call the SAME ops the MCP
+    eval_catalog / eval_report tools call — no recompute in the adapter."""
+    if args.catalog:
+        return render_envelope(op_eval_catalog(args.run))
+    return render_envelope(op_eval_report(args.run))
 
 
 def _cmd_repair(args: argparse.Namespace) -> int:
@@ -1341,6 +1352,30 @@ def build_parser() -> argparse.ArgumentParser:
         "order, D-09..D-11)",
     )
     p_ocr.set_defaults(func=_cmd_ocr)
+
+    p_eval = sub.add_parser(
+        "eval",
+        help="independent acceptance (Phase 13, EVAL-01, D-01, D-09, D-10): "
+        "prepare the scoring catalogue that must be locked before any evaluation, "
+        "and write the per-requirement acceptance report (Markdown + new xlsx, "
+        "never a PDF)",
+    )
+    p_eval.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    eval_action = p_eval.add_mutually_exclusive_group(required=True)
+    eval_action.add_argument(
+        "--catalog",
+        action="store_true",
+        help="write/refresh run/eval/catalog.json and report it paused with its "
+        "blockers; a run with no designated hold-out is accuracy_not_demonstrated, "
+        "never a measured pass (EVAL-01, D-01, D-10)",
+    )
+    eval_action.add_argument(
+        "--report",
+        action="store_true",
+        help="write run/eval/report.md + run/eval/report.xlsx, opening with the "
+        "D-10 per-requirement status table; no PDF for this report (D-09, D-10)",
+    )
+    p_eval.set_defaults(func=_cmd_eval)
 
     return parser
 
