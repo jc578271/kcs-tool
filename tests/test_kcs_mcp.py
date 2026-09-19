@@ -329,6 +329,8 @@ INTEGRATE_TOOLS = {
     "eval_gold_sheet",
     "eval_lock",
     "eval_score",
+    "eval_host_log",
+    "eval_parity",
     "pending",
     "host_probe",
 }
@@ -2022,3 +2024,93 @@ def test_elicitation_accept_without_round_trip_is_refused():
             PDF_RV,
             human_evidence={"mechanism": "agent_param", "human_confirmed": True},
         )
+
+
+def _agys_conversation_store(tmp_path):
+    """An in-test AGY-shaped conversation store: one readable step whose payload
+    is a printable `call_mcp_tool` fragment (AGY-02, D-07). Synthetic bytes."""
+    import sqlite3
+
+    db = tmp_path / "agy-conversations.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_payload BLOB)")
+    conn.execute(
+        "INSERT INTO steps (idx, step_payload) VALUES (?, ?)",
+        (
+            0,
+            b'\x00\x01{"type":"call_mcp_tool","tool":"eval_catalog",'
+            b'"arguments":{"run":"runs/x"},"envelope":{"status":"paused"}}\x02',
+        ),
+    )
+    conn.commit()
+    conn.close()
+    return db
+
+
+@pytest.mark.anyio
+async def test_parity_eval_host_log(tmp_path, capsys):
+    """AGY-02 / RUN-02 / D-07 / D-08: kcs eval --host-log, the MCP eval_host_log
+    tool and op_eval_host_log run the SAME read-only extractor over the same store
+    — equal envelopes after normalize_payload on status, data and artifacts, ok
+    means the extract was RECORDED (never that a human confirmed anything), and
+    the conversation store is byte-identical afterwards (T-13-01)."""
+    from kcs_core import ops
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    run_dir = _eval_source_run(tmp_path)
+    db = _agys_conversation_store(tmp_path)
+    before = db.read_bytes()
+
+    op_env = ops.op_eval_host_log(str(run_dir), str(db))
+    assert op_env["status"] == "ok", op_env
+    assert op_env["data"]["extraction_kind"] == "printable_string_not_schema_stable"
+    assert op_env["data"]["n_rows"] == 1
+
+    assert (
+        cli_main.main(["eval", "--run", str(run_dir), "--host-log", "--db", str(db)]) == 0
+    ), capsys.readouterr().err
+
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "eval_host_log", {"run": str(run_dir), "db": str(db)}
+        )
+    mcp_env = json.loads(result.content[0].text)
+    assert set(mcp_env) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    assert mcp_env["status"] == "ok", mcp_env
+    assert normalize_payload(mcp_env, base=run_dir) == normalize_payload(
+        op_env, base=run_dir
+    )
+    assert db.read_bytes() == before, "the conversation store is never written"
+
+
+def test_parity_table_op_reads_the_recorded_step_lists(tmp_path):
+    """RUN-02 / D-08: op_eval_parity compares the two recorded step lists and names
+    the first diverging step; a run that recorded none is paused with a named
+    blocker rather than reported equal."""
+    from kcs_core import ops
+
+    run_dir = _eval_source_run(tmp_path)
+    paused = ops.op_eval_parity(str(run_dir))
+    assert paused["status"] == "paused", paused
+    assert any("cli_steps.json" in cp for cp in paused["checkpoints"]), paused
+
+    (run_dir / "eval").mkdir(parents=True, exist_ok=True)
+    steps = [
+        {"step": 1, "name": "eval_catalog", "envelope": {"status": "paused", "errors": []}},
+        {"step": 2, "name": "eval_report", "envelope": {"status": "ok", "errors": []}},
+    ]
+    (run_dir / "eval" / "cli_steps.json").write_text(
+        json.dumps(steps, ensure_ascii=False), encoding="utf-8"
+    )
+    (run_dir / "eval" / "mcp_steps.json").write_text(
+        json.dumps(
+            [dict(steps[0]), {**steps[1], "envelope": {"status": "error", "errors": ["boom"]}}],
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    diverged = ops.op_eval_parity(str(run_dir))
+    assert diverged["status"] == "paused", diverged
+    assert diverged["data"]["diverging_step"] == "eval_report"
+    assert diverged["data"]["steps"][0]["match"] is True
