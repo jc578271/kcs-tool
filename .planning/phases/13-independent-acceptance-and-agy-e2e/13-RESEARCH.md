@@ -645,7 +645,7 @@ A not-yet-closed set is reported, not raised:
 | A5 | No hold-out exists anywhere reachable from this repo | Summary / EVAL-01 | Verified by enumerating `templates/**` for PDFs and rasters and by confirming zero culvert runs under `runs/`. A hold-out stored outside these paths is possible but would still be user-designated at D-01 |
 | A6 | The `SUS` verdicts from the seam's package-legitimacy check are artifacts of a missing downloads signal | Package Legitimacy Audit | The seam reported `weeklyDownloads: null` for every package; if the signal were live, `openpyxl`/`pymupdf`/`pywin32`/`mcp` would very likely rate `OK` |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Which documents will the engineer designate as the independent hold-out, and does a genuine
    clear scan of a box-culvert BOQ exist on this machine?**
@@ -657,6 +657,10 @@ A not-yet-closed set is reported, not raised:
      `accuracy_not_demonstrated` state**. Do not let EVAL-02's scorer be gated on its outcome —
      build and Wave-0-test the scorer against synthetic fixtures so it is ready either way, and let
      the report say `accuracy_not_demonstrated` when the catalog has no locked samples.
+   - RESOLVED: D-01 is the blocking-human checkpoint in 13-06 Task 1. The engineer names absolute
+     vector/scan paths or the standalone token `none`. Missing samples keep catalog status
+     `accuracy_not_demonstrated`. The 13-03 scorer is Wave-0 tested on synthetic gold and is not
+     gated on D-01. 2+2 remains a collection recommendation, not a delivery.
 
 2. **Is the box-culvert E2E flow reachable on a real scan at all before Phase 13 runs?**
    - What we know: the OCR path is fully implemented and the runtime is ready (verified live). But
@@ -666,6 +670,9 @@ A not-yet-closed set is reported, not raised:
    - Recommendation: plan the two E2E runs as independent tasks with independent evidence. D-06
      forbids letting the vector result cover the scan case, and it equally forbids substituting a
      raster twin. A missing scan is a named gap in the report, not a reason to stall the vector run.
+   - RESOLVED: 13-07 Task 3 is an independent scan AGY run or a named gap (`no_independent_scan` /
+     `ocr_not_ready` / `host_failed`). Vector E2E (13-07 Task 2) does not cover the scan case.
+     Raster twin and PNG render are not substitutes (D-06).
 
 3. **Will the engineer accept an elicitation round-trip inside AGY as the approval mechanism?**
    - What we know: the host declares elicitation support; a real round-trip returned `cancel` in the
@@ -676,6 +683,10 @@ A not-yet-closed set is reported, not raised:
      throwaway checkpoint and records what actually happened — observed behaviour, not assumed. If
      the host does not render, keep `agent_param`/`human_confirmed: false` and record the gap, per
      the inherited contract "giữ agent_param/human_confirmed: false trung thực".
+   - RESOLVED: 13-05 maps SDK accept/decline/cancel onto `official_provenance`. 13-07 Task 1 runs
+     one throwaway elicitation in real AGY and records accept, cancel, or error. That observation
+     is not a business approve. If the host does not render, keep `agent_param` /
+     `human_confirmed: false`.
 
 4. **What exactly is "0 critical chưa giải" for EVAL-03, mechanically?**
    - What we know: `audit.audit_payload` classifies every decision as effective/stale/etc.;
@@ -687,6 +698,11 @@ A not-yet-closed set is reported, not raised:
      (`official_blockers == []` **and** a `culvert_release` token hashing the staged set), so the
      report cannot disagree with the gate. Confirm the exact predicate during planning from
      `ops.op_culvert_output_release`.
+   - RESOLVED: `unresolved_critical` is `official_blockers == []` AND current `culvert_release`
+     `token_valid` AND existing `culvert_reconcile.verify_reference` (catch first-row
+     `ReconcileError` → not pass). No closed reference ⇒ EVAL-03 stays `not_measured` or
+     `preparing`, never pass. Do not reimplement `verify_reference`. The D-10 cell cannot follow
+     the release gate alone. 13-07 OFFICIAL path records that `verify_reference` call.
 
 5. **Does the locked catalog need a run directory, or a standalone artifact?**
    - What we know: D-01 wants file/hash + scored regions/fields + matching rules + answers +
@@ -697,6 +713,9 @@ A not-yet-closed set is reported, not raised:
    - Recommendation: prefer a run (`start_run` over the hold-out sources, giving free hashing and
      lock) **plus** one `eval/catalog.json` under it, and mirror the catalog into the phase evidence
      folder (Pitfall 1). This reuses `start_run`/`verify_sources` rather than inventing a lock.
+   - RESOLVED: catalog is a run (`start_run` over the hold-out sources) plus `run/eval/catalog.json`,
+     mirrored by hash into `.planning/phases/13-…/evidence/`. Gold lives in `gold.xlsx` / `gold.json`,
+     not in `run.json`.
 
 ## Environment Availability
 
@@ -757,7 +776,7 @@ A not-yet-closed set is reported, not raised:
 | EVAL-02 | Threshold evaluation is simultaneous (`exactness AND coverage`), per group | unit | `… pytest -q tests/test_eval.py -k thresholds` | ❌ Wave 0 |
 | EVAL-03 | `verify_reference` raises on the first divergent row, naming expected/displayed/locator | integration | `… pytest -q tests/test_culvert_reconcile.py -k reference` (existing body) | ✅ |
 | EVAL-03 | A not-yet-closed set reports `preparing` (paused), not a pass | integration | `… pytest -q tests/test_culvert_output.py -k doc07` (existing bodies) | ✅ |
-| EVAL-03 | Report's unresolved-critical predicate equals the release gate's | unit | `… pytest -q tests/test_eval.py -k unresolved_predicate` | ❌ Wave 0 |
+| EVAL-03 | Report's unresolved-critical predicate is official_blockers empty AND current culvert_release token_valid AND existing verify_reference (no closed set ⇒ not_measured/preparing) | unit | `… pytest -q tests/test_eval.py -k unresolved_predicate` | ❌ Wave 0 |
 | AGY-02 | Host-log extractor pulls `call_mcp_tool` rows (tool + arguments + envelope) from a synthetic DB | unit | `… pytest -q tests/test_eval.py -k host_log` | ❌ Wave 0 |
 | AGY-02 | Elicitation accept ⇒ valid `human_evidence`; decline/cancel ⇒ unchanged honest default | unit | `… pytest -q tests/test_kcs_mcp.py -k elicitation` | ❌ Wave 0 |
 | AGY-02 | E2E evidence links resolve and every hash matches its artefact | unit | `… pytest -q tests/test_eval.py -k evidence_links` | ❌ Wave 0 |
