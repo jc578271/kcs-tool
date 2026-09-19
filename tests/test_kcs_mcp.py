@@ -328,6 +328,7 @@ INTEGRATE_TOOLS = {
     "eval_designate",
     "eval_gold_sheet",
     "eval_lock",
+    "eval_score",
     "pending",
     "host_probe",
 }
@@ -1716,6 +1717,81 @@ async def test_parity_eval_catalog(tmp_path, capsys):
     assert normalize_payload(mcp_env, base=run_dir) == normalize_payload(
         op_env, base=run_dir
     )
+
+
+def _eval_cannot_score_run(tmp_path):
+    """A synthetic run whose catalogue is LOCKED and whose eligible critical-field
+    set is EMPTY, so the scorer's denominator is zero: the `cannot_score` case all
+    three drivers must report identically (EVAL-02, D-13). The locked catalogue and
+    the empty gold set are written directly — this fixture pins the scorer's own
+    precondition, not the lock path (13-02 owns that)."""
+    run_dir = _eval_source_run(tmp_path)
+    (run_dir / "eval").mkdir(parents=True, exist_ok=True)
+    (run_dir / "eval" / "catalog.json").write_text(
+        json.dumps(
+            {
+                "status": "locked",
+                "version": "locked-" + "0" * 12,
+                "blockers": [],
+                "sources": [],
+                "regions": [],
+                "matching_rules_version": "requirements-v1.1-acceptance-contract",
+                "extractor_version": "0.1.0",
+                "config_version": "v1.1",
+                "reviewer": "Tran Thi Lan",
+                "recheck": {"reviewer": "Tran Thi Lan", "at": "2026-09-19T00:00:00+07:00"},
+                "gold_sheet": "eval/gold.xlsx",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    (run_dir / "eval" / "gold.json").write_text(
+        json.dumps({"fields": []}, ensure_ascii=False), encoding="utf-8"
+    )
+    return run_dir
+
+
+@pytest.mark.anyio
+async def test_parity_eval_score_cannot_score(tmp_path, capsys):
+    """EVAL-02 / RUN-02 / D-08 / D-13: kcs eval --score, the MCP eval_score tool and
+    op_eval_score run the SAME scorer over the same core — equal envelopes after
+    normalize_payload on status, data.status, checkpoints and errors — and a run
+    with no eligible critical field is PAUSED as cannot_score on all three drivers,
+    never ok and never a hundred."""
+    from kcs_core import ops
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    run_dir = _eval_cannot_score_run(tmp_path)
+
+    op_env = ops.op_eval_score(str(run_dir))
+    assert op_env["status"] == "paused", op_env
+    assert op_env["data"]["status"] == "cannot_score"
+    assert any("cannot_score" in checkpoint for checkpoint in op_env["checkpoints"])
+
+    assert cli_main.main(["eval", "--run", str(run_dir), "--score"]) == 2
+    printed = capsys.readouterr().out
+    assert "paused" in printed and "unresolved:" in printed
+
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool("eval_score", {"run": str(run_dir)})
+    mcp_env = json.loads(result.content[0].text)
+    assert set(mcp_env) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    assert mcp_env["status"] == "paused", mcp_env
+    assert normalize_payload(mcp_env, base=run_dir) == normalize_payload(
+        op_env, base=run_dir
+    )
+
+    # an UNLOCKED catalogue is paused too, never ok and never a score
+    (run_dir / "eval" / "catalog.json").write_text(
+        json.dumps({"status": "preparing", "blockers": []}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    unlocked = ops.op_eval_score(str(run_dir))
+    assert unlocked["status"] == "paused", unlocked
+    assert unlocked["status"] != "ok"
 
 
 def _eval_designated_run(tmp_path, answers=None):
