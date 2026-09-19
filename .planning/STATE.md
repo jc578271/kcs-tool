@@ -5,11 +5,11 @@ milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 status: executing
-stopped_at: Completed 13-02-PLAN.md
-last_updated: "2026-09-19T16:37:53.976Z"
+stopped_at: Completed 13-03-PLAN.md
+last_updated: "2026-09-19T16:53:13.356Z"
 last_activity: 2026-09-19
 last_activity_desc: Phase 13 execution started
-state_head: a93ee0360900559e168fa979ac2dd934b2b911bd
+state_head: 5657679d5c07a84d51587fd013d3e808bfb237cd
 progress:
   total_phases: 6
   completed_phases: 5
@@ -143,6 +143,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 | Phase 12 P10 | 6min | 3 tasks | 2 files |
 | Phase 13 P01 | 9 min | 3 tasks | 7 files |
 | Phase 13 P02 | 11 min | 3 tasks | 6 files |
+| Phase 13 P03 | 14 min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -364,6 +365,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 13]: A catalogue with no designated hold-out is accuracy_not_demonstrated (paused, exit 2); ok needs content that still hashes to a locked version, so a missing sample can never be a green zero — A stored lock is content-addressed: prepare_catalog keeps locked only while version == locked- + summary_hash(body)[:12], so changing sources/regions/reviewer/rules drops back to preparing
 - [Phase 13]: op_eval_report is paused unless EVAL-01 is measured, and write_report derives the EVAL-01 cell from catalog.json (missing = empty hold-out); EVAL-02/03, AGY-02, RUN-02 stay not_measured until their owning plans — D-10 forbids citing a technical test name as acceptance evidence, and writing a report measures nothing, so ok never means the acceptance passed and no PDF is produced (D-09)
 - [Phase 13]: A locked catalogue is content-addressed over the engineer's answers, so ok from eval_lock means LOCKED and never an acceptance claim; the D-04 recheck timestamp is recorded in catalog.json but excluded from the hashed identity — The lock identity is content, not events: sources+sha256, regions/fields, the versions, the reviewer, the gold-sheet path and the gold content. Keeping the recheck timestamp out of the hash is what makes 'the same set is the same version' true across all three drivers (D-01).
+- [Phase 13]: manual_rate is the count of readings whose live raw differs from extractor_original.raw (a Decimal string), with the share reported beside it as manual_share; the Wave-0 contract compares manual_rate to a count
+- [Phase 13]: coverage_denominator stays an integer and denominator the Decimal string of the same count: the locked tests compare one with a number and the other with the string 0
+- [Phase 13]: The Wave-0 fixtures for extractor_original_only, one_to_one, manual_rate and thresholds were sharpened with _locked_score_run: without persisted proposals and answers those assertions had no input to score
 
 ### Pending Todos
 
@@ -417,6 +421,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-19T16:37:43.421Z
-Stopped at: Completed 13-02-PLAN.md
+Last session: 2026-09-19T16:53:13.278Z
+Stopped at: Completed 13-03-PLAN.md
 Resume file: None
