@@ -1684,11 +1684,12 @@ def _eval_source_run(tmp_path):
 
 
 @pytest.mark.anyio
-async def test_parity_eval_catalog(tmp_path):
+async def test_parity_eval_catalog(tmp_path, capsys):
     """RUN-02 / D-08: kcs eval --catalog and the MCP eval_catalog tool run the
     SAME op_eval_catalog over the same core — equal envelopes after
-    normalize_payload, and the no-hold-out catalog is paused with the D-10 label
-    accuracy_not_demonstrated on both drivers, never ok (EVAL-01, D-01, D-10)."""
+    normalize_payload on status, data.label, checkpoints and errors, and the
+    no-hold-out catalog is paused with the D-10 label accuracy_not_demonstrated on
+    both drivers, never ok (EVAL-01, D-01, D-10)."""
     from kcs_core import ops
     from kcs_mcp.server import mcp as kcs_server
     from mcp.shared.memory import create_connected_server_and_client_session
@@ -1701,6 +1702,8 @@ async def test_parity_eval_catalog(tmp_path):
     assert any("D-01" in cp for cp in op_env["checkpoints"])
 
     assert cli_main.main(["eval", "--run", str(run_dir), "--catalog"]) == 2
+    printed = capsys.readouterr().out
+    assert "paused" in printed and "unresolved:" in printed
 
     async with create_connected_server_and_client_session(kcs_server) as session:
         result = await session.call_tool("eval_catalog", {"run": str(run_dir)})
