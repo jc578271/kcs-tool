@@ -21,10 +21,12 @@ Design rules:
 """
 
 import json
+import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+import pymupdf
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
@@ -32,7 +34,7 @@ from openpyxl.utils import get_column_letter
 from kcs_core.golden_gate import CORE_VERSION
 from kcs_core.pdfimg import require_run_artifact
 from kcs_core.profile import summary_hash
-from kcs_core.run import sha256_file
+from kcs_core.run import sha256_file, slugify
 
 #: The locked matching/normalisation rules the catalogue is scored against.
 MATCHING_RULES_VERSION = "requirements-v1.1-acceptance-contract"
@@ -141,14 +143,18 @@ def _refuse_eval_xlsx(run_dir, path) -> Path:
     out_path = require_run_artifact(run_dir, Path(path))
     if out_path.suffix.lower() == ".xlsm":
         raise EvalError(
-            [f"{out_path.suffix} is refused: an eval artefact is a new non-macro "
-             f"file and a KCS xlsm is only ever written through Excel COM: {out_path} "
-             "(T-13-07)"]
+            [
+                f"{out_path.suffix} is refused: an eval artefact is a new non-macro "
+                f"file and a KCS xlsm is only ever written through Excel COM: {out_path} "
+                "(T-13-07)"
+            ]
         )
     if out_path.exists():
         raise EvalError(
-            [f"eval artefact already exists: {out_path}; a corrected artefact is a "
-             "new versioned file (D-16)"]
+            [
+                f"eval artefact already exists: {out_path}; a corrected artefact is a "
+                "new versioned file (D-16)"
+            ]
         )
     return out_path
 
@@ -423,9 +429,7 @@ def designate_sources(run_dir, paths, group: str, role: str = "holdout") -> dict
                 "role": role,
             }
         )
-        regions.append(
-            _seed_region(src, group, len(regions) + 1, f"f-{next_field}")
-        )
+        regions.append(_seed_region(src, group, len(regions) + 1, f"f-{next_field}"))
     if errors:
         raise EvalError(errors)
 
@@ -450,9 +454,7 @@ def _gold_rows(catalog: dict) -> list[dict]:
                     "field_id": str(field.get("field_id") or f"f-{len(rows) + 1}"),
                     "source": str(field.get("source") or region.get("source") or ""),
                     "page": _text(field.get("page")),
-                    "region": str(
-                        field.get("region") or region.get("region_id") or ""
-                    ),
+                    "region": str(field.get("region") or region.get("region_id") or ""),
                 }
             )
     if not rows:
@@ -483,16 +485,12 @@ def write_gold_sheet(run_dir, out_path=None) -> Path:
     from kcs_core.dossier import _write_json_atomic
 
     run_dir = Path(run_dir)
-    out_path = _refuse_eval_xlsx(
-        run_dir, out_path or (run_dir / "eval" / "gold.xlsx")
-    )
+    out_path = _refuse_eval_xlsx(run_dir, out_path or (run_dir / "eval" / "gold.xlsx"))
     stored = _load_json(catalog_path(run_dir)) or {}
     wb = Workbook()
     ws = _open_sheet(wb, GOLD_SHEET_TITLE, GOLD_HEADERS, first=True)
     for row in _gold_rows(stored):
-        ws.append(
-            [row["field_id"], row["source"], row["page"], row["region"], "", "", "", ""]
-        )
+        ws.append([row["field_id"], row["source"], row["page"], row["region"], "", "", "", ""])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(str(out_path))
     wb.close()
@@ -500,9 +498,7 @@ def write_gold_sheet(run_dir, out_path=None) -> Path:
     body = _catalog_body(stored)
     body["gold_sheet"] = gold_sheet_rel(run_dir, out_path)
     status, blockers = _catalog_state(body, stored)
-    _write_json_atomic(
-        catalog_path(run_dir), _stamp(status, body, blockers, stored=stored)
-    )
+    _write_json_atomic(catalog_path(run_dir), _stamp(status, body, blockers, stored=stored))
     return out_path
 
 
@@ -594,9 +590,7 @@ def _lock_blockers(body: dict, gold: dict | None) -> list[str]:
     if gold is None:
         blockers.append(_NO_GOLD)
         return blockers
-    answers = {
-        str(field.get("field_id") or ""): field for field in gold.get("fields") or []
-    }
+    answers = {str(field.get("field_id") or ""): field for field in gold.get("fields") or []}
     empty = [
         str(field.get("field_id"))
         for region in body["regions"]
@@ -882,9 +876,7 @@ def _grid_readings(run_dir: Path) -> list[dict]:
             record["preview_png"] = grid.get("preview_png")
             if cell_id in snapshot:
                 record["extractor_original"] = dict(snapshot[cell_id])
-            out.append(
-                _reading(record, "table", f"{grid_id}:{cell_id}")
-            )
+            out.append(_reading(record, "table", f"{grid_id}:{cell_id}"))
     return out
 
 
@@ -919,13 +911,9 @@ def _critical_fields(run_dir, catalog) -> list[dict]:
                     "source": _as_text(
                         field.get("source") or answer.get("source") or region.get("source")
                     ),
-                    "region": _as_text(
-                        field.get("region") or region.get("region_id")
-                    ),
+                    "region": _as_text(field.get("region") or region.get("region_id")),
                     "page": _as_text(field.get("page") or answer.get("page")),
-                    "group": _as_text(
-                        field.get("group") or group or region.get("group")
-                    ),
+                    "group": _as_text(field.get("group") or group or region.get("group")),
                     "kind": _as_text(region.get("kind") or "label"),
                     "value": _as_text(answer.get("value")),
                     "unit": _as_text(answer.get("unit")),
@@ -1062,10 +1050,7 @@ def _mismatch_class(reading: dict, field: dict) -> str | None:
         reading["kind"] == "table"
         and field.get("row") is not None
         and reading["row"] is not None
-        and (
-            not _same(field["row"], reading["row"])
-            or not _same(field.get("col"), reading["col"])
-        )
+        and (not _same(field["row"], reading["row"]) or not _same(field.get("col"), reading["col"]))
     ):
         return "row_col"
     if not _same(field["value"], reading["reading"]["value"]):
@@ -1131,18 +1116,16 @@ def _measure(group: str, records: list[dict], n_gold: int) -> dict:
     scored = [record for record in records if not record["abstain"]]
     correct = [record for record in scored if record["exact"]]
     covered = {
-        record["field_id"]
-        for record in records
-        if record["field_id"] and not record["abstain"]
+        record["field_id"] for record in records if record["field_id"] and not record["abstain"]
     }
     exactness = _ratio(len(correct), len(scored))
     coverage = _ratio(len(covered), n_gold)
     thresholds = THRESHOLDS[group]
     if exactness is None or coverage is None:
         status = "cannot_score"
-    elif Decimal(exactness) >= Decimal(
-        thresholds["exactness"]
-    ) and Decimal(coverage) >= Decimal(thresholds["coverage"]):
+    elif Decimal(exactness) >= Decimal(thresholds["exactness"]) and Decimal(coverage) >= Decimal(
+        thresholds["coverage"]
+    ):
         status = "measured_pass"
     else:
         status = "below_threshold"
@@ -1264,9 +1247,7 @@ def score(run_dir) -> dict:
         else:
             matched.add(field["field_id"])
             error_class = (
-                None
-                if reading["status"] in _ABSTAIN_STATUSES
-                else _mismatch_class(reading, field)
+                None if reading["status"] in _ABSTAIN_STATUSES else _mismatch_class(reading, field)
             )
         records_by_group[group].append(_record_of(reading, field, error_class))
         if error_class:
@@ -1276,11 +1257,7 @@ def score(run_dir) -> dict:
         group: _group_payload(group, records_by_group[group], gold_by_group[group])
         for group in GROUPS
     }
-    scored_groups = [
-        group
-        for group in GROUPS
-        if gold_by_group[group] or records_by_group[group]
-    ]
+    scored_groups = [group for group in GROUPS if gold_by_group[group] or records_by_group[group]]
     if not scored_groups or any(
         groups[group]["status"] == "cannot_score" for group in scored_groups
     ):
@@ -1371,6 +1348,242 @@ def append_gold_dispute(run_dir, field_id, reason) -> Path:
 # ---------------------------------------------------------------------------
 
 
+def regions_dir(run_dir) -> Path:
+    """run/eval/regions — every region clip of this run (D-12)."""
+    return Path(run_dir) / "eval" / "regions"
+
+
+def region_image_path(run_dir, field_id) -> Path:
+    """The ONE region image path of a gold field (`{field_id}.png`), never a
+    second guess at which clip belongs to which row."""
+    return regions_dir(run_dir) / f"{slugify(_as_text(field_id))}.png"
+
+
+def _rect_numbers(value):
+    """Four numbers out of a structured locator (`bbox`/`rect`/`cell`) or a
+    `rect` text ('a|b|c|d'), or None when the field records no usable rect: a
+    clip is never rendered from a rectangle nobody recorded (D-12)."""
+    if isinstance(value, dict):
+        value = value.get("bbox") or value.get("rect") or value.get("cell")
+    if isinstance(value, (list, tuple)):
+        parts = list(value)[:4]
+    elif isinstance(value, str):
+        parts = re.split(r"[|,\s]+", value.strip())
+    else:
+        return None
+    try:
+        numbers = [float(part) for part in parts]
+    except (TypeError, ValueError):
+        return None
+    return tuple(numbers) if len(numbers) == 4 else None
+
+
+def _page_number(field: dict) -> int:
+    """The 1-based page a field's rect lives on: the field's own page, else the
+    structured locator's. A field that records no page is clipped from the first
+    page of the source it names — the rect, not the page number, is what pins the
+    region."""
+    locator = field.get("locator")
+    for candidate in (
+        field.get("page"),
+        locator.get("page") if isinstance(locator, dict) else None,
+    ):
+        text = _as_text(candidate).strip()
+        if text.isdigit():
+            return int(text)
+    return 1
+
+
+def write_region_image(run_dir, field) -> dict:
+    """Render ONE gold field's region as a NEW PNG under the run (D-12, T-13-02).
+
+    The field's source is opened through `require_recorded_source`, which
+    re-hashes the run's recorded sources FIRST: a clip is only ever rendered from
+    a recorded source whose bytes still match, and an unrecorded file can never
+    become report evidence. The rect comes from the field's structured locator
+    (or its `rect` text) and the image is written with the pymupdf pixmap already
+    in the stack — no new imaging dependency, no embedded picture.
+
+    The target is a new file under `run/eval/regions` (an existing one is refused,
+    D-16) and the source document itself is never written (T-13-02). Returns the
+    path and the sha256 the report links."""
+    from kcs_core.pdfimg import require_recorded_source
+
+    run_dir = Path(run_dir)
+    field_id = _as_text(field.get("field_id")) or "field"
+    src = require_recorded_source(run_dir, field.get("source"))
+    rect = _rect_numbers(field.get("rect") or field.get("locator"))
+    if rect is None:
+        raise EvalError(
+            [
+                f"no region rect recorded for {field_id}: a region image is "
+                "rendered from the field's structured locator, never from a "
+                "guessed rectangle (D-12)"
+            ]
+        )
+    target = region_image_path(run_dir, field_id)
+    if target.exists():
+        raise EvalError(
+            [
+                f"region image already exists: {target}; a corrected clip is a "
+                "new versioned file (D-16)"
+            ]
+        )
+    try:
+        doc = pymupdf.open(str(src))
+    except Exception as e:  # pymupdf's own error types, one named outcome
+        raise EvalError([f"cannot open the recorded source for {field_id}: {src} ({e})"]) from e
+    try:
+        if not 1 <= _page_number(field) <= doc.page_count:
+            raise EvalError(
+                [
+                    f"page {_page_number(field)} is outside {src.name} "
+                    f"({doc.page_count} page(s)): no clip is invented for a page "
+                    "the source does not have (D-12)"
+                ]
+            )
+        pix = doc[_page_number(field) - 1].get_pixmap(
+            clip=pymupdf.Rect(*rect), matrix=pymupdf.Matrix(2, 2)
+        )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        pix.save(str(target))
+    finally:
+        doc.close()
+    return {"path": str(target), "sha256": sha256_file(target)}
+
+
+#: The report's own artefacts and the kind each one is evidence AS (D-07).
+EVIDENCE_ARTEFACTS = (
+    ("eval/catalog.json", "catalog"),
+    ("eval/gold.json", "gold"),
+    ("eval/scores.json", "scores"),
+    ("eval/host_log.json", "host_log"),
+    ("eval/report.md", "report"),
+    ("eval/report.xlsx", "report_workbook"),
+)
+
+
+def evidence_links(run_dir) -> list[dict]:
+    """Every local artefact this run's acceptance rests on, with its sha256
+    (AGY-02, D-07): the catalogue, the locked gold, the score, the host-log
+    extract, the report pair and EVERY region image — the exact form the engineer
+    can re-hash. An artefact that is not there is absent rather than invented,
+    and nothing here leaves the machine (D-12)."""
+    run_dir = Path(run_dir)
+    links = [
+        {"kind": kind, "path": str(path), "sha256": sha256_file(path)}
+        for rel, kind in EVIDENCE_ARTEFACTS
+        if (path := run_dir / rel).is_file()
+    ]
+    links.extend(
+        {"kind": "region", "path": str(png), "sha256": sha256_file(png)}
+        for png in sorted(regions_dir(run_dir).glob("*.png"))
+    )
+    return links
+
+
+def _rel_path(run_dir, value) -> str:
+    """A recorded local path as a run-relative POSIX link (gold_sheet_rel shape).
+    A path that does not resolve INSIDE the run is dropped rather than printed:
+    the report links run evidence, never an absolute machine location (D-12)."""
+    text = _as_text(value).strip()
+    if not text:
+        return ""
+    try:
+        rel = Path(text).resolve().relative_to(Path(run_dir).resolve())
+    except (OSError, ValueError):
+        return ""
+    return str(rel).replace("\\", "/")
+
+
+def _page_sort(page) -> tuple:
+    """Pages order as NUMBERS when they are numbers, so page 2 precedes page 10."""
+    text = _as_text(page)
+    return (0, int(text)) if text.isdigit() else (1, text)
+
+
+def _error_sort_key(row: list) -> tuple:
+    """D-11: the report's error rows walk by file, then page, then region, so an
+    engineer checks every error at one location before moving on."""
+    return (row[0], _page_sort(row[1]), row[2])
+
+
+def _error_rows(run_dir, scores: dict) -> list[list]:
+    """The D-11/D-12 error rows of the CURRENT score, in report form: file,
+    page, region, class, gold ↔ extractor_original, both locators, and a local
+    region image PATH (never an embedded picture)."""
+    rows = [
+        [
+            _as_text(row.get("file")),
+            _as_text(row.get("page")),
+            _as_text(row.get("region")),
+            _as_text(row.get("error_class")),
+            _as_text(row.get("gold")),
+            _as_text(row.get("extractor_original")),
+            _as_text(row.get("locator_gold")),
+            _as_text(row.get("locator_extractor")),
+            _rel_path(run_dir, row.get("image")),
+        ]
+        for row in scores.get("errors") or []
+    ]
+    rows.sort(key=_error_sort_key)
+    return rows
+
+
+def _score_rows(run_dir) -> list[list]:
+    """The Điểm rows of the CURRENT score (EVAL-02, D-10): one row per group, one
+    per label/table series inside it, and one naming the sample-size limits. The
+    ratios stay the Decimal strings the scorer recorded — a report cell never
+    re-floats a score."""
+    scores = _load_json(score_path(run_dir))
+    if not scores:
+        return []
+    rows: list[list] = []
+    for group in GROUPS:
+        record = (scores.get("groups") or {}).get(group)
+        if not record:
+            continue
+        rows.append(
+            [
+                group,
+                _as_text(record.get("kind")),
+                record.get("exactness"),
+                record.get("coverage"),
+                record.get("gt_correct"),
+                _as_text(record.get("manual_rate")),
+                _as_text(record.get("status")),
+            ]
+        )
+        for kind in KINDS:
+            series = record.get(kind) or {}
+            rows.append(
+                [
+                    group,
+                    f"{kind} series",
+                    series.get("exactness"),
+                    series.get("coverage"),
+                    series.get("gt_correct"),
+                    "",
+                    _as_text(series.get("status")),
+                ]
+            )
+    limits = scores.get("sample_limits") or {}
+    if limits:
+        rows.append(
+            [
+                "sample_limits",
+                f"{limits.get('n_documents', 0)} document(s) / "
+                f"{limits.get('n_fields', 0)} field(s)",
+                "",
+                "",
+                "",
+                "",
+                _as_text(limits.get("note")),
+            ]
+        )
+    return rows
+
+
 def _open_sheet(wb: Workbook, title: str, headers, first: bool):
     """A new sheet with its header row, landscape A3 and a fitting print area —
     the culvert_output._sheet shape minus its DRAFT banner (an acceptance report
@@ -1386,10 +1599,13 @@ def _open_sheet(wb: Workbook, title: str, headers, first: bool):
     return ws
 
 
-def _render_markdown(run_dir: Path, rows: list[dict], generated: str) -> str:
+def _render_markdown(run_dir: Path, rows: list[dict], generated: str, disputes) -> str:
     """The D-09/D-10 Markdown: the per-requirement table IS the opening section, so
     the first thing a reader sees is conclusion + evidence + blockers per
-    requirement, never one word PASS (D-10)."""
+    requirement, never one word PASS (D-10).
+
+    A D-16 gold dispute is a TICKET section beside the locked answers: it is
+    printed, never applied, and the gold itself is not opened for write here."""
     lines = [
         "# Báo cáo nghiệm thu / Acceptance report (D-09, D-10)",
         "",
@@ -1403,9 +1619,26 @@ def _render_markdown(run_dir: Path, rows: list[dict], generated: str) -> str:
     ]
     for row in rows:
         lines.append(
-            f"| {row['id']} | {row['status']} | {row['evidence']} | "
-            f"{'; '.join(row['blockers'])} |"
+            f"| {row['id']} | {row['status']} | {row['evidence']} | {'; '.join(row['blockers'])} |"
         )
+    if disputes:
+        lines += [
+            "",
+            "## Phiếu kiểm đáp án / Gold dispute tickets (D-16)",
+            "",
+            "| field_id | reason | at |",
+            "| --- | --- | --- |",
+        ]
+        lines += [
+            f"| {_as_text(row.get('field_id'))} | {_as_text(row.get('reason'))} | "
+            f"{_as_text(row.get('at'))} |"
+            for row in disputes
+        ]
+        lines += [
+            "",
+            "- Phiếu này KHÔNG sửa `gold.json` và không đổi điểm của lượt đã khóa: "
+            "nghi vấn được kiểm lại từ hồ sơ gốc ở một lượt riêng (D-16).",
+        ]
     lines += [
         "",
         "## Ghi chú",
@@ -1425,29 +1658,35 @@ def write_report(run_dir, md_path=None, xlsx_path=None) -> dict:
 
     Markdown opens with the D-10 per-requirement table and its encoding is utf-8
     (Vietnamese run names and headers survive, T-13-06). The workbook carries the
-    same Trạng thái rows, an EMPTY Điểm header row the scorer fills later, and a
-    headers-only Lỗi sheet grouped by file/page/region with the gold ↔ extractor ↔
-    locator columns (D-10, D-11, D-12). No PDF is produced for this report
-    (D-09)."""
+    same Trạng thái rows, the Điểm the scorer recorded (one row per group, one per
+    label/table series, one naming the sample-size limits), and the Lỗi sheet
+    grouped by file/page/region with the gold ↔ extractor ↔ locator columns and a
+    run-relative image path per row (D-10, D-11, D-12). A run with no score yet
+    keeps both sheets headers-only. No PDF is produced for this report (D-09) and
+    nothing is embedded: a linked artefact stays a file the engineer can re-hash."""
     run_dir = Path(run_dir)
     md_path = _refuse_eval_xlsx(run_dir, md_path or (run_dir / "eval" / "report.md"))
-    xlsx_path = _refuse_eval_xlsx(
-        run_dir, xlsx_path or (run_dir / "eval" / "report.xlsx")
-    )
+    xlsx_path = _refuse_eval_xlsx(run_dir, xlsx_path or (run_dir / "eval" / "report.xlsx"))
     rows = requirement_rows(run_dir)
+    scores = _load_json(score_path(run_dir)) or {}
     generated = datetime.now().astimezone().isoformat()
 
     md_path.parent.mkdir(parents=True, exist_ok=True)
-    md_path.write_text(_render_markdown(run_dir, rows, generated), encoding="utf-8")
+    md_path.write_text(
+        _render_markdown(run_dir, rows, generated, load_gold_disputes(run_dir)),
+        encoding="utf-8",
+    )
 
     wb = Workbook()
     status_ws = _open_sheet(wb, "Trạng thái", REPORT_HEADERS, first=True)
     for row in rows:
-        status_ws.append(
-            [row["id"], row["status"], row["evidence"], "; ".join(row["blockers"])]
-        )
-    _open_sheet(wb, "Điểm", SCORE_HEADERS, first=False)
-    _open_sheet(wb, "Lỗi", ERROR_HEADERS, first=False)
+        status_ws.append([row["id"], row["status"], row["evidence"], "; ".join(row["blockers"])])
+    score_ws = _open_sheet(wb, "Điểm", SCORE_HEADERS, first=False)
+    for row in _score_rows(run_dir):
+        score_ws.append(row)
+    error_ws = _open_sheet(wb, "Lỗi", ERROR_HEADERS, first=False)
+    for row in _error_rows(run_dir, scores):
+        error_ws.append(row)
     xlsx_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(str(xlsx_path))
     wb.close()
@@ -1457,4 +1696,5 @@ def write_report(run_dir, md_path=None, xlsx_path=None) -> dict:
         "markdown": str(md_path),
         "workbook": str(xlsx_path),
         "requirements": {row["id"]: row["status"] for row in rows},
+        "evidence": evidence_links(run_dir),
     }

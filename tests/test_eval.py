@@ -325,9 +325,7 @@ def test_catalog_lock_requires_recheck_and_filled_gold(tmp_path):
             assert any(needle in msg for msg in e.errors), e.errors
         else:
             raise AssertionError(f"the lock must be refused: {needle}")
-        stored = json.loads(
-            (run_dir / "eval" / "catalog.json").read_text(encoding="utf-8")
-        )
+        stored = json.loads((run_dir / "eval" / "catalog.json").read_text(encoding="utf-8"))
         assert stored["status"] == "preparing", stored["status"]
 
     _refused("D-04")  # no recheck recorded yet
@@ -352,9 +350,9 @@ def test_catalog_source_moved_locks(tmp_path):
     run_dir = _eval_run(tmp_path)
     src = _recorded_source(run_dir)
     kcs_eval.designate_sources(run_dir, [src], "vector")
-    before = json.loads(
-        (run_dir / "eval" / "catalog.json").read_text(encoding="utf-8")
-    )["sources"][0]["sha256"]
+    before = json.loads((run_dir / "eval" / "catalog.json").read_text(encoding="utf-8"))["sources"][
+        0
+    ]["sha256"]
 
     src.write_bytes(src.read_bytes() + b" changed\n")
     try:
@@ -363,9 +361,7 @@ def test_catalog_source_moved_locks(tmp_path):
     except kcs_eval.EvalError as e:
         assert any("source_hash_mismatch" in msg or "hash" in msg for msg in e.errors)
 
-    after = json.loads(
-        (run_dir / "eval" / "catalog.json").read_text(encoding="utf-8")
-    )
+    after = json.loads((run_dir / "eval" / "catalog.json").read_text(encoding="utf-8"))
     if after.get("sources"):
         assert after["sources"][0]["sha256"] == before
 
@@ -647,18 +643,16 @@ def test_score_accompanying_metrics_and_history(tmp_path):
     # one (D-13, D-14)
     kcs_eval.append_score_history(run_dir, scores)
     kcs_eval.append_score_history(run_dir, {**scores, "status": "measured_pass"})
-    rows = json.loads(
-        (run_dir / "eval" / "score_history.json").read_text(encoding="utf-8")
-    )["rows"]
+    rows = json.loads((run_dir / "eval" / "score_history.json").read_text(encoding="utf-8"))["rows"]
     assert [row["status"] for row in rows] == ["below_threshold", "measured_pass"]
     assert rows[0]["groups"]["vector"] == "below_threshold"
 
     # a D-16 gold-dispute ticket is appended beside the locked gold, never over it
     gold_before = (run_dir / "eval" / "gold.json").read_bytes()
     kcs_eval.append_gold_dispute(run_dir, "f-2", "đơn vị ở phiếu đáp án cần kiểm lại")
-    disputes = json.loads(
-        (run_dir / "eval" / "gold_disputes.json").read_text(encoding="utf-8")
-    )["rows"]
+    disputes = json.loads((run_dir / "eval" / "gold_disputes.json").read_text(encoding="utf-8"))[
+        "rows"
+    ]
     assert [row["field_id"] for row in disputes] == ["f-2"]
     assert disputes[0]["score_version"] == scores["score_version"]
     assert (run_dir / "eval" / "gold.json").read_bytes() == gold_before
