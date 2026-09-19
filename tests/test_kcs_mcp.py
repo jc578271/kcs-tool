@@ -2172,6 +2172,14 @@ def _accepted_evidence_block(message):
     }
 
 
+def _run_json(run_dir, relative):
+    """A path under the run directory with its parent created (the artifact
+    writers this task proves live in subdirectories the run does not yet have)."""
+    path = run_dir / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def _culvert_evidence_id(tmp_path):
     """A proposed culvert evidence record with its id (the E2E path entry)."""
     from kcs_core import ops
@@ -2307,6 +2315,214 @@ async def test_elicitation_outcome_rides_an_mcp_approve_tool(tmp_path):
     assert row["human_evidence"]["mechanism"] == "agent_param"
     assert row["human_evidence"]["human_confirmed"] is False
     assert row["human_evidence"]["elicitation"]["action"] == "error"
+
+
+def test_elicitation_block_rides_the_takeoff_and_rule_tokens(tmp_path):
+    """AGY-02 / D-05: the takeoff group and rule-table approves store the
+    accepted host round-trip verbatim on their own ledger rows."""
+    from kcs_core import ops
+
+    run_dir, _eid = _culvert_evidence_id(tmp_path)
+    _write_json(
+        _run_json(run_dir, "culvert/rules/kgm.json"), {"version": "v-test", "rules": []}
+    )
+    _write_json(
+        _run_json(run_dir, "culvert/takeoff/lines.json"),
+        {
+            "groups": [
+                {
+                    "scope_id": "g1",
+                    "material": "BT C30",
+                    "component": "body",
+                    "formula": "rect_lwh_n",
+                    "roles": {},
+                }
+            ]
+        },
+    )
+    block = _accepted_evidence_block("Duyệt tổ hợp? / Approve the group?")
+
+    assert (
+        ops.op_culvert_rule_approve(str(run_dir), "kgm", "Lan", human_evidence=block)[
+            "status"
+        ]
+        == "ok"
+    )
+    assert (
+        ops.op_culvert_takeoff_approve(str(run_dir), "g1", "Lan", human_evidence=block)[
+            "status"
+        ]
+        == "ok"
+    )
+    rows = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    assert [row["gate"] for row in rows] == ["culvert_rule", "culvert_takeoff"]
+    for row in rows:
+        assert row["human_evidence"] == block, row["gate"]
+
+
+def test_elicitation_block_rides_the_reconcile_and_reference_tokens(tmp_path, monkeypatch):
+    """AGY-02 / D-05: the reconcile group approve and the STEP-1 reference close
+    carry the accepted round-trip on their tokens — the two decisions EVAL-03 is
+    bound to."""
+    from kcs_core import culvert_reconcile, ops
+
+    run_dir, _eid = _culvert_evidence_id(tmp_path)
+    _write_json(
+        _run_json(run_dir, "culvert/reconcile/rows.json"),
+        {"rows": [{"row_id": "r1", "group_id": "g1", "group_selected": True}]},
+    )
+    block = _accepted_evidence_block("Duyệt nhóm đối chiếu? / Approve the group?")
+
+    assert (
+        ops.op_culvert_reconcile_approve(str(run_dir), "g1", "Lan", human_evidence=block)[
+            "status"
+        ]
+        == "ok"
+    )
+    # The STEP-1 close is proven over its own recorded facts: only the fact reader
+    # is stubbed, and the close itself (the token + the ledger row) is real.
+    facts = {
+        "version": "v-test",
+        "rows": [],
+        "mandatory_scope": {"components": [], "row_ids": []},
+    }
+    monkeypatch.setattr(culvert_reconcile, "_reference_facts", lambda run_dir: (facts, []))
+    assert (
+        ops.op_culvert_reference_close(str(run_dir), "Lan", human_evidence=block)["status"]
+        == "ok"
+    )
+
+    rows = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    assert [row["gate"] for row in rows] == ["culvert_reconcile", "culvert_reference"]
+    for row in rows:
+        assert row["human_evidence"] == block, row["gate"]
+
+
+def _releasable_blockers(monkeypatch):
+    """Stub only the SET the release gate inspects, so the release decision
+    itself (the token + its provenance) is the real code path."""
+    from kcs_core import culvert_output
+
+    monkeypatch.setattr(culvert_output, "reference_blockers", lambda *a, **k: [])
+    monkeypatch.setattr(culvert_output, "official_blockers", lambda *a, **k: [])
+    monkeypatch.setattr(culvert_output, "staged_entries", lambda *a, **k: [])
+    monkeypatch.setattr(culvert_output, "export_manifest", lambda *a, **k: {})
+    monkeypatch.setattr(culvert_output, "release_payload", lambda *a, **k: {"set": "e1"})
+    monkeypatch.setattr(culvert_output, "promote_set", lambda *a, **k: [])
+
+
+def test_elicitation_cancel_on_release_is_not_an_accept(tmp_path, monkeypatch):
+    """AGY-02 / T-13-01: a cancelled round-trip passed to the release gate is
+    stored as a cancel with human_confirmed false, and an unbacked
+    human_confirmed=true is refused with no release row written."""
+    from kcs_core import ops
+
+    run_dir, _eid = _culvert_evidence_id(tmp_path)
+    _releasable_blockers(monkeypatch)
+    cancel = {
+        "mechanism": "agent_param",
+        "human_confirmed": False,
+        "elicitation": {"action": "cancel"},
+    }
+
+    assert ops.op_culvert_output_release(
+        str(run_dir), "e1", "Lan", human_evidence=cancel
+    )["status"] == "ok"
+    row = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))[-1]
+    assert row["gate"] == "culvert_release"
+    assert row["human_evidence"] == cancel
+
+    refused = ops.op_culvert_output_release(
+        str(run_dir),
+        "e1",
+        "Lan",
+        human_evidence={"mechanism": "agent_param", "human_confirmed": True},
+    )
+    assert refused["status"] == "error", refused
+    assert any("elicitation" in e for e in refused["errors"]), refused["errors"]
+    rows = json.loads((run_dir / "approvals.json").read_text(encoding="utf-8"))
+    assert len(rows) == 1
+
+
+def test_elicitation_accept_and_unbacked_claim_on_eval_lock(tmp_path):
+    """AGY-02 / T-13-01: the catalogue lock records the round-trip that produced
+    it — an accept is stored verbatim, and an unbacked claim is refused with the
+    catalogue still preparing."""
+    from kcs_core import ops
+
+    accepted_run = _eval_designated_run(tmp_path, answers={"f-1": "10"})
+    block = _accepted_evidence_block("Khóa bộ chấm? / Lock the catalogue?")
+    assert (
+        ops.op_eval_lock(str(accepted_run), PDF_RV, human_evidence=block)["status"] == "ok"
+    )
+    catalog = json.loads(
+        (accepted_run / "eval" / "catalog.json").read_text(encoding="utf-8")
+    )
+    assert catalog["status"] == "locked"
+    assert catalog["human_evidence"] == block
+
+    refused_run = _eval_designated_run(tmp_path, answers={"f-1": "10"})
+    refused = ops.op_eval_lock(
+        str(refused_run),
+        PDF_RV,
+        human_evidence={"mechanism": "agent_param", "human_confirmed": True},
+    )
+    assert refused["status"] == "error", refused
+    catalog = json.loads(
+        (refused_run / "eval" / "catalog.json").read_text(encoding="utf-8")
+    )
+    assert catalog["status"] != "locked"
+
+
+@pytest.mark.anyio
+async def test_elicitation_outcome_rides_the_eval_lock_mcp_tool(tmp_path):
+    """AGY-02 / D-05: eval_lock runs the host round-trip itself and records the
+    outcome on the locked catalogue; an in-memory client has no elicitation
+    callback, so the lock stays honest agent_param and is still locked."""
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    run_dir = _eval_designated_run(tmp_path, answers={"f-1": "10"})
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool(
+            "eval_lock", {"run": str(run_dir), "reviewer": PDF_RV}
+        )
+    env = json.loads(result.content[0].text)
+    assert env["status"] == "ok", env
+    catalog = json.loads((run_dir / "eval" / "catalog.json").read_text(encoding="utf-8"))
+    assert catalog["status"] == "locked"
+    assert catalog["human_evidence"]["mechanism"] == "agent_param"
+    assert catalog["human_evidence"]["human_confirmed"] is False
+    assert catalog["human_evidence"]["elicitation"]["action"] == "error"
+
+
+def test_elicitation_e2e_surface_takes_ctx_and_human_evidence():
+    """AGY-02 / D-05: every E2E approve/close/release/lock tool of the path is
+    an async MCP tool taking ctx, and its op accepts the human_evidence block.
+    The tool NAMES are unchanged (D-09)."""
+    import inspect
+
+    from kcs_core import ops
+    from kcs_mcp import server as kcs_server
+
+    wired = {
+        "culvert_extract_approve": "op_culvert_extract_approve",
+        "culvert_reject": "op_culvert_reject",
+        "culvert_scope_approve": "op_culvert_scope_approve",
+        "culvert_convention_approve": "op_culvert_convention_approve",
+        "culvert_operand_approve": "op_culvert_operand_approve",
+        "culvert_takeoff_approve": "op_culvert_takeoff_approve",
+        "culvert_rule_approve": "op_culvert_rule_approve",
+        "culvert_reconcile_approve": "op_culvert_reconcile_approve",
+        "culvert_reference_close": "op_culvert_reference_close",
+        "culvert_output_release": "op_culvert_output_release",
+        "eval_lock": "op_eval_lock",
+    }
+    for tool, op in wired.items():
+        fn = getattr(kcs_server, tool)
+        assert inspect.iscoroutinefunction(fn), tool
+        assert "ctx" in inspect.signature(fn).parameters, tool
+        assert "human_evidence" in inspect.signature(getattr(ops, op)).parameters, op
 
 
 def _agys_conversation_store(tmp_path):
