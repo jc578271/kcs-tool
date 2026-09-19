@@ -22,6 +22,7 @@ Design rules:
 
 import json
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from openpyxl import Workbook
@@ -673,6 +674,566 @@ def lock_catalog(run_dir, reviewer) -> dict:
     body["reviewer"] = str(reviewer)
     payload = _stamp("locked", body, [], stored=stored)
     _write_json_atomic(catalog_path(run_dir), payload)
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# EVAL-02: the scorer over extractor_original and the locked gold answers
+# ---------------------------------------------------------------------------
+
+#: The locked acceptance thresholds (EVAL-02): per group and SIMULTANEOUS — a
+#: group passes only when exactness AND coverage BOTH reach its threshold. Decimal
+#: strings, never floats, and the accompanying metrics never relax that AND.
+THRESHOLDS = {
+    "vector": {"exactness": "0.98", "coverage": "0.80"},
+    "scan": {"exactness": "0.95", "coverage": "0.70"},
+}
+
+#: The D-11/D-12 closed error vocabulary: one error row carries exactly one of
+#: these, so the report's class column is a closed set rather than free text.
+ERROR_CLASSES = (
+    "number",
+    "unit",
+    "component",
+    "row_col",
+    "locator",
+    "extra_proposal",
+    "duplicate_proposal",
+)
+
+#: A reading the engineer rejected or the extractor abstained on leaves the
+#: exactness denominator ONLY: the gold field it belongs to stays in the coverage
+#: denominator, so a refused region can never raise coverage (EVAL-02, D-13).
+_ABSTAIN_STATUSES = ("abstain", "abstained", "rejected", "rejected_as_reading")
+
+#: A reading from one field/word proposal is a `label`; one table cell is a
+#: `table` reading. The two are reported as separate series (EVAL-02, PDF-02).
+KINDS = ("label", "table")
+
+#: One core version, imported — the score artefact carries it, never a second
+#: version constant (13-PATTERNS).
+SCORE_VERSION = CORE_VERSION
+
+
+def score_path(run_dir) -> Path:
+    """run/eval/scores.json — the CURRENT score of this run. A sidecar a re-score
+    replaces: the append-only record of every pass is score_history.json."""
+    return Path(run_dir) / "eval" / "scores.json"
+
+
+def _as_text(value) -> str:
+    """One artefact value as text: None is never rendered as the reading 'None'."""
+    return "" if value is None else str(value)
+
+
+def _same(left, right) -> bool:
+    """Exact equality of two readings: numerically exact when both are numbers
+    (10.0 and 10 are the same number) and never a tolerance, so a digit error is
+    still an error (EVAL-02)."""
+    left, right = _as_text(left).strip(), _as_text(right).strip()
+    if not left or not right:
+        return left == right
+    try:
+        return Decimal(left) == Decimal(right)
+    except InvalidOperation:
+        return left.casefold() == right.casefold()
+
+
+def _ratio(numerator: int, denominator: int) -> str | None:
+    """A ratio as a Decimal string, or None when the denominator is 0 — `json`
+    null, never 0 and never 100 percent (EVAL-02)."""
+    if denominator <= 0:
+        return None
+    return str(Decimal(numerator) / Decimal(denominator))
+
+
+def _source_key(value) -> str:
+    """One source path as the key the catalogue and a proposal both use."""
+    text = _as_text(value).strip()
+    return str(Path(text)) if text else ""
+
+
+def _locator_rect(locator) -> str:
+    """The rect/cell part of a STRUCTURED locator, else '': a locator nobody
+    recorded is never reported as agreed."""
+    if not isinstance(locator, dict):
+        return ""
+    rect = locator.get("bbox") or locator.get("rect") or locator.get("cell")
+    if not rect:
+        return ""
+    if isinstance(rect, (list, tuple)):
+        return "|".join(_as_text(part) for part in rect)
+    return _as_text(rect)
+
+
+def _locator_text(locator) -> str:
+    """One locator as report text (D-12): a structured locator is rendered, the
+    engineer's own locator string is kept verbatim."""
+    if isinstance(locator, dict):
+        parts = []
+        if locator.get("page") is not None:
+            parts.append(f"page {_as_text(locator.get('page'))}")
+        rect = _locator_rect(locator)
+        if rect:
+            parts.append(f"rect {rect}")
+        return " ".join(parts)
+    return _as_text(locator).strip()
+
+
+def _scored_reading(record: dict) -> dict:
+    """The reading the scorer judges: the `extractor_original` snapshot taken
+    BEFORE any human edit. The live `raw`/`value` beside it is never scored, which
+    is what makes "before any human edit" a fact rather than a convention
+    (EVAL-02, D-02, T-13-03).
+
+    A record with no snapshot (a persisted vector grid cell) is its own recorded
+    reading: nothing has rewritten it."""
+    snapshot = record.get("extractor_original")
+    if isinstance(snapshot, dict):
+        return {
+            "raw": _as_text(snapshot.get("raw")),
+            "value": _as_text(snapshot.get("value")),
+            "locator": snapshot.get("locator"),
+        }
+    return {
+        "raw": _as_text(record.get("raw")),
+        "value": _as_text(record.get("value")),
+        "locator": record.get("locator"),
+    }
+
+
+def _reading(record: dict, kind: str, evidence_id, locator=None) -> dict:
+    """One persisted record as a scoring input: BOTH views are kept — the live
+    `raw` for the manual-entry fact and the snapshot for the score."""
+    return {
+        "evidence_id": str(evidence_id),
+        "kind": kind,
+        "raw": _as_text(record.get("raw")),
+        "value": _as_text(record.get("value")),
+        "unit": _as_text(record.get("unit")),
+        "component": _as_text(record.get("component")),
+        "row": record.get("row"),
+        "col": record.get("col"),
+        "region_id": _as_text(record.get("region_id") or record.get("grid_id")),
+        "locator": record.get("locator") or locator or {},
+        "status": _as_text(record.get("status")),
+        "image": _as_text(record.get("preview_png")),
+        "reading": _scored_reading(record),
+    }
+
+
+def _field_readings(run_dir: Path) -> list[dict]:
+    """Every persisted FIELD proposal, read through `culvert.load_proposal` — the
+    scorer adds no second extractor and reads no document (EVAL-02)."""
+    from kcs_core import culvert  # lazy: the eval<->culvert import cycle
+
+    base = Path(run_dir) / "culvert" / "proposals"
+    if not base.is_dir():
+        return []
+    out: list[dict] = []
+    for path in sorted(base.glob("*.json")):
+        record = culvert.load_proposal(Path(run_dir), path.stem)
+        out.append(_reading(record, "label", record.get("evidence_id") or path.stem))
+    return out
+
+
+def _grid_readings(run_dir: Path) -> list[dict]:
+    """Every persisted GRID cell as a `table` reading, read through
+    `culvert.load_grid` and scored on the grid's `extractor_original` cell
+    snapshot when it carries one (the OCR grid path), else on the cell itself
+    (EVAL-02, PDF-02)."""
+    from kcs_core import culvert
+
+    base = Path(run_dir) / "culvert" / "grids"
+    if not base.is_dir():
+        return []
+    out: list[dict] = []
+    for path in sorted(base.glob("*.json")):
+        grid = culvert.load_grid(Path(run_dir), path.stem)
+        snapshot = {
+            _as_text(cell.get("id")): cell
+            for cell in ((grid.get("extractor_original") or {}).get("cells") or [])
+        }
+        grid_id = _as_text(grid.get("grid_id") or path.stem)
+        for cell in grid.get("cells") or []:
+            cell_id = _as_text(cell.get("id"))
+            record = dict(cell)
+            record["region_id"] = grid_id
+            record["preview_png"] = grid.get("preview_png")
+            if cell_id in snapshot:
+                record["extractor_original"] = dict(snapshot[cell_id])
+            out.append(
+                _reading(record, "table", f"{grid_id}:{cell_id}")
+            )
+    return out
+
+
+def _critical_fields(run_dir, catalog) -> list[dict]:
+    """Every locked ELIGIBLE critical field: the catalogue's scored regions/fields
+    joined with the engineer's ingested answers.
+
+    The denominator is the engineer-confirmed field set — never the list of fields
+    the extractor happened to read — and a field with no answer at all is still
+    critical and still counted, so a hard or rejected region is never dropped
+    after a bad score (EVAL-02, D-02, D-13)."""
+    answers = {
+        _as_text(field.get("field_id")): field
+        for field in (_load_json(gold_path(run_dir)) or {}).get("fields") or []
+    }
+    fields: list[dict] = []
+    seen: set[str] = set()
+    for region in catalog.get("regions") or []:
+        group = _as_text(region.get("group"))
+        for field in region.get("fields") or []:
+            if not field.get("scored", True):
+                continue
+            field_id = _as_text(field.get("field_id"))
+            if not field_id or field_id in seen:
+                continue
+            seen.add(field_id)
+            answer = answers.get(field_id) or {}
+            locator = answer.get("locator")
+            fields.append(
+                {
+                    "field_id": field_id,
+                    "source": _as_text(
+                        field.get("source") or answer.get("source") or region.get("source")
+                    ),
+                    "region": _as_text(
+                        field.get("region") or region.get("region_id")
+                    ),
+                    "page": _as_text(field.get("page") or answer.get("page")),
+                    "group": _as_text(
+                        field.get("group") or group or region.get("group")
+                    ),
+                    "kind": _as_text(region.get("kind") or "label"),
+                    "value": _as_text(answer.get("value")),
+                    "unit": _as_text(answer.get("unit")),
+                    "component": _as_text(answer.get("component")),
+                    "locator": _as_text(locator),
+                    "rect": _locator_rect(locator),
+                    "row": field.get("row", answer.get("row")),
+                    "col": field.get("col", answer.get("col")),
+                    "answered": bool(_as_text(answer.get("value"))),
+                }
+            )
+    for field_id, answer in answers.items():
+        if not field_id or field_id in seen:
+            continue
+        seen.add(field_id)
+        fields.append(
+            {
+                "field_id": field_id,
+                "source": _as_text(answer.get("source")),
+                "region": _as_text(answer.get("region")),
+                "page": _as_text(answer.get("page")),
+                "group": "",
+                "kind": "label",
+                "value": _as_text(answer.get("value")),
+                "unit": _as_text(answer.get("unit")),
+                "component": _as_text(answer.get("component")),
+                "locator": _as_text(answer.get("locator")),
+                "rect": _locator_rect(answer.get("locator")),
+                "row": answer.get("row"),
+                "col": answer.get("col"),
+                "answered": bool(_as_text(answer.get("value"))),
+            }
+        )
+    return fields
+
+
+def _group_maps(catalog: dict) -> tuple[dict, dict, dict]:
+    """field_id / source path / region id -> the group the LOCKED catalogue gave
+    it (EVAL-02): group membership is the engineer's designation, never inferred
+    from what the extractor read."""
+    by_field: dict[str, str] = {}
+    by_source: dict[str, str] = {}
+    by_region: dict[str, str] = {}
+    for source in catalog.get("sources") or []:
+        group = _as_text(source.get("group"))
+        if group in GROUPS:
+            by_source[_source_key(source.get("path"))] = group
+    for region in catalog.get("regions") or []:
+        group = _as_text(region.get("group"))
+        if group not in GROUPS:
+            continue
+        if region.get("region_id"):
+            by_region[_as_text(region["region_id"])] = group
+        if region.get("source"):
+            by_source.setdefault(_source_key(region.get("source")), group)
+        for field in region.get("fields") or []:
+            if field.get("field_id"):
+                by_field[_as_text(field["field_id"])] = group
+    return by_field, by_source, by_region
+
+
+def _group_of(reading: dict, by_field, by_source, by_region) -> str:
+    """The group a reading belongs to: the catalogue's own assignment first, then
+    the source it was read from. A table read out of an embedded image is `scan`
+    even when the file also carries vector text (EVAL-02, PDF-02)."""
+    for candidate in (reading["evidence_id"], reading["region_id"]):
+        candidate = _as_text(candidate)
+        group = by_field.get(candidate) or by_region.get(candidate)
+        if group:
+            return group
+    locator = reading["locator"]
+    source = locator.get("source") if isinstance(locator, dict) else ""
+    group = by_source.get(_source_key(source))
+    if group:
+        return group
+    return "scan" if reading["kind"] == "table" else "vector"
+
+
+def _field_group(field: dict, by_field, by_source, by_region) -> str:
+    """The group one gold field is scored in — the same lookup as a reading, so
+    the coverage denominator and its numerator can never come from two different
+    populations."""
+    group = _as_text(field.get("group"))
+    if group in GROUPS:
+        return group
+    for candidate in (field["field_id"], field["region"]):
+        group = by_field.get(candidate) or by_region.get(candidate)
+        if group:
+            return group
+    group = by_source.get(_source_key(field["source"]))
+    return group if group in GROUPS else "vector"
+
+
+def _candidate_ids(reading: dict) -> list[str]:
+    """The ids one reading may identify a gold field by: its evidence id and, for
+    a grid cell (`grid:cell`), the cell id the sheet names."""
+    ids = [reading["evidence_id"]]
+    if ":" in reading["evidence_id"]:
+        ids.append(reading["evidence_id"].split(":")[-1])
+    return [i for i in ids if i]
+
+
+def _match_gold(reading: dict, fields: list[dict]) -> dict | None:
+    """The ONE gold field this reading identifies, or None (D-13): field id
+    equality first, then an identical STRUCTURED locator. There is no fuzzy match —
+    an unidentified reading is an extra, never a silent hit."""
+    ids = _candidate_ids(reading)
+    for field in fields:
+        if field["field_id"] in ids:
+            return field
+    rect = _locator_rect(reading["locator"])
+    locator = reading["locator"]
+    page = locator.get("page") if isinstance(locator, dict) else None
+    if rect:
+        for field in fields:
+            if field["rect"] and field["rect"] == rect and field["page"] == _as_text(page):
+                return field
+    return None
+
+
+def _mismatch_class(reading: dict, field: dict) -> str | None:
+    """The ONE D-11 class of a matched reading: unit, component, row/column, then
+    the number itself, then the locator when both sides record one. Exact numeric
+    equality only — no tolerance ever hides a digit error (EVAL-02)."""
+    if field["unit"] and reading["unit"] and not _same(field["unit"], reading["unit"]):
+        return "unit"
+    if (
+        field["component"]
+        and reading["component"]
+        and not _same(field["component"], reading["component"])
+    ):
+        return "component"
+    if (
+        reading["kind"] == "table"
+        and field.get("row") is not None
+        and reading["row"] is not None
+        and (
+            not _same(field["row"], reading["row"])
+            or not _same(field.get("col"), reading["col"])
+        )
+    ):
+        return "row_col"
+    if not _same(field["value"], reading["reading"]["value"]):
+        return "number"
+    rect = _locator_rect(reading["locator"])
+    if field["rect"] and rect and field["rect"] != rect:
+        return "locator"
+    return None
+
+
+def _record_of(reading: dict, field: dict | None, error_class: str | None) -> dict:
+    """One scored record. `reading` IS the snapshot raw — the live view is kept
+    beside it for the manual fact and is never the score (EVAL-02, D-02)."""
+    snapshot = reading["reading"]
+    manual = _as_text(reading["raw"]) != _as_text(snapshot["raw"])
+    abstain = reading["status"] in _ABSTAIN_STATUSES
+    return {
+        "evidence_id": reading["evidence_id"],
+        "field_id": field["field_id"] if field else None,
+        "kind": reading["kind"],
+        "raw": reading["raw"],
+        "value": reading["value"],
+        "reading": snapshot["raw"],
+        "extractor_original": {
+            "raw": snapshot["raw"],
+            "value": snapshot["value"],
+            "locator": snapshot["locator"],
+        },
+        "locator": reading["locator"],
+        "locator_extractor": snapshot["locator"],
+        "manual": manual,
+        "abstain": abstain,
+        "exact": field is not None and error_class is None and not manual and not abstain,
+        "error_class": error_class,
+    }
+
+
+def _error_row(reading: dict, field: dict | None, error_class: str) -> dict:
+    """One D-11/D-12 error row: file/page/region, the class, and the gold ↔
+    extractor-original ↔ locator triple a reader needs to check it, with the
+    local image link when one was recorded."""
+    locator = reading["locator"] if isinstance(reading["locator"], dict) else {}
+    return {
+        "file": _as_text((field or {}).get("source") or locator.get("source")),
+        "page": _as_text((field or {}).get("page") or locator.get("page")),
+        "region": _as_text((field or {}).get("region") or reading["region_id"]),
+        "error_class": error_class,
+        "gold": _as_text((field or {}).get("value")),
+        "extractor_original": _as_text(reading["reading"]["raw"]),
+        "locator_gold": _as_text((field or {}).get("locator")),
+        "locator_extractor": _locator_text(reading["reading"]["locator"]),
+        "image": reading["image"],
+    }
+
+
+def _group_payload(group: str, records: list[dict], gold_fields: list[dict]) -> dict:
+    """One group's score: exactness = correct critical NON-ABSTAIN readings over
+    non-abstain readings, coverage = gold critical fields with a matching reading
+    over ALL locked eligible critical fields. A zero denominator is `cannot_score`
+    with JSON-null ratios. The group passes only when BOTH thresholds are reached
+    (EVAL-02, D-13)."""
+    n_gold = len(gold_fields)
+    scored = [record for record in records if not record["abstain"]]
+    correct = [record for record in scored if record["exact"]]
+    covered = {
+        record["field_id"]
+        for record in records
+        if record["field_id"] and not record["abstain"]
+    }
+    exactness = _ratio(len(correct), len(scored))
+    coverage = _ratio(len(covered), n_gold)
+    thresholds = THRESHOLDS[group]
+    if exactness is None or coverage is None:
+        status = "cannot_score"
+    elif Decimal(exactness) >= Decimal(
+        thresholds["exactness"]
+    ) and Decimal(coverage) >= Decimal(thresholds["coverage"]):
+        status = "measured_pass"
+    else:
+        status = "below_threshold"
+    manual = [record for record in records if record["manual"]]
+    return {
+        "status": status,
+        "exactness": exactness,
+        "coverage": coverage,
+        "manual_rate": str(Decimal(len(manual))),
+        # One denominator, two forms: `denominator` is the mẫu số the contract
+        # spells as a Decimal string ("0" is cannot_score, never a hundred) and
+        # `coverage_denominator` is the same count as an integer the report and
+        # the tests compare against a number.
+        "denominator": str(Decimal(n_gold)),
+        "coverage_denominator": n_gold,
+        "exactness_denominator": str(Decimal(len(scored))),
+        "n_gold": n_gold,
+        "n_records": len(records),
+        "records": records,
+    }
+
+
+def score(run_dir) -> dict:
+    """Score the locked hold-out against the extractor's ORIGINAL readings (EVAL-02,
+    D-13, D-16).
+
+    Preconditions, each of them a refusal rather than a zero: the catalogue must be
+    `locked` (a `preparing` / `accuracy_not_demonstrated` catalogue is never
+    scored). Every reading is judged on its `extractor_original` snapshot, so an
+    edit after the snapshot changes the manual fact and never the score. Matching is
+    one-to-one: an extra or duplicate reading is an error class and never raises
+    coverage, and a rejected region's gold field stays in the coverage denominator.
+
+    The payload carries the per-group ratios (Decimal strings, never quantized), the
+    closed-class error rows, the manual count and the score artefact is written to
+    run/eval/scores.json. Nothing is approved here and no label is ever flipped."""
+    from kcs_core.dossier import _write_json_atomic
+
+    run_dir = Path(run_dir)
+    catalog = load_catalog(run_dir)
+    status = _as_text(catalog.get("status"))
+    if status != "locked":
+        raise EvalError(
+            [
+                f"the scoring catalogue is {status or 'absent'}: only a locked "
+                "hold-out with a locked gold set is scored — preparing and "
+                "accuracy_not_demonstrated are never scored (EVAL-01, D-01)"
+            ]
+        )
+
+    fields = _critical_fields(run_dir, catalog)
+    by_field, by_source, by_region = _group_maps(catalog)
+    readings = _field_readings(run_dir) + _grid_readings(run_dir)
+
+    records_by_group: dict[str, list] = {group: [] for group in GROUPS}
+    gold_by_group: dict[str, list] = {group: [] for group in GROUPS}
+    for field in fields:
+        gold_by_group[_field_group(field, by_field, by_source, by_region)].append(field)
+
+    matched: set[str] = set()
+    errors: list[dict] = []
+    for reading in readings:
+        group = _group_of(reading, by_field, by_source, by_region)
+        field = _match_gold(reading, fields)
+        if field is None:
+            error_class = "extra_proposal"
+        elif field["field_id"] in matched:
+            error_class = "duplicate_proposal"
+        else:
+            matched.add(field["field_id"])
+            error_class = (
+                None
+                if reading["status"] in _ABSTAIN_STATUSES
+                else _mismatch_class(reading, field)
+            )
+        records_by_group[group].append(_record_of(reading, field, error_class))
+        if error_class:
+            errors.append(_error_row(reading, field, error_class))
+
+    groups = {
+        group: _group_payload(group, records_by_group[group], gold_by_group[group])
+        for group in GROUPS
+    }
+    scored_groups = [
+        group
+        for group in GROUPS
+        if gold_by_group[group] or records_by_group[group]
+    ]
+    if not scored_groups or any(
+        groups[group]["status"] == "cannot_score" for group in scored_groups
+    ):
+        overall = "cannot_score"
+    elif all(groups[group]["status"] == "measured_pass" for group in scored_groups):
+        overall = "measured_pass"
+    else:
+        overall = "below_threshold"
+
+    manual = sum(
+        1 for records in records_by_group.values() for record in records if record["manual"]
+    )
+    payload = {
+        "score_version": SCORE_VERSION,
+        "catalog_version": catalog.get("version"),
+        "status": overall,
+        "manual_rate": str(Decimal(manual)),
+        "thresholds": {group: dict(THRESHOLDS[group]) for group in GROUPS},
+        "groups": groups,
+        "errors": errors,
+        "generated_at": datetime.now().astimezone().isoformat(),
+    }
+    _write_json_atomic(require_run_artifact(run_dir, score_path(run_dir)), payload)
     return payload
 
 
