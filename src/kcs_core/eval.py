@@ -90,6 +90,17 @@ _NO_HOLD_OUT = (
     "designates vector and real-scan documents before scoring (D-01, D-10)"
 )
 
+_NO_RECHECK = (
+    "no D-04 recheck recorded: filling the answer sheet is not the recheck — the "
+    "engineer makes one separate pass over the answers and the lock records that "
+    "person and time (D-04)"
+)
+
+_NO_GOLD = (
+    "no filled answer sheet ingested yet: the lock ingests the filled workbook, so "
+    "run the lock after the engineer has answered every required cell (D-02, D-04)"
+)
+
 
 class EvalError(Exception):
     """Domain error with an errors: list[str] (same shape as GoldenGateError, so
@@ -146,9 +157,21 @@ def _refuse_eval_xlsx(run_dir, path) -> Path:
 # ---------------------------------------------------------------------------
 
 
+def _recheck_identity(recheck) -> dict | None:
+    """The hashed half of the D-04 recheck: WHO rechecked. The timestamp is kept
+    in catalog.json for the audit trail but is an event, not content — the same
+    answers rechecked by the same person are the same catalogue (D-01)."""
+    reviewer = recheck.get("reviewer") if isinstance(recheck, dict) else None
+    return {"reviewer": reviewer} if reviewer else None
+
+
 def _catalog_body(stored: dict) -> dict:
     """The hashed identity body (D-01) — no status/version/blockers, and the
-    hold-out list is the engineer's, never a copy of run.json sources."""
+    hold-out list is the engineer's, never a copy of run.json sources.
+
+    The lock extends the same set with the gold content, so the answers that were
+    locked are part of the identity: change one and the stored lock stops matching
+    its own body."""
     return {
         "sources": list(stored.get("sources") or []),
         "regions": list(stored.get("regions") or []),
@@ -156,8 +179,9 @@ def _catalog_body(stored: dict) -> dict:
         "extractor_version": CORE_VERSION,
         "config_version": stored.get("config_version") or CONFIG_VERSION,
         "reviewer": stored.get("reviewer"),
-        "recheck": stored.get("recheck"),
+        "recheck": _recheck_identity(stored.get("recheck")),
         "gold_sheet": stored.get("gold_sheet"),
+        "gold": list(stored.get("gold") or []),
     }
 
 
@@ -180,16 +204,22 @@ def _catalog_state(body: dict, stored: dict) -> tuple[str, list[str]]:
     ]
 
 
-def _stamp(status: str, body: dict, blockers: list) -> dict:
+def _stamp(status: str, body: dict, blockers: list, stored: dict | None = None) -> dict:
     """The body with its status and content-derived version (culvert_reconcile.
     _stamp shape): re-preparing an unchanged catalogue rewrites one identical
-    artefact instead of minting a version nobody can distinguish."""
-    return {
-        **body,
-        "status": status,
-        "version": f"{status}-{summary_hash(body)[:12]}",
-        "blockers": list(blockers),
-    }
+    artefact instead of minting a version nobody can distinguish.
+
+    Merged over `stored` so the audit-only keys survive a rewrite, and the version
+    is computed from the IDENTITY body alone — which keeps it verifiable from the
+    payload it was written into (the recheck's timestamp is recorded, not hashed)."""
+    payload = {**(stored or {}), **body}
+    recheck = (stored or {}).get("recheck")
+    if recheck:
+        payload["recheck"] = recheck
+    payload["status"] = status
+    payload["version"] = f"{status}-{summary_hash(body)[:12]}"
+    payload["blockers"] = list(blockers)
+    return payload
 
 
 def prepare_catalog(run_dir) -> dict:
@@ -206,7 +236,7 @@ def prepare_catalog(run_dir) -> dict:
     stored = _load_json(path) or {}
     body = _catalog_body(stored)
     status, blockers = _catalog_state(body, stored)
-    payload = _stamp(status, body, blockers)
+    payload = _stamp(status, body, blockers, stored=stored)
     _write_json_atomic(path, payload)
     return payload
 
@@ -396,7 +426,7 @@ def designate_sources(run_dir, paths, group: str, role: str = "holdout") -> dict
     body["sources"] = sources
     body["regions"] = regions
     status, blockers = _catalog_state(body, stored)
-    payload = _stamp(status, body, blockers)
+    payload = _stamp(status, body, blockers, stored=stored)
     _write_json_atomic(path, payload)
     return payload
 
@@ -465,7 +495,9 @@ def write_gold_sheet(run_dir, out_path=None) -> Path:
         "\\", "/"
     )
     status, blockers = _catalog_state(body, stored)
-    _write_json_atomic(catalog_path(run_dir), _stamp(status, body, blockers))
+    _write_json_atomic(
+        catalog_path(run_dir), _stamp(status, body, blockers, stored=stored)
+    )
     return out_path
 
 
@@ -511,6 +543,133 @@ def ingest_gold_sheet(run_dir, xlsx_path) -> Path:
     out = require_run_artifact(run_dir, gold_path(run_dir))
     _write_json_atomic(out, {"fields": fields})
     return out
+
+
+def _gold_sheet_path(run_dir) -> Path:
+    """The workbook the lock ingests: the one write_gold_sheet recorded, else the
+    default run/eval/gold.xlsx. Never a second guess at which answers count."""
+    recorded = (load_catalog(run_dir).get("gold_sheet") or "").strip()
+    if not recorded:
+        return Path(run_dir) / "eval" / "gold.xlsx"
+    candidate = Path(recorded)
+    return candidate if candidate.is_absolute() else Path(run_dir) / candidate
+
+
+def _verify_catalog_sources(stored: dict) -> None:
+    """Re-read every designated hold-out hash and fail closed, the way
+    run.verify_sources does: a source that moved or vanished is
+    `source_hash_mismatch`, and the stored sha256 is NEVER re-baselined onto the
+    changed file (D-01, T-13-04)."""
+    errors = [
+        f"source_hash_mismatch: designated hold-out is missing: {rec.get('path')} (D-01)"
+        for rec in stored.get("sources") or []
+        if not Path(str(rec.get("path") or "")).is_file()
+    ]
+    for rec in stored.get("sources") or []:
+        path = Path(str(rec.get("path") or ""))
+        if path.is_file() and sha256_file(path) != rec.get("sha256"):
+            errors.append(
+                f"source_hash_mismatch: {path} changed after it was designated; the "
+                "stored sha256 is never re-baselined (D-01, T-13-04)"
+            )
+    if errors:
+        raise EvalError(errors)
+
+
+def _lock_blockers(body: dict, gold: dict | None) -> list[str]:
+    """Everything still standing between this catalogue and a lock (D-01, D-04).
+    A missing hold-out, a missing recheck, an un-ingested sheet and every
+    still-empty required answer cell are named, so a paused lock says exactly what
+    is missing instead of looking mostly done."""
+    blockers: list[str] = []
+    if not body["sources"]:
+        blockers.append(_NO_HOLD_OUT)
+    if not body.get("recheck"):
+        blockers.append(_NO_RECHECK)
+    if gold is None:
+        blockers.append(_NO_GOLD)
+        return blockers
+    answers = {
+        str(field.get("field_id") or ""): field for field in gold.get("fields") or []
+    }
+    empty = [
+        str(field.get("field_id"))
+        for region in body["regions"]
+        for field in region.get("fields") or []
+        if field.get("scored", True)
+        and not _text((answers.get(str(field.get("field_id") or "")) or {}).get("value"))
+    ]
+    if empty:
+        blockers.append(
+            f"{len(empty)} required answer cell(s) are still empty in the filled "
+            f"sheet: {', '.join(empty)} — the lock is paused, not ok (D-02, D-04)"
+        )
+    return blockers
+
+
+def record_recheck(run_dir, reviewer) -> dict:
+    """Record the D-04 recheck: the separate pass the engineer makes over the
+    answers before the lock, named by the person who made it and stamped when.
+
+    Filling the sheet is not this step, this does not lock anything and it does not
+    set human_confirmed: it is one recorded fact (D-04)."""
+    from kcs_core.dossier import _write_json_atomic
+
+    run_dir = Path(run_dir)
+    path = require_run_artifact(run_dir, catalog_path(run_dir))
+    stored = _load_json(path) or {}
+    stored["recheck"] = {
+        "reviewer": str(reviewer),
+        "at": datetime.now().astimezone().isoformat(),
+    }
+    body = _catalog_body(stored)
+    status, blockers = _catalog_state(body, stored)
+    payload = _stamp(status, body, blockers, stored=stored)
+    _write_json_atomic(path, payload)
+    return payload
+
+
+def lock_catalog(run_dir, reviewer) -> dict:
+    """Lock the scoring catalogue: the hold-out and its answers are fixed by
+    content and the run may be scored against them (EVAL-01, D-01, D-04).
+
+    A lock needs a recorded recheck, an ingested filled sheet, an answer in every
+    scored field and hold-out bytes that still hash to what was designated. On
+    refusal the catalogue is rewritten as `preparing` with the blockers that
+    stopped it and an EvalError is raised — nothing is half-locked. A source that
+    moved raises before anything is written, exactly like run.verify_sources, and
+    the stored sha256 is never re-baselined (T-13-04).
+
+    The version is content-derived over the sources+sha256, the regions/fields, the
+    matching-rules version, the extractor version, the config version, the reviewer
+    and the gold content: change any of them and the stored lock stops matching its
+    own body (D-01)."""
+    from kcs_core.dossier import _write_json_atomic
+
+    run_dir = Path(run_dir)
+    stored = _load_json(catalog_path(run_dir)) or {}
+    _verify_catalog_sources(stored)
+    gold = _load_json(gold_path(run_dir))
+    body = _catalog_body(stored)
+    body["gold"] = list((gold or {}).get("fields") or [])
+    blockers = _lock_blockers(body, gold)
+    if blockers:
+        _write_json_atomic(
+            catalog_path(run_dir),
+            _stamp("preparing", _catalog_body(stored), blockers, stored=stored),
+        )
+        raise EvalError(
+            [
+                "the scoring catalogue stays preparing: the lock needs a named "
+                "recheck, answers in every required cell and unchanged hold-out "
+                "sources (D-01, D-04)",
+                *blockers,
+            ]
+        )
+    body["reviewer"] = str(reviewer)
+    payload = _stamp("locked", body, [], stored=stored)
+    _write_json_atomic(catalog_path(run_dir), payload)
+    return payload
 
 
 # ---------------------------------------------------------------------------
