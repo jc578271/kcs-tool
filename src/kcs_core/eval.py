@@ -679,7 +679,7 @@ def record_recheck(run_dir, reviewer) -> dict:
     return payload
 
 
-def lock_catalog(run_dir, reviewer) -> dict:
+def lock_catalog(run_dir, reviewer, human_evidence=None) -> dict:
     """Lock the scoring catalogue: the hold-out and its answers are fixed by
     content and the run may be scored against them (EVAL-01, D-01, D-04).
 
@@ -693,10 +693,18 @@ def lock_catalog(run_dir, reviewer) -> dict:
     The version is content-derived over the sources+sha256, the regions/fields, the
     matching-rules version, the extractor version, the config version, the reviewer
     and the gold content: change any of them and the stored lock stops matching its
-    own body (D-01)."""
+    own body (D-01).
+
+    human_evidence (AGY-02, D-05) records HOW the lock decision was made, beside
+    the reviewer: an audit key like the recheck, never part of the hashed identity
+    body. It goes through the one guard in profile.validate_human_evidence, so a
+    hand-built human_confirmed=true with no host round-trip raises here too."""
     from kcs_core.dossier import _write_json_atomic
+    from kcs_core.profile import validate_human_evidence
 
     run_dir = Path(run_dir)
+    if human_evidence is not None:
+        validate_human_evidence(human_evidence)
     stored = _load_json(catalog_path(run_dir)) or {}
     _verify_catalog_sources(stored)
     gold = _load_json(gold_path(run_dir))
@@ -718,6 +726,8 @@ def lock_catalog(run_dir, reviewer) -> dict:
         )
     body["reviewer"] = str(reviewer)
     payload = _stamp("locked", body, [], stored=stored)
+    if human_evidence is not None:
+        payload["human_evidence"] = human_evidence
     _write_json_atomic(catalog_path(run_dir), payload)
     return payload
 

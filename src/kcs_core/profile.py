@@ -90,6 +90,31 @@ def summary_hash(summary: dict) -> str:
     ).hexdigest()
 
 
+def validate_human_evidence(evidence: dict) -> dict:
+    """The D-01/D-02 guard, ONE implementation: human_confirmed=True is accepted
+    ONLY with mechanism "elicitation" AND an elicitation sub-block carrying
+    action "accept" plus the message hash and time of the host-rendered
+    round-trip; anything else raises ValueError — the core refuses to certify a
+    human action it did not observe. `official_provenance` and every other
+    recorder of a human decision (the EVAL-01 catalogue lock) call this, so no
+    second, weaker copy of the rule can drift from it."""
+    if evidence.get("human_confirmed") is True:
+        elic = evidence.get("elicitation") or {}
+        if (
+            evidence.get("mechanism") != "elicitation"
+            or elic.get("action") != "accept"
+            or not str(elic.get("message_hash") or "").strip()
+            or not str(elic.get("at") or "").strip()
+        ):
+            raise ValueError(
+                "human_confirmed=true requires mechanism 'elicitation' with an "
+                "elicitation block recording action 'accept' plus the message "
+                "hash and time of the host round-trip; the core refuses to "
+                "certify a human action it did not observe (D-01, D-02)"
+            )
+    return evidence
+
+
 def official_provenance(
     gate: str,
     action: str,
@@ -106,31 +131,15 @@ def official_provenance(
     human_evidence (MAP-07, D-01, D-02): how the approval decision was actually
     made. Default is the honest {"mechanism": "agent_param", "human_confirmed":
     False} — a caller-typed reviewer is an agent parameter, never proof of a
-    human. human_confirmed=True is accepted ONLY with mechanism "elicitation"
-    AND an elicitation sub-block carrying action "accept" plus the message hash
-    and time of the host-rendered round-trip; anything else raises ValueError —
-    the core refuses to certify a human action it did not observe."""
+    human. A claim of human_confirmed=True goes through validate_human_evidence,
+    which raises unless a real host round-trip backs it."""
     from kcs_core.golden_gate import CORE_VERSION
 
-    evidence = (
+    evidence = validate_human_evidence(
         human_evidence
         if human_evidence is not None
         else {"mechanism": "agent_param", "human_confirmed": False}
     )
-    if evidence.get("human_confirmed") is True:
-        elic = evidence.get("elicitation") or {}
-        if (
-            evidence.get("mechanism") != "elicitation"
-            or elic.get("action") != "accept"
-            or not str(elic.get("message_hash") or "").strip()
-            or not str(elic.get("at") or "").strip()
-        ):
-            raise ValueError(
-                "human_confirmed=true requires mechanism 'elicitation' with an "
-                "elicitation block recording action 'accept' plus the message "
-                "hash and time of the host round-trip; the core refuses to "
-                "certify a human action it did not observe (D-01, D-02)"
-            )
     return {
         "timestamp": datetime.now().astimezone().isoformat(),
         "driver": driver,

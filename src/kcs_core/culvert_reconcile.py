@@ -1292,7 +1292,9 @@ def prepare_reference(run_dir) -> dict:
     return payload
 
 
-def close_reference(run_dir, reviewer, driver: str = "cli") -> dict:
+def close_reference(
+    run_dir, reviewer, driver: str = "cli", human_evidence: dict | None = None
+) -> dict:
     """Close the ONE versioned reference set of this run (REC-03, D-13, D-15 step 1).
 
     One unit, never a partial golden: the whole mandatory scope must be ready
@@ -1334,6 +1336,7 @@ def close_reference(run_dir, reviewer, driver: str = "cli") -> dict:
             payload,
             reviewer,
             driver=driver,
+            human_evidence=human_evidence,
         )
     )
     return token
@@ -1414,7 +1417,12 @@ def verify_reference(run_dir) -> dict:
 
 
 def approve_group(
-    run_dir, group_id, reviewer, driver: str = "cli", row_ids=None
+    run_dir,
+    group_id,
+    reviewer,
+    driver: str = "cli",
+    row_ids=None,
+    human_evidence: dict | None = None,
 ) -> dict:
     """The culvert_reconcile row over ONE group of rows (REC-02, D-04).
 
@@ -1493,6 +1501,7 @@ def approve_group(
             content,
             reviewer,
             driver=driver,
+            human_evidence=human_evidence,
         )
     )
     return token

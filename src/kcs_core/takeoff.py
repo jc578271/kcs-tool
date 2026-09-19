@@ -1735,7 +1735,9 @@ def compute(run_dir) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def approve_rule(run_dir, kind, reviewer, driver: str = "cli") -> dict:
+def approve_rule(
+    run_dir, kind, reviewer, driver: str = "cli", human_evidence: dict | None = None
+) -> dict:
     """The culvert_rule row over the stored rules/{kind}.json. The rule table is
     NOT rewritten: token_valid keeps matching current content, so editing the table
     or re-proposing stale-dates the row and every dependent line (MAP-06)."""
@@ -1770,12 +1772,15 @@ def approve_rule(run_dir, kind, reviewer, driver: str = "cli") -> dict:
             payload,
             reviewer,
             driver=driver,
+            human_evidence=human_evidence,
         )
     )
     return row
 
 
-def approve_group(run_dir, scope_id, reviewer, driver: str = "cli") -> dict:
+def approve_group(
+    run_dir, scope_id, reviewer, driver: str = "cli", human_evidence: dict | None = None
+) -> dict:
     """The culvert_takeoff row over ONE persisted line group. The group is not
     rewritten, so a role/formula/rule change alters its content hash and
     stale-dates this token and only this scope (D-16, MAP-06)."""
@@ -1812,6 +1817,7 @@ def approve_group(run_dir, scope_id, reviewer, driver: str = "cli") -> dict:
             group,
             reviewer,
             driver=driver,
+            human_evidence=human_evidence,
         )
     )
     return row

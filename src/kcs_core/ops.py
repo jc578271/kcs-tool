@@ -2509,7 +2509,11 @@ def op_culvert_takeoff_compute(run: str) -> dict:
 
 
 def op_culvert_takeoff_approve(
-    run: str, scope_id, reviewer=None, driver: str = "cli"
+    run: str,
+    scope_id,
+    reviewer=None,
+    driver: str = "cli",
+    human_evidence: dict | None = None,
 ) -> dict:
     """Approve ONE line group (official, D-16): the reviewer gate runs first, then
     the culvert_takeoff row hashes exactly that persisted group, so a later role,
@@ -2527,7 +2531,13 @@ def op_culvert_takeoff_approve(
         status = verify_sources(run_dir)
         if status != "active":
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
-        token = takeoff.approve_group(run_dir, str(scope_id), reviewer, driver=driver)
+        token = takeoff.approve_group(
+            run_dir,
+            str(scope_id),
+            reviewer,
+            driver=driver,
+            human_evidence=human_evidence,
+        )
     except (TakeoffError, CulvertError, PdfImgError) as e:
         return _error_envelope(e)
     except (OSError, ValueError) as e:
@@ -2727,7 +2737,13 @@ def op_culvert_rule_discover_kgm(run: str) -> dict:
     )
 
 
-def op_culvert_rule_approve(run: str, kind, reviewer=None, driver: str = "cli") -> dict:
+def op_culvert_rule_approve(
+    run: str,
+    kind,
+    reviewer=None,
+    driver: str = "cli",
+    human_evidence: dict | None = None,
+) -> dict:
     """Approve ONE rule table kind (official, D-07/D-12/D-13): the reviewer gate
     runs first, then the culvert_rule row hashes the stored rules/{kind}.json, so a
     kg/m edit never stale-dates the rounding approval and editing the table
@@ -2747,7 +2763,13 @@ def op_culvert_rule_approve(run: str, kind, reviewer=None, driver: str = "cli") 
         status = verify_sources(run_dir)
         if status != "active":
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
-        token = takeoff.approve_rule(run_dir, str(kind), reviewer, driver=driver)
+        token = takeoff.approve_rule(
+            run_dir,
+            str(kind),
+            reviewer,
+            driver=driver,
+            human_evidence=human_evidence,
+        )
     except (TakeoffError, CulvertError, PdfImgError) as e:
         return _error_envelope(e)
     except (OSError, ValueError) as e:
@@ -3472,7 +3494,12 @@ def op_culvert_reconcile_adjust(
 
 
 def op_culvert_reconcile_approve(
-    run: str, group_id=None, reviewer=None, row_ids=None, driver: str = "cli"
+    run: str,
+    group_id=None,
+    reviewer=None,
+    row_ids=None,
+    driver: str = "cli",
+    human_evidence: dict | None = None,
 ) -> dict:
     """Approve ONE reconcile group (REC-02, D-04): the official reviewer gate runs
     FIRST, then the culvert_reconcile row content-hashes the group's slice of
@@ -3497,7 +3524,12 @@ def op_culvert_reconcile_approve(
         if status != "active":
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
         token = culvert_reconcile.approve_group(
-            run_dir, group_id, reviewer, driver=driver, row_ids=keep
+            run_dir,
+            group_id,
+            reviewer,
+            driver=driver,
+            row_ids=keep,
+            human_evidence=human_evidence,
         )
     except (ReconcileError, PdfImgError) as e:
         return _error_envelope(e)
@@ -3564,7 +3596,9 @@ def op_culvert_purchase_compute(run: str) -> dict:
     )
 
 
-def op_culvert_reference_close(run: str, reviewer=None, driver: str = "cli") -> dict:
+def op_culvert_reference_close(
+    run: str, reviewer=None, driver: str = "cli", human_evidence: dict | None = None
+) -> dict:
     """Close the ONE versioned reference set of the run (REC-03, D-13, D-15 step 1).
 
     The official reviewer gate runs FIRST, then the whole mandatory scope is
@@ -3580,7 +3614,9 @@ def op_culvert_reference_close(run: str, reviewer=None, driver: str = "cli") -> 
         if status != "active":
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
         target = culvert_reconcile.reference_path(run_dir)
-        token = culvert_reconcile.close_reference(run_dir, reviewer, driver=driver)
+        token = culvert_reconcile.close_reference(
+            run_dir, reviewer, driver=driver, human_evidence=human_evidence
+        )
     except ReconcileError as e:
         return envelope(
             "paused", data={"status": "preparing", "blockers": list(e.errors)}
@@ -3734,7 +3770,12 @@ def op_culvert_output_export(run: str, export_id=None) -> dict:
 
 
 def op_culvert_output_release(
-    run: str, export_id=None, reviewer=None, driver: str = "cli", confirm: bool = True
+    run: str,
+    export_id=None,
+    reviewer=None,
+    driver: str = "cli",
+    confirm: bool = True,
+    human_evidence: dict | None = None,
 ) -> dict:
     """Release ONE staged export set as the whole OFFICIAL set (DOC-07, D-14, D-15).
 
@@ -3836,6 +3877,7 @@ def op_culvert_output_release(
                     canonical_payload=payload,
                     reviewer=reviewer,
                     driver=driver,
+                    human_evidence=human_evidence,
                 ),
             },
         )
@@ -3947,7 +3989,9 @@ def op_eval_gold_sheet(run: str, output: str | None = None) -> dict:
     )
 
 
-def op_eval_lock(run: str, reviewer: str | None = None) -> dict:
+def op_eval_lock(
+    run: str, reviewer: str | None = None, human_evidence: dict | None = None
+) -> dict:
     """Ingest the filled answer sheet, record the D-04 recheck and LOCK the
     scoring catalogue (EVAL-01, D-01, D-04).
 
@@ -3978,7 +4022,9 @@ def op_eval_lock(run: str, reviewer: str | None = None) -> dict:
             )
         kcs_eval.ingest_gold_sheet(run_dir, sheet)
         kcs_eval.record_recheck(run_dir, reviewer)
-        catalog = kcs_eval.lock_catalog(run_dir, reviewer)
+        catalog = kcs_eval.lock_catalog(
+            run_dir, reviewer, human_evidence=human_evidence
+        )
     except EvalError as e:
         # A refused lock is PAUSED, not an error: the catalogue names what is
         # missing and the engineer can fix it (D-04).
@@ -3991,9 +4037,17 @@ def op_eval_lock(run: str, reviewer: str | None = None) -> dict:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError, TypeError) as e:
         return envelope("error", errors=[str(e)])
+    # The D-05 mechanism is an audit key on the ARTEFACT the lock wrote, not a
+    # datum of the envelope: the CLI never observes a host round-trip, so echoing
+    # it would make the two drivers' envelopes differ permanently on RUN-02's own
+    # comparison even when the lock decision and its hash are identical (D-08).
+    # The block is read back from catalog.json.
     return envelope(
         "ok",
-        data={**catalog, "label": kcs_eval.catalog_label(catalog["status"])},
+        data={
+            **{k: v for k, v in catalog.items() if k != "human_evidence"},
+            "label": kcs_eval.catalog_label(catalog["status"]),
+        },
         artifacts=[str(kcs_eval.catalog_path(run_dir))],
     )
 

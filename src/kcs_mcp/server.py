@@ -832,14 +832,24 @@ def culvert_takeoff_compute(run: str) -> str:
 
 
 @mcp.tool()
-def culvert_takeoff_approve(run: str, scope_id: str, reviewer: str) -> str:
+async def culvert_takeoff_approve(
+    run: str, scope_id: str, reviewer: str, ctx: Context
+) -> str:
     """Approve ONE line group (official; explicit reviewer required, driver=mcp,
     MAP-05): the culvert_takeoff row hashes exactly that persisted group, so a
     later role, formula or rule change stale-dates this scope alone and every
     other group stays pending — one approve never completes the culvert
-    (D-16, MAP-06)."""
+    (D-16, MAP-06). The D-05 host round-trip outcome rides the row (AGY-02)."""
     return _dumps(
-        ops.op_culvert_takeoff_approve(run, scope_id, reviewer, driver="mcp")
+        ops.op_culvert_takeoff_approve(
+            run,
+            scope_id,
+            reviewer,
+            driver="mcp",
+            human_evidence=await _elicited_evidence(
+                ctx, f"Duyệt tổ hợp {scope_id}? / Approve takeoff group {scope_id}?"
+            ),
+        )
     )
 
 
@@ -892,13 +902,24 @@ def culvert_rule_discover_kgm(run: str) -> str:
 
 
 @mcp.tool()
-def culvert_rule_approve(run: str, kind: str, reviewer: str) -> str:
+async def culvert_rule_approve(run: str, kind: str, reviewer: str, ctx: Context) -> str:
     """Approve ONE rule table kind (official; explicit reviewer required,
     driver=mcp, MAP-05): the culvert_rule row hashes the stored
     rules/{kind}.json, so a kg/m edit never stale-dates the rounding approval
     and editing a table stale-dates its own row and every dependent line
-    (D-07, D-12, MAP-06)."""
-    return _dumps(ops.op_culvert_rule_approve(run, kind, reviewer, driver="mcp"))
+    (D-07, D-12, MAP-06). The D-05 host round-trip outcome rides the row
+    (AGY-02)."""
+    return _dumps(
+        ops.op_culvert_rule_approve(
+            run,
+            kind,
+            reviewer,
+            driver="mcp",
+            human_evidence=await _elicited_evidence(
+                ctx, f"Duyệt bảng quy tắc {kind}? / Approve the {kind} rule table?"
+            ),
+        )
+    )
 
 
 @mcp.tool()
@@ -943,10 +964,11 @@ def culvert_output_build(run: str) -> str:
 
 
 @mcp.tool()
-def culvert_reconcile_approve(
+async def culvert_reconcile_approve(
     run: str,
     group_id: str,
     reviewer: str,
+    ctx: Context,
     row_ids: list[str] | str | None = None,
 ) -> str:
     """Approve ONE reconcile group into approvals.json (REC-02, D-04): the token
@@ -954,10 +976,18 @@ def culvert_reconcile_approve(
     editing any member stale-dates this group and only this group. row_ids KEEPS
     only the rows the engineer names — a row left out is deselected, stays
     pending and leaves the group hash. The official reviewer gate runs first and
-    there is no skip/force argument (D-14, T-12-04)."""
+    there is no skip/force argument (D-14, T-12-04). The D-05 host round-trip
+    outcome rides the token (AGY-02)."""
     return _dumps(
         ops.op_culvert_reconcile_approve(
-            run, group_id, reviewer, row_ids=row_ids, driver="mcp"
+            run,
+            group_id,
+            reviewer,
+            row_ids=row_ids,
+            driver="mcp",
+            human_evidence=await _elicited_evidence(
+                ctx, f"Duyệt nhóm đối chiếu {group_id}? / Approve group {group_id}?"
+            ),
         )
     )
 
@@ -1003,7 +1033,7 @@ def culvert_purchase_compute(run: str) -> str:
 
 
 @mcp.tool()
-def culvert_reference_close(run: str, reviewer: str) -> str:
+async def culvert_reference_close(run: str, reviewer: str, ctx: Context) -> str:
     """Close the ONE versioned reference set of the whole mandatory scope into
     run/culvert/reference.json (REC-03, D-13, D-15 step 1): every mandatory row
     needs both sides, a currently effective culvert_reconcile decision, an
@@ -1013,9 +1043,17 @@ def culvert_reference_close(run: str, reviewer: str) -> str:
     nothing — a filename, a purchase count and an unresolved conflict are never
     authority. The official reviewer gate runs first and there is no skip/force
     argument. Closing is STEP 1: it writes no release token and licenses no file
-    (D-15)."""
+    (D-15). The D-05 host round-trip outcome rides the STEP-1 token (AGY-02)."""
     return _dumps(
-        ops.op_culvert_reference_close(run, reviewer, driver="mcp")
+        ops.op_culvert_reference_close(
+            run,
+            reviewer,
+            driver="mcp",
+            human_evidence=await _elicited_evidence(
+                ctx,
+                "Chốt bộ tham chiếu? / Close the reference set as the golden?",
+            ),
+        )
     )
 
 
@@ -1046,7 +1084,9 @@ def culvert_output_export(run: str, export_id: str) -> str:
 
 
 @mcp.tool()
-def culvert_output_release(run: str, export_id: str, reviewer: str) -> str:
+async def culvert_output_release(
+    run: str, export_id: str, reviewer: str, ctx: Context
+) -> str:
     """Release the WHOLE staged set of ONE export id as the accepted OFFICIAL set
     (DOC-07, D-14, D-15 step 2): both workbooks and both PDFs are re-hashed
     against what the export recorded, the audit the set will carry is built from
@@ -1058,8 +1098,20 @@ def culvert_output_release(run: str, export_id: str, reviewer: str) -> str:
     accepted set is never overwritten, and a member that fails afterwards leaves
     no partial set. The reviewer gate runs first and there is deliberately no
     skip/force argument here or on the CLI — this tool IS the gate (T-12-04,
-    T-12-05)."""
-    return _dumps(ops.op_culvert_output_release(run, export_id, reviewer, driver="mcp"))
+    T-12-05). The D-05 host round-trip outcome rides the release decision
+    (AGY-02)."""
+    return _dumps(
+        ops.op_culvert_output_release(
+            run,
+            export_id,
+            reviewer,
+            driver="mcp",
+            human_evidence=await _elicited_evidence(
+                ctx,
+                f"Phát hành bộ OFFICIAL {export_id}? / Release set {export_id} as OFFICIAL?",
+            ),
+        )
+    )
 
 
 @mcp.tool()
@@ -1104,13 +1156,23 @@ def eval_gold_sheet(run: str, output: str | None = None) -> str:
 
 
 @mcp.tool()
-def eval_lock(run: str, reviewer: str) -> str:
+async def eval_lock(run: str, reviewer: str, ctx: Context) -> str:
     """Ingest the engineer's FILLED answer sheet, record that reviewer as the
     D-04 recheck and LOCK the scoring catalogue (EVAL-01, D-01, D-04). ok means
     the catalogue is locked; a missing sheet, a missing recheck or an empty
     required cell is PAUSED with the named blocker. There is deliberately no skip
-    or force argument on this tool or the CLI — this tool IS the gate (T-13-03)."""
-    return _dumps(ops.op_eval_lock(run, reviewer))
+    or force argument on this tool or the CLI — this tool IS the gate (T-13-03).
+    The D-05 host round-trip outcome is recorded on the locked catalogue
+    (AGY-02)."""
+    return _dumps(
+        ops.op_eval_lock(
+            run,
+            reviewer,
+            human_evidence=await _elicited_evidence(
+                ctx, "Khóa bộ chấm điểm? / Lock the scoring catalogue?"
+            ),
+        )
+    )
 
 
 @mcp.tool()
