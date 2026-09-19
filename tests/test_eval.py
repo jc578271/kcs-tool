@@ -374,6 +374,103 @@ def test_catalog_source_moved_locks(tmp_path):
 # 13-03: the EVAL-02 scorer
 # ---------------------------------------------------------------------------
 
+#: The recorded machine reading the engineer typed over on f-2 (D-02).
+SNAPSHOT_F2 = "6"
+
+
+def _locked_score_run(tmp_path, group="vector") -> Path:
+    """The EVAL-02 fixture: a LOCKED catalogue holding one designated hold-out
+    source with two answered critical fields, plus the extractor's PERSISTED
+    proposals for them.
+
+    `f-1` matches its answer; `f-2` carries an edited live `raw` while its
+    `extractor_original` snapshot still holds the machine reading (the engineer
+    typed over it, D-02); `ev-extra` is a proposal with no source field at all
+    (the one-to-one error of D-13). The answers are the engineer's, never an
+    extractor value (D-02), and no template or KM122 digit is read.
+    """
+    from kcs_core.run import sha256_file
+
+    run_dir = _locked_catalog_run(tmp_path)
+    src = _recorded_source(run_dir)
+    catalog_file = run_dir / "eval" / "catalog.json"
+    stored = json.loads(catalog_file.read_text(encoding="utf-8"))
+    stored["sources"] = [
+        {
+            "path": str(src),
+            "sha256": sha256_file(src),
+            "file_type": "PDF",
+            "group": group,
+            "role": "holdout",
+        }
+    ]
+    stored["regions"] = [
+        {
+            "region_id": "r-1",
+            "source": str(src),
+            "page": 1,
+            "group": group,
+            "fields": [
+                {
+                    "field_id": fid,
+                    "source": str(src),
+                    "page": 1,
+                    "region": "r-1",
+                    "group": group,
+                    "scored": True,
+                }
+                for fid in ("f-1", "f-2")
+            ],
+        }
+    ]
+    _write_json(catalog_file, stored)
+    _write_json(
+        run_dir / "eval" / "gold.json",
+        {
+            "fields": [
+                {
+                    "field_id": fid,
+                    "source": str(src),
+                    "page": "1",
+                    "region": "r-1",
+                    "value": value,
+                    "unit": "",
+                    "component": "",
+                    "notes": "",
+                    "locator": f"{src} | page 1 | r-1",
+                }
+                for fid, value in (("f-1", "10"), ("f-2", "7"))
+            ]
+        },
+    )
+    locator = {
+        "source": str(src),
+        "page": 1,
+        "space": "unrotated_mediabox",
+        "bbox": ["0", "0", "10", "10"],
+    }
+    for evidence_id, raw, snapshot in (
+        ("f-1", "10", "10"),
+        ("f-2", "7", SNAPSHOT_F2),
+        ("ev-extra", "9", "9"),
+    ):
+        _write_json(
+            run_dir / "culvert" / "proposals" / f"{evidence_id}.json",
+            {
+                "evidence_id": evidence_id,
+                "raw": raw,
+                "value": raw,
+                "locator": dict(locator),
+                "status": "proposed",
+                "extractor_original": {
+                    "raw": snapshot,
+                    "value": snapshot,
+                    "locator": dict(locator),
+                },
+            },
+        )
+    return run_dir
+
 
 def test_cannot_score_zero_denominator(tmp_path):
     """EVAL-02 / D-13: a scored group whose denominator is 0 is cannot_score with
@@ -394,7 +491,7 @@ def test_extractor_original_only_ignores_edits(tmp_path):
     raw/value is still scored as the machine reading and counts as manual."""
     from kcs_core import eval as kcs_eval
 
-    run_dir = _locked_catalog_run(tmp_path)
+    run_dir = _locked_score_run(tmp_path)
     scores = kcs_eval.score(run_dir)
     assert scores["manual_rate"] == "1"
     record = scores["groups"]["vector"]["records"][0]
@@ -406,7 +503,7 @@ def test_one_to_one_extra_is_error(tmp_path):
     an error_class in the closed set and never raises coverage."""
     from kcs_core import eval as kcs_eval
 
-    run_dir = _locked_catalog_run(tmp_path)
+    run_dir = _locked_score_run(tmp_path)
     scores = kcs_eval.score(run_dir)
     classes = {row["error_class"] for row in scores["errors"]}
     assert classes & {"extra_proposal", "duplicate_proposal"}
@@ -430,7 +527,9 @@ def test_manual_rate_from_raw_diff(tmp_path):
     manual entry is not an exactness success."""
     from kcs_core import eval as kcs_eval
 
-    run_dir = _locked_catalog_run(tmp_path)
+    # The persisted proposals matter here: an all-empty run would make this
+    # derivation vacuous (`derived == [] == records`).
+    run_dir = _locked_score_run(tmp_path)
     scores = kcs_eval.score(run_dir)
     records = scores["groups"]["vector"]["records"]
     derived = [r for r in records if str(r["raw"]) != str(r["extractor_original"]["raw"])]
