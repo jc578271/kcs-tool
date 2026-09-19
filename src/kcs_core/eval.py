@@ -715,10 +715,30 @@ KINDS = ("label", "table")
 SCORE_VERSION = CORE_VERSION
 
 
+#: The sample-size limit every score must report beside its ratios (EVAL-02,
+#: D-10): fields on one drawing are not independent samples.
+SAMPLE_LIMITS_NOTE = (
+    "các trường trên cùng một bản vẽ không hoàn toàn độc lập: fields recorded on the "
+    "same drawing are not fully independent, so n_fields_per_document is a "
+    "sample-size limit rather than a claim of independence (EVAL-02, D-10)"
+)
+
+
 def score_path(run_dir) -> Path:
     """run/eval/scores.json — the CURRENT score of this run. A sidecar a re-score
     replaces: the append-only record of every pass is score_history.json."""
     return Path(run_dir) / "eval" / "scores.json"
+
+
+def score_history_path(run_dir) -> Path:
+    """run/eval/score_history.json — the append-only history of every scored pass
+    (golden_gate.golden_state.json shape, D-13, D-14)."""
+    return Path(run_dir) / "eval" / "score_history.json"
+
+
+def gold_disputes_path(run_dir) -> Path:
+    """run/eval/gold_disputes.json — the append-only D-16 gold-dispute tickets."""
+    return Path(run_dir) / "eval" / "gold_disputes.json"
 
 
 def _as_text(value) -> str:
@@ -1101,13 +1121,13 @@ def _error_row(reading: dict, field: dict | None, error_class: str) -> dict:
     }
 
 
-def _group_payload(group: str, records: list[dict], gold_fields: list[dict]) -> dict:
-    """One group's score: exactness = correct critical NON-ABSTAIN readings over
-    non-abstain readings, coverage = gold critical fields with a matching reading
-    over ALL locked eligible critical fields. A zero denominator is `cannot_score`
-    with JSON-null ratios. The group passes only when BOTH thresholds are reached
+def _measure(group: str, records: list[dict], n_gold: int) -> dict:
+    """The three ratios of one slice: exactness = correct critical NON-ABSTAIN
+    readings over non-abstain readings, coverage = gold critical fields with a
+    matching reading over ALL locked eligible critical fields, gt_correct = correct
+    over all gold critical fields. A zero denominator is `cannot_score` with
+    JSON-null ratios, and the slice passes only when BOTH thresholds are reached
     (EVAL-02, D-13)."""
-    n_gold = len(gold_fields)
     scored = [record for record in records if not record["abstain"]]
     correct = [record for record in scored if record["exact"]]
     covered = {
@@ -1126,22 +1146,72 @@ def _group_payload(group: str, records: list[dict], gold_fields: list[dict]) -> 
         status = "measured_pass"
     else:
         status = "below_threshold"
-    manual = [record for record in records if record["manual"]]
     return {
         "status": status,
         "exactness": exactness,
         "coverage": coverage,
+        "gt_correct": _ratio(
+            len({record["field_id"] for record in correct if record["field_id"]}), n_gold
+        ),
+    }
+
+
+def _series(group: str, records: list[dict], n_gold: int) -> dict:
+    """One label/table series inside a group: scored with the group's thresholds
+    and reported SEPARATELY — a clean label series never lifts a table series, and
+    the group's pass/fail never reads these (PDF-02, EVAL-02)."""
+    return {**_measure(group, records, n_gold), "n_records": len(records)}
+
+
+def _dominant_kind(group: str, records: list[dict]) -> str:
+    """The kind most of a group's readings are; an empty group falls back to the
+    nature of its designation (a scan group reads tables, a vector group words)."""
+    kinds = [record["kind"] for record in records]
+    if not kinds:
+        return "table" if group == "scan" else "label"
+    return "table" if kinds.count("table") * 2 > len(kinds) else "label"
+
+
+def _group_payload(group: str, records: list[dict], gold_fields: list[dict]) -> dict:
+    """One group's score: the three ratios, the accompanying label/table series and
+    the records they were computed from. `denominator` is the mẫu số the contract
+    spells as a Decimal string ("0" is cannot_score, never a hundred) and
+    `coverage_denominator` is the same count as an integer (EVAL-02, D-13)."""
+    n_gold = len(gold_fields)
+    manual = [record for record in records if record["manual"]]
+    payload = {
+        "kind": _dominant_kind(group, records),
+        **_measure(group, records, n_gold),
         "manual_rate": str(Decimal(len(manual))),
-        # One denominator, two forms: `denominator` is the mẫu số the contract
-        # spells as a Decimal string ("0" is cannot_score, never a hundred) and
-        # `coverage_denominator` is the same count as an integer the report and
-        # the tests compare against a number.
         "denominator": str(Decimal(n_gold)),
         "coverage_denominator": n_gold,
-        "exactness_denominator": str(Decimal(len(scored))),
+        "exactness_denominator": str(
+            Decimal(len([record for record in records if not record["abstain"]]))
+        ),
         "n_gold": n_gold,
         "n_records": len(records),
         "records": records,
+    }
+    for kind in KINDS:
+        payload[kind] = _series(
+            group, [record for record in records if record["kind"] == kind], n_gold
+        )
+    return payload
+
+
+def _sample_limits(fields: list[dict], catalog: dict) -> dict:
+    """The sample-size limits reported beside every score (EVAL-02, D-10): how many
+    documents and critical fields were scored, split per document, with the flat
+    statement that fields on one drawing are not independent samples."""
+    per_document: dict[str, int] = {}
+    for field in fields:
+        key = _source_key(field["source"]) or "-"
+        per_document[key] = per_document.get(key, 0) + 1
+    return {
+        "n_documents": len(catalog.get("sources") or []),
+        "n_fields": len(fields),
+        "n_fields_per_document": per_document,
+        "note": SAMPLE_LIMITS_NOTE,
     }
 
 
@@ -1223,11 +1293,14 @@ def score(run_dir) -> dict:
     manual = sum(
         1 for records in records_by_group.values() for record in records if record["manual"]
     )
+    n_records = sum(len(records) for records in records_by_group.values())
     payload = {
         "score_version": SCORE_VERSION,
         "catalog_version": catalog.get("version"),
         "status": overall,
         "manual_rate": str(Decimal(manual)),
+        "manual_share": _ratio(manual, n_records) or "0",
+        "sample_limits": _sample_limits(fields, catalog),
         "thresholds": {group: dict(THRESHOLDS[group]) for group in GROUPS},
         "groups": groups,
         "errors": errors,
@@ -1235,6 +1308,62 @@ def score(run_dir) -> dict:
     }
     _write_json_atomic(require_run_artifact(run_dir, score_path(run_dir)), payload)
     return payload
+
+
+def append_score_history(run_dir, scores) -> Path:
+    """Append one row for this scored pass to run/eval/score_history.json
+    (golden_gate._append_state shape, D-13, D-14).
+
+    Rows are NEVER erased and a re-score is always a NEW row: a slice that failed
+    stays failed in the history even after a later pass, and nothing here can
+    relabel it (D-13)."""
+    from kcs_core.dossier import _write_json_atomic
+
+    run_dir = Path(run_dir)
+    path = require_run_artifact(run_dir, score_history_path(run_dir))
+    state = _load_json(path) or {"rows": []}
+    rows = state.setdefault("rows", [])
+    rows.append(
+        {
+            "at": datetime.now().astimezone().isoformat(),
+            "catalog_version": scores.get("catalog_version"),
+            "score_version": scores.get("score_version"),
+            "status": scores.get("status"),
+            "manual_rate": scores.get("manual_rate"),
+            "groups": {
+                group: record.get("status")
+                for group, record in (scores.get("groups") or {}).items()
+            },
+            "sample_limits": scores.get("sample_limits"),
+        }
+    )
+    return _write_json_atomic(path, state)
+
+
+def load_gold_disputes(run_dir) -> list[dict]:
+    """The D-16 gold-dispute tickets recorded so far ([] when never written)."""
+    return list((_load_json(gold_disputes_path(Path(run_dir))) or {}).get("rows") or [])
+
+
+def append_gold_dispute(run_dir, field_id, reason) -> Path:
+    """Append one D-16 gold-dispute ticket: a suspected wrong answer is collected
+    for a SEPARATE human pass over the source, and the ticket NEVER edits
+    run/eval/gold.json and never re-scores by itself — the locked answers and the
+    pass's score stay exactly as they were (D-16)."""
+    from kcs_core.dossier import _write_json_atomic
+
+    run_dir = Path(run_dir)
+    path = require_run_artifact(run_dir, gold_disputes_path(run_dir))
+    state = _load_json(path) or {"rows": []}
+    state.setdefault("rows", []).append(
+        {
+            "field_id": str(field_id),
+            "reason": str(reason),
+            "at": datetime.now().astimezone().isoformat(),
+            "score_version": SCORE_VERSION,
+        }
+    )
+    return _write_json_atomic(path, state)
 
 
 # ---------------------------------------------------------------------------
