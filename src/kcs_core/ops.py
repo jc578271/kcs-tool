@@ -3958,6 +3958,56 @@ def op_eval_lock(run: str, reviewer: str | None = None) -> dict:
     )
 
 
+def _score_blockers(scores: dict) -> list[str]:
+    """Every scored group that is not a measured pass, named with its own D-13
+    label: `cannot_score` and `below_threshold` are paused carriers, never ok."""
+    return [
+        f"{group}: {record.get('status')} — exactness {record.get('exactness')} "
+        f"coverage {record.get('coverage')} (D-13)"
+        for group, record in (scores.get("groups") or {}).items()
+        if record.get("status") != "measured_pass"
+    ]
+
+
+def op_eval_score(run: str) -> dict:
+    """Score the locked hold-out against the extractor's ORIGINAL readings and
+    append the pass to the score history (EVAL-02, D-13, D-14).
+
+    Source check first, then the one scorer in `kcs_core.eval.score`, then the
+    append-only history row. `ok` means exactly one thing: the score artefact
+    exists AND every scored group met BOTH its thresholds. `cannot_score` (an
+    empty denominator — an empty slice is never a hundred) and `below_threshold`
+    are `paused` with the named group as their checkpoint, and a catalogue that is
+    not locked is `paused` too. There is no skip or force argument here or on the
+    CLI: this op IS the gate, and a failed pass stays failed in the history
+    (D-13)."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        scores = kcs_eval.score(run_dir)
+        kcs_eval.append_score_history(run_dir, scores)
+    except EvalError as e:
+        # Not locked is PAUSED, not an error: the engineer can still designate the
+        # hold-out and lock it, and nothing is scored meanwhile (D-01, D-04).
+        return envelope(
+            "paused",
+            data=kcs_eval.load_catalog(run_dir),
+            checkpoints=list(e.errors),
+        )
+    except PdfImgError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok" if scores.get("status") == "measured_pass" else "paused",
+        data=scores,
+        artifacts=[str(kcs_eval.score_path(run_dir))],
+        checkpoints=_score_blockers(scores),
+    )
+
+
 def op_eval_report(run: str) -> dict:
     """Write the D-09 acceptance report: a NEW Markdown file plus a NEW `.xlsx`
     opening with the D-10 per-requirement status table (D-09, D-10).

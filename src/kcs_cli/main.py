@@ -64,6 +64,7 @@ from kcs_core.ops import (
     op_eval_gold_sheet,
     op_eval_lock,
     op_eval_report,
+    op_eval_score,
     op_ingest,
     op_lift_approve_range,
     op_lift_approve_section,
@@ -545,6 +546,8 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         return render_envelope(op_eval_gold_sheet(args.run, args.output))
     if args.lock:
         return render_envelope(op_eval_lock(args.run, args.reviewer))
+    if args.score:
+        return render_envelope(op_eval_score(args.run))
     return render_envelope(op_eval_report(args.run))
 
 
@@ -1427,6 +1430,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--reviewer",
         help="the engineer making the --lock recheck; the generic identity 'human' "
         "is refused (D-04, D-14)",
+    )
+    eval_action.add_argument(
+        "--score",
+        action="store_true",
+        help="score the LOCKED hold-out on the extractor's original readings, write "
+        "run/eval/scores.json and append run/eval/score_history.json; an empty "
+        "denominator is cannot_score and stays paused, never a hundred (EVAL-02, "
+        "D-13)",
     )
     p_eval.set_defaults(func=_cmd_eval)
 

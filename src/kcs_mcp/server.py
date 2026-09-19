@@ -1060,6 +1060,18 @@ def eval_lock(run: str, reviewer: str) -> str:
 
 
 @mcp.tool()
+def eval_score(run: str) -> str:
+    """Score the locked hold-out on the extractor's ORIGINAL readings and append the
+    pass to the append-only score history (EVAL-02, D-13, D-14). ok means the score
+    artefact exists AND every scored group met BOTH its exactness and coverage
+    thresholds; an empty denominator is `cannot_score` and a group under a threshold
+    is `below_threshold` — both PAUSED with the named group, never ok and never a
+    hundred. An unlocked catalogue is paused too, and no failed pass is ever
+    relabelled."""
+    return _dumps(ops.op_eval_score(run))
+
+
+@mcp.tool()
 async def host_probe(run: str, ctx: Context, root: str | None = None) -> str:
     """Probe the connected client for MCP elicitation support and record the
     observation verbatim into runs/<run>/host_probe.json (MAP-07, D-02, D-11).
