@@ -5,16 +5,16 @@ milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 status: executing
-stopped_at: Completed 13-04-PLAN.md
-last_updated: "2026-09-19T17:14:07.645Z"
+stopped_at: Completed 13-05-PLAN.md
+last_updated: "2026-09-19T17:40:19.431Z"
 last_activity: 2026-09-19
 last_activity_desc: Phase 13 execution started
-state_head: 0c000f26fdf9b605d4582e78f4a0c3bd757f9d4e
+state_head: 86dc956d5d5cba7b272371b107b759b7055e4fdb
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 40
-  completed_plans: 37
+  completed_plans: 38
   percent: 83
 current_plan: Not started
 ---
@@ -145,6 +145,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 | Phase 13 P02 | 11 min | 3 tasks | 6 files |
 | Phase 13 P03 | 14 min | 3 tasks | 6 files |
 | Phase 13 P04 | 12 min | 3 tasks | 6 files |
+| Phase 13 P05 | 24 min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -372,6 +373,11 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 13]: EVAL-03 predicate re-checks the release token beside official_blockers so its three D-15 legs read in one function; the duplication can only make it more conservative than the gate
 - [Phase 13]: op_eval_parity reads the recorded run/eval/cli_steps.json and mcp_steps.json and never replays commands, so a parity check can never mint a second approval (RUN-02, D-08)
 - [Phase 13]: A report status outside the D-10 closed label set is clamped to not_measured rather than printed, and no test name is ever cited as evidence (D-10)
+- [Phase 13]: The non-accept elicitation outcomes record which outcome they were (action decline/cancel/error + detail) instead of collapsing back to the bare agent_param default, so a probe cancel stays readable as a cancel (AGY-02, D-05)
+- [Phase 13]: profile.validate_human_evidence was extracted verbatim from official_provenance so the EVAL-01 catalogue lock reuses the SAME guard rather than a second copy; an unbacked human_confirmed=true is still refused and the guard is not relaxed
+- [Phase 13]: The recorded mechanism is an audit key on the artefact, never a datum of the op envelope: op_eval_lock filters human_evidence out of its returned data so the CLI and MCP drivers agree on an identical lock decision (RUN-02, D-08); the block is read back from run/eval/catalog.json
+- [Phase 13]: culvert_scope_approve and culvert_reject were wired too, though not on the plan's must_have list: both already stamp official_provenance on the E2E path and leaving them out left the scope gate and the refusal as the only uncertifiable decisions
+- [Phase 13]: AGY-02 and RUN-02 stay Pending in REQUIREMENTS.md: both are declared by sibling plans 13-06/13-07 which have no SUMMARY yet, so the #2388 shared-ID gate reports 0/2 ready and mark-complete was deliberately not run
 
 ### Pending Todos
 
@@ -425,6 +431,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-19T17:14:07.565Z
-Stopped at: Completed 13-04-PLAN.md
+Last session: 2026-09-19T17:40:19.354Z
+Stopped at: Completed 13-05-PLAN.md
 Resume file: None

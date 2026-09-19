@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 18
+open_count: 20
 waived_count: 0
 fixed_count: 0
-total_count: 18
-last_updated: 2026-09-19T17:13:01.723Z
+total_count: 20
+last_updated: 2026-09-19T17:38:26.018Z
 ---
 
 # Broken Windows Ledger
@@ -33,6 +33,8 @@ last_updated: 2026-09-19T17:13:01.723Z
 | 16 | 12 | deviation | src/kcs_core/culvert_output.py |  | official_blockers does NOT re-derive the mandatory-row and rule-token conditions from rows.json: a closed reference set can only exist once culvert_reconcile._reference_blockers accepted the whole mandatory scope, and a reference that is not closed is already refused by reference_blockers, so re-checking would duplicate step 1 in a second place that could disagree with it | open |  | 2026-09-17T11:44:03.474Z |  |
 | 17 | 13 | deviation | tests/test_eval.py |  | Wave-0 scorer fixtures sharpened with _locked_score_run: extractor_original_only, one_to_one, manual_rate and thresholds had no persisted records to score (assertions unchanged) | open |  | 2026-09-19T16:54:12.890Z |  |
 | 18 | 13 | deviation | src/kcs_core/eval.py |  | write_region_image (spec'd helper, tested) is not yet called by write_report: the report links the image each error row already recorded, and 13-07's real runs render clips with it | open |  | 2026-09-19T17:13:01.723Z |  |
+| 19 | 13 | deviation | src/kcs_core/ops.py |  | op_eval_lock keeps the D-05 human_evidence audit key out of the envelope data: echoing it would make the CLI and MCP envelopes differ permanently on an identical lock decision (RUN-02). The block is recorded on run/eval/catalog.json and read back from there. | open |  | 2026-09-19T17:38:25.686Z |  |
+| 20 | 13 | deviation | src/kcs_core/profile.py |  | profile.py and eval.py were not in the plan's files_modified: validate_human_evidence was extracted from official_provenance so the EVAL-01 catalogue lock reuses the ONE guard, and lock_catalog records the block on catalog.json as an audit key outside the hashed identity body. The guard is unchanged, not relaxed. | open |  | 2026-09-19T17:38:26.018Z |  |
 
 ````json
 [
@@ -263,6 +265,32 @@ last_updated: 2026-09-19T17:13:01.723Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-19T17:13:01.723Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 19,
+    "kind": "deviation",
+    "phase": "13",
+    "file": "src/kcs_core/ops.py",
+    "line": null,
+    "description": "op_eval_lock keeps the D-05 human_evidence audit key out of the envelope data: echoing it would make the CLI and MCP envelopes differ permanently on an identical lock decision (RUN-02). The block is recorded on run/eval/catalog.json and read back from there.",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-19T17:38:25.686Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 20,
+    "kind": "deviation",
+    "phase": "13",
+    "file": "src/kcs_core/profile.py",
+    "line": null,
+    "description": "profile.py and eval.py were not in the plan's files_modified: validate_human_evidence was extracted from official_provenance so the EVAL-01 catalogue lock reuses the ONE guard, and lock_catalog records the block on catalog.json as an audit key outside the hashed identity body. The guard is unchanged, not relaxed.",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-19T17:38:26.018Z",
     "resolved_at": null,
     "milestone": "v1.1"
   }
