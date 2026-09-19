@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 17
+open_count: 18
 waived_count: 0
 fixed_count: 0
-total_count: 17
-last_updated: 2026-09-19T16:54:12.890Z
+total_count: 18
+last_updated: 2026-09-19T17:13:01.723Z
 ---
 
 # Broken Windows Ledger
@@ -32,6 +32,7 @@ last_updated: 2026-09-19T16:54:12.890Z
 | 15 | 12 | deviation | tests/test_kcs_mcp.py |  | test_parity_culvert_reference's final assertion becomes the 12-06 contract: a closed reference set no longer leaves _culvert_blockers empty, so the body now asserts the step-2 refusal verbatim instead of equality with [] (12-04's assertion is superseded, not weakened - it still pins the culvert:reference content key and the absence of a release row) | open |  | 2026-09-17T11:44:03.131Z |  |
 | 16 | 12 | deviation | src/kcs_core/culvert_output.py |  | official_blockers does NOT re-derive the mandatory-row and rule-token conditions from rows.json: a closed reference set can only exist once culvert_reconcile._reference_blockers accepted the whole mandatory scope, and a reference that is not closed is already refused by reference_blockers, so re-checking would duplicate step 1 in a second place that could disagree with it | open |  | 2026-09-17T11:44:03.474Z |  |
 | 17 | 13 | deviation | tests/test_eval.py |  | Wave-0 scorer fixtures sharpened with _locked_score_run: extractor_original_only, one_to_one, manual_rate and thresholds had no persisted records to score (assertions unchanged) | open |  | 2026-09-19T16:54:12.890Z |  |
+| 18 | 13 | deviation | src/kcs_core/eval.py |  | write_region_image (spec'd helper, tested) is not yet called by write_report: the report links the image each error row already recorded, and 13-07's real runs render clips with it | open |  | 2026-09-19T17:13:01.723Z |  |
 
 ````json
 [
@@ -249,6 +250,19 @@ last_updated: 2026-09-19T16:54:12.890Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-19T16:54:12.890Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 18,
+    "kind": "deviation",
+    "phase": "13",
+    "file": "src/kcs_core/eval.py",
+    "line": null,
+    "description": "write_region_image (spec'd helper, tested) is not yet called by write_report: the report links the image each error row already recorded, and 13-07's real runs render clips with it",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-19T17:13:01.723Z",
     "resolved_at": null,
     "milestone": "v1.1"
   }

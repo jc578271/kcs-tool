@@ -5,16 +5,16 @@ milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 status: executing
-stopped_at: Completed 13-03-PLAN.md
-last_updated: "2026-09-19T16:53:13.356Z"
+stopped_at: Completed 13-04-PLAN.md
+last_updated: "2026-09-19T17:14:07.645Z"
 last_activity: 2026-09-19
 last_activity_desc: Phase 13 execution started
-state_head: 5657679d5c07a84d51587fd013d3e808bfb237cd
+state_head: 0c000f26fdf9b605d4582e78f4a0c3bd757f9d4e
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 40
-  completed_plans: 35
+  completed_plans: 37
   percent: 83
 current_plan: Not started
 ---
@@ -144,6 +144,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 | Phase 13 P01 | 9 min | 3 tasks | 7 files |
 | Phase 13 P02 | 11 min | 3 tasks | 6 files |
 | Phase 13 P03 | 14 min | 3 tasks | 6 files |
+| Phase 13 P04 | 12 min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -368,6 +369,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 13]: manual_rate is the count of readings whose live raw differs from extractor_original.raw (a Decimal string), with the share reported beside it as manual_share; the Wave-0 contract compares manual_rate to a count
 - [Phase 13]: coverage_denominator stays an integer and denominator the Decimal string of the same count: the locked tests compare one with a number and the other with the string 0
 - [Phase 13]: The Wave-0 fixtures for extractor_original_only, one_to_one, manual_rate and thresholds were sharpened with _locked_score_run: without persisted proposals and answers those assertions had no input to score
+- [Phase 13]: EVAL-03 predicate re-checks the release token beside official_blockers so its three D-15 legs read in one function; the duplication can only make it more conservative than the gate
+- [Phase 13]: op_eval_parity reads the recorded run/eval/cli_steps.json and mcp_steps.json and never replays commands, so a parity check can never mint a second approval (RUN-02, D-08)
+- [Phase 13]: A report status outside the D-10 closed label set is clamped to not_measured rather than printed, and no test name is ever cited as evidence (D-10)
 
 ### Pending Todos
 
@@ -421,6 +425,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-19T16:53:13.278Z
-Stopped at: Completed 13-03-PLAN.md
+Last session: 2026-09-19T17:14:07.565Z
+Stopped at: Completed 13-04-PLAN.md
 Resume file: None
