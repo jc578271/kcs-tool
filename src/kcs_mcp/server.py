@@ -11,11 +11,13 @@ pass driver="mcp" (D-14)."""
 import json
 import logging
 import sys
+from datetime import datetime
 
 from mcp.server.fastmcp import Context, FastMCP
 from pydantic import BaseModel
 
 from kcs_core import ops
+from kcs_core.profile import summary_hash
 
 mcp = FastMCP("kcs")
 
@@ -1091,6 +1093,50 @@ def eval_parity(run: str) -> str:
     a missing step list pauses too. This tool replays nothing, so it can never mint
     a second approval."""
     return _dumps(ops.op_eval_parity(run))
+
+
+def _agent_param(action: str, detail: str | None = None) -> dict:
+    """The honest default: no host round-trip confirmed anything (D-01, D-02).
+    The outcome is still recorded, so a decline reads as a decline — and a probe
+    `cancel` is recorded as cancel, never coerced into an accept."""
+    elicitation = {"action": action}
+    if detail:
+        elicitation["detail"] = detail[:500]
+    return {
+        "mechanism": "agent_param",
+        "human_confirmed": False,
+        "elicitation": elicitation,
+    }
+
+
+async def _elicited_evidence(ctx: Context, message: str) -> dict:
+    """Map one MCP elicitation round-trip into the `human_evidence` block
+    `profile.official_provenance` certifies (AGY-02, D-05).
+
+    Only the host's own `accept` sets human_confirmed true, and only together
+    with the round-trip's message hash and time — the core still refuses an
+    unbacked claim. Decline, cancel, no session and an exception (a client
+    without elicitation raises "Method not found") all stay agent_param with the
+    outcome recorded: an agent parameter or a driver label is never a human
+    action, and a cancelled probe is not a business accept (T-13-01)."""
+    if getattr(ctx, "session", None) is None:
+        return _agent_param("error", "no MCP session: elicitation is unavailable")
+    try:
+        result = await ctx.elicit(message, Probe)
+    except Exception as e:  # e.g. "Method not found" from a client without it
+        return _agent_param("error", str(e))
+    action = str(getattr(result, "action", "") or "")
+    if action != "accept":
+        return _agent_param(action or "error")
+    return {
+        "mechanism": "elicitation",
+        "human_confirmed": True,
+        "elicitation": {
+            "action": "accept",
+            "message_hash": summary_hash({"message": message}),
+            "at": datetime.now().astimezone().isoformat(),
+        },
+    }
 
 
 @mcp.tool()
