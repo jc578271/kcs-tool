@@ -243,7 +243,35 @@ Plans:
   4. Kỹ sư hoàn tất trong AGY thật luồng đầy đủ từ PDF vector VÀ scan rõ → đề xuất → từ chối/sửa → duyệt → tiếp tục → khối lượng/vật tư → Excel/PDF + audit, với bằng chứng host lưu lại và đối chiếu CLI; unit test hoặc client MCP stdio độc lập không đủ để đóng yêu cầu này
   5. Kỹ sư chạy cùng dữ liệu và quyết định qua CLI hoặc MCP và nhận cùng chuỗi Decimal, cùng lỗi và cùng checkpoint từ các operation chung trong `kcs_core`; AGY chỉ điều phối, không tính lại bằng kernel khác và không gọi MCP lồng nhau
 
-**Plans**: TBD
+**Plans:** 7 plans
+
+**Wave 1**
+
+- [ ] 13-01-PLAN.md — Wave 0 named tests + tracer: empty hold-out → accuracy_not_demonstrated → D-10 Markdown+XLSX report → CLI/MCP (EVAL-01, RUN-02)
+
+**Wave 2** *(blocked on Wave 1)*
+
+- [ ] 13-02-PLAN.md — Designate sources, blank gold workbook, recheck-then-lock, source-moved fail-closed (EVAL-01)
+
+**Wave 3** *(blocked on Wave 2)*
+
+- [ ] 13-03-PLAN.md — Scorer on extractor_original: cannot_score, one-to-one, group split, manual rate, simultaneous thresholds, append-only history (EVAL-02)
+
+**Wave 4** *(blocked on Wave 3)*
+
+- [ ] 13-04-PLAN.md — Grouped error report + region PNGs, EVAL-03 release-gate bind, host-log extract, step-by-step parity table (EVAL-02, EVAL-03, AGY-02, RUN-02)
+
+**Wave 5** *(blocked on Wave 4)*
+
+- [ ] 13-05-PLAN.md — MCP elicitation → human_evidence on the E2E approve path; decline/cancel stay agent_param (AGY-02, RUN-02)
+
+**Wave 6** *(blocked on Wave 5)*
+
+- [ ] 13-06-PLAN.md — Blocking-human D-01 designate (or none) and D-04 fill/recheck/lock/score (EVAL-01, EVAL-02)
+
+**Wave 7** *(blocked on Wave 6)*
+
+- [ ] 13-07-PLAN.md — Blocking-human AGY MCP reload + vector E2E + independent scan E2E with host log, screenshots, CLI parity (AGY-02, RUN-02, EVAL-03)
 
 ## Milestone release và acceptance blockers
 
@@ -277,7 +305,7 @@ Phases execute in numeric order: 08 → 09 → 10 → 11 → 12 → 13. Phase 11
 | 10. Clear-Scan OCR and Uncertainty | 5/5 | Complete    | 2026-09-14 |
 | 11. Culvert Takeoff | 6/6 | Complete    | 2026-09-17 |
 | 12. Reconciliation and Controlled Outputs | 10/10 | Complete    | 2026-09-19 |
-| 13. Independent Acceptance and AGY E2E | 0/TBD | Not started | - |
+| 13. Independent Acceptance and AGY E2E | 0/7 | Not started | - |
 
 ## Coverage
 
