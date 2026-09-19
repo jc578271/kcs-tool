@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 16
+open_count: 17
 waived_count: 0
 fixed_count: 0
-total_count: 16
-last_updated: 2026-09-17T11:44:03.474Z
+total_count: 17
+last_updated: 2026-09-19T16:54:12.890Z
 ---
 
 # Broken Windows Ledger
@@ -31,6 +31,7 @@ last_updated: 2026-09-17T11:44:03.474Z
 | 14 | 12 | deviation | src/kcs_core/ops.py |  | the release op, its all-or-nothing promote and the audit_payload read-only split landed in the Task 1 commit rather than Task 2's: test_doc07_whole_set calls op_culvert_release(..., confirm=False), so Task 1's verify command cannot be green without them | open |  | 2026-09-17T11:43:59.964Z |  |
 | 15 | 12 | deviation | tests/test_kcs_mcp.py |  | test_parity_culvert_reference's final assertion becomes the 12-06 contract: a closed reference set no longer leaves _culvert_blockers empty, so the body now asserts the step-2 refusal verbatim instead of equality with [] (12-04's assertion is superseded, not weakened - it still pins the culvert:reference content key and the absence of a release row) | open |  | 2026-09-17T11:44:03.131Z |  |
 | 16 | 12 | deviation | src/kcs_core/culvert_output.py |  | official_blockers does NOT re-derive the mandatory-row and rule-token conditions from rows.json: a closed reference set can only exist once culvert_reconcile._reference_blockers accepted the whole mandatory scope, and a reference that is not closed is already refused by reference_blockers, so re-checking would duplicate step 1 in a second place that could disagree with it | open |  | 2026-09-17T11:44:03.474Z |  |
+| 17 | 13 | deviation | tests/test_eval.py |  | Wave-0 scorer fixtures sharpened with _locked_score_run: extractor_original_only, one_to_one, manual_rate and thresholds had no persisted records to score (assertions unchanged) | open |  | 2026-09-19T16:54:12.890Z |  |
 
 ````json
 [
@@ -235,6 +236,19 @@ last_updated: 2026-09-17T11:44:03.474Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-17T11:44:03.474Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 17,
+    "kind": "deviation",
+    "phase": "13",
+    "file": "tests/test_eval.py",
+    "line": null,
+    "description": "Wave-0 scorer fixtures sharpened with _locked_score_run: extractor_original_only, one_to_one, manual_rate and thresholds had no persisted records to score (assertions unchanged)",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-19T16:54:12.890Z",
     "resolved_at": null,
     "milestone": "v1.1"
   }
