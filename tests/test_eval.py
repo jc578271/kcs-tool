@@ -308,6 +308,41 @@ def _fill_gold(path: Path, answers: dict) -> Path:
     return path
 
 
+def test_catalog_lock_requires_recheck_and_filled_gold(tmp_path):
+    """EVAL-01 / D-04 / T-13-03: filling the sheet is NOT the recheck — a lock with
+    no recorded recheck, and a lock whose required answer cells are still empty,
+    both raise and leave the catalogue preparing (never locked, never ok)."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _designated_run(tmp_path)
+    gold = kcs_eval.write_gold_sheet(run_dir, run_dir / "eval" / "gold.xlsx")
+    kcs_eval.ingest_gold_sheet(run_dir, gold)  # ingested, still unanswered
+
+    def _refused(needle: str) -> None:
+        try:
+            kcs_eval.lock_catalog(run_dir, RV)
+        except kcs_eval.EvalError as e:
+            assert any(needle in msg for msg in e.errors), e.errors
+        else:
+            raise AssertionError(f"the lock must be refused: {needle}")
+        stored = json.loads(
+            (run_dir / "eval" / "catalog.json").read_text(encoding="utf-8")
+        )
+        assert stored["status"] == "preparing", stored["status"]
+
+    _refused("D-04")  # no recheck recorded yet
+    kcs_eval.record_recheck(run_dir, RV)
+    _refused("empty")  # f-1 has no answer
+
+    _fill_gold(Path(gold), {"f-1": "10"})
+    kcs_eval.ingest_gold_sheet(run_dir, gold)
+    locked = kcs_eval.lock_catalog(run_dir, RV)
+    assert locked["status"] == "locked"
+    assert locked["recheck"]["reviewer"] == RV
+    # the stored lock survives a re-read only while its content still hashes to it
+    assert kcs_eval.prepare_catalog(run_dir)["status"] == "locked"
+
+
 def test_catalog_source_moved_locks(tmp_path):
     """EVAL-01 / D-01: a designated hold-out whose bytes move fails closed the
     same way verify_sources does (source_hash_mismatch / locked), and the stored
