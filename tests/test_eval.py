@@ -160,6 +160,98 @@ def test_catalog_unlocked_accuracy_not_demonstrated(tmp_path):
 # 13-02: designate, blank gold, D-04 recheck, source-moved fail-closed
 # ---------------------------------------------------------------------------
 
+#: A machine reading planted on the designated catalogue field — the only place
+#: an extractor value could leak from into a gold answer (D-02).
+PLANTED = "PLANTED-EXTRACTOR-RAW-9.99"
+
+GOLD_HEADERS = [
+    "field_id",
+    "source",
+    "page",
+    "region",
+    "value",
+    "unit",
+    "component",
+    "notes",
+]
+
+
+def _designated_run(tmp_path) -> Path:
+    """A synthetic run with its one recorded source DESIGNATED as a vector
+    hold-out: the catalogue carries one region/field the engineer must answer."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _eval_run(tmp_path)
+    kcs_eval.designate_sources(run_dir, [_recorded_source(run_dir)], "vector")
+    return run_dir
+
+
+def test_gold_sheet_empty_answers(tmp_path):
+    """EVAL-01 / D-02 / D-03: the gold sheet is a NEW workbook whose columns are
+    exactly the engineer-facing contract and whose answer cells are EMPTY — a
+    proposal raw planted on the designated catalogue field never reaches the
+    saved bytes, and no extractor reading is ever a suggested answer."""
+    from openpyxl import load_workbook
+
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _eval_run(tmp_path)
+    src = _recorded_source(run_dir)
+    catalog = kcs_eval.designate_sources(run_dir, [src], "vector")
+    assert catalog["status"] == "preparing"
+
+    catalog_file = run_dir / "eval" / "catalog.json"
+    stored = json.loads(catalog_file.read_text(encoding="utf-8"))
+    stored["regions"][0]["fields"][0]["extractor_original"] = {
+        "raw": PLANTED,
+        "value": PLANTED,
+        "locator": {"page": 1},
+    }
+    _write_json(catalog_file, stored)
+
+    out = kcs_eval.write_gold_sheet(run_dir, run_dir / "eval" / "gold.xlsx")
+    assert Path(out).is_file()
+    assert PLANTED.encode("utf-8") not in Path(out).read_bytes()
+
+    wb = load_workbook(Path(out))
+    ws = wb[wb.sheetnames[0]]
+    assert ws.title == "Phiếu đáp án"
+    assert [str(c.value) for c in ws[1]] == GOLD_HEADERS
+    rows = [[c.value for c in row] for row in ws.iter_rows(min_row=2)]
+    assert len(rows) == 1, rows
+    assert rows[0][0] == "f-1"
+    assert Path(str(rows[0][1])) == src
+    assert not any(rows[0][4:]), f"answer cells must be empty (D-02): {rows[0]}"
+    wb.close()
+
+    # An EMPTY answer stays unanswered through ingest — never a zero, never a
+    # value the tool invented (D-02, D-03).
+    kcs_eval.ingest_gold_sheet(run_dir, Path(out))
+    gold = json.loads((run_dir / "eval" / "gold.json").read_text(encoding="utf-8"))
+    assert [f["field_id"] for f in gold["fields"]] == ["f-1"]
+    assert not gold["fields"][0]["value"]
+    assert "locator" in gold["fields"][0]
+
+
+def test_gold_sheet_refuses_existing_and_xlsm(tmp_path):
+    """EVAL-01 / D-16 / T-13-07: a second write to the same path and a `.xlsm`
+    target are both refused — a corrected gold sheet is a new versioned file and
+    the KCS macro route is Excel COM, never openpyxl."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _designated_run(tmp_path)
+    out = kcs_eval.write_gold_sheet(run_dir, run_dir / "eval" / "gold.xlsx")
+
+    for target, needle in (
+        (Path(out), "already exists"),
+        (run_dir / "eval" / "gold.xlsm", ".xlsm"),
+    ):
+        try:
+            kcs_eval.write_gold_sheet(run_dir, target)
+            raise AssertionError(f"{target} must be refused")
+        except kcs_eval.EvalError as e:
+            assert any(needle in msg for msg in e.errors), e.errors
+
 
 def test_catalog_lock_hash_covers_identity(tmp_path):
     """EVAL-01 / D-01: the locked version is content-derived over sources+sha256,
