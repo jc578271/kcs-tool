@@ -752,3 +752,124 @@ def test_parity_table_names_diverging_step():
     assert table["diverging_step"] == "eval_report"
     assert table["steps"][0]["match"] is True
     assert table["steps"][1]["match"] is False
+
+
+# ---------------------------------------------------------------------------
+# 13-04 Task 1: grouped error rows, region PNGs, evidence links
+# ---------------------------------------------------------------------------
+
+
+def _renderable_run(tmp_path) -> Path:
+    """A run whose recorded source is a REAL one-page PDF (written by pymupdf),
+    so the region-image writer has a document it can actually clip. A `%PDF`
+    header with no xref (the other fixtures) is not renderable and is never
+    asked to be."""
+    import pymupdf
+
+    from kcs_core.run import start_run
+
+    tmp_path = Path(tmp_path)
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    src = tmp_path / "region_source.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=200, height=200)
+    page.insert_text((10, 40), "Km30+087 K95", fontsize=10)
+    doc.save(str(src))
+    doc.close()
+    return start_run(tmp_path, [src])
+
+
+def test_write_region_image_new_hashed_file(tmp_path):
+    """D-12 / T-13-02: a region image is a NEW PNG under the run, hash-linked and
+    clipped from the recorded source — the source document is never written, and
+    a second render onto the same path is refused (D-16)."""
+    from kcs_core import eval as kcs_eval
+    from kcs_core.run import sha256_file
+
+    run_dir = _renderable_run(tmp_path)
+    src = _recorded_source(run_dir)
+    before = src.read_bytes()
+    field = {
+        "field_id": "f-1",
+        "source": str(src),
+        "page": "1",
+        "locator": {"page": 1, "bbox": ["10", "10", "60", "40"]},
+    }
+
+    out = kcs_eval.write_region_image(run_dir, field)
+    png = Path(out["path"])
+    assert png.is_file() and png.suffix == ".png"
+    assert png.parent == run_dir / "eval" / "regions"
+    assert out["sha256"] == sha256_file(png)
+    assert png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    assert src.read_bytes() == before, "the source document is never written"
+
+    try:
+        kcs_eval.write_region_image(run_dir, field)
+        raise AssertionError("a second render onto the same PNG path must be refused")
+    except kcs_eval.EvalError as e:
+        assert any("already exists" in msg for msg in e.errors), e.errors
+
+
+def test_report_error_rows_sorted_and_linked(tmp_path):
+    """EVAL-02 / D-11 / D-12 / T-13-07: the report's Lỗi rows walk the scored
+    errors by file, page then region, keep gold ↔ extractor_original and both
+    locators per row, and link a LOCAL image path — the workbook never embeds a
+    picture and the report opens with the D-10 requirement table."""
+    import zipfile
+
+    from openpyxl import load_workbook
+
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _locked_score_run(tmp_path)
+    kcs_eval.score(run_dir)
+    scores_file = run_dir / "eval" / "scores.json"
+    scores = json.loads(scores_file.read_text(encoding="utf-8"))
+    assert scores["errors"], "the fixture scores at least one error row"
+    template = scores["errors"][0]
+    image = run_dir / "culvert" / "regions" / "p2.png"
+    image.parent.mkdir(parents=True, exist_ok=True)
+    image.write_bytes(b"\x89PNG\r\n\x1a\n")
+    scores["errors"] = [
+        {**template, "file": "b.pdf", "page": "3", "region": "r-9", "image": str(image)},
+        {**template, "file": "a.pdf", "page": "10", "region": "r-2", "image": ""},
+        {**template, "file": "a.pdf", "page": "2", "region": "r-1", "image": ""},
+    ]
+    _write_json(scores_file, scores)
+
+    report = kcs_eval.write_report(run_dir)
+    text = Path(report["markdown"]).read_text(encoding="utf-8")
+    assert "| EVAL-01 |" in text  # the D-10 head still opens the report
+
+    wb = load_workbook(report["workbook"])
+    rows = [[c.value for c in row] for row in wb["Lỗi"].iter_rows(min_row=2)]
+    wb.close()
+    assert [(r[0], r[1], r[2]) for r in rows] == [
+        ("a.pdf", "2", "r-1"),
+        ("a.pdf", "10", "r-2"),
+        ("b.pdf", "3", "r-9"),
+    ]
+    assert all(len(r) == 9 for r in rows), rows
+    assert rows[2][8] == "culvert/regions/p2.png", rows[2][8]
+    with zipfile.ZipFile(report["workbook"]) as zf:
+        assert not [n for n in zf.namelist() if n.startswith("xl/media/")], (
+            "an image cell is a path, never an embedded picture (D-12)"
+        )
+
+
+def test_report_gold_disputes_never_rewrite_gold(tmp_path):
+    """D-16 / D-10: a gold-dispute ticket appears as its own report section and
+    the locked gold answers are byte-identical afterwards — a ticket is a
+    separate human pass, never an edit of the gold."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _locked_score_run(tmp_path)
+    kcs_eval.score(run_dir)
+    kcs_eval.append_gold_dispute(run_dir, "f-2", "đơn vị ở phiếu đáp án cần kiểm lại")
+    gold_before = (run_dir / "eval" / "gold.json").read_bytes()
+
+    report = kcs_eval.write_report(run_dir)
+    text = Path(report["markdown"]).read_text(encoding="utf-8")
+    assert "f-2" in text and "đơn vị ở phiếu đáp án cần kiểm lại" in text
+    assert (run_dir / "eval" / "gold.json").read_bytes() == gold_before
