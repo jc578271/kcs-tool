@@ -31,6 +31,7 @@ from openpyxl.utils import get_column_letter
 from kcs_core.golden_gate import CORE_VERSION
 from kcs_core.pdfimg import require_run_artifact
 from kcs_core.profile import summary_hash
+from kcs_core.run import sha256_file
 
 #: The locked matching/normalisation rules the catalogue is scored against.
 MATCHING_RULES_VERSION = "requirements-v1.1-acceptance-contract"
@@ -251,6 +252,265 @@ def requirement_rows(run_dir) -> list[dict]:
             }
         )
     return rows
+
+
+# ---------------------------------------------------------------------------
+# D-01 designate + D-02/D-03 the engineer's answer sheet
+# ---------------------------------------------------------------------------
+
+#: The closed group vocabulary: a table read out of an embedded image is `scan`
+#: even on a file that also carries vector text (EVAL-02, 13-CONTEXT).
+GROUPS = ("vector", "scan")
+
+#: The engineer-facing answer-sheet header (D-03): field identity, where to look
+#: in the source, then the answer cells the engineer fills from the source.
+GOLD_HEADERS = (
+    "field_id",
+    "source",
+    "page",
+    "region",
+    "value",
+    "unit",
+    "component",
+    "notes",
+)
+GOLD_SHEET_TITLE = "Phiếu đáp án"
+
+#: The development set was already used to tune the extractor, so it can never be
+#: the independent hold-out (13-CONTEXT, D-01).
+_DEVELOPMENT_MARK = "km122"
+
+
+def gold_path(run_dir) -> Path:
+    """run/eval/gold.json — the answers ingested from the filled sheet."""
+    return Path(run_dir) / "eval" / "gold.json"
+
+
+def load_catalog(run_dir) -> dict:
+    """The stored catalogue payload, or `{}` when never prepared. A read, never a
+    re-stamp: a caller reports the recorded blockers instead of a fresh guess."""
+    return _load_json(catalog_path(run_dir)) or {}
+
+
+def _text(value) -> str:
+    """A sheet cell as text. A float cell becomes its shortest string (10.0 ->
+    "10") so a number typed in Excel never carries an IEEE float into a golden
+    comparison (D-05)."""
+    if value is None:
+        return ""
+    if isinstance(value, float):
+        return str(int(value)) if value.is_integer() else repr(value)
+    return str(value)
+
+
+def _is_development_path(path: Path) -> bool:
+    """The KM122 set is the development corpus. Decided on the path text alone —
+    the tool reads no document to classify it."""
+    return _DEVELOPMENT_MARK in str(path).lower()
+
+
+def _seed_region(src: Path, group: str, index: int, field_id: str) -> dict:
+    """One page-level region/field per designated source, so the answer sheet
+    always has a row the engineer answers from the source (D-02). The page is left
+    blank: the tool has not opened the document here and will not claim a page it
+    never looked at."""
+    region_id = f"src-{index}"
+    return {
+        "region_id": region_id,
+        "source": str(src),
+        "page": None,
+        "group": group,
+        "fields": [
+            {
+                "field_id": field_id,
+                "source": str(src),
+                "page": None,
+                "region": region_id,
+                "group": group,
+                "scored": True,
+            }
+        ],
+    }
+
+
+def designate_sources(run_dir, paths, group: str, role: str = "holdout") -> dict:
+    """Designate the independent hold-out sources of this run (EVAL-01, D-01).
+
+    Each path is hashed with `run.sha256_file` and recorded on `catalog.sources`
+    with its file type and group — the file is NOT copied, is never read for
+    content and is never written. Each new source seeds one page-level
+    region/field so the answer sheet has a row per source the engineer checks
+    against the source itself (D-02).
+
+    A KM122 path is recorded only with `role="development"`: it was used to tune
+    the extractor, and silently relabelling it as the hold-out would turn a tuned
+    corpus into a fake independent sample (D-01, T-13-02).
+
+    Afterwards the catalogue is `preparing` with blockers until lock: designating
+    measures nothing and approves nothing (D-01, D-04)."""
+    from kcs_core.dossier import _write_json_atomic
+
+    run_dir = Path(run_dir)
+    if group not in GROUPS:
+        raise EvalError([f"group must be one of {list(GROUPS)}: {group!r}"])
+    path = require_run_artifact(run_dir, catalog_path(run_dir))
+    stored = _load_json(path) or {}
+    sources = list(stored.get("sources") or [])
+    regions = list(stored.get("regions") or [])
+    seen = {str(rec.get("path")) for rec in sources}
+    next_field = sum(len(region.get("fields") or []) for region in regions)
+    errors: list[str] = []
+    for raw in paths or []:
+        candidate = Path(raw)
+        if not candidate.is_file():
+            errors.append(f"designated hold-out is not a file: {candidate}")
+            continue
+        src = candidate.resolve()
+        if _is_development_path(src) and role != "development":
+            errors.append(
+                f"{src} is the KM122 development set; it can only be designated "
+                "with role development and is never the independent hold-out "
+                "(D-01, T-13-02)"
+            )
+            continue
+        if str(src) in seen:
+            continue
+        seen.add(str(src))
+        next_field += 1
+        sources.append(
+            {
+                "path": str(src),
+                "sha256": sha256_file(src),
+                "file_type": src.suffix.lstrip(".").upper(),
+                "group": group,
+                "role": role,
+            }
+        )
+        regions.append(
+            _seed_region(src, group, len(regions) + 1, f"f-{next_field}")
+        )
+    if errors:
+        raise EvalError(errors)
+
+    body = _catalog_body(stored)
+    body["sources"] = sources
+    body["regions"] = regions
+    status, blockers = _catalog_state(body, stored)
+    payload = _stamp(status, body, blockers)
+    _write_json_atomic(path, payload)
+    return payload
+
+
+def _gold_rows(catalog: dict) -> list[dict]:
+    """One row per catalogue region/field — the rows the engineer answers (D-02).
+    Only the identity columns are populated; a source that somehow carries no
+    declared region still gets a page-level row so there is somewhere to answer."""
+    rows: list[dict] = []
+    for region in catalog.get("regions") or []:
+        for field in region.get("fields") or []:
+            rows.append(
+                {
+                    "field_id": str(field.get("field_id") or f"f-{len(rows) + 1}"),
+                    "source": str(field.get("source") or region.get("source") or ""),
+                    "page": _text(field.get("page")),
+                    "region": str(
+                        field.get("region") or region.get("region_id") or ""
+                    ),
+                }
+            )
+    if not rows:
+        for index, rec in enumerate(catalog.get("sources") or [], 1):
+            rows.append(
+                {
+                    "field_id": f"f-{index}",
+                    "source": str(rec.get("path") or ""),
+                    "page": "",
+                    "region": "",
+                }
+            )
+    return rows
+
+
+def write_gold_sheet(run_dir, out_path=None) -> Path:
+    """Write the engineer's answer sheet as a NEW workbook (D-02, D-03).
+
+    The eight columns are the whole contract: identity (field_id, source, page,
+    region) and the answer cells (value, unit, component, notes). The answer cells
+    are written EMPTY. The engineer reads the source and fills them — no extractor
+    reading is written in, not even as a suggestion, because a pre-filled sheet
+    would make the extractor the judge of its own answers.
+
+    The target is a new file under the run directory (an existing one is refused,
+    D-16). Its run-relative path is recorded on `catalog.gold_sheet` so the lock
+    later ingests exactly this workbook."""
+    from kcs_core.dossier import _write_json_atomic
+
+    run_dir = Path(run_dir)
+    out_path = _refuse_eval_xlsx(
+        run_dir, out_path or (run_dir / "eval" / "gold.xlsx")
+    )
+    stored = _load_json(catalog_path(run_dir)) or {}
+    wb = Workbook()
+    ws = _open_sheet(wb, GOLD_SHEET_TITLE, GOLD_HEADERS, first=True)
+    for row in _gold_rows(stored):
+        ws.append(
+            [row["field_id"], row["source"], row["page"], row["region"], "", "", "", ""]
+        )
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(str(out_path))
+    wb.close()
+
+    body = _catalog_body(stored)
+    body["gold_sheet"] = str(out_path.relative_to(Path(run_dir).resolve())).replace(
+        "\\", "/"
+    )
+    status, blockers = _catalog_state(body, stored)
+    _write_json_atomic(catalog_path(run_dir), _stamp(status, body, blockers))
+    return out_path
+
+
+def _locator(rec: dict) -> str:
+    """Where in the SOURCE this answer came from (D-11): the parts the engineer
+    filled, joined for the report's locator column."""
+    parts = [part for part in (rec.get("source", ""), rec.get("region", "")) if part]
+    if rec.get("page"):
+        parts.insert(1, f"page {rec['page']}")
+    return " | ".join(parts) or rec.get("field_id", "")
+
+
+def ingest_gold_sheet(run_dir, xlsx_path) -> Path:
+    """Read the FILLED answer sheet back into `run/eval/gold.json` (D-02, D-03).
+
+    Only what the engineer typed becomes an answer: an empty answer cell stays
+    unanswered — never zero, never a value this tool supplied — and a row without a
+    field_id is not a field. The workbook is opened read-only and never written, so
+    the engineer's sheet stays theirs to correct (D-16)."""
+    from openpyxl import load_workbook
+
+    from kcs_core.dossier import _write_json_atomic
+
+    run_dir = Path(run_dir)
+    src = require_run_artifact(run_dir, Path(xlsx_path))
+    wb = load_workbook(str(src), read_only=True, data_only=True)
+    try:
+        ws = wb[wb.sheetnames[0]]
+        headers = [str(c.value) for c in next(ws.iter_rows(min_row=1, max_row=1))]
+        fields = []
+        for row in ws.iter_rows(min_row=2, values_only=True):
+            rec = {head: _text(value) for head, value in zip(headers, row)}
+            if not rec.get("field_id"):
+                continue
+            fields.append(
+                {
+                    **{head: rec.get(head, "") for head in GOLD_HEADERS},
+                    "locator": _locator(rec),
+                }
+            )
+    finally:
+        wb.close()
+    out = require_run_artifact(run_dir, gold_path(run_dir))
+    _write_json_atomic(out, {"fields": fields})
+    return out
 
 
 # ---------------------------------------------------------------------------
