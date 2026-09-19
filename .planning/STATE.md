@@ -5,16 +5,16 @@ milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 status: executing
-stopped_at: Completed 13-01-PLAN.md
-last_updated: "2026-09-19T16:20:18.308Z"
+stopped_at: Completed 13-02-PLAN.md
+last_updated: "2026-09-19T16:37:53.976Z"
 last_activity: 2026-09-19
 last_activity_desc: Phase 13 execution started
-state_head: e0327e692ecd4fce08b75e522ab235ae94d23096
+state_head: a93ee0360900559e168fa979ac2dd934b2b911bd
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 40
-  completed_plans: 34
+  completed_plans: 35
   percent: 83
 current_plan: Not started
 ---
@@ -142,6 +142,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 | Phase 12 P09 | 4 min | 3 tasks | 2 files |
 | Phase 12 P10 | 6min | 3 tasks | 2 files |
 | Phase 13 P01 | 9 min | 3 tasks | 7 files |
+| Phase 13 P02 | 11 min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -362,6 +363,7 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 12]: 12-10: the optional helper-matrix (interfaces item 6) is pinned as a sibling test test_doc07_purchase_field_compare_is_none_as_empty rather than folded into the driver-path body, because float 0.0, None and the empty string are each named must_haves truths that the driver-path test alone cannot evidence; task 3 was read-only regression and made no commit, so its evidence rides 12-10-SUMMARY instead of an empty commit
 - [Phase 13]: A catalogue with no designated hold-out is accuracy_not_demonstrated (paused, exit 2); ok needs content that still hashes to a locked version, so a missing sample can never be a green zero — A stored lock is content-addressed: prepare_catalog keeps locked only while version == locked- + summary_hash(body)[:12], so changing sources/regions/reviewer/rules drops back to preparing
 - [Phase 13]: op_eval_report is paused unless EVAL-01 is measured, and write_report derives the EVAL-01 cell from catalog.json (missing = empty hold-out); EVAL-02/03, AGY-02, RUN-02 stay not_measured until their owning plans — D-10 forbids citing a technical test name as acceptance evidence, and writing a report measures nothing, so ok never means the acceptance passed and no PDF is produced (D-09)
+- [Phase 13]: A locked catalogue is content-addressed over the engineer's answers, so ok from eval_lock means LOCKED and never an acceptance claim; the D-04 recheck timestamp is recorded in catalog.json but excluded from the hashed identity — The lock identity is content, not events: sources+sha256, regions/fields, the versions, the reviewer, the gold-sheet path and the gold content. Keeping the recheck timestamp out of the hash is what makes 'the same set is the same version' true across all three drivers (D-01).
 
 ### Pending Todos
 
@@ -415,6 +417,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-19T16:20:06.076Z
-Stopped at: Completed 13-01-PLAN.md
+Last session: 2026-09-19T16:37:43.421Z
+Stopped at: Completed 13-02-PLAN.md
 Resume file: None
