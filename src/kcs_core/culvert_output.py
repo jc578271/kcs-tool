@@ -19,7 +19,7 @@ import json
 import re
 import shutil
 import unicodedata
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
@@ -1108,7 +1108,17 @@ def _purchase_unsettled(purchase: dict, current_table: dict | None) -> list[str]
     lets an unsettled table build a non-DRAFT set and promote the whole set
     OFFICIAL. Re-approving a corrected rule does not rewrite purchase.json, so
     the field comparison against the current table is the only thing that can
-    see a superseded order number (D-08)."""
+    see a superseded order number (D-08).
+
+    "Empty" in that compare means None or the empty text, NEVER falsy: the
+    approved table is the caller's JSON as given, so `waste_pct` may be the
+    NUMBER 0 (CLI `--rules` json.loads, MCP `list[dict]`) while
+    `compute_purchase` persists `str(Decimal(0))` -> `"0"`. A legal explicit 0 %
+    is a current decision (D-07 forbids defaulting a MISSING waste to 0 %, not
+    recording one) and must not be read as a superseded table, or the set could
+    never leave DRAFT and the recompute the reason names could never clear it.
+    Two present texts also agree when both parse to the same Decimal, so `0.0`
+    matches `"0"` and a numeric field is never compared as digits only."""
     reasons: list[str] = []
     status = str(purchase.get("status") or "")
     if status != "ok":
@@ -1131,6 +1141,21 @@ def _purchase_unsettled(purchase: dict, current_table: dict | None) -> list[str]
     if isinstance(current_table, dict):
         from kcs_core.culvert_reconcile import PURCHASE_DECISION_FIELDS
 
+        def _agrees(persisted, current) -> bool:
+            """D-07/D-08: only None is empty. Two present texts agree when they are
+            equal, or when both construct the same Decimal (so a JSON `0` / `0.0`
+            matches the persisted `"0"` while `"10"` vs `"0"` does not). A text
+            Decimal cannot parse is simply not numerically equal — never an
+            error, never a default."""
+            left = "" if persisted is None else str(persisted)
+            right = "" if current is None else str(current)
+            if left == right:
+                return True
+            try:
+                return Decimal(left) == Decimal(right)
+            except InvalidOperation:
+                return False
+
         rules = {
             str(rule.get("rule_id") or ""): rule
             for rule in current_table.get("rules") or []
@@ -1141,7 +1166,7 @@ def _purchase_unsettled(purchase: dict, current_table: dict | None) -> list[str]
                 continue
             rule = rules.get(str(row.get("rule_id") or ""))
             if rule is not None and all(
-                str(row.get(field) or "") == str(rule.get(field) or "")
+                _agrees(row.get(field), rule.get(field))
                 for field in PURCHASE_DECISION_FIELDS
             ):
                 continue

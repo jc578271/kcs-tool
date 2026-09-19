@@ -1329,6 +1329,51 @@ def test_doc07_driver_path_json_number_zero(tmp_path):
     assert len(written) == 1, written
 
 
+def test_doc07_purchase_field_compare_is_none_as_empty():
+    """DOC-07 / D-07 / D-08: inside the shared `_purchase_unsettled` compare, ONLY
+    None (or the empty string) is empty. A grounded JSON number 0 / 0.0 is present
+    and equal to the persisted `"0"`; a missing or empty rule value still disagrees,
+    and so does the 12-09 string CR-02 pair. No boolean-False case and no
+    stock_length/round_step zero: those are not documented purchase-field shapes
+    (`_quantize_purchase` refuses a zero step, so no ok row can carry one)."""
+    from kcs_core.culvert_output import _purchase_unsettled
+
+    row = {
+        "rule_id": "p1",
+        "material": "C30",
+        "status": "ok",
+        "basis": "takeoff",
+        "waste_pct": "0",
+        "stock_length": "6",
+        "stock_unit": "m",
+        "round_mode": "ROUND_UP",
+        "round_step": "1",
+    }
+    base = {
+        "rule_id": "p1",
+        "material": "C30",
+        "basis": "takeoff",
+        "waste_pct": 0,
+        "stock_length": 6,
+        "stock_unit": "m",
+        "round_mode": "ROUND_UP",
+        "round_step": 1,
+    }
+    purchase = {"status": "ok", "rows": [dict(row)], "pending": []}
+
+    def reasons(**overrides) -> list[str]:
+        table = {"kind": "purchase", "rules": [{**base, **overrides}]}
+        return _purchase_unsettled(purchase, table)
+
+    assert reasons() == []  # JSON number 0 -> the persisted "0"
+    assert reasons(waste_pct=0.0) == []  # 0.0 -> the persisted "0"
+    for stale_case in ({"waste_pct": None}, {"waste_pct": ""}, {"waste_pct": "10"}):
+        stale = reasons(**stale_case)
+        assert any(
+            "different purchase rule table" in reason for reason in stale
+        ), (stale_case, stale)
+
+
 def test_doc07_token_valid_missing_hash():
     """DOC-07 / D-15 / T-12-05: a ledger dict that carries no stored hash field
     fails CLOSED — an approved row over nothing licenses nothing and the lookup
