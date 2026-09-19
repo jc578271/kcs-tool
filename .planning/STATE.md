@@ -2,19 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
-current_phase: 13 — Independent Acceptance and AGY E2E
-current_phase_name: independent-acceptance-and-agy-e2e
+current_phase: 13
+current_phase_name: Independent Acceptance and AGY E2E
 status: executing
-stopped_at: Phase 13 context gathered
-last_updated: "2026-09-19T16:03:52.468Z"
+stopped_at: Completed 13-01-PLAN.md
+last_updated: "2026-09-19T16:20:18.308Z"
 last_activity: 2026-09-19
-last_activity_desc: Phase 12 complete, transitioned to Phase 13
-state_head: 35127faeeb782748de8e35b958cd492fbd8ff7f3
+last_activity_desc: Phase 13 execution started
+state_head: e0327e692ecd4fce08b75e522ab235ae94d23096
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 40
-  completed_plans: 33
+  completed_plans: 34
   percent: 83
 current_plan: Not started
 ---
@@ -30,10 +30,10 @@ See: .planning/PROJECT.md (updated 2026-09-19)
 
 ## Current Position
 
-Phase: 13 (independent-acceptance-and-agy-e2e) — READY TO EXECUTE
-Current Phase: 13 — Independent Acceptance and AGY E2E
-Status: Ready to execute
-Last activity: 2026-09-19 — Phase 12 complete, transitioned to Phase 13
+Phase: 13 (Independent Acceptance and AGY E2E) — EXECUTING
+Current Phase: 13
+Status: Executing Phase 13
+Last activity: 2026-09-19 — Phase 13 execution started
 
 Progress: [████████░░] 83% (milestone v1.1)
 
@@ -141,6 +141,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 | Phase 12 P08 | 3 min | 3 tasks | 2 files |
 | Phase 12 P09 | 4 min | 3 tasks | 2 files |
 | Phase 12 P10 | 6min | 3 tasks | 2 files |
+| Phase 13 P01 | 9 min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -359,6 +360,8 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 12]: A table computed under a superseded purchase rule reads as unsettled: the compare is on the approved field values, not on the digits, so waste_pct 10 vs 0 disagrees even though both round to purchase_qty 2 (D-08, D-16)
 - [Phase 12]: 12-10: the PURCHASE_DECISION_FIELDS compare inside the shared _purchase_unsettled is None-as-empty (plus Decimal-equal when both present texts parse), never falsy-as-empty, so a grounded JSON number 0 / 0.0 settles against the persisted "0" while the 12-09 string CR-02 pair ("10" vs "0") and a missing/empty waste still keep the set DRAFT — one helper behind both draft_blockers and official_blockers, changed in place, no second gate and no new artefact binding (DOC-07, D-07, D-08, D-16)
 - [Phase 12]: 12-10: the optional helper-matrix (interfaces item 6) is pinned as a sibling test test_doc07_purchase_field_compare_is_none_as_empty rather than folded into the driver-path body, because float 0.0, None and the empty string are each named must_haves truths that the driver-path test alone cannot evidence; task 3 was read-only regression and made no commit, so its evidence rides 12-10-SUMMARY instead of an empty commit
+- [Phase 13]: A catalogue with no designated hold-out is accuracy_not_demonstrated (paused, exit 2); ok needs content that still hashes to a locked version, so a missing sample can never be a green zero — A stored lock is content-addressed: prepare_catalog keeps locked only while version == locked- + summary_hash(body)[:12], so changing sources/regions/reviewer/rules drops back to preparing
+- [Phase 13]: op_eval_report is paused unless EVAL-01 is measured, and write_report derives the EVAL-01 cell from catalog.json (missing = empty hold-out); EVAL-02/03, AGY-02, RUN-02 stay not_measured until their owning plans — D-10 forbids citing a technical test name as acceptance evidence, and writing a report measures nothing, so ok never means the acceptance passed and no PDF is produced (D-09)
 
 ### Pending Todos
 
@@ -412,6 +415,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-19T05:09:14.431Z
-Stopped at: Phase 13 context gathered
-Resume file: .planning/phases/13-independent-acceptance-and-agy-e2e/13-CONTEXT.md
+Last session: 2026-09-19T16:20:06.076Z
+Stopped at: Completed 13-01-PLAN.md
+Resume file: None
