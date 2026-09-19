@@ -3849,6 +3849,115 @@ def op_eval_catalog(run: str) -> dict:
     )
 
 
+def op_eval_designate(run: str, source, group: str | None = None) -> dict:
+    """Designate the independent hold-out sources of this run (EVAL-01, D-01).
+
+    Records the engineer's paths on the catalogue (hashed, never copied) and seeds
+    the answer-sheet rows. The envelope is ALWAYS `paused`: designating a sample
+    measures nothing, so it is never `ok`. A KM122 path is refused here — this
+    adapter designates hold-out samples, and KM122 is the development set
+    (D-01, T-13-02)."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        catalog = kcs_eval.designate_sources(run_dir, source or [], group)
+    except EvalError as e:
+        return _error_envelope(e)
+    except PdfImgError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "paused",
+        data={**catalog, "label": kcs_eval.catalog_label(catalog["status"])},
+        artifacts=[str(kcs_eval.catalog_path(run_dir))],
+        checkpoints=list(catalog.get("blockers") or []),
+    )
+
+
+def op_eval_gold_sheet(run: str, output: str | None = None) -> dict:
+    """Write the engineer's BLANK answer sheet as a NEW workbook (EVAL-01, D-02,
+    D-03).
+
+    `ok` means one thing: the blank sheet now exists. The answer cells are empty —
+    no extractor reading is offered as a suggestion, and this op approves nothing.
+    An existing target or a `.xlsm` suffix is an error, never an overwrite
+    (D-16, T-13-07)."""
+    run_dir = resolve_run(run)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        sheet = kcs_eval.write_gold_sheet(run_dir, output)
+    except EvalError as e:
+        return _error_envelope(e)
+    except PdfImgError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok",
+        data={
+            "gold_sheet": kcs_eval.gold_sheet_rel(run_dir, sheet),
+            "columns": list(kcs_eval.GOLD_HEADERS),
+        },
+        artifacts=[str(sheet)],
+    )
+
+
+def op_eval_lock(run: str, reviewer: str | None = None) -> dict:
+    """Ingest the filled answer sheet, record the D-04 recheck and LOCK the
+    scoring catalogue (EVAL-01, D-01, D-04).
+
+    The reviewer gate runs FIRST: a missing reviewer or the generic identity
+    'human' is an error and nothing is written (D-14, T-13-03). Then the lock
+    ingests the sheet the engineer filled (never a synthetic answer), records that
+    same reviewer as the D-04 recheck, and locks. `ok` means LOCKED — a missing
+    sheet, a missing recheck or an empty required cell is `paused` with the named
+    blocker, never ok (D-04, D-10). There is deliberately no skip or force
+    argument here or on the CLI: this op IS the gate."""
+    run_dir = resolve_run(run)
+    if (errs := _official_reviewer_error(reviewer)) is not None:
+        return envelope("error", errors=errs)
+    try:
+        status = verify_sources(run_dir)
+        if status != "active":
+            raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        sheet = kcs_eval.gold_sheet_path(run_dir)
+        if not sheet.is_file():
+            return envelope(
+                "paused",
+                data=kcs_eval.load_catalog(run_dir),
+                checkpoints=[
+                    f"no filled answer sheet at {sheet}: write one with "
+                    "kcs eval --gold-sheet, answer every required cell, then lock "
+                    "(D-02, D-04)"
+                ],
+            )
+        kcs_eval.ingest_gold_sheet(run_dir, sheet)
+        kcs_eval.record_recheck(run_dir, reviewer)
+        catalog = kcs_eval.lock_catalog(run_dir, reviewer)
+    except EvalError as e:
+        # A refused lock is PAUSED, not an error: the catalogue names what is
+        # missing and the engineer can fix it (D-04).
+        return envelope(
+            "paused",
+            data=kcs_eval.load_catalog(run_dir),
+            checkpoints=list(e.errors),
+        )
+    except PdfImgError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok",
+        data={**catalog, "label": kcs_eval.catalog_label(catalog["status"])},
+        artifacts=[str(kcs_eval.catalog_path(run_dir))],
+    )
+
+
 def op_eval_report(run: str) -> dict:
     """Write the D-09 acceptance report: a NEW Markdown file plus a NEW `.xlsx`
     opening with the D-10 per-requirement status table (D-09, D-10).

@@ -316,6 +316,12 @@ def gold_path(run_dir) -> Path:
     return Path(run_dir) / "eval" / "gold.json"
 
 
+def gold_sheet_rel(run_dir, sheet) -> str:
+    """The run-relative, forward-slash path recorded on catalog.gold_sheet — the
+    form the lock reads back, on every platform."""
+    return str(Path(sheet).relative_to(Path(run_dir).resolve())).replace("\\", "/")
+
+
 def load_catalog(run_dir) -> dict:
     """The stored catalogue payload, or `{}` when never prepared. A read, never a
     re-stamp: a caller reports the recorded blockers instead of a fresh guess."""
@@ -491,9 +497,7 @@ def write_gold_sheet(run_dir, out_path=None) -> Path:
     wb.close()
 
     body = _catalog_body(stored)
-    body["gold_sheet"] = str(out_path.relative_to(Path(run_dir).resolve())).replace(
-        "\\", "/"
-    )
+    body["gold_sheet"] = gold_sheet_rel(run_dir, out_path)
     status, blockers = _catalog_state(body, stored)
     _write_json_atomic(
         catalog_path(run_dir), _stamp(status, body, blockers, stored=stored)
@@ -545,7 +549,7 @@ def ingest_gold_sheet(run_dir, xlsx_path) -> Path:
     return out
 
 
-def _gold_sheet_path(run_dir) -> Path:
+def gold_sheet_path(run_dir) -> Path:
     """The workbook the lock ingests: the one write_gold_sheet recorded, else the
     default run/eval/gold.xlsx. Never a second guess at which answers count."""
     recorded = (load_catalog(run_dir).get("gold_sheet") or "").strip()

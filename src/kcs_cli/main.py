@@ -60,6 +60,9 @@ from kcs_core.ops import (
     op_dossier_pdf,
     op_dossier_select,
     op_eval_catalog,
+    op_eval_designate,
+    op_eval_gold_sheet,
+    op_eval_lock,
     op_eval_report,
     op_ingest,
     op_lift_approve_range,
@@ -528,11 +531,20 @@ def _cmd_areas(args: argparse.Namespace) -> int:
 
 
 def _cmd_eval(args: argparse.Namespace) -> int:
-    """kcs eval --run DIR --catalog | --report: the independent-acceptance
-    adapters (EVAL-01, D-01, D-09, D-10). Both call the SAME ops the MCP
-    eval_catalog / eval_report tools call — no recompute in the adapter."""
+    """kcs eval --run DIR --catalog | --report | --designate | --gold-sheet |
+    --lock: the independent-acceptance adapters (EVAL-01, D-01, D-02, D-04, D-09,
+    D-10). Each calls the SAME op the matching MCP eval_* tool calls — no
+    recompute and no second rule set in the adapter."""
     if args.catalog:
         return render_envelope(op_eval_catalog(args.run))
+    if args.designate:
+        return render_envelope(
+            op_eval_designate(args.run, [str(p) for p in args.source or []], args.group)
+        )
+    if args.gold_sheet:
+        return render_envelope(op_eval_gold_sheet(args.run, args.output))
+    if args.lock:
+        return render_envelope(op_eval_lock(args.run, args.reviewer))
     return render_envelope(op_eval_report(args.run))
 
 
@@ -1374,6 +1386,47 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="write run/eval/report.md + run/eval/report.xlsx, opening with the "
         "D-10 per-requirement status table; no PDF for this report (D-09, D-10)",
+    )
+    eval_action.add_argument(
+        "--designate",
+        action="store_true",
+        help="designate the independent hold-out sources (needs --source and "
+        "--group); the catalogue stays preparing until it is locked (D-01)",
+    )
+    p_eval.add_argument(
+        "--source",
+        action="append",
+        type=Path,
+        help="a hold-out source to designate with --designate; repeatable, hashed "
+        "not copied (D-01)",
+    )
+    p_eval.add_argument(
+        "--group",
+        choices=["vector", "scan"],
+        help="the group the --designate sources are scored in (EVAL-02)",
+    )
+    eval_action.add_argument(
+        "--gold-sheet",
+        action="store_true",
+        help="write the BLANK answer sheet (needs --output) with empty answer "
+        "cells the engineer fills from the source (D-02, D-03)",
+    )
+    p_eval.add_argument(
+        "--output",
+        type=Path,
+        help="the new workbook path for --gold-sheet; an existing file is refused "
+        "(D-16)",
+    )
+    eval_action.add_argument(
+        "--lock",
+        action="store_true",
+        help="ingest the filled answer sheet, record the D-04 recheck from "
+        "--reviewer and lock the catalogue; there is no skip or force flag (D-04)",
+    )
+    p_eval.add_argument(
+        "--reviewer",
+        help="the engineer making the --lock recheck; the generic identity 'human' "
+        "is refused (D-04, D-14)",
     )
     p_eval.set_defaults(func=_cmd_eval)
 

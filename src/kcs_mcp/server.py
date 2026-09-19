@@ -1032,6 +1032,34 @@ def eval_report(run: str) -> str:
 
 
 @mcp.tool()
+def eval_designate(run: str, source: list[str], group: str) -> str:
+    """Designate the independent hold-out sources of this run, hashed and never
+    copied (EVAL-01, D-01). The envelope is always PAUSED: designating a sample
+    measures nothing, so it is never ok. A KM122 path is refused — it is the
+    development set, never the independent hold-out (T-13-02)."""
+    return _dumps(ops.op_eval_designate(run, source, group))
+
+
+@mcp.tool()
+def eval_gold_sheet(run: str, output: str | None = None) -> str:
+    """Write the engineer's BLANK answer sheet as a new workbook (EVAL-01, D-02,
+    D-03). ok means one thing: the blank sheet now exists. Its answer cells are
+    EMPTY — no extractor reading is offered as a suggested answer, because a
+    pre-filled sheet would make the extractor the judge of its own answers."""
+    return _dumps(ops.op_eval_gold_sheet(run, output))
+
+
+@mcp.tool()
+def eval_lock(run: str, reviewer: str) -> str:
+    """Ingest the engineer's FILLED answer sheet, record that reviewer as the
+    D-04 recheck and LOCK the scoring catalogue (EVAL-01, D-01, D-04). ok means
+    the catalogue is locked; a missing sheet, a missing recheck or an empty
+    required cell is PAUSED with the named blocker. There is deliberately no skip
+    or force argument on this tool or the CLI — this tool IS the gate (T-13-03)."""
+    return _dumps(ops.op_eval_lock(run, reviewer))
+
+
+@mcp.tool()
 async def host_probe(run: str, ctx: Context, root: str | None = None) -> str:
     """Probe the connected client for MCP elicitation support and record the
     observation verbatim into runs/<run>/host_probe.json (MAP-07, D-02, D-11).

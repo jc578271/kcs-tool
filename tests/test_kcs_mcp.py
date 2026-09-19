@@ -325,6 +325,9 @@ INTEGRATE_TOOLS = {
     "culvert_reference_verify",
     "eval_catalog",
     "eval_report",
+    "eval_designate",
+    "eval_gold_sheet",
+    "eval_lock",
     "pending",
     "host_probe",
 }
@@ -1717,9 +1720,10 @@ async def test_parity_eval_catalog(tmp_path, capsys):
 
 def _eval_designated_run(tmp_path, answers=None):
     """A synthetic run over one tiny in-test PDF whose recorded source is
-    DESIGNATED as a vector hold-out, with the blank answer sheet written. When
-    `answers` is given the ENGINEER answers it in-test (never an extractor
-    reading, D-02). No template and no KM122 digit is ever read."""
+    DESIGNATED as a vector hold-out. When `answers` is given the blank sheet is
+    written and the ENGINEER answers it in-test — never an extractor reading, and
+    never pre-written gold.json, so the driver under test does both (D-02). No
+    template and no KM122 digit is ever read."""
     from kcs_core import ops
 
     run_dir = _eval_source_run(tmp_path)
@@ -1728,18 +1732,19 @@ def _eval_designated_run(tmp_path, answers=None):
         ops.op_eval_designate(str(run_dir), [source["path"]], "vector")["status"]
         == "paused"
     )
+    if answers is None:
+        return run_dir
+
+    from openpyxl import load_workbook
 
     sheet = run_dir / "eval" / "gold.xlsx"
     assert ops.op_eval_gold_sheet(str(run_dir), str(sheet))["status"] == "ok"
-    if answers:
-        from openpyxl import load_workbook
-
-        wb = load_workbook(sheet)
-        ws = wb[wb.sheetnames[0]]
-        headers = [str(c.value) for c in ws[1]]
-        ws.cell(row=2, column=headers.index("value") + 1).value = answers["f-1"]
-        wb.save(str(sheet))
-        wb.close()
+    wb = load_workbook(sheet)
+    ws = wb[wb.sheetnames[0]]
+    headers = [str(c.value) for c in ws[1]]
+    ws.cell(row=2, column=headers.index("value") + 1).value = answers["f-1"]
+    wb.save(str(sheet))
+    wb.close()
     return run_dir
 
 
@@ -1784,7 +1789,10 @@ async def test_parity_eval_gold_sheet(tmp_path, capsys):
     assert mcp_env["status"] == "ok", mcp_env
 
     for env, run_dir in ((op_env, op_run), (mcp_env, mcp_run)):
-        assert normalize_payload(env, base=run_dir)["artifacts"] == ["eval/gold.xlsx"]
+        assert normalize_payload(env, base=run_dir)["artifacts"] == [
+            str(Path("eval") / "gold.xlsx")
+        ]
+        assert env["data"]["gold_sheet"] == "eval/gold.xlsx"
     assert normalize_payload(op_env, base=op_run) == normalize_payload(
         mcp_env, base=mcp_run
     )
