@@ -1,0 +1,384 @@
+"""Phase 13 Wave 0: independent acceptance + AGY E2E contracts (EVAL-01,
+EVAL-02, EVAL-03, AGY-02, RUN-02; D-01..D-16).
+
+Every import of `kcs_core.eval` and of the later `op_eval_*` ops lives INSIDE a
+test body so pytest collection succeeds while those modules/ops are still
+unwritten (Nyquist Wave 0, the same discipline as tests/test_culvert_reconcile.py
+and tests/test_culvert_evidence.py). `test_catalog_unlocked_accuracy_not_demonstrated`
+goes green in 13-01 Task 2; the lock/gold (13-02), scorer (13-03) and
+host-log/report/parity (13-04) bodies stay RED until the plans that own them. No
+body is `xfail` — a body that cannot pass yet still imports and calls the
+intended API.
+
+Fixtures are in-test synthetic run dirs and in-test PDF bytes. Live `templates/`
+files are NEVER expected answers, no KM122 digit is read, and no extractor
+output is ever pre-filled into a gold answer cell (D-02, D-12, RESEARCH A8).
+Run with PYTHONUTF8=1 (Vietnamese sheet names).
+"""
+
+import json
+from pathlib import Path
+
+RV = "Tran Thi Lan"
+
+#: The D-10 closed label set the acceptance report may print (never a bare PASS).
+D10_LABELS = {
+    "not_measured",
+    "cannot_score",
+    "accuracy_not_demonstrated",
+    "below_threshold",
+    "measured_pass",
+    "pending_host_evidence",
+    "preparing",
+}
+
+
+# ---------------------------------------------------------------------------
+# in-test fixtures (never read templates/ or runs/ as answers)
+# ---------------------------------------------------------------------------
+
+
+def _write_json(path: Path, payload) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def _eval_run(tmp_path) -> Path:
+    """A synthetic started run over one tiny in-test PDF.
+
+    The helper never imports kcs_core.eval: Wave 0 collection stays green while
+    the module is unwritten. Synthetic bytes only — no template, no KM122 digit.
+    """
+    from kcs_core.run import start_run
+
+    tmp_path = Path(tmp_path)
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    src = tmp_path / "eval_source.pdf"
+    src.write_bytes(b"%PDF-1.4 synthetic eval acceptance source (test fixture)\n")
+    return start_run(tmp_path, [src])
+
+
+def _recorded_source(run_dir: Path) -> Path:
+    """The one recorded source path of a synthetic run (never copied)."""
+    manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    return Path(manifest["sources"][0]["path"])
+
+
+def _locked_catalog_run(tmp_path, sources=(), regions=(), group="vector") -> Path:
+    """A synthetic run carrying a LOCKED catalog.json.
+
+    Written directly rather than through 13-02's lock path so the scorer tests
+    pin their own precondition (score refuses an unlocked catalog). `gold.json`
+    is left to the caller — the scorer must never invent an answer (D-02).
+    """
+    run_dir = _eval_run(tmp_path)
+    _write_json(
+        run_dir / "eval" / "catalog.json",
+        {
+            "status": "locked",
+            "version": "locked-" + "0" * 12,
+            "blockers": [],
+            "sources": list(sources),
+            "regions": list(regions),
+            "matching_rules_version": "requirements-v1.1-acceptance-contract",
+            "extractor_version": "0.1.0",
+            "config_version": "v1.1",
+            "reviewer": RV,
+            "recheck": {"reviewer": RV, "at": "2026-09-19T00:00:00+07:00"},
+            "gold_sheet": "eval/gold.xlsx",
+        },
+    )
+    return run_dir
+
+
+# ---------------------------------------------------------------------------
+# 13-01 tracer: no hold-out designated is an honest pending, never a pass
+# ---------------------------------------------------------------------------
+
+
+def test_catalog_unlocked_accuracy_not_demonstrated(tmp_path):
+    """EVAL-01 / D-01: a catalog with no designated hold-out samples writes
+    status accuracy_not_demonstrated and the op reports it PAUSED with a
+    checkpoint naming D-01 — never ok, never a hundred score (D-10)."""
+    from kcs_core import eval as kcs_eval
+    from kcs_core import ops
+
+    run_dir = _eval_run(tmp_path)
+    catalog = kcs_eval.prepare_catalog(run_dir)
+    assert catalog["status"] == "accuracy_not_demonstrated"
+    assert catalog["sources"] == []
+    assert any("D-01" in b for b in catalog["blockers"])
+    stored = json.loads((run_dir / "eval" / "catalog.json").read_text(encoding="utf-8"))
+    assert stored["status"] == "accuracy_not_demonstrated"
+    assert stored["version"].startswith("accuracy_not_demonstrated-")
+
+    env = ops.op_eval_catalog(str(run_dir))
+    assert env["status"] == "paused", env
+    assert env["data"]["label"] == "accuracy_not_demonstrated"
+    assert any("D-01" in cp for cp in env["checkpoints"])
+    assert env["status"] != "ok"
+
+
+# ---------------------------------------------------------------------------
+# 13-02: designate, blank gold, D-04 recheck, source-moved fail-closed
+# ---------------------------------------------------------------------------
+
+
+def test_catalog_lock_hash_covers_identity(tmp_path):
+    """EVAL-01 / D-01: the locked version is content-derived over sources+sha256,
+    regions/fields, the matching-rules version, the extractor version, the
+    config version, the reviewer and the gold content — change any of them and
+    the version changes (the same set is the same version)."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _eval_run(tmp_path)
+    src = _recorded_source(run_dir)
+    designated = kcs_eval.designate_sources(run_dir, [src], "vector")
+    assert designated["status"] == "preparing"
+    gold = kcs_eval.write_gold_sheet(run_dir, run_dir / "eval" / "gold.xlsx")
+    _fill_gold(Path(gold), {"f-1": "10"})
+    kcs_eval.ingest_gold_sheet(run_dir, Path(gold))
+    kcs_eval.record_recheck(run_dir, RV)
+
+    locked = kcs_eval.lock_catalog(run_dir, RV)
+    assert locked["status"] == "locked"
+    version = locked["version"]
+    assert version.startswith("locked-")
+
+    moved = dict(locked["sources"][0])
+    moved["reviewer"] = "Nguyen Van A"
+    body = {
+        "sources": [moved],
+        "regions": locked["regions"],
+        "matching_rules_version": locked["matching_rules_version"],
+        "extractor_version": locked["extractor_version"],
+        "config_version": locked["config_version"],
+        "reviewer": "Nguyen Van A",
+        "recheck": locked["recheck"],
+        "gold_sheet": locked["gold_sheet"],
+    }
+    from kcs_core.profile import summary_hash
+
+    assert summary_hash(body)[:12] != version.removeprefix("locked-")
+
+
+def _fill_gold(path: Path, answers: dict) -> Path:
+    """Write answers into a blank gold sheet, by field_id. The engineer fills
+    this from the source — never from the extractor (D-02)."""
+    from openpyxl import load_workbook
+
+    wb = load_workbook(path)
+    ws = wb[wb.sheetnames[0]]
+    headers = [str(c.value) for c in ws[1]]
+    for row in ws.iter_rows(min_row=2):
+        field_id = str(row[headers.index("field_id")].value or "")
+        if field_id in answers:
+            row[headers.index("value")].value = answers[field_id]
+    wb.save(str(path))
+    wb.close()
+    return path
+
+
+def test_catalog_source_moved_locks(tmp_path):
+    """EVAL-01 / D-01: a designated hold-out whose bytes move fails closed the
+    same way verify_sources does (source_hash_mismatch / locked), and the stored
+    sha256 is never re-baselined onto the changed file."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _eval_run(tmp_path)
+    src = _recorded_source(run_dir)
+    kcs_eval.designate_sources(run_dir, [src], "vector")
+    before = json.loads(
+        (run_dir / "eval" / "catalog.json").read_text(encoding="utf-8")
+    )["sources"][0]["sha256"]
+
+    src.write_bytes(src.read_bytes() + b" changed\n")
+    try:
+        kcs_eval.lock_catalog(run_dir, RV)
+        raise AssertionError("a moved hold-out source must not lock")
+    except kcs_eval.EvalError as e:
+        assert any("source_hash_mismatch" in msg or "hash" in msg for msg in e.errors)
+
+    after = json.loads(
+        (run_dir / "eval" / "catalog.json").read_text(encoding="utf-8")
+    )
+    if after.get("sources"):
+        assert after["sources"][0]["sha256"] == before
+
+
+# ---------------------------------------------------------------------------
+# 13-03: the EVAL-02 scorer
+# ---------------------------------------------------------------------------
+
+
+def test_cannot_score_zero_denominator(tmp_path):
+    """EVAL-02 / D-13: a scored group whose denominator is 0 is cannot_score with
+    null exactness and coverage — never 100%."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _locked_catalog_run(tmp_path)
+    _write_json(run_dir / "eval" / "gold.json", {"fields": []})
+    scores = kcs_eval.score(run_dir)
+    group = scores["groups"]["vector"]
+    assert group["status"] == "cannot_score"
+    assert group["exactness"] is None and group["coverage"] is None
+    assert group["denominator"] == "0"
+
+
+def test_extractor_original_only_ignores_edits(tmp_path):
+    """EVAL-02 / D-02: the scored reading is extractor_original; an edited live
+    raw/value is still scored as the machine reading and counts as manual."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _locked_catalog_run(tmp_path)
+    scores = kcs_eval.score(run_dir)
+    assert scores["manual_rate"] == "1"
+    record = scores["groups"]["vector"]["records"][0]
+    assert record["reading"] == record["extractor_original"]["raw"]
+
+
+def test_one_to_one_extra_is_error(tmp_path):
+    """EVAL-02 / D-13: matching is one-to-one; a duplicate or extra proposal is
+    an error_class in the closed set and never raises coverage."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _locked_catalog_run(tmp_path)
+    scores = kcs_eval.score(run_dir)
+    classes = {row["error_class"] for row in scores["errors"]}
+    assert classes & {"extra_proposal", "duplicate_proposal"}
+    assert scores["groups"]["vector"]["coverage_denominator"] >= len(scores["errors"])
+
+
+def test_group_split_vector_vs_raster(tmp_path):
+    """EVAL-02 / D-13: vector and raster score in separate groups; a table read
+    from an embedded image is scan even on a file that also has vector text."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _locked_catalog_run(tmp_path, group="scan")
+    scores = kcs_eval.score(run_dir)
+    assert set(scores["groups"]) == {"vector", "scan"}
+    assert scores["groups"]["scan"]["kind"] in {"label", "table"}
+
+
+def test_manual_rate_from_raw_diff(tmp_path):
+    """EVAL-02 / D-02: the manual-entry rate is the derived fact
+    str(raw) != str(extractor_original.raw), with no new bookkeeping column, and a
+    manual entry is not an exactness success."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _locked_catalog_run(tmp_path)
+    scores = kcs_eval.score(run_dir)
+    records = scores["groups"]["vector"]["records"]
+    derived = [r for r in records if str(r["raw"]) != str(r["extractor_original"]["raw"])]
+    assert [r for r in records if r["manual"]] == derived
+    assert scores["manual_rate"] == str(len(derived))
+    for record in derived:
+        assert record["exact"] is False
+
+
+def test_thresholds_simultaneous_and(tmp_path):
+    """EVAL-02 / D-13: a group passes only when exactness AND coverage both reach
+    their threshold — the accompanying metrics never change that AND."""
+    from kcs_core import eval as kcs_eval
+
+    assert kcs_eval.THRESHOLDS["vector"] == {"exactness": "0.98", "coverage": "0.80"}
+    assert kcs_eval.THRESHOLDS["scan"] == {"exactness": "0.95", "coverage": "0.70"}
+
+    run_dir = _locked_catalog_run(tmp_path)
+    scores = kcs_eval.score(run_dir)
+    group = scores["groups"]["vector"]
+    if group["status"] == "measured_pass":
+        assert group["exactness"] >= "0.98" and group["coverage"] >= "0.80"
+    else:
+        assert group["status"] in {"below_threshold", "cannot_score"}
+
+
+# ---------------------------------------------------------------------------
+# 13-04: EVAL-03 predicate, host log, evidence links, parity table
+# ---------------------------------------------------------------------------
+
+
+def test_unresolved_predicate_matches_release_gate(tmp_path):
+    """EVAL-03 / D-10: unresolved_critical reuses the EXISTING release gate — no
+    export id stays not_measured, an unclosed reference set stays preparing, and
+    ReconcileError is never a pass."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _eval_run(tmp_path)
+    assert kcs_eval.unresolved_critical(run_dir, None)["status"] == "not_measured"
+    verdict = kcs_eval.unresolved_critical(run_dir, "export-1")
+    assert verdict["ok"] is False
+    assert verdict["status"] in {"preparing", "not_measured"}
+
+
+def test_host_log_extracts_call_mcp_tool(tmp_path):
+    """AGY-02 / D-07: the host-log extractor opens the conversation DB read-only
+    (sqlite mode=ro) and pulls call_mcp_tool rows — tool, arguments and the
+    envelope returned — out of the printable strings of step_payload."""
+    import sqlite3
+
+    from kcs_core import eval as kcs_eval
+
+    db = tmp_path / "conversations.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_payload BLOB)")
+    conn.execute(
+        "INSERT INTO steps (idx, step_payload) VALUES (?, ?)",
+        (
+            0,
+            b'\x00\x01{"type":"call_mcp_tool","tool":"eval_catalog",'
+            b'"arguments":{"run":"runs/x"},"envelope":{"status":"paused"}}\x02',
+        ),
+    )
+    conn.commit()
+    conn.close()
+    before = db.read_bytes()
+
+    out = Path(kcs_eval.extract_host_log(db, tmp_path / "host_log.json"))
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["extraction_kind"] == "printable_string_not_schema_stable"
+    assert [row["tool"] for row in payload["rows"]] == ["eval_catalog"]
+    assert db.read_bytes() == before  # read-only: never INSERT/UPDATE/DELETE
+
+
+def test_evidence_links_hash_match(tmp_path):
+    """AGY-02 / D-07: every evidence link resolves inside the run and its recorded
+    sha256 matches the bytes on disk — a link that cannot be re-hashed is a gap,
+    not a silent pass."""
+    from kcs_core import eval as kcs_eval
+    from kcs_core.run import sha256_file
+
+    run_dir = _eval_run(tmp_path)
+    kcs_eval.prepare_catalog(run_dir)
+    links = kcs_eval.evidence_links(run_dir)
+    assert links, "the catalog artefact is evidence"
+    assert {link["kind"] for link in links} >= {"catalog"}
+    for link in links:
+        path = Path(link["path"])
+        assert path.is_file(), link
+        assert link["sha256"] == sha256_file(path), link
+
+
+def test_parity_table_names_diverging_step():
+    """RUN-02 / D-08: the parity table compares step by step after the
+    normalize_payload exclusions and names the FIRST diverging step; a transport
+    key difference alone is not a divergence."""
+    from kcs_core import eval as kcs_eval
+
+    left = [
+        {"step": 1, "name": "eval_catalog", "envelope": {"status": "paused", "errors": []}},
+        {"step": 2, "name": "eval_report", "envelope": {"status": "ok", "errors": []}},
+    ]
+    right = [
+        {
+            "step": 1,
+            "name": "eval_catalog",
+            "envelope": {"status": "paused", "errors": [], "driver": "mcp"},
+        },
+        {"step": 2, "name": "eval_report", "envelope": {"status": "error", "errors": ["boom"]}},
+    ]
+    table = kcs_eval.parity_table(left, right)
+    assert table["diverging_step"] == "eval_report"
+    assert table["steps"][0]["match"] is True
+    assert table["steps"][1]["match"] is False

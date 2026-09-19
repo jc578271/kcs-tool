@@ -1664,3 +1664,139 @@ async def test_calibration_propose_same_y_v_anchors_error_envelope(tmp_path):
         "vertical page delta is zero" in e and "D-05" in e for e in envelope["errors"]
     )
     assert not list(run_dir.rglob("calibration*.json"))
+
+
+# ---------------------------------------------------------------------------
+# Phase 13 (EVAL-01, AGY-02, RUN-02): eval_catalog parity + elicitation wiring.
+# The bodies import kcs_core.eval / the op inside the test so collection stays
+# green while 13-01 is unwritten (Nyquist Wave 0). No xfail.
+# ---------------------------------------------------------------------------
+
+
+def _eval_source_run(tmp_path):
+    """A synthetic started run over one tiny in-test PDF (no template, no KM122
+    digit is read; sources are hashed, never copied)."""
+    src = tmp_path / "kcs_eval_source.pdf"
+    src.write_bytes(b"%PDF-1.4 synthetic eval acceptance source (test fixture)\n")
+    return start_run(tmp_path, [src])
+
+
+@pytest.mark.anyio
+async def test_parity_eval_catalog(tmp_path):
+    """RUN-02 / D-08: kcs eval --catalog and the MCP eval_catalog tool run the
+    SAME op_eval_catalog over the same core — equal envelopes after
+    normalize_payload, and the no-hold-out catalog is paused with the D-10 label
+    accuracy_not_demonstrated on both drivers, never ok (EVAL-01, D-01, D-10)."""
+    from kcs_core import ops
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    run_dir = _eval_source_run(tmp_path)
+
+    op_env = ops.op_eval_catalog(str(run_dir))
+    assert op_env["status"] == "paused", op_env
+    assert op_env["data"]["label"] == "accuracy_not_demonstrated"
+    assert any("D-01" in cp for cp in op_env["checkpoints"])
+
+    assert cli_main.main(["eval", "--run", str(run_dir), "--catalog"]) == 2
+
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        result = await session.call_tool("eval_catalog", {"run": str(run_dir)})
+    mcp_env = json.loads(result.content[0].text)
+    assert set(mcp_env) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    assert mcp_env["status"] == "paused", mcp_env
+    assert normalize_payload(mcp_env, base=run_dir) == normalize_payload(
+        op_env, base=run_dir
+    )
+
+
+def test_elicitation_accept_records_human_evidence():
+    """AGY-02 / D-02: an elicitation `accept` is the only mechanism that may set
+    human_confirmed true, and only with the action plus the message hash and time
+    of the host round-trip — a driver label never certifies a human."""
+    from kcs_core.profile import official_provenance, summary_hash
+
+    message = "Duyệt bộ tham chiếu? / Approve the reference set?"
+    block = official_provenance(
+        "culvert_reference",
+        "close",
+        message,
+        {"rows": []},
+        RV,
+        driver="mcp",
+        human_evidence={
+            "mechanism": "elicitation",
+            "human_confirmed": True,
+            "elicitation": {
+                "action": "accept",
+                "message_hash": summary_hash({"message": message}),
+                "at": "2026-09-19T10:00:00+07:00",
+            },
+        },
+    )
+    assert block["human_evidence"]["human_confirmed"] is True
+    assert block["human_evidence"]["mechanism"] == "elicitation"
+    assert block["human_evidence"]["elicitation"]["action"] == "accept"
+    assert block["driver"] == "mcp"
+
+
+def test_elicitation_decline_stays_honest():
+    """AGY-02 / D-02: a declined host round-trip leaves the honest agent_param
+    default and never raises: a decline is not an approval."""
+    from kcs_core.profile import official_provenance
+
+    block = official_provenance(
+        "culvert_reference",
+        "close",
+        "summary",
+        {"rows": []},
+        RV,
+        driver="mcp",
+        human_evidence={
+            "mechanism": "agent_param",
+            "human_confirmed": False,
+            "elicitation": {"action": "decline"},
+        },
+    )
+    assert block["human_evidence"] == {
+        "mechanism": "agent_param",
+        "human_confirmed": False,
+        "elicitation": {"action": "decline"},
+    }
+
+
+def test_elicitation_cancel_is_not_accept():
+    """AGY-02 / D-02: a cancelled round-trip is never coerced into an accept
+    (RESEARCH Pitfall 5)."""
+    from kcs_core.profile import official_provenance
+
+    block = official_provenance(
+        "culvert_reference",
+        "close",
+        "summary",
+        {"rows": []},
+        RV,
+        human_evidence={
+            "mechanism": "agent_param",
+            "human_confirmed": False,
+            "elicitation": {"action": "cancel"},
+        },
+    )
+    assert block["human_evidence"]["human_confirmed"] is False
+    assert block["human_evidence"]["elicitation"]["action"] == "cancel"
+
+
+def test_elicitation_accept_without_round_trip_is_refused():
+    """AGY-02 / D-02: human_confirmed=true with no elicitation action/hash/time is
+    refused by the core rather than certified."""
+    from kcs_core.profile import official_provenance
+
+    with pytest.raises(ValueError):
+        official_provenance(
+            "culvert_reference",
+            "close",
+            "summary",
+            {"rows": []},
+            RV,
+            human_evidence={"mechanism": "agent_param", "human_confirmed": True},
+        )
