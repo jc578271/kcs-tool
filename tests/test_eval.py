@@ -665,8 +665,9 @@ def test_score_accompanying_metrics_and_history(tmp_path):
 
 def test_unresolved_predicate_matches_release_gate(tmp_path):
     """EVAL-03 / D-10: unresolved_critical reuses the EXISTING release gate — no
-    export id stays not_measured, an unclosed reference set stays preparing, and
-    ReconcileError is never a pass."""
+    export id stays not_measured, an unclosed reference set stays preparing, a
+    real official_blocker keeps ok false and a verify_reference ReconcileError is
+    never a pass."""
     from kcs_core import eval as kcs_eval
 
     run_dir = _eval_run(tmp_path)
@@ -674,6 +675,33 @@ def test_unresolved_predicate_matches_release_gate(tmp_path):
     verdict = kcs_eval.unresolved_critical(run_dir, "export-1")
     assert verdict["ok"] is False
     assert verdict["status"] in {"preparing", "not_measured"}
+
+    # a CLOSED reference set with no blocker left is still not a pass while the
+    # exported set it names cannot be produced: official_blockers owns that leg
+    blocked = _eval_run(tmp_path / "blocked")
+    _write_json(
+        blocked / "culvert" / "reference.json",
+        {"status": "closed", "version": "synthetic-1", "rows": []},
+    )
+    verdict = kcs_eval.unresolved_critical(blocked, "export-1")
+    assert verdict["ok"] is False
+    assert any("export" in blocker for blocker in verdict["blockers"]), verdict
+
+    # a CLOSED reference set whose pinned row this run no longer displays raises
+    # from the existing comparison: a first-row raise is never a measured pass
+    diverging = _eval_run(tmp_path / "diverging")
+    _write_json(
+        diverging / "culvert" / "reference.json",
+        {
+            "status": "closed",
+            "version": "synthetic-1",
+            "rows": [{"row_id": "rc-gone", "role": "bvtc", "expected": "1"}],
+        },
+    )
+    verdict = kcs_eval.unresolved_critical(diverging, "export-1")
+    assert verdict["ok"] is False
+    assert verdict["status"] != "measured_pass"
+    assert any("rc-gone" in blocker for blocker in verdict["blockers"]), verdict
 
 
 def test_host_log_extracts_call_mcp_tool(tmp_path):
@@ -704,6 +732,40 @@ def test_host_log_extracts_call_mcp_tool(tmp_path):
     assert payload["extraction_kind"] == "printable_string_not_schema_stable"
     assert [row["tool"] for row in payload["rows"]] == ["eval_catalog"]
     assert db.read_bytes() == before  # read-only: never INSERT/UPDATE/DELETE
+
+
+def test_host_log_reads_the_host_own_call_line(tmp_path):
+    """AGY-02 / D-07: the same extractor reads the AGY conversation store's OWN
+    line shape (13-RESEARCH quoted this line verbatim from a real session DB) —
+    the tool name and arguments come out of the payload's printable JSON, and the
+    returned envelope is the next printable object of that step."""
+    import sqlite3
+
+    from kcs_core import eval as kcs_eval
+
+    call = (
+        b'call_1739852 | call_mcp_tool | {"Arguments":{"run":"20260909-162008-agy-01-tracer"},'
+        b'"ServerName":"kcs","ToolName":"host_probe","toolSummary":"Call kcs host_probe tool"}'
+    )
+    envelope = (
+        b'{"status": "ok", "data": null, "artifacts": ["host_probe.json"], '
+        b'"checkpoints": [], "errors": []}'
+    )
+    db = tmp_path / "conversations.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_payload BLOB)")
+    conn.execute(
+        "INSERT INTO steps (idx, step_payload) VALUES (?, ?)",
+        (7, b"\x08\x80\x01" + call + b"\x12\x24" + envelope),
+    )
+    conn.commit()
+    conn.close()
+
+    out = Path(kcs_eval.extract_host_log(db, tmp_path / "host_log.json"))
+    rows = json.loads(out.read_text(encoding="utf-8"))["rows"]
+    assert [(row["idx"], row["tool"]) for row in rows] == [(7, "host_probe")]
+    assert rows[0]["arguments"] == {"run": "20260909-162008-agy-01-tracer"}
+    assert rows[0]["envelope"]["status"] == "ok"
 
 
 def test_evidence_links_hash_match(tmp_path):
@@ -867,3 +929,111 @@ def test_report_gold_disputes_never_rewrite_gold(tmp_path):
     text = Path(report["markdown"]).read_text(encoding="utf-8")
     assert "f-2" in text and "đơn vị ở phiếu đáp án cần kiểm lại" in text
     assert (run_dir / "eval" / "gold.json").read_bytes() == gold_before
+
+
+# ---------------------------------------------------------------------------
+# 13-04 Task 2: the D-10 Status cells are DERIVED, never tracer leftovers
+# ---------------------------------------------------------------------------
+
+
+def _status_cells(report) -> dict:
+    """The Status column of the report's own Trạng thái sheet, by requirement."""
+    from openpyxl import load_workbook
+
+    wb = load_workbook(report["workbook"])
+    cells = {row[0].value: row[1].value for row in wb["Trạng thái"].iter_rows(min_row=2)}
+    wb.close()
+    return cells
+
+
+def _assert_status(report, requirement: str, status: str) -> None:
+    """One D-10 cell agrees on BOTH report surfaces (D-09, D-10)."""
+    text = Path(report["markdown"]).read_text(encoding="utf-8")
+    assert f"| {requirement} | {status} |" in text, f"{requirement} not {status} in report.md"
+    assert report["requirements"][requirement] == status
+    assert _status_cells(report)[requirement] == status, f"{requirement} in Trạng thái"
+
+
+def test_unresolved_predicate_d10_status_from_scores_and_reference(
+    tmp_path, monkeypatch
+):
+    """EVAL-01/02/03 / D-10: the report's Status cells are DERIVED from the run's
+    own artefacts — EVAL-01 from catalog.status (an empty hold-out stays
+    accuracy_not_demonstrated, a locked catalogue is measured_pass and never the
+    13-01 tracer value), EVAL-02 from the score's own overall status, EVAL-03 only
+    from unresolved_critical (a released id with no closed reference stays
+    preparing). The whole-set release conditions belong to Phase 12's own tests,
+    so the one ok-true case patches official_blockers empty: what is under test
+    here is the D-10 cell, not the release gate (see
+    test_unresolved_predicate_matches_release_gate for the real blockers)."""
+    from kcs_core import culvert_output
+    from kcs_core import eval as kcs_eval
+    from kcs_core.profile import summary_hash
+
+    # EVAL-01 empty hold-out + EVAL-02 from the score: the 13-01 tracer value of
+    # EVAL-02 is not_measured, and a scored run must not keep it
+    run_dir = _eval_run(tmp_path)
+    assert kcs_eval.prepare_catalog(run_dir)["status"] == "accuracy_not_demonstrated"
+    _write_json(
+        run_dir / "eval" / "scores.json",
+        {"status": "cannot_score", "groups": {}, "errors": []},
+    )
+    report = kcs_eval.write_report(run_dir)
+    _assert_status(report, "EVAL-01", "accuracy_not_demonstrated")
+    _assert_status(report, "EVAL-02", "cannot_score")
+    _assert_status(report, "EVAL-03", "not_measured")  # no release decision yet
+
+    # EVAL-01 locked -> measured_pass, never the 13-01 tracer value
+    locked_run = _locked_catalog_run(tmp_path / "locked")
+    _assert_status(kcs_eval.write_report(locked_run), "EVAL-01", "measured_pass")
+
+    # a released export id with NO closed reference set stays preparing (and is
+    # certainly not the tracer value): the cell leaves not_measured only after
+    # the existing verify_reference call
+    released_run = _eval_run(tmp_path / "released")
+    _write_json(
+        released_run / "approvals.json",
+        [
+            {
+                "gate": "culvert_release",
+                "approved": True,
+                "canonical_payload": {"export_id": "export-1"},
+            }
+        ],
+    )
+    _assert_status(kcs_eval.write_report(released_run), "EVAL-03", "preparing")
+
+    # a closed reference set + the step-2 decision over the staged hashes + no
+    # official blocker: ok true, measured_pass on both surfaces
+    ok_run = _eval_run(tmp_path / "ok")
+    _write_json(
+        ok_run / "culvert" / "reference.json",
+        {"status": "closed", "version": "synthetic-1", "rows": []},
+    )
+    _write_json(
+        ok_run / "approvals.json",
+        [
+            {
+                "gate": "culvert_release",
+                "approved": True,
+                "canonical_payload": {"export_id": "export-1"},
+                "summary_hash": summary_hash(
+                    culvert_output.release_payload("export-1", {})
+                ),
+            }
+        ],
+    )
+    monkeypatch.setattr(culvert_output, "official_blockers", lambda *a, **k: [])
+    verdict = kcs_eval.unresolved_critical(ok_run, "export-1")
+    assert verdict["ok"] is True, verdict
+    assert verdict["status"] == "measured_pass"
+    _assert_status(kcs_eval.write_report(ok_run), "EVAL-03", "measured_pass")
+
+    # ...and with a REAL blocker on that same run the cell is back to preparing
+    monkeypatch.undo()
+    blocked_run = _eval_run(tmp_path / "blocked")
+    _write_json(
+        blocked_run / "culvert" / "reference.json",
+        {"status": "closed", "version": "synthetic-1", "rows": []},
+    )
+    _assert_status(kcs_eval.write_report(blocked_run), "EVAL-03", "not_measured")
