@@ -23,16 +23,14 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-09-17)
+See: .planning/PROJECT.md (updated 2026-09-19)
 
 **Core value:** Tạo ra số liệu khối lượng nền đường và vật liệu cống có thể kiểm chứng tới nguồn đầu vào, khớp bộ số mẫu đã duyệt sau quy tắc làm tròn tương ứng.
-**Current focus:** Phase 12 — Reconciliation and Controlled Outputs
+**Current focus:** Phase 13 — Independent Acceptance and AGY E2E
 
 ## Current Position
 
-Phase: 12 (Reconciliation and Controlled Outputs) — EXECUTING
-Current Plan: Not started
-Total Plans in Phase: 10
+Phase: 12 (Reconciliation and Controlled Outputs) — COMPLETE (10/10 plans, verification passed 5/5)
 Current Phase: 13 — Independent Acceptance and AGY E2E
 Status: Ready to plan
 Last activity: 2026-09-19 — Phase 12 complete, transitioned to Phase 13
@@ -67,7 +65,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 | 11 | 6 | - | - |
 | 12 | 10 | - | - |
 
-**v1.1:** 1 phase hoàn thành (Phase 08, 5 plans), 5 plans — Phase 08 hoàn tất ngày 2026-09-09. Sẵn sàng lập plan Phase 09.
+**v1.1:** 5 phase hoàn thành (Phase 08 5 plans, Phase 09 7, Phase 10 5, Phase 11 6, Phase 12 10) — Phase 12 hoàn tất ngày 2026-09-19 (verification 5/5, code review 0 critical, 522 tests passed). Còn Phase 13. Sẵn sàng lập plan Phase 13.
 
 **Recent Trend:**
 
@@ -383,6 +381,15 @@ None yet.
 - ⚠️ [Phase 11] WR-04 trở nên THỰC SỰ với tới được: `conflict_group` của cell lưới không bao giờ chặn toán hạng takeoff, trước đây lưới luôn chết ở `token_valid` nên nhánh này không tới được. 11-06 bị cấm mở rộng vào warning này.
 - ⚠️ [Phase 11] WR-02: `edit_lines set_role` không lặp lại guard `purchase_qty/stock_qty/order_qty` mà `propose_lines` có — đường sửa dòng có thể gắn một role mua hàng mà đường đề xuất từ chối.
 - ⚠️ [Phase 11] Hai advisory `coincidental_reliance` từ verifier: (a) exclusions khớp chỉ theo `scope_id`, test CUL-08 chỉ pass vì identity == scope_id == 'm100-mortar'; (b) `sum_parts` đi một lượt nên parts phải đứng trước parent, test chỉ pass vì fixture xếp vậy.
+
+**Phase 12 (mới, chưa giải):**
+
+- ⚠️ [Phase 12] `12-REVIEW.md` còn mở 3 warning + 4 info (WR-01, WR-02, WR-05, IN-02..IN-05), 0 critical; WR-06 đã đóng bởi 12-10. Đã ghi nhận, chưa plan xử lý. Lưu ý: ID finding được **đánh số lại mỗi lần review**, nên WR-03/WR-04 thấy trong các review cũ của phase này (a366c09, 8b79b9e) thuộc `ops.py`/`profile.py` — ngoài phạm vi scope tăng dần 2 file, không bị mất.
+- ⚠️ [Phase 12] WR-01: xuất PDF **không** all-or-nothing — một content check hỏng có thể để lại set đã ghi một phần và làm kẹt `--output-export` (vùng `culvert_output.py:784-810`).
+- ⚠️ [Phase 12] WR-02: `content_check` phân loại DRAFT chỉ từ `oddHeader`, trong khi D-16 hứa hai dấu hiệu (oddHeader + banner `print_title_rows`) — nếu Excel bỏ oddHeader khi in thì trang in mất nhãn.
+- ⚠️ [Phase 12] WR-05: `_purchase_unsettled` báo mỗi nhóm pending **hai lần** trên output `compute_purchase` thật (vùng `:1131-1140`).
+- ⚠️ [Phase 12] Verifier gắn cờ 19 "judgment-tier prohibition" là `unverified-prohibition — human review recommended`: LLM-judge tự động cho rằng mỗi điều được tuân thủ, nhưng đây **không** phải một lượt pass im lặng của khối must-NOT và không mở lại gap. Cần người xem lại khi nghiệm thu.
+- ℹ️ [Phase 12] 9 cảnh báo file-không-tồn-tại từ `phase.complete` là artefact của bộ trích xuất SUMMARY (đường dẫn runtime dưới `run/` vốn git-ignored, và các chuỗi lệnh `grep -n …` / `git diff --stat …` bị đọc như đường dẫn), không phải nợ xác minh thật.
 
 **v1 (lịch sử, giữ nguyên):**
 
