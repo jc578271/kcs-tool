@@ -254,13 +254,62 @@ def catalog_label(status: str) -> str:
     return CATALOG_LABELS.get(str(status or ""), "accuracy_not_demonstrated")
 
 
+def _score_row(run_dir: Path) -> dict:
+    """The D-10 EVAL-02 row: the CURRENT score's own overall status.
+
+    A run with no `run/eval/scores.json` has measured nothing and keeps the 13-01
+    tracer value `not_measured` — the existence of a report is not a measurement.
+    A status outside the D-10 closed label set is clamped to `not_measured`
+    rather than printed: the report may only carry contract labels (D-10)."""
+    scores = _load_json(score_path(run_dir))
+    status = _as_text((scores or {}).get("status"))
+    if not scores or status not in STATUS_LABELS:
+        return {
+            "id": "EVAL-02",
+            "status": "not_measured",
+            "evidence": "no run/eval/scores.json: this run has not scored its hold-out",
+            "blockers": ["-"],
+        }
+    blocked = [
+        f"{group}: {record.get('status')}"
+        for group, record in (scores.get("groups") or {}).items()
+        if record.get("status") != "measured_pass"
+    ]
+    return {
+        "id": "EVAL-02",
+        "status": status,
+        "evidence": f"run/eval/scores.json status {status}",
+        "blockers": blocked or ["-"],
+    }
+
+
+def _reference_row(run_dir: Path) -> dict:
+    """The D-10 EVAL-03 row: the EXISTING release gate, through one call.
+
+    The export id is the one the last approved `culvert_release` decision names —
+    a run with no such decision has no staged set to verify, so EVAL-03 keeps the
+    13-01 tracer value rather than borrowing a pass from the report."""
+    from kcs_core import culvert_output  # lazy: eval<->output import order
+
+    export_id = culvert_output.released_export_id(run_dir)
+    verdict = unresolved_critical(run_dir, export_id)
+    return {
+        "id": "EVAL-03",
+        "status": verdict["status"],
+        "evidence": verdict["evidence"],
+        "blockers": verdict["blockers"] or ["-"],
+    }
+
+
 def requirement_rows(run_dir) -> list[dict]:
     """The D-10 per-requirement head the acceptance report OPENS with: conclusion,
     evidence and blockers for EVAL-01, EVAL-02, EVAL-03, AGY-02 and RUN-02.
 
     Nothing measured yet is `not_measured`, not a bare PASS, and no pytest name is
     ever cited as evidence (D-10). A missing catalog.json IS the empty-hold-out
-    case."""
+    case, and the EVAL-02/EVAL-03 cells are DERIVED from this run's own artefacts
+    (scores.json and the release gate) rather than left at the 13-01 tracer
+    value."""
     run_dir = Path(run_dir)
     stored = _load_json(catalog_path(run_dir)) or {}
     catalog_status = str(stored.get("status") or "accuracy_not_demonstrated")
@@ -277,9 +326,11 @@ def requirement_rows(run_dir) -> list[dict]:
                 f"{stored.get('version') or 'none'}"
             ),
             "blockers": blockers,
-        }
+        },
+        _score_row(run_dir),
+        _reference_row(run_dir),
     ]
-    for req in REQUIREMENT_IDS[1:]:
+    for req in REQUIREMENT_IDS[3:]:
         rows.append(
             {
                 "id": req,
@@ -1341,6 +1392,325 @@ def append_gold_dispute(run_dir, field_id, reason) -> Path:
         }
     )
     return _write_json_atomic(path, state)
+
+
+# ---------------------------------------------------------------------------
+# EVAL-03: the release gate, through the checks this project already has
+# ---------------------------------------------------------------------------
+
+
+def _release_token_current(run_dir: Path, payload: dict) -> bool:
+    """True when an approved `culvert_release` row still hashes THIS payload
+    (D-15 step 2).
+
+    The same lookup `culvert_output.release_token_current` makes, kept beside the
+    predicate so all three EVAL-03 legs are readable in ONE function; the strict
+    direction is safe because it can only make EVAL-03 more conservative than the
+    gate, never greener."""
+    from kcs_core.profile import token_valid
+
+    return any(
+        isinstance(row, dict)
+        and row.get("gate") == "culvert_release"
+        and token_valid(row, payload)
+        for row in _load_json(Path(run_dir) / "approvals.json") or []
+    )
+
+
+def unresolved_critical(run_dir, export_id) -> dict:
+    """The EVAL-03 predicate: is every critical item resolved, by the gates this
+    project ALREADY has? (EVAL-03, D-10, D-15.)
+
+    Three legs, each an existing check — there is no second verification path:
+
+    1. `culvert_reconcile.verify_reference` must return a CLOSED set without
+       raising: a set whose pinned row this run no longer displays raises and is
+       never a pass, and a set that is not closed stays `preparing`.
+    2. `culvert_output.official_blockers` must be EMPTY: the whole staged set
+       holds every D-14 condition.
+    3. the step-2 `culvert_release` decision must still hash the staged set's
+       exact file hashes.
+
+    A missing export id is `not_measured`: there is no set to verify, and an
+    agreement of totals alone is never authority (D-16). `ok` is true ONLY when
+    all three hold; nothing here writes a run artefact and no number is
+    recomputed."""
+    from kcs_core import culvert_output, culvert_reconcile
+
+    run_dir = Path(run_dir)
+    export_id = _as_text(export_id).strip() or None
+    if export_id is None:
+        return {
+            "ok": False,
+            "status": "not_measured",
+            "export_id": None,
+            "blockers": [
+                "no released export set: EVAL-03 has no staged set to verify, so "
+                "it is not measured (D-15, D-10)"
+            ],
+            "evidence": "no culvert_release decision names an export id",
+        }
+    try:
+        reference = culvert_reconcile.verify_reference(run_dir)
+    except culvert_reconcile.ReconcileError as e:
+        return {
+            "ok": False,
+            "status": "preparing",
+            "export_id": export_id,
+            "blockers": list(e.errors),
+            "evidence": (
+                "run/culvert/reference.json: the closed reference set no longer "
+                f"matches this run ({len(e.errors)} divergence(s))"
+            ),
+        }
+    if reference.get("status") != "closed":
+        return {
+            "ok": False,
+            "status": "preparing",
+            "export_id": export_id,
+            "blockers": list(reference.get("blockers") or [])
+            or ["the culvert reference set is not closed (D-13)"],
+            "evidence": (
+                f"run/culvert/reference.json status {reference.get('status')} for "
+                f"export {export_id}"
+            ),
+        }
+    blockers = culvert_output.official_blockers(run_dir, export_id)
+    if blockers:
+        return {
+            "ok": False,
+            "status": "preparing",
+            "export_id": export_id,
+            "blockers": blockers,
+            "evidence": (
+                f"reference set closed ({len(reference.get('rows') or [])} pinned "
+                f"row(s)); export {export_id} is not releasable yet"
+            ),
+        }
+    payload = culvert_output.release_payload(
+        export_id, culvert_output.export_manifest(run_dir, export_id)
+    )
+    if not _release_token_current(run_dir, payload):
+        return {
+            "ok": False,
+            "status": "preparing",
+            "export_id": export_id,
+            "blockers": [
+                f"no approved culvert_release decision over the staged hashes of "
+                f"{export_id}: step 2 of D-15 does not cover these bytes"
+            ],
+            "evidence": f"export {export_id} holds every D-14 condition, un-released",
+        }
+    return {
+        "ok": True,
+        "status": "measured_pass",
+        "export_id": export_id,
+        "blockers": [],
+        "evidence": (
+            f"reference set closed and verified ({reference.get('verified', 0)} "
+            f"row(s)); export {export_id} holds every D-14 condition and its "
+            "culvert_release decision still hashes those files"
+        ),
+    }
+
+
+# ---------------------------------------------------------------------------
+# AGY-02 / RUN-02: the host's own log and the step parity table
+# ---------------------------------------------------------------------------
+
+#: The pinned label for a host-log extract (AGY-02, D-07): an AGY conversation
+#: payload is a protobuf blob, so the rows come from a PRINTABLE-STRING scan and
+#: the artefact says so rather than pretending to a schema the host never
+#: promised.
+HOST_LOG_KIND = "printable_string_not_schema_stable"
+
+
+def _balanced_end(text: str, start: int) -> int | None:
+    """The index of the `}` that closes the `{` at `start`, or None when the run
+    is unbalanced (a truncated payload)."""
+    depth = 0
+    for index in range(start, len(text)):
+        if text[index] == "{":
+            depth += 1
+        elif text[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
+
+
+def _json_objects(text: str) -> list[dict]:
+    """Every balanced `{...}` run that parses as a JSON object, in text order.
+
+    The printable payload carries its JSON fragments unlabelled and unwrapped, so
+    they are found by scanning rather than read from a column (D-07). Nested
+    objects are skipped: the outermost run is consumed as one object."""
+    objects: list[dict] = []
+    start = text.find("{")
+    while start >= 0:
+        end = _balanced_end(text, start)
+        if end is None:
+            return objects
+        try:
+            parsed = json.loads(text[start : end + 1])
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            objects.append(parsed)
+            start = text.find("{", end + 1)
+        else:
+            start = text.find("{", start + 1)
+    return objects
+
+
+def extract_host_log(host_db, out_path) -> Path:
+    """Extract the host's OWN record of the MCP calls it made (AGY-02, D-07).
+
+    The conversation store is opened READ-ONLY (a `sqlite3` URI in `mode=ro`,
+    T-13-01): this function never INSERTs, UPDATEs or DELETEs, and the database
+    bytes are unchanged by the call. Every `steps.step_payload` is a protobuf
+    blob, so the `call_mcp_tool` rows are pulled out by a printable-string scan of
+    the JSON objects beside that marker — the artefact records
+    `printable_string_not_schema_stable`, because that is what it is.
+
+    A row is `{idx, tool, arguments, envelope}`: the tool the host called, the
+    arguments it passed and the envelope it got back (for the AGY line shape, the
+    next printable object of the same step). The result is written as a NEW JSON
+    artefact at `out_path`, hashed by `db_sha256` so the extract points at the
+    exact database bytes it read. Copying a live store into the run is the
+    caller's job (13-07); this function only reads the file it is given."""
+    import sqlite3
+
+    from kcs_core.dossier import _write_json_atomic
+
+    db = Path(host_db)
+    rows: list[dict] = []
+    try:
+        conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+    except sqlite3.Error as e:
+        raise EvalError(
+            [f"cannot open the AGY conversation store read-only: {db} ({e})"]
+        ) from e
+    try:
+        for idx, payload in conn.execute(
+            "SELECT idx, step_payload FROM steps ORDER BY idx"
+        ):
+            text = bytes(payload or b"").decode("utf-8", "replace")
+            if "call_mcp_tool" not in text:
+                continue
+            objects = _json_objects(text)
+            for position, obj in enumerate(objects):
+                tool = _as_text(obj.get("tool") or obj.get("ToolName")).strip()
+                if not tool:
+                    continue
+                envelope = obj.get("envelope")
+                if envelope is None and position + 1 < len(objects):
+                    following = objects[position + 1]
+                    envelope = following if "status" in following else None
+                rows.append(
+                    {
+                        "idx": int(idx),
+                        "tool": tool,
+                        "arguments": obj.get("arguments") or obj.get("Arguments"),
+                        "envelope": envelope,
+                    }
+                )
+    except sqlite3.Error as e:
+        raise EvalError(
+            [f"cannot read the AGY conversation store: {db} ({e})"]
+        ) from e
+    finally:
+        conn.close()
+    return _write_json_atomic(
+        Path(out_path),
+        {
+            "extraction_kind": HOST_LOG_KIND,
+            "db_sha256": sha256_file(db),
+            "rows": rows,
+        },
+    )
+
+
+#: The transport keys a driver may name for ITSELF: metadata about how a step
+#: ran, never business data. Frozen here rather than imported from the test
+#: helper (`src` never imports `tests`), and ONLY these are ever excluded — a
+#: value, error or checkpoint difference is never dropped to make two drivers
+#: look equal (RUN-02, D-08, D-12).
+PARITY_TRANSPORT_KEYS = frozenset(
+    {"driver", "timestamp", "created_at", "generated_at", "at"}
+)
+
+#: The envelope keys one parity step compares (D-08).
+PARITY_ENVELOPE_KEYS = ("status", "data", "errors", "checkpoints")
+
+
+def _parity_payload(obj):
+    """`normalize_payload` semantics for production: the transport keys are
+    dropped everywhere, every other value is kept EXACTLY as it is."""
+    if isinstance(obj, dict):
+        return {
+            key: _parity_payload(value)
+            for key, value in obj.items()
+            if key not in PARITY_TRANSPORT_KEYS
+        }
+    if isinstance(obj, list):
+        return [_parity_payload(value) for value in obj]
+    return obj
+
+
+def _parity_step(entry: dict, position: int) -> tuple:
+    """One recorded step as (step, name, compared envelope keys)."""
+    envelope = _parity_payload(entry.get("envelope") or {})
+    return (
+        entry.get("step") if entry.get("step") is not None else position + 1,
+        _as_text(entry.get("name")),
+        {key: envelope.get(key) for key in PARITY_ENVELOPE_KEYS},
+    )
+
+
+def parity_table(left, right) -> dict:
+    """Compare two drivers step by step and name the FIRST diverging step
+    (RUN-02, D-08).
+
+    Each side is a recorded step list (`run/eval/cli_steps.json` /
+    `run/eval/mcp_steps.json`), one entry per command the engineer ran:
+    `{step, name, envelope}`. After the normalize_payload exclusions — the
+    transport keys and nothing else — the two sides must agree on the name and on
+    status/data/errors/checkpoints; the FIRST step that does not is
+    `diverging_step`, whatever the totals say. Two empty lists agree: a run with
+    nothing to compare is not a divergence."""
+    left = list(left or [])
+    right = list(right or [])
+    steps: list[dict] = []
+    diverging: str | None = None
+    for position in range(max(len(left), len(right))):
+        left_step = _parity_step(left[position], position) if position < len(left) else None
+        right_step = (
+            _parity_step(right[position], position) if position < len(right) else None
+        )
+        step, name, _ = left_step or right_step
+        if left_step is None or right_step is None:
+            differences = ["missing_step"]
+        else:
+            differences = [
+                key
+                for key in PARITY_ENVELOPE_KEYS
+                if left_step[2][key] != right_step[2][key]
+            ]
+            if left_step[1] != right_step[1]:
+                differences.insert(0, "name")
+        match = not differences
+        if not match and diverging is None:
+            diverging = name
+        steps.append(
+            {"step": step, "name": name, "match": match, "differences": differences}
+        )
+    return {
+        "diverging_step": diverging,
+        "match": diverging is None,
+        "n_steps": len(steps),
+        "steps": steps,
+    }
 
 
 # ---------------------------------------------------------------------------
