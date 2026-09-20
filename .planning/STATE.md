@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
-current_plan: 2
+current_plan: 3
 status: executing
-stopped_at: Completed 13-12-PLAN.md
-last_updated: "2026-09-20T11:17:54.315Z"
+stopped_at: Completed 13-13-PLAN.md
+last_updated: "2026-09-20T11:27:27.896Z"
 last_activity: 2026-09-20
 last_activity_desc: Phase 13 execution started
-state_head: 2144c5e546bc34964b164631ad5c6094487601e7
+state_head: a73592d98fef0bb8e3241c0acafe0278515aed11
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 46
-  completed_plans: 45
+  completed_plans: 46
   percent: 83
 ---
 
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-09-19)
 
 Phase: 13 (Independent Acceptance and AGY E2E) — EXECUTING
 Current Phase: 13
-Current Plan: 2
+Current Plan: 3
 Total Plans in Phase: 13
 Status: Ready to execute
 Last activity: 2026-09-20 — Phase 13 execution started
@@ -155,6 +155,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 | Phase 13 P10 | 6 min | 3 tasks | 1 files |
 | Phase 13 P11 | 37m | 3 tasks | 6 files |
 | Phase 13 P12 | 5 min | 2 tasks | 3 files |
+| Phase 13 P13 | 6 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -413,6 +414,11 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 13]: 13-12: _parity_row coerces n_steps with int (missing or unreadable reads as 0) and checks it BEFORE match, so a truthy match riding on a zero count is not_measured — the D-10 RUN-02 cell can no longer fabricate measured_pass on two empty recorded step lists (CR-03, T-13-12-01)
 - [Phase 13]: 13-12: op_eval_parity pauses on an empty compared table, persists no parity.json, and unlinks a leftover one so a stale pass table cannot survive the empty case; the missing-list pause keeps its write-nothing shape (RUN-02, D-10, T-13-12-02)
 - [Phase 13]: 13-12: RUN-02 stays Pending in REQUIREMENTS.md and requirements mark-complete was not run — closing CR-03 makes the RUN-02 cell honest but measures nothing new, and no case-level CLI/MCP parity table exists over a real AGY run (13-11/13-06 precedent)
+- [Phase 13]: 13-13: _match_by_source_page returns None only for a source-less READING; a BLANK gold page is this-source and matches a reading from any page of it, while a gold page that IS set still requires page equality (EVAL-02, CR-01, D-13, D-02)
+- [Phase 13]: 13-13: grid source/page are inherited at READ time onto both the live cell locator and the extractor_original snapshot locator (which _reading_locator prefers); the persisted grid JSON is never rewritten and culvert.py is not retuned (EVAL-02, CR-01)
+- [Phase 13]: 13-13: _reading_is_holdout is now bool(source) and source in holdout, so a reading that still records no path after the inherit is OMITTED rather than kept as a hold-out extra — 'no path' is not a licence to enter the measurement set (EVAL-02, D-01, CR-01)
+- [Phase 13]: 13-13: test_group_split_vector_vs_raster's grid gained the grid-level source a real culvert.propose_grid always writes, because that cell only scored before via the very hole this plan closes (WR-06 fixture class, Rule 1 auto-fix)
+- [Phase 13]: 13-13: EVAL-02 stays not_measured and requirements mark-complete was NOT run — the matcher fix makes the instrument honest but locks no hold-out and measures nothing; requirements-completed is omitted from the SUMMARY rather than copied (13-06/13-11/13-12 precedent, D-01, D-10)
 
 ### Pending Todos
 
@@ -467,6 +473,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-20T11:17:54.226Z
-Stopped at: Completed 13-12-PLAN.md
+Last session: 2026-09-20T11:27:22.574Z
+Stopped at: Completed 13-13-PLAN.md
 Resume file: None
