@@ -379,7 +379,12 @@ def _parity_row(run_dir: Path) -> dict:
     The TABLE decides the cell, never a total: equal steps are `measured_pass`, a
     divergence stays `pending_host_evidence` with the FIRST diverging step named in
     the blockers, and a run that compared nothing is `not_measured` (WR-01, RUN-02,
-    D-10)."""
+    D-10).
+
+    `n_steps` is read BEFORE `match` and a missing or unreadable count reads as 0:
+    two empty recorded lists compare as a match with `n_steps` 0, and a waiting
+    comparison must never print the D-10 pass cell because a truthy `match` flag
+    happens to ride on it (CR-03, D-10, T-13-12-01)."""
     table = _load_json(parity_path(run_dir))
     if table is None:
         return {
@@ -387,6 +392,20 @@ def _parity_row(run_dir: Path) -> dict:
             "status": "not_measured",
             "evidence": (
                 "no run/eval/parity.json: this run compared no cli/mcp step lists"
+            ),
+            "blockers": ["-"],
+        }
+    try:
+        n_steps = int(table.get("n_steps"))
+    except (TypeError, ValueError):
+        n_steps = 0
+    if n_steps <= 0:
+        return {
+            "id": "RUN-02",
+            "status": "not_measured",
+            "evidence": (
+                "run/eval/parity.json: 0 step(s) recorded, so the cli and mcp "
+                "drivers compared nothing"
             ),
             "blockers": ["-"],
         }

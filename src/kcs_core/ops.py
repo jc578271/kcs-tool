@@ -4186,9 +4186,12 @@ def op_eval_parity(run: str) -> dict:
     what was recorded, so it can never mint a second approval.
 
     The compared table is persisted to `run/eval/parity.json` (WR-01): that file
-    is the artefact the D-10 RUN-02 cell is derived from. A missing-list pause
-    writes nothing — an absent file leaves RUN-02 `not_measured` rather than
-    recording a comparison that never happened."""
+    is the artefact the D-10 RUN-02 cell is derived from. Two recorded lists that
+    are both EMPTY compared nothing, so they pause too and persist nothing —
+    parity.json is removed if an earlier comparison left one, because a match flag
+    riding on `n_steps` 0 must never print the D-10 RUN-02 pass (CR-03, D-10). A
+    missing-list pause writes nothing — an absent file leaves RUN-02
+    `not_measured` rather than recording a comparison that never happened."""
     run_dir = resolve_run(run)
     try:
         status = verify_sources(run_dir)
@@ -4219,6 +4222,28 @@ def op_eval_parity(run: str) -> dict:
         )
     table = kcs_eval.parity_table(lists["cli"], lists["mcp"])
     diverging = next((step for step in table["steps"] if not step["match"]), None)
+    if table["n_steps"] <= 0:
+        # Two empty recorded lists compare as a match with n_steps 0 — a waiting
+        # comparison, never the D-10 RUN-02 pass. Persist nothing, and remove any
+        # table an earlier comparison left behind so a stale pass cannot survive
+        # (CR-03, D-10, T-13-12-02).
+        try:
+            kcs_eval.parity_path(run_dir).unlink(missing_ok=True)
+        except OSError as e:
+            return envelope("error", errors=[str(e)])
+        return envelope(
+            "paused",
+            data=table,
+            artifacts=[
+                str(kcs_eval.steps_path(run_dir, "cli")),
+                str(kcs_eval.steps_path(run_dir, "mcp")),
+            ],
+            checkpoints=[
+                "the recorded cli and mcp step lists compared nothing: 0 step(s) "
+                "were recorded, so there is no parity to report — record the same "
+                "commands on both drivers before comparing (RUN-02, D-10)"
+            ],
+        )
     try:
         kcs_eval.write_parity_table(run_dir, table)
     except (EvalError, PdfImgError) as e:
