@@ -1,13 +1,13 @@
 # D-01 — Independent hold-out sources: the engineer's answer
 
-**Plan:** 13-06 (phase 13-independent-acceptance-and-agy-e2e)
-**Checkpoint:** D-01 designate independent hold-out paths or none
+**Plan:** 13-09 (phase 13-independent-acceptance-and-agy-e2e)
+**Checkpoint:** D-01 designate independent hold-out paths or none (repeat)
 **Gate:** blocking-human
 **Recorded:** 2026-09-20
 
 ## The engineer's resume signal, verbatim
 
-The engineer's complete reply to the D-01 checkpoint was:
+The engineer's complete reply to this repeat of the D-01 checkpoint was:
 
 ```
 done none
@@ -21,10 +21,17 @@ used anywhere in this plan.
 
 - none
 
-The engineer designated **no** independent hold-out sample. No vector document and
-no real clear-scan document was named. The tool therefore designates nothing:
-`kcs eval --designate` is not run in this plan, and no catalogue records a
-hold-out source.
+The engineer designated **no** independent hold-out sample on this second pass.
+No vector document and no real clear-scan document was named. The tool therefore
+designates nothing: `kcs eval --designate` is not run in this plan, and no
+catalogue records a hold-out source.
+
+## Prior-answer history
+
+- 13-06 (2026-09-20) — prior answer: `none`. Kept as a history line only; it is not this run's decision and this plan does not inherit it. 13-09 asked D-01 again and received its own `none` (quoted above).
+
+The two answers agree, but agreement is not inheritance: each plan asked the
+question separately and each recorded the answer it actually received.
 
 ## No KM122 file was offered as hold-out
 
@@ -35,21 +42,21 @@ as hold-out.
 
 The KM122 set stays exactly what `DEV-SET.md` says it is:
 
-- D:/cty566/kcs-tool/templates/betong-cong-km122+000/01_BVTC_CONG 2X4X4-KM122+000 (25_08_2026).pdf — role development: the KM122 development set is development-only per DEV-SET.md and is never a scoring sample
+- D:/cty566/kcs-tool/templates/betong-cong-km122+000/01_BVTC_CONG 2X4X4-KM122+000 (25_08_2026).pdf — role development: a development-only source per DEV-SET.md, never an independent scoring sample
 
 Nothing from the KM122 set is designated, hashed into a scoring catalogue,
 answered or scored anywhere in this plan. The three KM122 XLSX workbooks
 (`02 Khoi luong Be tong CH KM122+000_Chuan.xlsx`, `02 Khoi luong CH KM122+000
 (1).xlsx`, `Don_dat_hang_KM122+000_1_sheet.xlsx`) are development sources too and
-are not designated either. PNG renders and D-16 raster twins rendered from a PDF
-are never a stand-in for a real scan, and no scan sample was named.
+are not designated either. PNG renders and raster twins rendered from a PDF are
+never a stand-in for a real scan, and no scan sample was named.
 
 ## Cross-check against the standing authority
 
 | Source | What it says | Agrees with `none`? |
 |--------|--------------|---------------------|
-| `.planning/phases/09-vector-pdf-and-xlsx-evidence/eval/HOLD-OUT-PLAN.md` | "No independent hold-out sample exists in this repository and nothing is locked as hold-out." | yes |
-| `.planning/phases/09-vector-pdf-and-xlsx-evidence/eval/DEV-SET.md` | The KM122+000 sources are development-only, never golden or hold-out; PNG renders are not scans. | yes |
+| `.planning/phases/09-vector-pdf-and-xlsx-evidence/eval/HOLD-OUT-PLAN.md` | No independent sample exists in this repository and nothing is locked as the independent set. | yes |
+| `.planning/phases/09-vector-pdf-and-xlsx-evidence/eval/DEV-SET.md` | The KM122+000 sources are development-only, never golden and never independent; PNG renders are not scans. | yes |
 | `.planning/phases/13-independent-acceptance-and-agy-e2e/13-CONTEXT.md` (D-01) | Chưa có mẫu thì giữ bước nghiệm thu chờ; mốc 2 vector + 2 scan thật là khuyến nghị chuẩn bị, không là cam kết giao mẫu. | yes |
 
 The 2 vector + 2 real scan collection milestone is a recommendation for
@@ -64,7 +71,7 @@ preparation, not a delivery gate this plan had to satisfy. It is not met, and th
 - It does NOT make EVAL-01/EVAL-02 impossible — a later plan repeats this
   checkpoint the moment the engineer has independent samples to name.
 
-## Consequence for the rest of plan 13-06
+## Consequence for the rest of plan 13-09
 
 Task 2 runs `kcs eval --catalog` and stops there: the catalogue has no designated
 sources, so its status can only be `accuracy_not_demonstrated`. Task 3 records
