@@ -1249,19 +1249,24 @@ def _match_gold(reading: dict, fields: list[dict]) -> dict | None:
 
 
 def _match_by_source_page(reading: dict, locator: dict, fields: list[dict]) -> dict | None:
-    """The gold field a reading shares its source and page with (CR-01), or None.
+    """The gold field a reading shares its source with (CR-01), or None.
 
-    When several gold fields sit on that source and page the reading's REGION
-    decides, and a tie that is still unresolved is no match: the reading stays an
-    extra and the gold field stays uncovered rather than being paired by guess."""
+    Designate-seeded gold carries NO page — `_seed_region` never opened the
+    document — so a BLANK gold page means THIS source and matches a reading taken
+    from any page of it (this-source). A gold page that IS set still has to equal
+    the reading's page, which also leaves a page-less reading unmatched. When
+    several gold fields remain the reading's REGION decides, and a tie that is
+    still unresolved is no match: the reading stays an extra and the gold field
+    stays uncovered rather than being paired by guess (D-13)."""
     source = _source_key(locator.get("source"))
-    page = _as_text(locator.get("page")).strip()
-    if not source or not page:
+    if not source:
         return None
+    page = _as_text(locator.get("page")).strip()
     candidates = [
         field
         for field in fields
-        if _source_key(field["source"]) == source and _as_text(field["page"]).strip() == page
+        if _source_key(field["source"]) == source
+        and (not _as_text(field["page"]).strip() or _as_text(field["page"]).strip() == page)
     ]
     if len(candidates) == 1:
         return candidates[0]
