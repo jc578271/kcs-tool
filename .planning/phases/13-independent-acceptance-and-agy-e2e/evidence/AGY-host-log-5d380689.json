@@ -1,0 +1,146 @@
+{
+  "extraction_kind": "printable_string_not_schema_stable",
+  "db_sha256": "022fe4886184b0a58ffb11dbcfa70e0d97a754adf1823d33136b2a6b0d15833c",
+  "rows": [
+    {
+      "idx": 64,
+      "tool": "pending",
+      "arguments": {
+        "run": "20260907-142247-d16-uat-20260907-post0709"
+      },
+      "envelope": null
+    },
+    {
+      "idx": 65,
+      "tool": "pending",
+      "arguments": {
+        "run": "20260907-142247-d16-uat-20260907-post0709"
+      },
+      "envelope": null
+    },
+    {
+      "idx": 70,
+      "tool": "start",
+      "arguments": {
+        "label": "agy-01-tracer",
+        "sources": [
+          "runs/run-d16-uat/work/plot-30620.pdf"
+        ]
+      },
+      "envelope": null
+    },
+    {
+      "idx": 71,
+      "tool": "start",
+      "arguments": {
+        "label": "agy-01-tracer",
+        "sources": [
+          "runs/run-d16-uat/work/plot-30620.pdf"
+        ]
+      },
+      "envelope": null
+    },
+    {
+      "idx": 74,
+      "tool": "check",
+      "arguments": {
+        "run": "20260909-162008-agy-01-tracer"
+      },
+      "envelope": null
+    },
+    {
+      "idx": 75,
+      "tool": "check",
+      "arguments": {
+        "run": "20260909-162008-agy-01-tracer"
+      },
+      "envelope": null
+    },
+    {
+      "idx": 90,
+      "tool": "pdf_pages",
+      "arguments": {
+        "run": "20260909-162008-agy-01-tracer",
+        "source": "runs/run-d16-uat/work/plot-30620.pdf"
+      },
+      "envelope": null
+    },
+    {
+      "idx": 91,
+      "tool": "pdf_pages",
+      "arguments": {
+        "run": "20260909-162008-agy-01-tracer",
+        "source": "runs/run-d16-uat/work/plot-30620.pdf"
+      },
+      "envelope": null
+    },
+    {
+      "idx": 103,
+      "tool": "pdf_regions",
+      "arguments": {
+        "page": 0,
+        "rect": "32,42.1,198.2,271.3",
+        "run": "20260909-162008-agy-01-tracer",
+        "source": "runs/run-d16-uat/work/plot-30620.pdf"
+      },
+      "envelope": null
+    },
+    {
+      "idx": 103,
+      "tool": "pdf_regions",
+      "arguments": {
+        "page": 0,
+        "rect": "32,42.1,198.2,271.3",
+        "run": "20260909-162008-agy-01-tracer",
+        "source": "runs/run-d16-uat/work/plot-30620.pdf"
+      },
+      "envelope": null
+    },
+    {
+      "idx": 117,
+      "tool": "pdf_calibration_propose",
+      "arguments": {
+        "anchors": "{\"h\": [[153.5, 149.04], [37.75, 149.04]], \"real_distance\": \"10.77\", \"v\": [[153.12, 149.04], [153.0, 179.16]], \"real_delta\": \"2.80\", \"tim\": [153.5, 149.04], \"datum\": [153.5, 149.04], \"datum_elev\": \"305.09\"}",
+        "page": 0,
+        "rect": "32,42.1,198.2,271.3",
+        "run": "20260909-162008-agy-01-tracer",
+        "section": "30660",
+        "source": "runs/run-d16-uat/work/plot-30620.pdf",
+        "station": "Km30+660"
+      },
+      "envelope": null
+    },
+    {
+      "idx": 120,
+      "tool": "host_probe",
+      "arguments": {
+        "run": "20260909-162008-agy-01-tracer"
+      },
+      "envelope": null
+    },
+    {
+      "idx": 121,
+      "tool": "host_probe",
+      "arguments": {
+        "run": "20260909-162008-agy-01-tracer"
+      },
+      "envelope": null
+    },
+    {
+      "idx": 126,
+      "tool": "pending",
+      "arguments": {
+        "run": "20260909-162008-agy-01-tracer"
+      },
+      "envelope": null
+    },
+    {
+      "idx": 127,
+      "tool": "pending",
+      "arguments": {
+        "run": "20260909-162008-agy-01-tracer"
+      },
+      "envelope": null
+    }
+  ]
+}
