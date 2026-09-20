@@ -1037,3 +1037,141 @@ def test_unresolved_predicate_d10_status_from_scores_and_reference(
         {"status": "closed", "version": "synthetic-1", "rows": []},
     )
     _assert_status(kcs_eval.write_report(blocked_run), "EVAL-03", "not_measured")
+
+
+# ---------------------------------------------------------------------------
+# 13-08: the scorer as a measurement instrument on REAL extractor artefacts
+# (CR-01 matching, CR-02 label comparison — 13-VERIFICATION gap 2)
+# ---------------------------------------------------------------------------
+
+#: The id shape `culvert.propose_fields` writes: {sha[:8]}-p{page}-{n}. The
+#: designate path names the same field `f-1`; the two identities do NOT coincide
+#: on the designate -> extract path, which is exactly what CR-01 hid.
+REAL_EXTRACTOR_ID = "14bcd090-p1-1"
+
+#: A correct NON-NUMERIC reading: culvert fills `value` only for numeric tokens,
+#: so the label lives in `raw` and `value` stays empty (CR-02).
+LABEL_C30 = "C30"
+
+
+def _real_id_score_run(tmp_path, group="vector") -> Path:
+    """The CR-01/CR-02 fixture: a LOCKED catalogue whose hold-out gold is the
+    designate-style `f-1` (answered `C30` from the source) beside a PERSISTED
+    proposal whose evidence_id is the `{sha[:8]}-p{page}-{n}` culvert writes.
+
+    Deliberately NOT `_locked_score_run`: that helper plants `evidence_id` equal
+    to `f-1`/`f-2`, which is the identity coincidence that hid CR-01 from the
+    suite. Here the only thing tying the reading to the gold row is the SOURCE and
+    PAGE they share.
+    """
+    from kcs_core.run import sha256_file
+
+    run_dir = _locked_catalog_run(tmp_path)
+    src = _recorded_source(run_dir)
+    catalog_file = run_dir / "eval" / "catalog.json"
+    stored = json.loads(catalog_file.read_text(encoding="utf-8"))
+    stored["sources"] = [
+        {
+            "path": str(src),
+            "sha256": sha256_file(src),
+            "file_type": "PDF",
+            "group": group,
+            "role": "holdout",
+        }
+    ]
+    stored["regions"] = [
+        {
+            "region_id": "r-1",
+            "source": str(src),
+            "page": 1,
+            "group": group,
+            "fields": [
+                {
+                    "field_id": "f-1",
+                    "source": str(src),
+                    "page": 1,
+                    "region": "r-1",
+                    "group": group,
+                    "scored": True,
+                }
+            ],
+        }
+    ]
+    _write_json(catalog_file, stored)
+    _write_json(
+        run_dir / "eval" / "gold.json",
+        {
+            "fields": [
+                {
+                    "field_id": "f-1",
+                    "source": str(src),
+                    "page": "1",
+                    "region": "r-1",
+                    "value": LABEL_C30,
+                    "unit": "",
+                    "component": "",
+                    "notes": "",
+                    "locator": f"{src} | page 1 | r-1",
+                }
+            ]
+        },
+    )
+    locator = {
+        "source": str(src),
+        "page": 1,
+        "space": "unrotated_mediabox",
+        "bbox": ["0", "0", "10", "10"],
+    }
+    _write_json(
+        run_dir / "culvert" / "proposals" / f"{REAL_EXTRACTOR_ID}.json",
+        {
+            "evidence_id": REAL_EXTRACTOR_ID,
+            "raw": LABEL_C30,
+            "value": None,
+            "locator": dict(locator),
+            "status": "proposed",
+            "extractor_original": {
+                "raw": LABEL_C30,
+                "value": None,
+                "locator": dict(locator),
+            },
+        },
+    )
+    return run_dir
+
+
+def test_score_matches_real_extractor_id(tmp_path):
+    """EVAL-02 / CR-01 / D-13: a real extractor evidence_id ({sha[:8]}-p{page}-{n})
+    is matched to the designate-style gold field it belongs to by SOURCE and PAGE —
+    not an identity coincidence. The reading is recorded against `f-1` and covers
+    it, instead of becoming a pile of unmatched extras with exactness 0."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _real_id_score_run(tmp_path)
+    scores = kcs_eval.score(run_dir)
+    group = scores["groups"]["vector"]
+    records = group["records"]
+    assert [record["evidence_id"] for record in records] == [REAL_EXTRACTOR_ID]
+    assert [record["field_id"] for record in records] == ["f-1"]
+    assert "extra_proposal" not in {row["error_class"] for row in scores["errors"]}
+    assert group["coverage"] == "1"
+    assert group["exactness"] == "1"
+
+
+def test_score_label_raw_exact_for_non_numeric(tmp_path):
+    """EVAL-02 / CR-02 / D-02: the matched record is judged on the extractor's
+    ORIGINAL raw — the snapshot `value` is empty for a non-numeric token, so the
+    judgement falls back to `raw` and a correct C30 label is exact, never class
+    `number`."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _real_id_score_run(tmp_path)
+    scores = kcs_eval.score(run_dir)
+    record = scores["groups"]["vector"]["records"][0]
+    assert record["field_id"] == "f-1"
+    assert not record["extractor_original"]["value"]  # culvert: None for a label
+    assert record["reading"] == LABEL_C30  # the judged text is the snapshot raw
+    assert record["error_class"] is None
+    assert record["exact"] is True
+    assert record["manual"] is False
+    assert scores["errors"] == []
