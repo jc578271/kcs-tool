@@ -1471,3 +1471,114 @@ def test_score_groups_without_gold_do_not_vote(tmp_path):
     assert scores["groups"]["scan"]["coverage"] == "0"  # 0 readings of 1 gold field
     assert scores["groups"]["scan"]["exactness"] is None
     assert scores["status"] == "cannot_score"
+
+
+# ---------------------------------------------------------------------------
+# 13-13: the remaining CR-01 — designate gold with a BLANK page, and the real
+# propose_grid cell locator that records no source (EVAL-02, D-13, D-02, D-01)
+# ---------------------------------------------------------------------------
+
+
+def _designate_blank_page_run(tmp_path, group="vector") -> Path:
+    """The remaining-CR-01 fixture: the DESIGNATE-seeded gold shape, whose page is
+    BLANK because `_seed_region` never opened the document, beside the real
+    `{sha[:8]}-p{page}-{n}` proposal an extract writes — which does carry page 1.
+
+    Deliberately NOT `_real_id_score_run`: that helper plants gold `page: 1`, the
+    identity coincidence that hid this hole from the 13-08 suite (WR-06).
+    """
+    from kcs_core.run import sha256_file
+
+    run_dir = _locked_catalog_run(tmp_path)
+    src = _recorded_source(run_dir)
+    catalog_file = run_dir / "eval" / "catalog.json"
+    stored = json.loads(catalog_file.read_text(encoding="utf-8"))
+    stored["sources"] = [
+        {
+            "path": str(src),
+            "sha256": sha256_file(src),
+            "file_type": "PDF",
+            "group": group,
+            "role": "holdout",
+        }
+    ]
+    stored["regions"] = [
+        {
+            "region_id": "r-1",
+            "source": str(src),
+            "page": None,  # _seed_region leaves the page blank, by design
+            "group": group,
+            "fields": [
+                {
+                    "field_id": "f-1",
+                    "source": str(src),
+                    "page": None,
+                    "region": "r-1",
+                    "group": group,
+                    "scored": True,
+                }
+            ],
+        }
+    ]
+    _write_json(catalog_file, stored)
+    _write_json(
+        run_dir / "eval" / "gold.json",
+        {
+            "fields": [
+                {
+                    "field_id": "f-1",
+                    "source": str(src),
+                    "page": "",  # JSON null / empty — never the string "1"
+                    "region": "r-1",
+                    "value": LABEL_C30,
+                    "unit": "",
+                    "component": "",
+                    "notes": "",
+                    "locator": f"{src} | r-1",
+                }
+            ]
+        },
+    )
+    locator = {
+        "source": str(src),
+        "page": 1,
+        "space": "unrotated_mediabox",
+        "bbox": ["0", "0", "10", "10"],
+    }
+    _write_json(
+        run_dir / "culvert" / "proposals" / f"{REAL_EXTRACTOR_ID}.json",
+        {
+            "evidence_id": REAL_EXTRACTOR_ID,
+            "raw": LABEL_C30,
+            "value": None,
+            "locator": dict(locator),
+            "status": "proposed",
+            "extractor_original": {
+                "raw": LABEL_C30,
+                "value": None,
+                "locator": dict(locator),
+            },
+        },
+    )
+    return run_dir
+
+
+def test_score_matches_designate_blank_gold_page(tmp_path):
+    """EVAL-02 / CR-01 / D-13 / D-02: designate-style gold `f-1` — answered C30
+    from the source, page left BLANK by `_seed_region` — matches the real
+    `{sha[:8]}-p1-1` proposal on that same hold-out source. The reading is
+    recorded against `f-1` and covers it, instead of being a pile of unmatched
+    extras with exactness 0."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _designate_blank_page_run(tmp_path)
+    scores = kcs_eval.score(run_dir)
+    group = scores["groups"]["vector"]
+    records = group["records"]
+    assert [record["evidence_id"] for record in records] == [REAL_EXTRACTOR_ID]
+    assert [record["field_id"] for record in records] == ["f-1"]
+    assert "extra_proposal" not in {row["error_class"] for row in scores["errors"]}
+    assert scores["errors"] == []
+    assert group["exactness"] == "1"
+    assert group["coverage"] == "1"
+    assert group["status"] == "measured_pass"
