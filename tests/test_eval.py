@@ -1582,3 +1582,65 @@ def test_score_matches_designate_blank_gold_page(tmp_path):
     assert group["exactness"] == "1"
     assert group["coverage"] == "1"
     assert group["status"] == "measured_pass"
+
+
+def test_score_grid_cell_without_source_is_not_holdout(tmp_path):
+    """EVAL-02 / D-01 / CR-01: the REAL `culvert.propose_grid` cell locator is
+    `{space, page, bbox}` with the source on the GRID record, so a cell whose grid
+    names an outsider path — the KM122 development corpus, never a designated
+    hold-out — must neither enter a group's records nor become an error row. A
+    field proposal that STILL records no source (no grid parent to inherit from)
+    is omitted too: an unattributable reading is not a hold-out extra. The vector
+    C30 pair is untouched."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _designate_blank_page_run(tmp_path)
+    outsider = tmp_path / "KM122-development.pdf"
+    outsider.write_bytes(b"%PDF-1.4 KM122 development corpus (never the hold-out)\n")
+    cell = {
+        "id": "c0",
+        "row": 0,
+        "col": 0,
+        "raw": "99",
+        "value": "99",
+        # culvert.py: the cell locator records space/page/bbox ONLY, no source
+        "locator": {
+            "space": "unrotated_mediabox",
+            "page": 1,
+            "bbox": ["0", "0", "5", "5"],
+        },
+        "status": "ok",
+    }
+    _write_json(
+        run_dir / "culvert" / "grids" / "g-km122.json",
+        {
+            "grid_id": "g-km122",
+            "region_id": "g-km122",
+            "source": str(outsider),  # develop-style outsider: role is not holdout
+            "page": 1,
+            "space": "unrotated_mediabox",
+            "status": "proposed",
+            "cells": [cell],
+            "extractor_original": {"cells": [dict(cell)], "title_row": [], "unit_row": []},
+        },
+    )
+    _write_json(
+        run_dir / "culvert" / "proposals" / "beefcafe-p1-1.json",
+        {
+            "evidence_id": "beefcafe-p1-1",
+            "raw": "7",
+            "value": "7",
+            "status": "proposed",
+            "extractor_original": {"raw": "7", "value": "7"},
+        },
+    )
+
+    scores = kcs_eval.score(run_dir)
+    vector = scores["groups"]["vector"]
+    assert [record["evidence_id"] for record in vector["records"]] == [REAL_EXTRACTOR_ID]
+    assert [record["field_id"] for record in vector["records"]] == ["f-1"]
+    assert scores["groups"]["scan"]["records"] == []
+    assert scores["errors"] == []
+    assert vector["exactness"] == "1"
+    assert vector["coverage"] == "1"
+    assert scores["status"] == "measured_pass"
