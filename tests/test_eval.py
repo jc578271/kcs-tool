@@ -1313,5 +1313,6 @@ def test_score_groups_without_gold_do_not_vote(tmp_path):
 
     scores = kcs_eval.score(run_dir)
     assert scores["groups"]["scan"]["n_gold"] == 1
-    assert scores["groups"]["scan"]["coverage"] is None
+    assert scores["groups"]["scan"]["coverage"] == "0"  # 0 readings of 1 gold field
+    assert scores["groups"]["scan"]["exactness"] is None
     assert scores["status"] == "cannot_score"

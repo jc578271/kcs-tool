@@ -938,6 +938,27 @@ def _reading(record: dict, kind: str, evidence_id, locator=None) -> dict:
     }
 
 
+def _holdout_sources(catalog: dict) -> set[str]:
+    """The designated hold-out source keys of the locked catalogue: the engineer's
+    `sources` MINUS every development-role path. KM122 was used to tune the
+    extractor, so a reading taken from it is never this run's independent sample
+    (EVAL-02, D-01, CR-01, T-13-08-03)."""
+    return {
+        _source_key(record.get("path"))
+        for record in catalog.get("sources") or []
+        if _as_text(record.get("role")) != "development"
+    }
+
+
+def _reading_is_holdout(reading: dict, holdout: set[str]) -> bool:
+    """Only a designated hold-out reading is scored (EVAL-02, D-01, CR-01): a locator
+    naming a path outside the hold-out set is ANOTHER document's evidence and never
+    this run's measurement. A reading that records no path at all (a persisted grid
+    cell) cannot be attributed to the development set either and is kept."""
+    source = _reading_source_key(reading)
+    return not source or source in holdout
+
+
 def _field_readings(run_dir: Path) -> list[dict]:
     """Every persisted FIELD proposal, read through `culvert.load_proposal` — the
     scorer adds no second extractor and reads no document (EVAL-02)."""
@@ -1358,7 +1379,12 @@ def score(run_dir) -> dict:
 
     fields = _critical_fields(run_dir, catalog)
     by_field, by_source, by_region = _group_maps(catalog)
-    readings = _field_readings(run_dir) + _grid_readings(run_dir)
+    holdout = _holdout_sources(catalog)
+    readings = [
+        reading
+        for reading in _field_readings(run_dir) + _grid_readings(run_dir)
+        if _reading_is_holdout(reading, holdout)
+    ]
 
     records_by_group: dict[str, list] = {group: [] for group in GROUPS}
     gold_by_group: dict[str, list] = {group: [] for group in GROUPS}
@@ -1387,7 +1413,10 @@ def score(run_dir) -> dict:
         group: _group_payload(group, records_by_group[group], gold_by_group[group])
         for group in GROUPS
     }
-    scored_groups = [group for group in GROUPS if gold_by_group[group] or records_by_group[group]]
+    # Only a group the locked gold actually covers votes on the overall status: a
+    # gold-empty pile of extras is reported, never a denominator (EVAL-02, D-13,
+    # CR-01), while a group WITH gold and no reading still scores as coverage 0.
+    scored_groups = [group for group in GROUPS if gold_by_group[group]]
     if not scored_groups or any(
         groups[group]["status"] == "cannot_score" for group in scored_groups
     ):
