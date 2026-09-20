@@ -529,6 +529,8 @@ def test_group_split_vector_vs_raster(tmp_path):
         {
             "grid_id": "g-1",
             "region_id": "g-1",
+            # culvert.propose_grid records the source on the GRID, not the cell
+            "source": str(_recorded_source(run_dir)),
             "page": 1,
             "status": "proposed",
             "cells": [cell],

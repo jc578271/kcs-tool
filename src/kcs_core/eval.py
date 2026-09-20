@@ -1040,12 +1040,13 @@ def _holdout_sources(catalog: dict) -> set[str]:
 
 
 def _reading_is_holdout(reading: dict, holdout: set[str]) -> bool:
-    """Only a designated hold-out reading is scored (EVAL-02, D-01, CR-01): a locator
-    naming a path outside the hold-out set is ANOTHER document's evidence and never
-    this run's measurement. A reading that records no path at all (a persisted grid
-    cell) cannot be attributed to the development set either and is kept."""
+    """Only a reading ATTRIBUTABLE to a designated hold-out source is scored
+    (EVAL-02, D-01, CR-01): a locator naming a path outside the hold-out set is
+    ANOTHER document's evidence and never this run's measurement, and a reading
+    that still records no path after the grid inherit (`_grid_readings`) is
+    unattributable — it is OMITTED, never kept as a hold-out extra."""
     source = _reading_source_key(reading)
-    return not source or source in holdout
+    return bool(source) and source in holdout
 
 
 def _field_readings(run_dir: Path) -> list[dict]:
@@ -1063,11 +1064,27 @@ def _field_readings(run_dir: Path) -> list[dict]:
     return out
 
 
+def _inherited_locator(locator, grid: dict) -> dict:
+    """One cell locator with the GRID's source and page copied onto it where the
+    cell records none (EVAL-02, CR-01): `culvert.propose_grid` persists
+    `{space, page, bbox}` on the cell and the source on the grid record, so a grid
+    cell is unattributable without this read-time inherit. The stored grid JSON is
+    never rewritten — nothing here re-points a cell at another document, it only
+    makes the grid's own identity visible to `_reading_is_holdout`."""
+    out = dict(locator) if isinstance(locator, dict) else {}
+    if not _as_text(out.get("source")).strip() and grid.get("source"):
+        out["source"] = grid["source"]
+    if not _as_text(out.get("page")).strip() and grid.get("page") is not None:
+        out["page"] = grid.get("page")
+    return out
+
+
 def _grid_readings(run_dir: Path) -> list[dict]:
     """Every persisted GRID cell as a `table` reading, read through
     `culvert.load_grid` and scored on the grid's `extractor_original` cell
     snapshot when it carries one (the OCR grid path), else on the cell itself
-    (EVAL-02, PDF-02)."""
+    (EVAL-02, PDF-02). The grid's source and page are inherited onto both the cell
+    locator and the snapshot locator through `_inherited_locator`."""
     from kcs_core import culvert
 
     base = Path(run_dir) / "culvert" / "grids"
@@ -1084,10 +1101,13 @@ def _grid_readings(run_dir: Path) -> list[dict]:
         for cell in grid.get("cells") or []:
             cell_id = _as_text(cell.get("id"))
             record = dict(cell)
+            record["locator"] = _inherited_locator(cell.get("locator"), grid)
             record["region_id"] = grid_id
             record["preview_png"] = grid.get("preview_png")
             if cell_id in snapshot:
-                record["extractor_original"] = dict(snapshot[cell_id])
+                original = dict(snapshot[cell_id])
+                original["locator"] = _inherited_locator(original.get("locator"), grid)
+                record["extractor_original"] = original
             out.append(_reading(record, "table", f"{grid_id}:{cell_id}"))
     return out
 
