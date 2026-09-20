@@ -1175,3 +1175,143 @@ def test_score_label_raw_exact_for_non_numeric(tmp_path):
     assert record["exact"] is True
     assert record["manual"] is False
     assert scores["errors"] == []
+
+
+def test_score_ignores_non_holdout_sources(tmp_path):
+    """EVAL-02 / CR-01 / D-01 / T-13-08-03: a proposal whose locator source is not a
+    designated hold-out path never enters the score — not as `extra_proposal`, not
+    as a group record — so another document's reading (the KM122 development set)
+    cannot pollute this run's measurement, nor vote on its status."""
+    from kcs_core import eval as kcs_eval
+
+    run_dir = _real_id_score_run(tmp_path)
+    outsider = tmp_path / "KM122-development.pdf"
+    outsider.write_bytes(b"%PDF-1.4 KM122 development corpus (never the hold-out)\n")
+    locator = {
+        "source": str(outsider),
+        "page": 1,
+        "space": "unrotated_mediabox",
+        "bbox": ["0", "0", "10", "10"],
+    }
+    _write_json(
+        run_dir / "culvert" / "proposals" / "deadbeef-p1-1.json",
+        {
+            "evidence_id": "deadbeef-p1-1",
+            "raw": "99",
+            "value": "99",
+            "locator": dict(locator),
+            "status": "proposed",
+            "extractor_original": {"raw": "99", "value": "99", "locator": dict(locator)},
+        },
+    )
+
+    scores = kcs_eval.score(run_dir)
+    assert [record["evidence_id"] for record in scores["groups"]["vector"]["records"]] == [
+        REAL_EXTRACTOR_ID
+    ]
+    assert all(row["file"] != str(outsider) for row in scores["errors"]), scores["errors"]
+    assert scores["groups"]["vector"]["exactness"] == "1"
+
+
+def test_score_groups_without_gold_do_not_vote(tmp_path):
+    """EVAL-02 / D-13 / CR-01: only groups that HAVE gold fields are scored, so a
+    gold-empty pile of extras cannot set overall `cannot_score` while the measured
+    group would otherwise pass — and a group that has gold and no reading at all is
+    still scored (coverage 0 / n_gold), never silently skipped out of the verdict."""
+    from kcs_core import eval as kcs_eval
+    from kcs_core.run import sha256_file
+
+    run_dir = _real_id_score_run(tmp_path)
+    scan_src = tmp_path / "eval_scan_source.pdf"
+    scan_src.write_bytes(b"%PDF-1.4 synthetic scan hold-out (test fixture)\n")
+    catalog_file = run_dir / "eval" / "catalog.json"
+    stored = json.loads(catalog_file.read_text(encoding="utf-8"))
+    stored["sources"].append(
+        {
+            "path": str(scan_src),
+            "sha256": sha256_file(scan_src),
+            "file_type": "PDF",
+            "group": "scan",
+            "role": "holdout",
+        }
+    )
+    _write_json(catalog_file, stored)
+
+    cell = {
+        "id": "c0",
+        "row": 0,
+        "col": 0,
+        "raw": "12",
+        "value": "12",
+        "locator": {
+            "source": str(scan_src),
+            "page": 1,
+            "space": "unrotated_mediabox",
+            "bbox": ["0", "0", "5", "5"],
+        },
+        "status": "ok",
+    }
+    _write_json(
+        run_dir / "culvert" / "grids" / "g-1.json",
+        {
+            "grid_id": "g-1",
+            "region_id": "g-1",
+            "source": str(scan_src),
+            "page": 1,
+            "status": "proposed",
+            "cells": [cell],
+            "extractor_original": {"cells": [dict(cell)], "title_row": [], "unit_row": []},
+        },
+    )
+
+    scores = kcs_eval.score(run_dir)
+    assert scores["groups"]["scan"]["n_gold"] == 0
+    assert scores["groups"]["scan"]["records"], "the hold-out extras pile is still reported"
+    assert scores["groups"]["scan"]["status"] == "cannot_score"
+    assert scores["groups"]["vector"]["status"] == "measured_pass"
+    assert scores["status"] == "measured_pass"
+
+    # a group that HAS gold and NO reading is still scored (coverage 0 / n_gold):
+    # dropping it from the verdict would let the unmeasured group pass by omission
+    (run_dir / "culvert" / "grids" / "g-1.json").unlink()
+    stored = json.loads(catalog_file.read_text(encoding="utf-8"))
+    stored["regions"].append(
+        {
+            "region_id": "r-2",
+            "source": str(scan_src),
+            "page": 1,
+            "group": "scan",
+            "fields": [
+                {
+                    "field_id": "f-2",
+                    "source": str(scan_src),
+                    "page": 1,
+                    "region": "r-2",
+                    "group": "scan",
+                    "scored": True,
+                }
+            ],
+        }
+    )
+    _write_json(catalog_file, stored)
+    gold_file = run_dir / "eval" / "gold.json"
+    gold = json.loads(gold_file.read_text(encoding="utf-8"))
+    gold["fields"].append(
+        {
+            "field_id": "f-2",
+            "source": str(scan_src),
+            "page": "1",
+            "region": "r-2",
+            "value": "12",
+            "unit": "",
+            "component": "",
+            "notes": "",
+            "locator": f"{scan_src} | page 1 | r-2",
+        }
+    )
+    _write_json(gold_file, gold)
+
+    scores = kcs_eval.score(run_dir)
+    assert scores["groups"]["scan"]["n_gold"] == 1
+    assert scores["groups"]["scan"]["coverage"] is None
+    assert scores["status"] == "cannot_score"
