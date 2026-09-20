@@ -5,16 +5,16 @@ milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 status: executing
-stopped_at: Completed 13-07-PLAN.md
-last_updated: "2026-09-20T04:08:35.243Z"
-last_activity: 2026-09-19
+stopped_at: Completed 13-08-PLAN.md
+last_updated: "2026-09-20T04:58:33.048Z"
+last_activity: 2026-09-20
 last_activity_desc: Phase 13 execution started
-state_head: b0bf02d64202720d2cb0ec39e42e35465edc2d06
+state_head: 5a2ef38efc5e0ff00b34d91af7d155029cdbe3bb
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 44
-  completed_plans: 40
+  completed_plans: 41
   percent: 83
 current_plan: Not started
 ---
@@ -30,10 +30,10 @@ See: .planning/PROJECT.md (updated 2026-09-19)
 
 ## Current Position
 
-Phase: 13 (Independent Acceptance and AGY E2E) — READY TO EXECUTE
+Phase: 13 (Independent Acceptance and AGY E2E) — EXECUTING
 Current Phase: 13
-Status: Ready to execute
-Last activity: 2026-09-19 — Phase 13 execution started
+Status: Executing Phase 13
+Last activity: 2026-09-20 — Phase 13 execution started
 
 Progress: [████████░░] 83% (milestone v1.1)
 
@@ -148,6 +148,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 | Phase 13 P05 | 24 min | 3 tasks | 8 files |
 | Phase 13 P06 | 3 min | 3 tasks | 3 files |
 | Phase 13 P07 | 3 min | 3 tasks | 6 files |
+| Phase 13 P08 | 6 | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -390,6 +391,10 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 13]: 13-07: RESEARCH A1 was refined rather than confirmed — the IDE store's call_mcp_tool steps DO carry an `mcp <server>/<tool>` permission grant (six observed, step_type 38) while every CLI-store kcs call step carries a zero-length permissions blob and no CLI-store blob names mcp at all; the host can record an MCP grant and the IDE host is where it does, which is a capability finding with a real unblock path
 - [Phase 13]: 13-07: ocr_status was run FIRST as Task 3 orders and is ready (pymupdf-bundled-tesseract, vie true, eng true, smoke ok), so the scan gap token is no_independent_scan and NOT ocr_not_ready — the engine and both traineddata packs are present and the missing input is the document; templates/ holds 4 vector PDFs and exactly one raster (a purchase order), and the 82 PNGs under runs/ are tool renders, never a scan substitute (D-06)
 - [Phase 13]: 13-07: requirements mark-complete was NOT run even though requirements.ready-ids reported 3/3 once this plan's SUMMARY landed — named gaps are not host evidence, so AGY-02 and RUN-02 stay pending_host_evidence and EVAL-03 stays not_measured, and all five Phase 13 requirements stay Pending in REQUIREMENTS.md (13-06 precedent, D-10)
+- [Phase 13]: Scorer matches by source+page, not by seeding gold field_id from the extractor id: gold stays the engineer's and production matching never depends on a fixture identity
+- [Phase 13]: An unresolved source+page tie is no match: the reading stays an extra and the gold field stays uncovered rather than being paired by guess
+- [Phase 13]: score() scores only designated hold-out readings (development-role excluded); a reading recording no path at all is unattributable and kept
+- [Phase 13]: scored_groups is the groups the locked gold covers, so a gold-empty extras pile is reported but never votes cannot_score
 
 ### Pending Todos
 
@@ -444,6 +449,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-20T02:19:49.679Z
-Stopped at: Completed 13-07-PLAN.md
+Last session: 2026-09-20T04:58:32.964Z
+Stopped at: Completed 13-08-PLAN.md
 Resume file: None
