@@ -828,6 +828,47 @@ def _source_key(value) -> str:
     return str(Path(text)) if text else ""
 
 
+def _reading_locator(reading: dict) -> dict:
+    """The locator a reading is judged by: the `extractor_original` snapshot's when
+    it recorded one, else the live reading's. A later edit never re-points the
+    score at another document or page (EVAL-02, D-02)."""
+    for candidate in (reading["reading"]["locator"], reading["locator"]):
+        if isinstance(candidate, dict) and candidate:
+            return candidate
+    return {}
+
+
+def _reading_source_key(reading: dict) -> str:
+    """The document a reading came from, in the catalogue's source key form. ''
+    when the reading records no path at all (a persisted grid cell)."""
+    return _source_key(_reading_locator(reading).get("source"))
+
+
+def _is_decimal(text) -> bool:
+    """True when a text is a plain number — the ONLY case where a snapshot `value`
+    may stand in for the reading itself (EVAL-02, CR-02)."""
+    text = _as_text(text).strip()
+    if not text:
+        return False
+    try:
+        Decimal(text)
+    except InvalidOperation:
+        return False
+    return True
+
+
+def _judged_text(reading: dict, field: dict) -> str:
+    """The text the number comparison judges (CR-02, D-02): the snapshot VALUE only
+    when the locked answer and the snapshot value are BOTH numbers, else the
+    snapshot RAW. `culvert._decimal_str` fills `value` only for numeric tokens, so a
+    correct label such as C30 lives in `raw` and an empty `value` is not a number."""
+    snapshot = reading["reading"]
+    value = _as_text(snapshot["value"])
+    if _is_decimal(field["value"]) and _is_decimal(value):
+        return value
+    return _as_text(snapshot["raw"])
+
+
 def _locator_rect(locator) -> str:
     """The rect/cell part of a STRUCTURED locator, else '': a locator nobody
     recorded is never reported as agreed."""
@@ -1079,26 +1120,54 @@ def _candidate_ids(reading: dict) -> list[str]:
 
 def _match_gold(reading: dict, fields: list[dict]) -> dict | None:
     """The ONE gold field this reading identifies, or None (D-13): field id
-    equality first, then an identical STRUCTURED locator. There is no fuzzy match —
-    an unidentified reading is an extra, never a silent hit."""
+    equality first, then an identical STRUCTURED locator, then the source+page the
+    reading was taken from — the identity the designate → extract path actually
+    has (`f-N` gold beside a `{sha[:8]}-p{page}-{n}` proposal, CR-01). There is no
+    fuzzy match: an unidentified reading is an extra, never a silent hit."""
     ids = _candidate_ids(reading)
     for field in fields:
         if field["field_id"] in ids:
             return field
-    rect = _locator_rect(reading["locator"])
-    locator = reading["locator"]
-    page = locator.get("page") if isinstance(locator, dict) else None
+    locator = _reading_locator(reading)
+    rect = _locator_rect(locator)
+    page = locator.get("page")
     if rect:
         for field in fields:
             if field["rect"] and field["rect"] == rect and field["page"] == _as_text(page):
                 return field
-    return None
+    return _match_by_source_page(reading, locator, fields)
+
+
+def _match_by_source_page(reading: dict, locator: dict, fields: list[dict]) -> dict | None:
+    """The gold field a reading shares its source and page with (CR-01), or None.
+
+    When several gold fields sit on that source and page the reading's REGION
+    decides, and a tie that is still unresolved is no match: the reading stays an
+    extra and the gold field stays uncovered rather than being paired by guess."""
+    source = _source_key(locator.get("source"))
+    page = _as_text(locator.get("page")).strip()
+    if not source or not page:
+        return None
+    candidates = [
+        field
+        for field in fields
+        if _source_key(field["source"]) == source and _as_text(field["page"]).strip() == page
+    ]
+    if len(candidates) == 1:
+        return candidates[0]
+    region = _as_text(reading["region_id"]).strip()
+    narrowed = [
+        field for field in candidates if region and _as_text(field["region"]).strip() == region
+    ]
+    return narrowed[0] if len(narrowed) == 1 else None
 
 
 def _mismatch_class(reading: dict, field: dict) -> str | None:
     """The ONE D-11 class of a matched reading: unit, component, row/column, then
     the number itself, then the locator when both sides record one. Exact numeric
-    equality only — no tolerance ever hides a digit error (EVAL-02)."""
+    equality only — no tolerance ever hides a digit error (EVAL-02). The number leg
+    judges `_judged_text`: the snapshot value for numbers, the snapshot raw for a
+    label (CR-02)."""
     if field["unit"] and reading["unit"] and not _same(field["unit"], reading["unit"]):
         return "unit"
     if (
@@ -1114,7 +1183,7 @@ def _mismatch_class(reading: dict, field: dict) -> str | None:
         and (not _same(field["row"], reading["row"]) or not _same(field.get("col"), reading["col"]))
     ):
         return "row_col"
-    if not _same(field["value"], reading["reading"]["value"]):
+    if not _same(field["value"], _judged_text(reading, field)):
         return "number"
     rect = _locator_rect(reading["locator"])
     if field["rect"] and rect and field["rect"] != rect:
