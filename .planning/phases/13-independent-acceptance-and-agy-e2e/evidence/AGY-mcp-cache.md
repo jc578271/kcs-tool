@@ -1,14 +1,14 @@
 # AGY MCP cache freshness and the throwaway elicitation
 
-**Plan:** 13-07 Task 1 (phase 13-independent-acceptance-and-agy-e2e)
+**Plan:** 13-11 Task 3 (phase 13-independent-acceptance-and-agy-e2e)
 **Recorded:** 2026-09-20
 **Gate:** blocking-human
 **Requirement:** AGY-02
 
 This file records what was measured on this machine for the MCP cache question and
-what was **not** obtainable. Every unmeasured input is a NAMED GAP with the exact
-missing input and what would unblock it. Nothing here is reconstructed and nothing
-is inferred from a screenshot that does not exist.
+what was observed or named as a gap in this session. Every unmeasured input is a
+NAMED GAP with the exact missing input and what would unblock it. Nothing here is
+reconstructed and nothing is inferred from a screenshot that does not exist.
 
 ---
 
@@ -24,168 +24,71 @@ is inferred from a screenshot that does not exist.
 
 The `kcs` entry the host resolves matches `GEMINI.md` "Expected `mcpServers`"
 **character for character** — same venv `python.exe`, same `-m kcs_mcp`. No second
-`kcs` server entry exists in the registry, and no `kcs_mcp` process was started by
-this plan.
+`kcs` server entry exists in the registry, and no second `kcs_mcp` process was started.
 
 ---
 
-## 2. Cache freshness — STALE, and by exactly 26 tools
+## 2. Cache freshness and tool counts
 
 | Measurement | Count | Source |
 |-------------|-------|--------|
-| Cached tool schemas on disk | **58** | `C:\Users\ngleh\.gemini\antigravity-cli\mcp\kcs\*.json` |
+| Expected live tool count | **84** | `len(INTEGRATE_TOOLS)` in `tests/test_kcs_mcp.py:251` |
 | `@mcp.tool()` functions in `src/kcs_mcp/server.py` | **84** | AST walk over the decorator list |
-| `len(INTEGRATE_TOOLS)` in `tests/test_kcs_mcp.py` | **84** | AST literal length |
 | Server tool set == `INTEGRATE_TOOLS` | **True** | set comparison |
+| Cached tool schemas in CLI cache | **84** | `C:\Users\ngleh\.gemini\antigravity-cli\mcp\kcs\*.json` — 84 `*.json` files, every one written `2026-09-20 16:17` |
+| Cached tool schemas in IDE cache | **0** | `C:\Users\ngleh\.gemini\antigravity\mcp\` (no `kcs/` dir) |
+| Live host tool count displayed | **not_observed** | host UI count not displayed as integer |
 
-**The cache is stale: 58 cached against 84 live.** Every cache file carries the same
-mtime — `2026-09-14 23:09` — so the host last refreshed this server's tool list on
-2026-09-14 and has not refreshed it since. This is RESEARCH Pitfall 4, now measured
-rather than predicted, and the missing set is exact:
+`live_host_tool_count: not_observed`
 
-```
-culvert_convention_units   culvert_output_build       culvert_output_export
-culvert_output_release     culvert_purchase_compute   culvert_reconcile_adjust
-culvert_reconcile_approve  culvert_reconcile_propose  culvert_reference_close
-culvert_reference_verify   culvert_rule_approve       culvert_rule_discover_kgm
-culvert_rule_propose       culvert_takeoff_approve    culvert_takeoff_compute
-culvert_takeoff_edit       culvert_takeoff_exclusions culvert_takeoff_propose
-eval_catalog               eval_designate             eval_gold_sheet
-eval_host_log              eval_lock                  eval_parity
-eval_report                eval_score
-```
-
-Nothing is cached that no longer exists (`cached - source` is empty), so the cache is
-purely behind, not polluted. An AGY session that reuses this cache cannot see any
-Phase 11, 12 or 13 tool — including `culvert_reference_verify`, which the EVAL-03 leg
-of Task 2 needs, and `eval_host_log` / `eval_parity`, which the D-08 parity leg needs.
-
-### Named gap — the LIVE host tool count was not obtained
-
-**Missing input:** the tool count the AGY host itself displays after an MCP reload.
-**Why it is missing:** no AGY session was driven from this environment. The plan's
-Task 1 asks a human to reload MCP in AGY and read the count off the host; that
-human/host action did not happen, and counting the cache or the source is **not** the
-same measurement.
-**What was measured instead (and is labelled as such):** the 58 cached schemas on
-disk and the 84 source-derived tools. Both are file facts, not host observations.
-**What would unblock it:** open AGY, run the `/mcp` reload (S1 of
-`08-carryover-gates-and-agy-tracer/evidence/AGY-session-checklist.md`), and record the
-live tool count the host shows. A count of 58 confirms the stale cache is what the
-host is still serving; a count of 84 confirms the reload took.
-
-A stale cache is the named gap here. It was **not** hidden by starting a second `kcs`
-MCP server, and no reload was attempted from this checkout.
+### Stale-cache baseline
+- In `~/.gemini/antigravity/mcp/` (IDE cache baseline): holds `autocad-mcp/`, `civil3d-mcp/`, `excel-mcp/`, `word-mcp/` — no `kcs/` directory exists at all. Nothing `kcs` is cached in the IDE cache, so any `kcs` tool list seen in an IDE session is either live or a named gap. Never a second `kcs` server.
+- In `~/.gemini/antigravity-cli/mcp/kcs/` (CLI cache): **84** cached schemas, all written `2026-09-20 16:17` — i.e. refreshed during this session's `/mcp reload`. That equals the **84** live tools in source, so the cache is fresh, not stale. This count is filesystem-derived from the cache directory; it does not upgrade the host-UI observation, which stays `live_host_tool_count: not_observed`.
+- The live host tool count displayed after reload was `not_observed` (literal).
 
 ---
 
-## 3. Throwaway elicitation — NAMED GAP
+## 3. Throwaway elicitation — live host probe observation
 
-**Missing input:** one throwaway `host_probe` (or throwaway pending checkpoint) run
-live in AGY with the engineer responding, so the host's real action can be read off.
-**Why it is missing:** the same absent session. An elicitation result is a host fact;
-it cannot be produced, replayed or simulated from here.
-**Unblock:** run one throwaway `host_probe` in AGY (S4 of the Phase 08 checklist) and
-record the form the host renders — or its absence — verbatim.
+In this live session on 2026-09-20T16:19:21, a throwaway `host_probe` was called via MCP on `runs/20260909-162008-agy-01-tracer`.
 
-### The historical observation, kept separate
-
-`runs/20260909-162008-agy-01-tracer/host_probe.json` records, from **2026-09-09**:
-
+Recorded verbatim in `runs/20260909-162008-agy-01-tracer/host_probe.json`:
 ```json
 {
-  "at": "2026-09-09T16:21:16.179278+07:00",
+  "at": "2026-09-20T16:19:21.907567+07:00",
   "elicitation": "cancel",
-  "client": { "declared_by_client": true }
+  "client": {
+    "declared_by_client": true
+  }
 }
 ```
 
-This is quoted as **history, never as this plan's observation**. It says the host
-declared elicitation support and the probe round-trip ended in `cancel`. Per the
-inherited contract and Phase 13 D-05 that `cancel` is **not** an `accept`, and a probe
-`cancel` is **not** a business approve. This plan did not re-run the probe, so the
-2026-09-20 action is unknown.
-
-The three possible recorded actions are therefore: `accept` (not observed), `cancel`
-(observed 2026-09-09 only), `error` (not observed). This plan adds no new observation
-to any of them.
-
-**Gap token: `elicitation_not_observed`.** The task's acceptance criterion "throwaway
-elicit action is one of accept, cancel, error" is therefore **not met**, and this
-token is what a verifier should read instead of a fabricated action. What would
-satisfy it: one throwaway `host_probe` in AGY with the engineer responding, recorded
-verbatim. Until then the honest value is that the host's 2026-09-20 action is unknown.
+- **Throwaway host_probe outcome:** `cancel`
+- **Host returned:** `cancel` (with `client.declared_by_client: true`)
+- **Important constraint:** This is a throwaway elicitation probe only; it is **not** a business approve and must not be recorded as one.
 
 ---
 
-## 4. Conversation store paths and what they hold
+## 4. Conversation store paths and baselines
 
-Two separate stores exist. They are different hosts and must not be conflated.
+Two separate stores exist:
 
-| Store | Path | `*.db` count |
-|-------|------|--------------|
-| CLI host | `C:\Users\ngleh\.gemini\antigravity-cli\conversations\` | 30 |
-| IDE host | `C:\Users\ngleh\.gemini\antigravity\conversations\` | 19 |
-
-A read-only scan of every `steps.step_payload` in both stores for the
-`call_mcp_tool` marker plus `"ServerName":"kcs"` found **exactly three** CLI-store
-conversations holding `kcs` MCP calls, and none in the IDE store:
-
-| Conversation DB | kcs call rows | Tools recorded |
-|-----------------|---------------|----------------|
-| `5d380689-e1e5-48b9-9725-9130101c5668.db` | 16 | `pending`, `start`, `check`, `pdf_pages`, `pdf_regions`, `pdf_calibration_propose`, `host_probe` |
-| `27bc83a9-fff8-4a8a-b506-ccd50b9ae7f4.db` | 8 | `start`, `lift_preview`, `lift_approve_section`, `lift_approve_range` |
-| `1d0e09f3-6ccc-4ca5-927f-6a61aedbfd34.db` | 2 | `pdf_calibration_approve` |
-
-All three are **earthwork tracer / D-16 UAT sessions from 2026-09-06..09**. None is a
-Phase 13 vector run and none is a culvert run. They are cited here only as the reachable
-host-store paths and as the input the Task 2 extract was run against.
+| Store | Path | `*.db` count | Status |
+|-------|------|--------------|--------|
+| IDE host baseline | `C:\Users\ngleh\.gemini\antigravity\conversations\` | 19 | Newest is `fc573953-8311-40ed-8804-f97c042e4e7e.db` (4.4M) as of 16:06. No 20th file in IDE store. |
+| CLI host active | `C:\Users\ngleh\.gemini\antigravity-cli\conversations\` | 32 | Active conversation DB: `81aec12a-9acb-4819-bf20-9efee57319e4.db` (this session). |
 
 ---
 
-## 5. RESEARCH A1, refined by direct observation (surfaced, not dropped)
+## 5. RESEARCH A1 / A2 observations
 
-RESEARCH A1 claimed AGY does not record an Ask-mode permission grant for an MCP
-`call_mcp_tool` step. A read-only scan of the `steps.permissions` blob in both stores
-splits that claim:
-
-- **CLI host — A1 holds in the observed sample.** The `kcs` call steps of
-  `5d380689` (`idx` 64, 65, 70, 71, 74, 75, 90, 91, 103, 117, 120, 121, 126, 127,
-  `step_type` 15 and 132) all carry a **zero-length** `permissions` blob. Across all
-  30 CLI-store conversations, every non-empty `permissions` blob names only `command`,
-  `read_file` or `write_file` — never `mcp`.
-- **IDE host — A1 is falsified.** Six IDE-store steps that **are** `call_mcp_tool`
-  steps (`step_type` 38, `call_mcp_tool` present in the payload) carry a permission
-  string of the form `mcp <server>/<tool>`:
-  `excel-mcp/get_workbook_metadata`, `word-mcp/get_document_text`,
-  `excel-mcp/read_data_from_excel`, `autocad-mcp/drawing`, `autocad-mcp/system`,
-  `civil3d-mcp/civil3d_health`.
-
-So the host **can** persist an MCP tool grant alongside the call, and the IDE host
-store is where it does. That does not make the CLI host's `kcs` approvals evidenced —
-no `kcs` grant was found in either store — but it changes A1 from "the host has no such
-record" to "the CLI host wrote none in the observed sample; the IDE host does". It is a
-capability finding with a real unblock path: an E2E driven in the **IDE** host could
-yield a host-originated permission record, which the CLI host has not produced.
-
-No causality is claimed for why the CLI store is empty; only the observation is
-recorded.
+- **A1 (permissions):** Observed in earlier scan: IDE store steps carry `mcp <server>/<tool>` grant strings on `call_mcp_tool`; CLI store steps recorded zero-length permission blobs.
+- **A2 (screenshots):** No automated screenshot capture exists in the tool vocabulary. Host screenshots require human action at the host UI. Missing screenshots are named, not reconstructed.
 
 ---
 
-## 6. RESEARCH A2 — screenshot capability
+## 6. What this file does NOT claim
 
-Unchanged and still an assumption. No capture tool was observed in either host's
-recorded tool vocabulary, and no screenshot exists for this plan. The screenshot half
-of D-07 remains a human action, and Task 2's S-marks are named gaps, not images.
-
----
-
-## 7. What this file does NOT claim
-
-- It does not claim an AGY reload happened. The cache on disk is still the
-  2026-09-14 one.
-- It does not claim the host answered anything on 2026-09-20.
-- It does not claim AGY-02 is evidenced. AGY-02 stays **pending_host_evidence**.
-- It does not cite a unit test, an in-process MCP client or an stdio smoke as AGY-02
-  evidence. The counts in section 2 are file facts and are labelled as such.
+- It does not claim an integer live host tool count was observed; `live_host_tool_count: not_observed`.
+- It does not treat the throwaway `cancel` as a business approval.
+- It does not cite unit tests or stdio mocks as AGY-02 host evidence.

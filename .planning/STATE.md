@@ -4,19 +4,19 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
-status: executing
-stopped_at: Completed 13-10-PLAN.md
-last_updated: "2026-09-20T08:41:18.794Z"
+current_plan: Not started
+status: verifying
+stopped_at: Completed 13-11-PLAN.md
+last_updated: "2026-09-20T09:29:57.374Z"
 last_activity: 2026-09-20
 last_activity_desc: Phase 13 execution started
-state_head: e9c650c8e0507ce7e2203486914bc992f1f7879d
+state_head: 91e86e96ae507cdec442da4707c520acd09fdcce
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 44
-  completed_plans: 43
+  completed_plans: 44
   percent: 83
-current_plan: Not started
 ---
 
 # Project State
@@ -32,7 +32,9 @@ See: .planning/PROJECT.md (updated 2026-09-19)
 
 Phase: 13 (Independent Acceptance and AGY E2E) — EXECUTING
 Current Phase: 13
-Status: Executing Phase 13
+Current Plan: 11
+Total Plans in Phase: 11
+Status: Phase complete — ready for verification
 Last activity: 2026-09-20 — Phase 13 execution started
 
 Progress: [████████░░] 83% (milestone v1.1)
@@ -151,6 +153,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 | Phase 13 P08 | 6 | 3 tasks | 2 files |
 | Phase 13 P09 | 2 min | 3 tasks | 3 files |
 | Phase 13 P10 | 6 min | 3 tasks | 1 files |
+| Phase 13 P11 | 37m | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -403,6 +406,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 13]: EVAL-03 stays not_measured (never preparing) on the engineer's explicit still-blocked answer: no named run means no partially-closed reference set exists either
 - [Phase 13]: No KM122 conflict digits were invented, no partial reference was closed, and no culvert_release token was minted; kcs culvert --reference-verify was not called because there is no closed set to verify against
 - [Phase 13]: REQUIREMENTS.md keeps EVAL-03 Pending and requirements mark-complete was not run: ROADMAP SC3 has no honest-negative escape clause, so the waiting label is required and is explicitly not a pass
+- [Phase 13]: 13-11: D-15 resolved as apply-scan — extract_host_log walks forward to the first printable dict with a status key, staying inside the same step's printable list, so the D-08 parity table can read host envelopes (AGY-02, D-15)
+- [Phase 13]: 13-11: requirement_rows derives the D-10 cells from artefacts — AGY-02 from run/eval/host_log.json (pending_host_evidence when present, never measured_pass) and RUN-02 from run/eval/parity.json (measured_pass / pending_host_evidence+diverging_step / not_measured); nothing is inferred from a run id string or a test result (WR-01, D-10)
+- [Phase 13]: 13-11: the live AGY session leaves AGY-02 pending_host_evidence — live_host_tool_count not_observed, this_session_vector no_vector_run, this_session_scan no_independent_scan (OCR is ready, so ocr_not_ready does not apply), diverging_step none; a fresh cache is never restated as a host-displayed tool count (AGY-02, RUN-02, D-05..D-08)
 
 ### Pending Todos
 
@@ -457,6 +463,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-20T08:41:18.705Z
-Stopped at: Completed 13-10-PLAN.md
+Last session: 2026-09-20T09:29:37.428Z
+Stopped at: Completed 13-11-PLAN.md
 Resume file: None
