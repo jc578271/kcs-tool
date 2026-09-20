@@ -5,16 +5,16 @@ milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 status: executing
-stopped_at: Completed 13-09-PLAN.md
-last_updated: "2026-09-20T08:38:29.056Z"
+stopped_at: Completed 13-10-PLAN.md
+last_updated: "2026-09-20T08:41:18.794Z"
 last_activity: 2026-09-20
 last_activity_desc: Phase 13 execution started
-state_head: 41329c75db9166f430535c236c6e77c9cc98d5b1
+state_head: e9c650c8e0507ce7e2203486914bc992f1f7879d
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 44
-  completed_plans: 42
+  completed_plans: 43
   percent: 83
 current_plan: Not started
 ---
@@ -150,6 +150,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 | Phase 13 P07 | 3 min | 3 tasks | 6 files |
 | Phase 13 P08 | 6 | 3 tasks | 2 files |
 | Phase 13 P09 | 2 min | 3 tasks | 3 files |
+| Phase 13 P10 | 6 min | 3 tasks | 1 files |
 
 ## Accumulated Context
 
@@ -399,6 +400,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 13]: A repeat checkpoint is asked fresh: plan 13-09 recorded its own verbatim 'done none' for D-01 and kept the 13-06 none only as a prior-answer history line — agreement is not inheritance
 - [Phase 13]: The dedicated eval run was started with the KM122+000 BVTC PDF as --role development because kcs start requires a source; catalog.sources stays [] so it is provenance only and never a designated hold-out
 - [Phase 13]: With D-01 = none, designate/gold-sheet/lock/score were all skipped and EVAL-01/EVAL-02 stay Pending in REQUIREMENTS.md: a waiting accuracy_not_demonstrated catalogue is not a measured pass (D-10)
+- [Phase 13]: EVAL-03 stays not_measured (never preparing) on the engineer's explicit still-blocked answer: no named run means no partially-closed reference set exists either
+- [Phase 13]: No KM122 conflict digits were invented, no partial reference was closed, and no culvert_release token was minted; kcs culvert --reference-verify was not called because there is no closed set to verify against
+- [Phase 13]: REQUIREMENTS.md keeps EVAL-03 Pending and requirements mark-complete was not run: ROADMAP SC3 has no honest-negative escape clause, so the waiting label is required and is explicitly not a pass
 
 ### Pending Todos
 
@@ -453,6 +457,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-20T08:38:28.969Z
-Stopped at: Completed 13-09-PLAN.md
+Last session: 2026-09-20T08:41:18.705Z
+Stopped at: Completed 13-10-PLAN.md
 Resume file: None
