@@ -5,16 +5,16 @@ milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 status: executing
-stopped_at: Completed 13-05-PLAN.md
-last_updated: "2026-09-19T17:40:19.431Z"
+stopped_at: Completed 13-06-PLAN.md
+last_updated: "2026-09-20T02:05:16.871Z"
 last_activity: 2026-09-19
 last_activity_desc: Phase 13 execution started
-state_head: 86dc956d5d5cba7b272371b107b759b7055e4fdb
+state_head: 79acb7fb06317366f76f8bc3362a773f8b1ec3ac
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 40
-  completed_plans: 38
+  completed_plans: 39
   percent: 83
 current_plan: Not started
 ---
@@ -146,6 +146,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 | Phase 13 P03 | 14 min | 3 tasks | 6 files |
 | Phase 13 P04 | 12 min | 3 tasks | 6 files |
 | Phase 13 P05 | 24 min | 3 tasks | 8 files |
+| Phase 13 P06 | 3 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -378,6 +379,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 13]: The recorded mechanism is an audit key on the artefact, never a datum of the op envelope: op_eval_lock filters human_evidence out of its returned data so the CLI and MCP drivers agree on an identical lock decision (RUN-02, D-08); the block is read back from run/eval/catalog.json
 - [Phase 13]: culvert_scope_approve and culvert_reject were wired too, though not on the plan's must_have list: both already stamp official_provenance on the E2E path and leaving them out left the scope gate and the refusal as the only uncertifiable decisions
 - [Phase 13]: AGY-02 and RUN-02 stay Pending in REQUIREMENTS.md: both are declared by sibling plans 13-06/13-07 which have no SUMMARY yet, so the #2388 shared-ID gate reports 0/2 ready and mark-complete was deliberately not run
+- [Phase 13]: 13-06 D-01 was answered `done none` and honoured: no independent hold-out was designated, no path was invented, and KM122 stays development-only (role development in run.json, catalog.sources stays empty). A waiting checkpoint is the correct result, not a blocker to work around — D-01 is the engineers decision and HOLD-OUT-PLAN.md already records that no independent hold-out exists; the 2 vector + 2 real scan milestone is a recommendation, not a delivery gate
+- [Phase 13]: 13-06 kept the catalogue paused at accuracy_not_demonstrated (version accuracy_not_demonstrated-1bab25f2ba37, sources []) and skipped --designate/--gold-sheet/--lock/--score: an empty catalogue is never locked and no reviewer identity is invented — Locking an unanswered catalogue or scoring a zero denominator would manufacture a version nobody answered; not_measured and accuracy_not_demonstrated are the honest labels
+- [Phase 13]: 13-06 did NOT run requirements mark-complete even though ready-ids reported 2/2 for EVAL-01/EVAL-02: flipping them Complete would claim a measured pass and thresholds no run produced, so both stay Pending (D-10, 13-04 precedent) — The field records which requirements a plan declares, not which are satisfied; missing samples still block closure
 
 ### Pending Todos
 
@@ -391,7 +395,7 @@ None yet.
 - ~~Bằng chứng AGY thật chưa có (CARRY-02)~~: 38 MCP tools và host probe payload đã xác nhận; yêu cầu screenshot AGY host được miễn cho Phase 08 carryover; phiên host AGY E2E sẽ thực hiện trong Phase 13.
 - ~~Lỗi calibration PDF nền (CARRY-03)~~: Đã giải quyết trong Phase 08 (`require_recorded_source`, fail-closed calibration validation, s_h/s_v unreversed).
 - ⚠️ Bộ tham chiếu cống chưa duyệt (CARRY-04): mâu thuẫn KM122 (C30 1043.150/886.076/346.055; đá dăm 83.190/83.20; C25 một/cả hai đầu; kg/m; tập trang) chờ kỹ sư quyết; chưa quyết thì không OFFICIAL.
-- ⚠️ Chưa có hold-out độc lập được duyệt ⇒ EVAL-01/02 ghi `accuracy_not_demonstrated`; Phase 13 chưa hoàn thành. Mốc thu thập 2 vector + 2 scan rõ thật là khuyến nghị, không phải cam kết giao mẫu của người dùng.
+- ⚠️ Chưa có hold-out độc lập được duyệt ⇒ EVAL-01/02 ghi `accuracy_not_demonstrated`; Phase 13 chưa hoàn thành. Mốc thu thập 2 vector + 2 scan rõ thật là khuyến nghị, không phải cam kết giao mẫu của người dùng. **13-06 (2026-09-20): kỹ sư trả lời D-01 là `done none` và xác nhận không đưa file KM122 nào làm hold-out; catalog giữ `accuracy_not_demonstrated`, EVAL-02 `not_measured`, EVAL-01/02 vẫn Pending trong REQUIREMENTS.md.**
 - ~~OCR host (Tesseract + tessdata vie/eng) chưa có trên máy~~: Đã giải quyết trong Phase 10 (10-04) — engine Tesseract bundle trong wheel pymupdf; tessdata_fast vie/eng đã cài per-user qua `ocr --setup --confirm` có xin phép (provenance sha256 trong `%LOCALAPPDATA%/kcs-tool/ocr.json`); `ocr --status` ready + smoke ok. Việc còn mở: thử đọc OCR thật (D-12, kỹ sư chọn vùng nhỏ) và đo chất lượng grouping trên scan BOQ thật (Phase 13).
 
 **Phase 11 (mới, chưa giải):**
@@ -431,6 +435,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-19T17:40:19.354Z
-Stopped at: Completed 13-05-PLAN.md
+Last session: 2026-09-20T02:05:09.576Z
+Stopped at: Completed 13-06-PLAN.md
 Resume file: None
