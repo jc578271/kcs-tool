@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 20
+open_count: 24
 waived_count: 0
 fixed_count: 0
-total_count: 20
-last_updated: 2026-09-19T17:38:26.018Z
+total_count: 24
+last_updated: 2026-09-20T02:20:39.965Z
 ---
 
 # Broken Windows Ledger
@@ -35,6 +35,10 @@ last_updated: 2026-09-19T17:38:26.018Z
 | 18 | 13 | deviation | src/kcs_core/eval.py |  | write_region_image (spec'd helper, tested) is not yet called by write_report: the report links the image each error row already recorded, and 13-07's real runs render clips with it | open |  | 2026-09-19T17:13:01.723Z |  |
 | 19 | 13 | deviation | src/kcs_core/ops.py |  | op_eval_lock keeps the D-05 human_evidence audit key out of the envelope data: echoing it would make the CLI and MCP envelopes differ permanently on an identical lock decision (RUN-02). The block is recorded on run/eval/catalog.json and read back from there. | open |  | 2026-09-19T17:38:25.686Z |  |
 | 20 | 13 | deviation | src/kcs_core/profile.py |  | profile.py and eval.py were not in the plan's files_modified: validate_human_evidence was extracted from official_provenance so the EVAL-01 catalogue lock reuses the ONE guard, and lock_catalog records the block on catalog.json as an audit key outside the hashed identity body. The guard is unchanged, not relaxed. | open |  | 2026-09-19T17:38:26.018Z |  |
+| 21 | 13 | unmet-truth | .planning/phases/13-independent-acceptance-and-agy-e2e/evidence/AGY-vector.md |  | 13-07 Task 2's acceptance criterion 'names a run id' is UNMET in substance: no AGY vector run could be driven, so no id exists. The literal wording is satisfied only by the Phase 08 tracer run the host-log extract came from, which the pack explicitly declines to present as vector coverage. A live AGY vector case is still required for AGY-02. | open |  | 2026-09-20T02:20:38.905Z |  |
+| 22 | 13 | unrun-verify | .planning/phases/13-independent-acceptance-and-agy-e2e/evidence/AGY-mcp-cache.md |  | 13-07 Task 1's acceptance criterion 'throwaway elicit action is one of accept, cancel, error' is UNMET: no host round-trip was observed, so the file records the token elicitation_not_observed and the 2026-09-09 probe cancel is quoted as history only. | open |  | 2026-09-20T02:20:39.246Z |  |
+| 23 | 13 | deviation | src/kcs_core/eval.py |  | 13-07 real-store finding, deliberately UNFIXED pending D-15: extract_host_log returns envelope null on every row because the host payload re-encodes Arguments as a string between the call object and the reply, so objects[position+1] is the arguments, never the envelope. Fix candidate: scan forward for the next printable object carrying a status key. Until this is decided, no host log can feed a D-08 parity table. | open |  | 2026-09-20T02:20:39.608Z |  |
+| 24 | 13 | deviation | .planning/phases/13-independent-acceptance-and-agy-e2e/evidence/AGY-scan.md |  | 13-07 scan case is a named gap (no_independent_scan): D-01 answered none and no real clear scan exists on this machine. No raster twin or PNG render was substituted. ocr_status is ready (vie+eng, smoke ok), so the document is the missing input, not the engine. | open |  | 2026-09-20T02:20:39.965Z |  |
 
 ````json
 [
@@ -291,6 +295,58 @@ last_updated: 2026-09-19T17:38:26.018Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-19T17:38:26.018Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 21,
+    "kind": "unmet-truth",
+    "phase": "13",
+    "file": ".planning/phases/13-independent-acceptance-and-agy-e2e/evidence/AGY-vector.md",
+    "line": null,
+    "description": "13-07 Task 2's acceptance criterion 'names a run id' is UNMET in substance: no AGY vector run could be driven, so no id exists. The literal wording is satisfied only by the Phase 08 tracer run the host-log extract came from, which the pack explicitly declines to present as vector coverage. A live AGY vector case is still required for AGY-02.",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-20T02:20:38.905Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 22,
+    "kind": "unrun-verify",
+    "phase": "13",
+    "file": ".planning/phases/13-independent-acceptance-and-agy-e2e/evidence/AGY-mcp-cache.md",
+    "line": null,
+    "description": "13-07 Task 1's acceptance criterion 'throwaway elicit action is one of accept, cancel, error' is UNMET: no host round-trip was observed, so the file records the token elicitation_not_observed and the 2026-09-09 probe cancel is quoted as history only.",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-20T02:20:39.246Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 23,
+    "kind": "deviation",
+    "phase": "13",
+    "file": "src/kcs_core/eval.py",
+    "line": null,
+    "description": "13-07 real-store finding, deliberately UNFIXED pending D-15: extract_host_log returns envelope null on every row because the host payload re-encodes Arguments as a string between the call object and the reply, so objects[position+1] is the arguments, never the envelope. Fix candidate: scan forward for the next printable object carrying a status key. Until this is decided, no host log can feed a D-08 parity table.",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-20T02:20:39.608Z",
+    "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 24,
+    "kind": "deviation",
+    "phase": "13",
+    "file": ".planning/phases/13-independent-acceptance-and-agy-e2e/evidence/AGY-scan.md",
+    "line": null,
+    "description": "13-07 scan case is a named gap (no_independent_scan): D-01 answered none and no real clear scan exists on this machine. No raster twin or PNG render was substituted. ocr_status is ready (vie+eng, smoke ok), so the document is the missing input, not the engine.",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-20T02:20:39.965Z",
     "resolved_at": null,
     "milestone": "v1.1"
   }

@@ -5,16 +5,16 @@ milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 status: executing
-stopped_at: Completed 13-06-PLAN.md
-last_updated: "2026-09-20T02:05:16.871Z"
+stopped_at: Completed 13-07-PLAN.md
+last_updated: "2026-09-20T02:20:15.440Z"
 last_activity: 2026-09-19
 last_activity_desc: Phase 13 execution started
-state_head: 79acb7fb06317366f76f8bc3362a773f8b1ec3ac
+state_head: 084699532fc366fc0629e9df056f762bad3f317d
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 40
-  completed_plans: 39
+  completed_plans: 40
   percent: 83
 current_plan: Not started
 ---
@@ -147,6 +147,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 | Phase 13 P04 | 12 min | 3 tasks | 6 files |
 | Phase 13 P05 | 24 min | 3 tasks | 8 files |
 | Phase 13 P06 | 3 min | 3 tasks | 3 files |
+| Phase 13 P07 | 3 min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -382,6 +383,13 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 13]: 13-06 D-01 was answered `done none` and honoured: no independent hold-out was designated, no path was invented, and KM122 stays development-only (role development in run.json, catalog.sources stays empty). A waiting checkpoint is the correct result, not a blocker to work around — D-01 is the engineers decision and HOLD-OUT-PLAN.md already records that no independent hold-out exists; the 2 vector + 2 real scan milestone is a recommendation, not a delivery gate
 - [Phase 13]: 13-06 kept the catalogue paused at accuracy_not_demonstrated (version accuracy_not_demonstrated-1bab25f2ba37, sources []) and skipped --designate/--gold-sheet/--lock/--score: an empty catalogue is never locked and no reviewer identity is invented — Locking an unanswered catalogue or scoring a zero denominator would manufacture a version nobody answered; not_measured and accuracy_not_demonstrated are the honest labels
 - [Phase 13]: 13-06 did NOT run requirements mark-complete even though ready-ids reported 2/2 for EVAL-01/EVAL-02: flipping them Complete would claim a measured pass and thresholds no run produced, so both stay Pending (D-10, 13-04 precedent) — The field records which requirements a plan declares, not which are satisfied; missing samples still block closure
+- [Phase 13]: 13-07: the live AGY vector walk, its S1-S5 host screenshots and its run-level CLI parity table were NOT produced and are recorded as the named gaps no_vector_run and no_parity_table; the one real host-log extract was pulled from the Phase 08 AGY tracer conversation (2026-09-09) and is labelled as that session everywhere it appears, never as vector coverage — D-01 was answered `none`, so no sample was substituted, no raster twin or PNG render was promoted, and no run id was minted to fill the criterion
+- [Phase 13]: 13-07: the AGY MCP cache is measurably stale — 58 cached schemas all dated 2026-09-14 23:09 against 84 @mcp.tool() functions whose set equals INTEGRATE_TOOLS exactly, with the 26 missing names enumerated (every Phase 11/12/13 tool, including culvert_reference_verify, eval_host_log and eval_parity); an AGY session must reload MCP before either E2E case can be driven, and no second kcs server was started to work around it
+- [Phase 13]: 13-07: extract_host_log returns envelope null on every row of a real store because the host payload re-encodes Arguments as a STRING between the call object and the returned reply, so objects[position+1] is the arguments, not the envelope; the envelope is genuinely present in the payload (observed verbatim in a sibling conversation). The fix candidate — scan forward for the next printable object carrying a status key — was deliberately NOT applied and stops for D-15, because it changes an input to an acceptance run
+- [Phase 13]: 13-07: the CLI parity table was deliberately not built from the reachable host log: its MCP-side envelopes are all null, so any table would report a divergence manufactured by the extract gap while looking like a driver disagreement, and a replay that re-executed commands could mint a second approval (RUN-02, D-08)
+- [Phase 13]: 13-07: RESEARCH A1 was refined rather than confirmed — the IDE store's call_mcp_tool steps DO carry an `mcp <server>/<tool>` permission grant (six observed, step_type 38) while every CLI-store kcs call step carries a zero-length permissions blob and no CLI-store blob names mcp at all; the host can record an MCP grant and the IDE host is where it does, which is a capability finding with a real unblock path
+- [Phase 13]: 13-07: ocr_status was run FIRST as Task 3 orders and is ready (pymupdf-bundled-tesseract, vie true, eng true, smoke ok), so the scan gap token is no_independent_scan and NOT ocr_not_ready — the engine and both traineddata packs are present and the missing input is the document; templates/ holds 4 vector PDFs and exactly one raster (a purchase order), and the 82 PNGs under runs/ are tool renders, never a scan substitute (D-06)
+- [Phase 13]: 13-07: requirements mark-complete was NOT run even though requirements.ready-ids reported 3/3 once this plan's SUMMARY landed — named gaps are not host evidence, so AGY-02 and RUN-02 stay pending_host_evidence and EVAL-03 stays not_measured, and all five Phase 13 requirements stay Pending in REQUIREMENTS.md (13-06 precedent, D-10)
 
 ### Pending Todos
 
@@ -395,7 +403,7 @@ None yet.
 - ~~Bằng chứng AGY thật chưa có (CARRY-02)~~: 38 MCP tools và host probe payload đã xác nhận; yêu cầu screenshot AGY host được miễn cho Phase 08 carryover; phiên host AGY E2E sẽ thực hiện trong Phase 13.
 - ~~Lỗi calibration PDF nền (CARRY-03)~~: Đã giải quyết trong Phase 08 (`require_recorded_source`, fail-closed calibration validation, s_h/s_v unreversed).
 - ⚠️ Bộ tham chiếu cống chưa duyệt (CARRY-04): mâu thuẫn KM122 (C30 1043.150/886.076/346.055; đá dăm 83.190/83.20; C25 một/cả hai đầu; kg/m; tập trang) chờ kỹ sư quyết; chưa quyết thì không OFFICIAL.
-- ⚠️ Chưa có hold-out độc lập được duyệt ⇒ EVAL-01/02 ghi `accuracy_not_demonstrated`; Phase 13 chưa hoàn thành. Mốc thu thập 2 vector + 2 scan rõ thật là khuyến nghị, không phải cam kết giao mẫu của người dùng. **13-06 (2026-09-20): kỹ sư trả lời D-01 là `done none` và xác nhận không đưa file KM122 nào làm hold-out; catalog giữ `accuracy_not_demonstrated`, EVAL-02 `not_measured`, EVAL-01/02 vẫn Pending trong REQUIREMENTS.md.**
+- ⚠️ Chưa có hold-out độc lập được duyệt ⇒ EVAL-01/02 ghi `accuracy_not_demonstrated`; Phase 13 chưa hoàn thành. Mốc thu thập 2 vector + 2 scan rõ thật là khuyến nghị, không phải cam kết giao mẫu của người dùng. **13-06 (2026-09-20): kỹ sư trả lời D-01 là `done ` và xác nhận không đưa file KM122 nào làm hold-out; catalog giữ `accuracy_not_demonstrated`, EVAL-02 `not_measured`, EVAL-01/02 vẫn Pending trong REQUIREMENTS.md.**
 - ~~OCR host (Tesseract + tessdata vie/eng) chưa có trên máy~~: Đã giải quyết trong Phase 10 (10-04) — engine Tesseract bundle trong wheel pymupdf; tessdata_fast vie/eng đã cài per-user qua `ocr --setup --confirm` có xin phép (provenance sha256 trong `%LOCALAPPDATA%/kcs-tool/ocr.json`); `ocr --status` ready + smoke ok. Việc còn mở: thử đọc OCR thật (D-12, kỹ sư chọn vùng nhỏ) và đo chất lượng grouping trên scan BOQ thật (Phase 13).
 
 **Phase 11 (mới, chưa giải):**
@@ -417,6 +425,7 @@ None yet.
 **v1 (lịch sử, giữ nguyên):**
 
 - ⚠️ [Phase 5, deferred] 05-REVIEW warnings: failed `--pdf` leaves staged PDF and `--approve-pdf` picks newest by mtime (WR-04); D-07 `--template` explicit path keeps donor data in unmapped regions (WR-03); non-numeric remaining fields raise raw exceptions. Documented as accepted risks in 05-SECURITY.md.
+- [Phase 13] AGY-02/RUN-02 stay pending_host_evidence after 13-07: no live AGY session was driven, so the vector case, the scan case, the S1-S5 host screenshots and the run-level CLI parity table are all named gaps (no_vector_run / no_parity_table / no_independent_scan). The kcs MCP cache is stale (58 vs 84 tools) and must be reloaded before either case can be driven. The envelope:null extract finding needs a D-15 decision before any src change.
 
 ### Quick Tasks Completed
 
@@ -435,6 +444,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-20T02:05:09.576Z
-Stopped at: Completed 13-06-PLAN.md
+Last session: 2026-09-20T02:19:49.679Z
+Stopped at: Completed 13-07-PLAN.md
 Resume file: None
