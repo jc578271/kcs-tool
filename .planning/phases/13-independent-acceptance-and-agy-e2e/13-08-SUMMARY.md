@@ -21,7 +21,7 @@ affects: [13-09-lock-and-score, EVAL-02, verify-work]
 actuals:
   tokens: 4000
   tasks: 3
-  commits: 4
+  commits: 7
   plan_head_before: 0a47a49157bbd45b20d4acbb1148961aa84e385d
 
 tech-stack:
@@ -129,7 +129,9 @@ Each task was committed atomically (TDD tasks carry a RED then a GREEN commit, p
    - `d4d8d69` (feat) — GREEN: `_holdout_sources`/`_reading_is_holdout` filter, gold-covered `scored_groups`
 3. **Task 3: Keep the existing synthetic scorer suite green** — verification only, no source change required (see "Issues Encountered")
 
-**Plan metadata:** _(docs commit, this SUMMARY)_
+**Plan metadata:** `5a2ef38` (docs: this SUMMARY) and `845b7da` (docs: STATE.md, ROADMAP.md, state.json)
+
+`actuals.commits: 7` is the count this plan lands after those metadata commits — `git rev-list --count 0a47a49157bbd45b20d4acbb1148961aa84e385d..HEAD`, the base read from the persisted ledger at `$(git rev-parse --git-dir)/gsd-plan-head-before-13-08` rather than narrated (same convention as 13-07). The six commits above are the task + metadata commits; the seventh is this correction to the measured count itself.
 
 ## Files Created/Modified
 
