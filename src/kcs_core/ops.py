@@ -4183,7 +4183,12 @@ def op_eval_parity(run: str) -> dict:
     status/data/errors/checkpoints — a divergence is `paused` with the step named,
     and a missing or stale list pauses with the path it expected rather than
     reporting a comparison that never happened. This op replays nothing: it reads
-    what was recorded, so it can never mint a second approval."""
+    what was recorded, so it can never mint a second approval.
+
+    The compared table is persisted to `run/eval/parity.json` (WR-01): that file
+    is the artefact the D-10 RUN-02 cell is derived from. A missing-list pause
+    writes nothing — an absent file leaves RUN-02 `not_measured` rather than
+    recording a comparison that never happened."""
     run_dir = resolve_run(run)
     try:
         status = verify_sources(run_dir)
@@ -4214,12 +4219,19 @@ def op_eval_parity(run: str) -> dict:
         )
     table = kcs_eval.parity_table(lists["cli"], lists["mcp"])
     diverging = next((step for step in table["steps"] if not step["match"]), None)
+    try:
+        kcs_eval.write_parity_table(run_dir, table)
+    except (EvalError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
     return envelope(
         "ok" if table["match"] else "paused",
         data=table,
         artifacts=[
             str(kcs_eval.steps_path(run_dir, "cli")),
             str(kcs_eval.steps_path(run_dir, "mcp")),
+            str(kcs_eval.parity_path(run_dir)),
         ],
         checkpoints=(
             []

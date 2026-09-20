@@ -309,7 +309,13 @@ def requirement_rows(run_dir) -> list[dict]:
     ever cited as evidence (D-10). A missing catalog.json IS the empty-hold-out
     case, and the EVAL-02/EVAL-03 cells are DERIVED from this run's own artefacts
     (scores.json and the release gate) rather than left at the 13-01 tracer
-    value."""
+    value.
+
+    The AGY-02 and RUN-02 cells are derived the same way (WR-01): AGY-02 from
+    `run/eval/host_log.json`, RUN-02 from the `run/eval/parity.json` that
+    op_eval_parity persists. The host-log extract is `pending_host_evidence` and
+    NEVER `measured_pass` — the existence of an extract is not a live AGY case
+    (D-10, T-13-11-03)."""
     run_dir = Path(run_dir)
     stored = _load_json(catalog_path(run_dir)) or {}
     catalog_status = str(stored.get("status") or "accuracy_not_demonstrated")
@@ -317,7 +323,7 @@ def requirement_rows(run_dir) -> list[dict]:
     blockers = list(stored.get("blockers") or [])
     if label == "accuracy_not_demonstrated" and not blockers:
         blockers = [_NO_HOLD_OUT]
-    rows = [
+    return [
         {
             "id": "EVAL-01",
             "status": label,
@@ -329,17 +335,81 @@ def requirement_rows(run_dir) -> list[dict]:
         },
         _score_row(run_dir),
         _reference_row(run_dir),
+        _host_log_row(run_dir),
+        _parity_row(run_dir),
     ]
-    for req in REQUIREMENT_IDS[3:]:
-        rows.append(
-            {
-                "id": req,
-                "status": "not_measured",
-                "evidence": "no measurement recorded yet by this run's artefacts",
-                "blockers": ["-"],
-            }
-        )
-    return rows
+
+
+def _host_log_row(run_dir: Path) -> dict:
+    """The D-10 AGY-02 row: this run's host-log extract, and only its existence.
+
+    An extract at `run/eval/host_log.json` is `pending_host_evidence` whatever it
+    holds — even zero `call_mcp_tool` rows: the extract proves the host's own call
+    record was REACHABLE, not that a live AGY case ran with host screenshots and a
+    CLI parity table. It is never `measured_pass` (WR-01, AGY-02, D-10,
+    T-13-11-03). A run with no extract measured nothing."""
+    extract = _load_json(host_log_path(run_dir))
+    if extract is None:
+        return {
+            "id": "AGY-02",
+            "status": "not_measured",
+            "evidence": (
+                "no run/eval/host_log.json: this run recorded no host-log extract"
+            ),
+            "blockers": ["-"],
+        }
+    return {
+        "id": "AGY-02",
+        "status": "pending_host_evidence",
+        "evidence": (
+            f"run/eval/host_log.json: extraction_kind "
+            f"{_as_text(extract.get('extraction_kind')) or 'none'}, "
+            f"{len(extract.get('rows') or [])} row(s)"
+        ),
+        "blockers": [
+            "the host-log extract is not acceptance: a live AGY case with host "
+            "screenshots and its CLI parity table is still outstanding (AGY-02, D-10)"
+        ],
+    }
+
+
+def _parity_row(run_dir: Path) -> dict:
+    """The D-10 RUN-02 row: the D-08 step parity table op_eval_parity persisted.
+
+    The TABLE decides the cell, never a total: equal steps are `measured_pass`, a
+    divergence stays `pending_host_evidence` with the FIRST diverging step named in
+    the blockers, and a run that compared nothing is `not_measured` (WR-01, RUN-02,
+    D-10)."""
+    table = _load_json(parity_path(run_dir))
+    if table is None:
+        return {
+            "id": "RUN-02",
+            "status": "not_measured",
+            "evidence": (
+                "no run/eval/parity.json: this run compared no cli/mcp step lists"
+            ),
+            "blockers": ["-"],
+        }
+    if table.get("match"):
+        return {
+            "id": "RUN-02",
+            "status": "measured_pass",
+            "evidence": (
+                f"run/eval/parity.json: {table.get('n_steps')} step(s) agree between "
+                "the cli and mcp drivers"
+            ),
+            "blockers": ["-"],
+        }
+    diverging = _as_text(table.get("diverging_step")) or "unknown"
+    return {
+        "id": "RUN-02",
+        "status": "pending_host_evidence",
+        "evidence": (
+            f"run/eval/parity.json: the drivers diverge at step {diverging} "
+            f"({table.get('n_steps')} step(s) compared)"
+        ),
+        "blockers": [f"diverging_step: {diverging}"],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1638,6 +1708,12 @@ def host_log_path(run_dir) -> Path:
     return Path(run_dir) / "eval" / "host_log.json"
 
 
+def parity_path(run_dir) -> Path:
+    """run/eval/parity.json — the D-08 step parity table op_eval_parity persisted,
+    and the artefact the D-10 RUN-02 cell is derived from (WR-01)."""
+    return Path(run_dir) / "eval" / "parity.json"
+
+
 def steps_path(run_dir, driver: str) -> Path:
     """run/eval/{driver}_steps.json — one driver's recorded step list (D-08)."""
     return Path(run_dir) / "eval" / f"{driver}_steps.json"
@@ -1681,6 +1757,21 @@ def _json_objects(text: str) -> list[dict]:
     return objects
 
 
+def _first_status_object(objects: list[dict], start: int) -> dict | None:
+    """The FIRST printable object at or after `start` that carries a `status` key,
+    or None (D-15, apply-scan).
+
+    The AGY payload re-encodes `Arguments` as its own object between the call and
+    the returned envelope, so the object adjacent to the call is usually NOT the
+    envelope (13-07 `AGY-vector.md` §2a). The scan takes the first status dict
+    only — it never walks past one status object to a later one — so a step's own
+    envelope can never be displaced by a neighbouring step's."""
+    for candidate in objects[start:]:
+        if "status" in candidate:
+            return candidate
+    return None
+
+
 def extract_host_log(host_db, out_path) -> Path:
     """Extract the host's OWN record of the MCP calls it made (AGY-02, D-07).
 
@@ -1692,11 +1783,14 @@ def extract_host_log(host_db, out_path) -> Path:
     `printable_string_not_schema_stable`, because that is what it is.
 
     A row is `{idx, tool, arguments, envelope}`: the tool the host called, the
-    arguments it passed and the envelope it got back (for the AGY line shape, the
-    next printable object of the same step). The result is written as a NEW JSON
-    artefact at `out_path`, hashed by `db_sha256` so the extract points at the
-    exact database bytes it read. Copying a live store into the run is the
-    caller's job (13-07); this function only reads the file it is given."""
+    arguments it passed and the envelope it got back. The envelope is the first
+    printable object of that same step carrying a `status` key, at or after the
+    call object (D-15, apply-scan): the adjacent object is where a real payload
+    re-encodes `Arguments`, so an adjacent-only lookup left every real row with a
+    `null` envelope. The result is written as a NEW JSON artefact at `out_path`,
+    hashed by `db_sha256` so the extract points at the exact database bytes it
+    read. Copying a live store into the run is the caller's job (13-07); this
+    function only reads the file it is given."""
     import sqlite3
 
     from kcs_core.dossier import _write_json_atomic
@@ -1722,9 +1816,8 @@ def extract_host_log(host_db, out_path) -> Path:
                 if not tool:
                     continue
                 envelope = obj.get("envelope")
-                if envelope is None and position + 1 < len(objects):
-                    following = objects[position + 1]
-                    envelope = following if "status" in following else None
+                if envelope is None:
+                    envelope = _first_status_object(objects, position + 1)
                 rows.append(
                     {
                         "idx": int(idx),
@@ -1829,6 +1922,21 @@ def parity_table(left, right) -> dict:
         "n_steps": len(steps),
         "steps": steps,
     }
+
+
+def write_parity_table(run_dir, table) -> Path:
+    """Persist a computed D-08 parity table to `run/eval/parity.json` (WR-01,
+    RUN-02).
+
+    This is the artefact the D-10 RUN-02 cell is derived from, so it is written
+    from the table that was just compared — never reconstructed from a report —
+    and `match`, `diverging_step`, `n_steps` and every step row are stored exactly
+    as the comparison produced them. Persisting a table is not a measurement of
+    anything by itself: it records what the two drivers did."""
+    from kcs_core.dossier import _write_json_atomic
+
+    run_dir = Path(run_dir)
+    return _write_json_atomic(require_run_artifact(run_dir, parity_path(run_dir)), table)
 
 
 # ---------------------------------------------------------------------------

@@ -811,6 +811,128 @@ def test_parity_table_names_diverging_step():
 
 
 # ---------------------------------------------------------------------------
+# 13-11 Task 2 (WR-01): the D-10 AGY-02 / RUN-02 cells follow the artefacts
+# ---------------------------------------------------------------------------
+
+
+def test_requirement_rows_agy_from_host_log(tmp_path):
+    """WR-01 / AGY-02 / D-10: the AGY-02 cell follows run/eval/host_log.json. An
+    extract that exists — even one carrying ZERO call_mcp_tool rows — is
+    `pending_host_evidence`, never `measured_pass`: the extract proves the host log
+    was reachable, not that a live AGY case ran. A run with no extract is
+    `not_measured`."""
+    from kcs_core import eval as kcs_eval
+
+    absent = _eval_run(tmp_path / "absent")
+    row = next(r for r in kcs_eval.requirement_rows(absent) if r["id"] == "AGY-02")
+    assert row["status"] == "not_measured", row
+    assert "host_log.json" in row["evidence"], row
+
+    empty = _eval_run(tmp_path / "empty")
+    _write_json(empty / "eval" / "host_log.json", {"rows": []})
+    row = next(r for r in kcs_eval.requirement_rows(empty) if r["id"] == "AGY-02")
+    assert row["status"] == "pending_host_evidence", row
+    assert "host_log.json" in row["evidence"], row
+    assert row["status"] != "measured_pass", "an extract is never AGY-02 acceptance"
+
+    # a real extract still does not make AGY-02 a pass: the host screenshots and
+    # the live case are the missing half (13-11 Task 3)
+    filled = _eval_run(tmp_path / "filled")
+    _write_json(
+        filled / "eval" / "host_log.json",
+        {
+            "extraction_kind": "printable_string_not_schema_stable",
+            "db_sha256": "0" * 64,
+            "rows": [{"idx": 1, "tool": "host_probe", "arguments": {}, "envelope": None}],
+        },
+    )
+    row = next(r for r in kcs_eval.requirement_rows(filled) if r["id"] == "AGY-02")
+    assert row["status"] == "pending_host_evidence", row
+    assert "printable_string_not_schema_stable" in row["evidence"], row
+    assert row["status"] != "measured_pass", row
+
+
+def test_requirement_rows_run02_from_parity(tmp_path):
+    """WR-01 / RUN-02 / D-10: the RUN-02 cell follows run/eval/parity.json, which
+    op_eval_parity writes on the compared-lists path. Equal tables are
+    `measured_pass`; a named divergence is `pending_host_evidence` with the
+    diverging step in the blockers; no file is `not_measured`."""
+    from kcs_core import eval as kcs_eval, ops
+
+    run_dir = _eval_run(tmp_path)
+    row = next(r for r in kcs_eval.requirement_rows(run_dir) if r["id"] == "RUN-02")
+    assert row["status"] == "not_measured", row
+    assert "parity.json" in row["evidence"], row
+
+    (run_dir / "eval").mkdir(parents=True, exist_ok=True)
+    steps = [
+        {"step": 1, "name": "eval_catalog", "envelope": {"status": "paused", "errors": []}},
+        {"step": 2, "name": "eval_report", "envelope": {"status": "ok", "errors": []}},
+    ]
+    (run_dir / "eval" / "cli_steps.json").write_text(
+        json.dumps(steps, ensure_ascii=False), encoding="utf-8"
+    )
+    (run_dir / "eval" / "mcp_steps.json").write_text(
+        json.dumps(
+            [dict(steps[0]), {**steps[1], "envelope": {"status": "error", "errors": ["boom"]}}],
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    diverged = ops.op_eval_parity(str(run_dir))
+    assert diverged["data"]["diverging_step"] == "eval_report", diverged
+    assert (run_dir / "eval" / "parity.json").is_file(), "the op persists the table"
+
+    row = next(r for r in kcs_eval.requirement_rows(run_dir) if r["id"] == "RUN-02")
+    assert row["status"] == "pending_host_evidence", row
+    assert any("eval_report" in blocker for blocker in row["blockers"]), row
+
+    # the same recorded pair once it agrees is the measured pass
+    (run_dir / "eval" / "mcp_steps.json").write_text(
+        json.dumps(steps, ensure_ascii=False), encoding="utf-8"
+    )
+    agreed = ops.op_eval_parity(str(run_dir))
+    assert agreed["data"]["match"] is True, agreed
+    row = next(r for r in kcs_eval.requirement_rows(run_dir) if r["id"] == "RUN-02")
+    assert row["status"] == "measured_pass", row
+
+
+def test_host_log_scans_forward_for_status(tmp_path):
+    """AGY-02 / D-15 (apply-scan): a real host payload re-encodes Arguments between
+    the call object and the returned envelope, so the envelope is the FIRST
+    following object carrying a `status` key — in particular the object that sits
+    between them is skipped, and the scan stays inside this step's own objects."""
+    import sqlite3
+
+    from kcs_core import eval as kcs_eval
+
+    call = (
+        b'call_1739852 | call_mcp_tool | {"Arguments":{"run":"20260909-162008-agy-01-tracer"},'
+        b'"ServerName":"kcs","ToolName":"host_probe","toolSummary":"Call kcs host_probe tool"}'
+    )
+    re_encoded = b'{"label": "agy-01-tracer", "sources": ["runs/run-d16-uat/work/plot-30620.pdf"]}'
+    envelope = (
+        b'{"status": "ok", "data": null, "artifacts": ["host_probe.json"], '
+        b'"checkpoints": [], "errors": []}'
+    )
+    db = tmp_path / "conversations.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_payload BLOB)")
+    conn.execute(
+        "INSERT INTO steps (idx, step_payload) VALUES (?, ?)",
+        (7, b"\x08\x80\x01" + call + b"\x12\x24" + re_encoded + b"\x12\x24" + envelope),
+    )
+    conn.commit()
+    conn.close()
+
+    out = Path(kcs_eval.extract_host_log(db, tmp_path / "host_log.json"))
+    rows = json.loads(out.read_text(encoding="utf-8"))["rows"]
+    assert [(row["idx"], row["tool"]) for row in rows] == [(7, "host_probe")]
+    assert rows[0]["arguments"] == {"run": "20260909-162008-agy-01-tracer"}
+    assert rows[0]["envelope"]["status"] == "ok", rows[0]
+
+
+# ---------------------------------------------------------------------------
 # 13-04 Task 1: grouped error rows, region PNGs, evidence links
 # ---------------------------------------------------------------------------
 
