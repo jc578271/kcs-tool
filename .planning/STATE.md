@@ -5,16 +5,16 @@ milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 status: executing
-stopped_at: Completed 13-08-PLAN.md
-last_updated: "2026-09-20T04:58:33.048Z"
+stopped_at: Completed 13-09-PLAN.md
+last_updated: "2026-09-20T08:38:29.056Z"
 last_activity: 2026-09-20
 last_activity_desc: Phase 13 execution started
-state_head: 5a2ef38efc5e0ff00b34d91af7d155029cdbe3bb
+state_head: 41329c75db9166f430535c236c6e77c9cc98d5b1
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 44
-  completed_plans: 41
+  completed_plans: 42
   percent: 83
 current_plan: Not started
 ---
@@ -149,6 +149,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 | Phase 13 P06 | 3 min | 3 tasks | 3 files |
 | Phase 13 P07 | 3 min | 3 tasks | 6 files |
 | Phase 13 P08 | 6 | 3 tasks | 2 files |
+| Phase 13 P09 | 2 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -395,6 +396,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 13]: An unresolved source+page tie is no match: the reading stays an extra and the gold field stays uncovered rather than being paired by guess
 - [Phase 13]: score() scores only designated hold-out readings (development-role excluded); a reading recording no path at all is unattributable and kept
 - [Phase 13]: scored_groups is the groups the locked gold covers, so a gold-empty extras pile is reported but never votes cannot_score
+- [Phase 13]: A repeat checkpoint is asked fresh: plan 13-09 recorded its own verbatim 'done none' for D-01 and kept the 13-06 none only as a prior-answer history line — agreement is not inheritance
+- [Phase 13]: The dedicated eval run was started with the KM122+000 BVTC PDF as --role development because kcs start requires a source; catalog.sources stays [] so it is provenance only and never a designated hold-out
+- [Phase 13]: With D-01 = none, designate/gold-sheet/lock/score were all skipped and EVAL-01/EVAL-02 stay Pending in REQUIREMENTS.md: a waiting accuracy_not_demonstrated catalogue is not a measured pass (D-10)
 
 ### Pending Todos
 
@@ -449,6 +453,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-20T04:58:32.964Z
-Stopped at: Completed 13-08-PLAN.md
+Last session: 2026-09-20T08:38:28.969Z
+Stopped at: Completed 13-09-PLAN.md
 Resume file: None
