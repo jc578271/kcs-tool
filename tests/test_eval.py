@@ -897,6 +897,39 @@ def test_requirement_rows_run02_from_parity(tmp_path):
     assert row["status"] == "measured_pass", row
 
 
+def test_requirement_rows_run02_empty_steps_not_measured(tmp_path):
+    """RUN-02 / CR-03 / D-10: two recorded step lists that are BOTH EMPTY compared
+    nothing, so the D-10 RUN-02 cell stays `not_measured`. `parity_table` calls two
+    empty lists a match with `n_steps` 0, and a truthy match must never override
+    `n_steps` at or below 0 — neither when op_eval_parity runs on the empty pair
+    nor when a planted match-true `n_steps`-0 file is read back."""
+    from kcs_core import eval as kcs_eval, ops
+
+    run_dir = _eval_run(tmp_path)
+    _write_json(run_dir / "eval" / "cli_steps.json", [])
+    _write_json(run_dir / "eval" / "mcp_steps.json", [])
+
+    empty = ops.op_eval_parity(str(run_dir))
+    assert empty["status"] == "paused", empty
+    assert empty["status"] != "ok", empty
+    assert not (run_dir / "eval" / "parity.json").exists(), (
+        "an empty comparison must not persist a pass table"
+    )
+
+    row = next(r for r in kcs_eval.requirement_rows(run_dir) if r["id"] == "RUN-02")
+    assert row["status"] == "not_measured", row
+    assert row["status"] != "measured_pass", row
+
+    # a planted match-true n_steps-0 table cannot print the D-10 pass cell either
+    _write_json(
+        run_dir / "eval" / "parity.json",
+        {"match": True, "diverging_step": None, "n_steps": 0, "steps": []},
+    )
+    row = next(r for r in kcs_eval.requirement_rows(run_dir) if r["id"] == "RUN-02")
+    assert row["status"] == "not_measured", row
+    assert row["status"] != "measured_pass", row
+
+
 def test_host_log_scans_forward_for_status(tmp_path):
     """AGY-02 / D-15 (apply-scan): a real host payload re-encodes Arguments between
     the call object and the returned envelope, so the envelope is the FIRST
