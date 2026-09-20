@@ -1,9 +1,9 @@
-# EVAL-02 — `not_measured`: no hold-out was locked, so nothing was scored
+# EVAL-02 — `not_measured`: D-01 was none, so nothing was locked and nothing was scored
 
-**Plan:** 13-06 (phase 13-independent-acceptance-and-agy-e2e)
-**Task:** 3 — D-04 fill gold from source, recheck, then lock and score
+**Plan:** 13-09 (phase 13-independent-acceptance-and-agy-e2e)
+**Task:** 3 — D-04 fill, recheck, lock, and score with the 13-08 instrument
 **Recorded:** 2026-09-20
-**Run:** `runs/20260920-090227-eval-13-06-no-holdout` (gitignored; artifact bytes stay out of git)
+**Run:** `runs/20260920-153650-eval-13-09-no-holdout` (gitignored; artifact bytes stay out of git)
 
 ## The D-04 branch taken: `skipped-none`
 
@@ -12,11 +12,13 @@ runs, and its instructions are explicit: **do not open Excel and do not lock.**
 
 - No blank answer sheet was written (`catalog.gold_sheet` is `null`).
 - No answer cell was filled by anyone, from any source.
-- No D-04 recheck happened, because there is nothing to recheck.
-- **No reviewer was recorded and none was invented** — `catalog.reviewer` is `null`.
-  The plan's example name (`Tran Thi Lan`) appears nowhere in this run.
+- No D-04 recheck happened, because there is nothing to recheck
+  (`catalog.recheck` is `null`).
+- **No reviewer was recorded and none was invented** — `catalog.reviewer` is
+  `null`. No example name appears anywhere in this run.
 - **`kcs eval --lock` was NOT run**, and neither was `--score`: an empty catalogue
-  was never locked, and no `run/eval/scores.json` exists.
+  was never locked, and no `run/eval/scores.json` exists. `run/eval/gold.json` is
+  absent too, which is the mechanical proof that the lock never ran.
 
 ## Why EVAL-02 is `not_measured`
 
@@ -32,11 +34,12 @@ was substituted to manufacture a number, and no KM122 value was used as gold.
 
 ## The D-10 per-requirement table, quoted from `kcs eval --report`
 
-Command: `kcs eval --run runs/20260920-090227-eval-13-06-no-holdout --report`
+Command: `kcs eval --run runs/20260920-153650-eval-13-09-no-holdout --report`
 Result: **`paused`**, exit code **2**; the report pair was still written, because
 writing a report measures nothing (D-09, D-10).
 
-Verbatim from `run/eval/report.md`:
+Verbatim from `run/eval/report.md` (run `20260920-153650-eval-13-09-no-holdout`,
+generated 2026-09-20T15:37:19+07:00):
 
 | ID | Status | Evidence | Blockers |
 | --- | --- | --- | --- |
@@ -60,8 +63,8 @@ requirements are `not_measured` and EVAL-01 is `accuracy_not_demonstrated`.
 | Artefact | sha256 | Size |
 |----------|--------|------|
 | `run/eval/catalog.json` | `f9268c12ef747f97705394d10318414e755c3e671bd799a295ad3c012313f834` | 575 B |
-| `run/eval/report.md` | `658e8d129101950e8a4e73f6a8ffbf18081d4ee91efc817a90bb2b8d0a932dd2` | 1 408 B |
-| `run/eval/report.xlsx` | `d4acaed38250e34699c2b0126830d0032c6e5cdc6c31841b1f90b89988852bab` | 6 567 B |
+| `run/eval/report.md` | `cbc1681a23eaeae0ea35baec03ee46047aca9b8bb61317d35e9ac4b27cab0ad1` | 1 408 B |
+| `run/eval/report.xlsx` | `e6bd686eaff79758fc3d5e5d10eb6a69b6a7f711464f9e6726ae795c098b7bd5` | 6 568 B |
 
 The workbook beside this report carries the Điểm sheet and the file/page/region
 Lỗi layout (D-11, D-12); both are empty of scored rows here because nothing was
@@ -82,7 +85,7 @@ The five contract labels were kept distinct rather than collapsed:
 
 ## Consequence
 
-EVAL-01 and EVAL-02 stay open. Missing samples still block requirement closure
-and milestone acceptance; a waiting label is the honest result of plan 13-06, not
-a pass (D-01, D-10). Gold disputes stay tickets (D-16) — there are none, because
-there is no locked gold to dispute.
+EVAL-01 and EVAL-02 stay open and stay **Pending** in REQUIREMENTS.md. Missing
+samples still block requirement closure and milestone acceptance; a waiting label
+is the honest result of plan 13-09, not a pass (D-01, D-10). Gold disputes stay
+tickets (D-16) — there are none, because there is no locked gold to dispute.
