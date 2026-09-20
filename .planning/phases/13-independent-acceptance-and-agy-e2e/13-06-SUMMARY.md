@@ -20,7 +20,7 @@ affects: [13-07, gsd-verify-work, milestone acceptance]
 actuals:
   tokens: 3502
   tasks: 3
-  commits: 3
+  commits: 6
 plan_head_before: 79b0c3a45d18fe6591bf09b364060d120639ed13
 
 # Tech tracking
@@ -215,5 +215,5 @@ None - no new network endpoint, auth path, file-access pattern or schema at a tr
 - Task verifies re-run: Task 1 guard exit 0; Task 2 guard exit 0; Task 3 guard exit 0
 - Acceptance criteria re-run: standalone `none` token present; KM122 line carries `development` and no hold-out claim; no `.pdf`/`.xlsx` staged or untracked; D-10 header row quoted; `gold.json` and `scores.json` both absent
 - Plan `<verification>` re-run: D-01-sources.md and EVAL-01-catalog.md exist; EVAL-02-report.md quotes D-10; `git diff --stat 79b0c3a..HEAD -- src tests` empty
-- `commits: 3` measured from the persisted ledger base `79b0c3a45d18fe6591bf09b364060d120639ed13` (`git rev-list --count 79b0c3a..HEAD`), not narrated
+- `commits: 6` measured from the persisted ledger base `79b0c3a45d18fe6591bf09b364060d120639ed13` (`git rev-list --count 79b0c3a..HEAD` = 3 task commits `c0ad979`/`e1e6c80`/`7ba6946` + the SUMMARY commit `79acb7f` + the STATE/ROADMAP commit `b414b91` + the one commit that carries this corrected line), not narrated — read back after the close-out, not merely at SUMMARY write time
 - `actuals.tokens: 3502` = chars/4 over the realized diff (`git diff 79b0c3a..HEAD` = 14011 chars)
