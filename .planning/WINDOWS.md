@@ -2,9 +2,9 @@
 schema_version: 1
 open_count: 24
 waived_count: 0
-fixed_count: 0
-total_count: 24
-last_updated: 2026-09-20T02:20:39.965Z
+fixed_count: 1
+total_count: 25
+last_updated: 2026-09-20T11:18:07.393Z
 ---
 
 # Broken Windows Ledger
@@ -39,6 +39,7 @@ last_updated: 2026-09-20T02:20:39.965Z
 | 22 | 13 | unrun-verify | .planning/phases/13-independent-acceptance-and-agy-e2e/evidence/AGY-mcp-cache.md |  | 13-07 Task 1's acceptance criterion 'throwaway elicit action is one of accept, cancel, error' is UNMET: no host round-trip was observed, so the file records the token elicitation_not_observed and the 2026-09-09 probe cancel is quoted as history only. | open |  | 2026-09-20T02:20:39.246Z |  |
 | 23 | 13 | deviation | src/kcs_core/eval.py |  | 13-07 real-store finding, deliberately UNFIXED pending D-15: extract_host_log returns envelope null on every row because the host payload re-encodes Arguments as a string between the call object and the reply, so objects[position+1] is the arguments, never the envelope. Fix candidate: scan forward for the next printable object carrying a status key. Until this is decided, no host log can feed a D-08 parity table. | open |  | 2026-09-20T02:20:39.608Z |  |
 | 24 | 13 | deviation | .planning/phases/13-independent-acceptance-and-agy-e2e/evidence/AGY-scan.md |  | 13-07 scan case is a named gap (no_independent_scan): D-01 answered none and no real clear scan exists on this machine. No raster twin or PNG render was substituted. ocr_status is ready (vie+eng, smoke ok), so the document is the missing input, not the engine. | open |  | 2026-09-20T02:20:39.965Z |  |
+| 25 | 13 | deviation | src/kcs_core/eval.py |  | CR-03 closed: _parity_row refuses n_steps at most 0 | fixed |  | 2026-09-20T11:17:56.938Z | 2026-09-20T11:18:07.393Z |
 
 ````json
 [
@@ -348,6 +349,19 @@ last_updated: 2026-09-20T02:20:39.965Z
     "reason": "",
     "recorded_at": "2026-09-20T02:20:39.965Z",
     "resolved_at": null,
+    "milestone": "v1.1"
+  },
+  {
+    "id": 25,
+    "kind": "deviation",
+    "phase": "13",
+    "file": "src/kcs_core/eval.py",
+    "line": null,
+    "description": "CR-03 closed: _parity_row refuses n_steps at most 0",
+    "status": "fixed",
+    "reason": "",
+    "recorded_at": "2026-09-20T11:17:56.938Z",
+    "resolved_at": "2026-09-20T11:18:07.393Z",
     "milestone": "v1.1"
   }
 ]

@@ -243,7 +243,7 @@ Plans:
   4. Kỹ sư hoàn tất trong AGY thật luồng đầy đủ từ PDF vector VÀ scan rõ → đề xuất → từ chối/sửa → duyệt → tiếp tục → khối lượng/vật tư → Excel/PDF + audit, với bằng chứng host lưu lại và đối chiếu CLI; unit test hoặc client MCP stdio độc lập không đủ để đóng yêu cầu này
   5. Kỹ sư chạy cùng dữ liệu và quyết định qua CLI hoặc MCP và nhận cùng chuỗi Decimal, cùng lỗi và cùng checkpoint từ các operation chung trong `kcs_core`; AGY chỉ điều phối, không tính lại bằng kernel khác và không gọi MCP lồng nhau
 
-**Plans:** 13 plans (11 executed, 2 gap-closure pending)
+**Plans:** 12/13 plans executed (11 executed, 2 gap-closure pending)
 
 **Wave 1**
 
@@ -288,7 +288,7 @@ Plans:
 
 **Wave 11** *(gap closure; blocked on 13-11)*
 
-- [ ] 13-12-PLAN.md — Empty CLI/MCP step lists cannot print the D-10 RUN-02 pass cell (RUN-02, CR-03)
+- [x] 13-12-PLAN.md — Empty CLI/MCP step lists cannot print the D-10 RUN-02 pass cell (RUN-02, CR-03)
 
 **Wave 12** *(gap closure; blocked on 13-12)*
 
@@ -326,7 +326,7 @@ Phases execute in numeric order: 08 → 09 → 10 → 11 → 12 → 13. Phase 11
 | 10. Clear-Scan OCR and Uncertainty | 5/5 | Complete    | 2026-09-14 |
 | 11. Culvert Takeoff | 6/6 | Complete    | 2026-09-17 |
 | 12. Reconciliation and Controlled Outputs | 10/10 | Complete    | 2026-09-19 |
-| 13. Independent Acceptance and AGY E2E | 11/13 | In Progress|  |
+| 13. Independent Acceptance and AGY E2E | 12/13 | In Progress|  |
 
 ## Coverage
 

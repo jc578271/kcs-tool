@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
-current_plan: Not started
+current_plan: 2
 status: executing
-stopped_at: Completed 13-11-PLAN.md
-last_updated: "2026-09-20T10:30:02.418Z"
+stopped_at: Completed 13-12-PLAN.md
+last_updated: "2026-09-20T11:17:54.315Z"
 last_activity: 2026-09-20
 last_activity_desc: Phase 13 execution started
-state_head: 117052714c8e1ed3a679ca881e298277f08c66cf
+state_head: 2144c5e546bc34964b164631ad5c6094487601e7
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 46
-  completed_plans: 44
+  completed_plans: 45
   percent: 83
 ---
 
@@ -30,9 +30,9 @@ See: .planning/PROJECT.md (updated 2026-09-19)
 
 ## Current Position
 
-Phase: 13 (Independent Acceptance and AGY E2E) — READY TO EXECUTE
+Phase: 13 (Independent Acceptance and AGY E2E) — EXECUTING
 Current Phase: 13
-Current Plan: 11
+Current Plan: 2
 Total Plans in Phase: 13
 Status: Ready to execute
 Last activity: 2026-09-20 — Phase 13 execution started
@@ -154,6 +154,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 | Phase 13 P09 | 2 min | 3 tasks | 3 files |
 | Phase 13 P10 | 6 min | 3 tasks | 1 files |
 | Phase 13 P11 | 37m | 3 tasks | 6 files |
+| Phase 13 P12 | 5 min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -409,6 +410,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 13]: 13-11: D-15 resolved as apply-scan — extract_host_log walks forward to the first printable dict with a status key, staying inside the same step's printable list, so the D-08 parity table can read host envelopes (AGY-02, D-15)
 - [Phase 13]: 13-11: requirement_rows derives the D-10 cells from artefacts — AGY-02 from run/eval/host_log.json (pending_host_evidence when present, never measured_pass) and RUN-02 from run/eval/parity.json (measured_pass / pending_host_evidence+diverging_step / not_measured); nothing is inferred from a run id string or a test result (WR-01, D-10)
 - [Phase 13]: 13-11: the live AGY session leaves AGY-02 pending_host_evidence — live_host_tool_count not_observed, this_session_vector no_vector_run, this_session_scan no_independent_scan (OCR is ready, so ocr_not_ready does not apply), diverging_step none; a fresh cache is never restated as a host-displayed tool count (AGY-02, RUN-02, D-05..D-08)
+- [Phase 13]: 13-12: _parity_row coerces n_steps with int (missing or unreadable reads as 0) and checks it BEFORE match, so a truthy match riding on a zero count is not_measured — the D-10 RUN-02 cell can no longer fabricate measured_pass on two empty recorded step lists (CR-03, T-13-12-01)
+- [Phase 13]: 13-12: op_eval_parity pauses on an empty compared table, persists no parity.json, and unlinks a leftover one so a stale pass table cannot survive the empty case; the missing-list pause keeps its write-nothing shape (RUN-02, D-10, T-13-12-02)
+- [Phase 13]: 13-12: RUN-02 stays Pending in REQUIREMENTS.md and requirements mark-complete was not run — closing CR-03 makes the RUN-02 cell honest but measures nothing new, and no case-level CLI/MCP parity table exists over a real AGY run (13-11/13-06 precedent)
 
 ### Pending Todos
 
@@ -463,6 +467,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-20T09:29:37.428Z
-Stopped at: Completed 13-11-PLAN.md
+Last session: 2026-09-20T11:17:54.226Z
+Stopped at: Completed 13-12-PLAN.md
 Resume file: None
