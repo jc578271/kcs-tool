@@ -110,6 +110,12 @@ The three possible recorded actions are therefore: `accept` (not observed), `can
 (observed 2026-09-09 only), `error` (not observed). This plan adds no new observation
 to any of them.
 
+**Gap token: `elicitation_not_observed`.** The task's acceptance criterion "throwaway
+elicit action is one of accept, cancel, error" is therefore **not met**, and this
+token is what a verifier should read instead of a fabricated action. What would
+satisfy it: one throwaway `host_probe` in AGY with the engineer responding, recorded
+verbatim. Until then the honest value is that the host's 2026-09-20 action is unknown.
+
 ---
 
 ## 4. Conversation store paths and what they hold
