@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
-current_plan: 2
+current_plan: 3
 status: executing
-stopped_at: Completed 13-14-PLAN.md — D-01 resume none, EVAL-01/02 stay unmeasured
-last_updated: "2026-09-21T03:29:35.189Z"
+stopped_at: Completed 13-15-PLAN.md — EVAL-03 resume still-blocked, walk skipped, cell not_measured
+last_updated: "2026-09-21T03:39:00.370Z"
 last_activity: 2026-09-21
 last_activity_desc: Phase 13 execution started
-state_head: d5fd0154d0463a70b24b5c448ac9f39256e59004
+state_head: 28114d2b5d25c55919e0f76545c490265ad49368
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 49
-  completed_plans: 47
+  completed_plans: 48
   percent: 83
 ---
 
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-09-19)
 
 Phase: 13 (Independent Acceptance and AGY E2E) — EXECUTING
 Current Phase: 13
-Current Plan: 2
+Current Plan: 3
 Total Plans in Phase: 16
 Status: Ready to execute
 Last activity: 2026-09-21 — Phase 13 execution started
@@ -157,6 +157,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 | Phase 13 P12 | 5 min | 2 tasks | 3 files |
 | Phase 13 P13 | 6 min | 3 tasks | 2 files |
 | Phase 13 P14 | 15min | 3 tasks | 3 files |
+| Phase 13 P15 | 12min | 2 tasks | 1 files |
 
 ## Accumulated Context
 
@@ -423,6 +424,8 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 13]: 13-14: this_resume_d01 is a fresh selector key; 13-06/13-09 none stay history and are never inherited
 - [Phase 13]: 13-14: none path keeps EVAL-01 accuracy_not_demonstrated and EVAL-02 not_measured; no designate, gold, lock, score, or requirements mark-complete
 - [Phase 13]: 13-14: the dedicated eval run carries KM122 with --role development for provenance only and is never designated
+- [Phase 13]: this_resume_eval03: still-blocked is the only selector 13-15 reads; 13-10 still-blocked stays history under a different key and inherits nothing
+- [Phase 13]: No KM122 conflict digit invented, no partial reference closed, no --output-release call: EVAL-03 stays not_measured and REQUIREMENTS.md stays Pending
 
 ### Pending Todos
 
@@ -477,6 +480,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-21T03:29:35.096Z
-Stopped at: Completed 13-14-PLAN.md — D-01 resume none, EVAL-01/02 stay unmeasured
+Last session: 2026-09-21T03:39:00.283Z
+Stopped at: Completed 13-15-PLAN.md — EVAL-03 resume still-blocked, walk skipped, cell not_measured
 Resume file: None

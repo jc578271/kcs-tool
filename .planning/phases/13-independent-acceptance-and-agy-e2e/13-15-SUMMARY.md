@@ -141,3 +141,11 @@ None. The `not_measured` label is not a stub — it is the plan's required hones
 
 *Phase: 13-independent-acceptance-and-agy-e2e*
 *Completed: 2026-09-21*
+
+## Self-Check: PASSED
+
+- FOUND: `.planning/phases/13-independent-acceptance-and-agy-e2e/13-15-SUMMARY.md`
+- FOUND: `.planning/phases/13-independent-acceptance-and-agy-e2e/evidence/EVAL-03-official.md`
+- FOUND: `c89211d` (Task 1)
+- FOUND: `d97a87a` (Task 2)
+- FOUND: `28114d2` (SUMMARY commit)
