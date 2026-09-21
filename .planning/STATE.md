@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
-current_plan: 3
+current_plan: 4
 status: executing
-stopped_at: Completed 13-15-PLAN.md — EVAL-03 resume still-blocked, walk skipped, cell not_measured
-last_updated: "2026-09-21T03:39:00.370Z"
+stopped_at: Completed 13-16-PLAN.md — three AGY host walks resumed, all named gaps, AGY-02/RUN-02 stay pending_host_evidence
+last_updated: "2026-09-21T04:10:46.212Z"
 last_activity: 2026-09-21
 last_activity_desc: Phase 13 execution started
-state_head: 28114d2b5d25c55919e0f76545c490265ad49368
+state_head: ce72be7fe2900b8b43ec8969e944a45fcadc9ccc
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 49
-  completed_plans: 48
+  completed_plans: 49
   percent: 83
 ---
 
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-09-19)
 
 Phase: 13 (Independent Acceptance and AGY E2E) — EXECUTING
 Current Phase: 13
-Current Plan: 3
+Current Plan: 4
 Total Plans in Phase: 16
 Status: Ready to execute
 Last activity: 2026-09-21 — Phase 13 execution started
@@ -158,6 +158,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 | Phase 13 P13 | 6 min | 3 tasks | 2 files |
 | Phase 13 P14 | 15min | 3 tasks | 3 files |
 | Phase 13 P15 | 12min | 2 tasks | 1 files |
+| Phase 13 P16 | 22min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -426,6 +427,10 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 13]: 13-14: the dedicated eval run carries KM122 with --role development for provenance only and is never designated
 - [Phase 13]: this_resume_eval03: still-blocked is the only selector 13-15 reads; 13-10 still-blocked stays history under a different key and inherits nothing
 - [Phase 13]: No KM122 conflict digit invented, no partial reference closed, no --output-release call: EVAL-03 stays not_measured and REQUIREMENTS.md stays Pending
+- [Phase 13]: 13-16: live_host_tool_count is not_observed (this session's own key); the 84-file CLI cache stays a filesystem fact and is never copied into a host-UI integer, while len(INTEGRATE_TOOLS)=84 is named beside it as expectation only (AGY-02, D-07)
+- [Phase 13]: 13-16: this_session_vector is no_vector_run and this_session_business_accept is no_business_accept with no_parity_table and s-marks missing; the 13-11 throwaway host_probe cancel is not this session's business accept and no run id or parity table was manufactured (AGY-02, RUN-02, D-05..D-08)
+- [Phase 13]: 13-16: this_session_scan is no_independent_scan because 13-14 this_resume_d01 named no clear-scan document; OCR was ready (vie+eng, smoke ok) so the token is provably not ocr_not_ready, and png: none records that no raster twin or PNG render was substituted (D-06)
+- [Phase 13]: 13-16: AGY-02 and RUN-02 stay pending_host_evidence and requirements mark-complete was deliberately NOT run — named gaps are not host evidence, host_log.json existence is never measured_pass, and a zero-step parity table stays not_measured (13-12 precedent, D-10)
 
 ### Pending Todos
 
@@ -480,6 +485,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-21T03:39:00.283Z
-Stopped at: Completed 13-15-PLAN.md — EVAL-03 resume still-blocked, walk skipped, cell not_measured
+Last session: 2026-09-21T04:10:46.123Z
+Stopped at: Completed 13-16-PLAN.md — three AGY host walks resumed, all named gaps, AGY-02/RUN-02 stay pending_host_evidence
 Resume file: None
