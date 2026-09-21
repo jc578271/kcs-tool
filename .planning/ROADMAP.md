@@ -243,7 +243,7 @@ Plans:
   4. Kỹ sư hoàn tất trong AGY thật luồng đầy đủ từ PDF vector VÀ scan rõ → đề xuất → từ chối/sửa → duyệt → tiếp tục → khối lượng/vật tư → Excel/PDF + audit, với bằng chứng host lưu lại và đối chiếu CLI; unit test hoặc client MCP stdio độc lập không đủ để đóng yêu cầu này
   5. Kỹ sư chạy cùng dữ liệu và quyết định qua CLI hoặc MCP và nhận cùng chuỗi Decimal, cùng lỗi và cùng checkpoint từ các operation chung trong `kcs_core`; AGY chỉ điều phối, không tính lại bằng kernel khác và không gọi MCP lồng nhau
 
-**Plans:** 13/13 plans executed (11 executed, 2 gap-closure pending)
+**Plans:** 16 plans
 
 **Wave 1**
 
@@ -294,6 +294,15 @@ Plans:
 
 - [x] 13-13-PLAN.md — Designate blank gold page matches real extractor id; sourceless grid cells inherit then fail closed (EVAL-02, CR-01)
 
+**Wave 13** *(gap closure; blocked on 13-13)*
+
+- [ ] 13-14-PLAN.md — Resume D-01 designate/lock/score or honest none (EVAL-01, EVAL-02)
+- [ ] 13-15-PLAN.md — Resume EVAL-03 closed official set or honest not_measured (EVAL-03)
+
+**Wave 14** *(gap closure; blocked on 13-14)*
+
+- [ ] 13-16-PLAN.md — Resume live AGY vector+scan E2E, host tool count, business accept, parity (AGY-02, RUN-02)
+
 ## Milestone release và acceptance blockers
 
 Các cổng dưới đây phải đóng trước khi milestone v1.1 được coi là nghiệm thu. Cho đến lúc đó: **không release, không tag**, và các phase liên quan vẫn mở.
@@ -326,7 +335,7 @@ Phases execute in numeric order: 08 → 09 → 10 → 11 → 12 → 13. Phase 11
 | 10. Clear-Scan OCR and Uncertainty | 5/5 | Complete    | 2026-09-14 |
 | 11. Culvert Takeoff | 6/6 | Complete    | 2026-09-17 |
 | 12. Reconciliation and Controlled Outputs | 10/10 | Complete    | 2026-09-19 |
-| 13. Independent Acceptance and AGY E2E | 13/13 | In Progress|  |
+| 13. Independent Acceptance and AGY E2E | 13/16 | In Progress|  |
 
 ## Coverage
 
