@@ -76,14 +76,14 @@ Mỗi ID dưới đây phải được ánh xạ đúng một phase bắt đầu
 ### H. AGY thực tế và một lõi CLI/MCP
 
 - [x] **AGY-01**: Kỹ sư kết nối KCS MCP trong AGY, khám phá danh sách tool thật và gọi được một luồng nhỏ tạo run → đọc nguồn/kiểm tra → nhận checkpoint có hành động tiếp theo; có bằng chứng xuất phát từ AGY, xử lý đúng đường dẫn/tên tiếng Việt trên Windows; đóng Phase 08 qua human override "bỏ qua human_needed" (38 tools verified trên stdio + probe payload confirmed, host screenshot session đầy đủ thực hiện trong Phase 13 AGY E2E).
-- [ ] **RUN-02**: Kỹ sư chạy cùng dữ liệu và quyết định qua CLI hoặc MCP nhận cùng chuỗi Decimal, lỗi và checkpoint từ các operation chung trong `kcs_core`; AGY chỉ điều phối, không tính lại bằng kernel khác hoặc gọi MCP lồng nhau.
-- [ ] **AGY-02**: Kỹ sư hoàn tất trong AGY thật luồng PDF vector và scan rõ → đề xuất → từ chối/sửa → duyệt → tiếp tục → khối lượng/vật tư → Excel/PDF + audit, lưu bằng chứng host và đối chiếu CLI; test unit hoặc client MCP stdio độc lập không đủ để đóng yêu cầu này.
+- [x] **RUN-02**: Kỹ sư chạy cùng dữ liệu và quyết định qua CLI hoặc MCP nhận cùng chuỗi Decimal, lỗi và checkpoint từ các operation chung trong `kcs_core`; AGY chỉ điều phối, không tính lại bằng kernel khác hoặc gọi MCP lồng nhau.
+- [ ] **AGY-02**: Kỹ sư hoàn tất trong AGY thật luồng PDF vector và scan rõ → đề xuất → từ chối/sửa → duyệt → tiếp tục → khối lượng/vật tư → Excel/PDF + audit, lưu bằng chứng host và đối chiếu CLI; test unit hoặc client MCP stdio độc lập không đủ để đóng yêu cầu này. Đóng Phase 13 ngày 2026-09-21: kỹ sư hoãn walk host vector+scan, screenshot S1–S5, business accept và parity case-level sang version sau; MCP `kcs` đã cấu hình cho AGY; không coi stdio/unit test là AGY-02.
 
 ### I. Chứng minh chất lượng PDF và số cuối
 
-- [ ] **EVAL-01**: Kỹ sư có bộ đối chứng và giao thức chấm được khóa trước đánh giá cuối, tách dữ liệu phát triển với hold-out theo tài liệu nguồn, gồm vector độc lập và scan rõ thật có đáp án được kiểm tra; thiếu mẫu, đáp án hoặc mẫu số hợp lệ phải báo `accuracy_not_demonstrated`, không đánh dấu đạt.
-- [ ] **EVAL-02**: Kỹ sư xem báo cáo trích xuất trước sửa/duyệt trên hold-out, đạt đồng thời exactness ≥98% vector / ≥95% scan rõ và coverage ≥80% / ≥70%, kèm số đếm, lỗi số/đơn vị/cấu kiện/locator, tỷ lệ nhập tay và giới hạn mẫu; từ chối tất cả hoặc chỉ đo phần dễ không được tính pass.
-- [ ] **EVAL-03**: Kỹ sư kiểm chứng các đầu ra OFFICIAL trên bộ nghiệm thu đã duyệt có 0 trường critical sai, 0 dữ liệu bịa, 0 vấn đề critical chưa giải và 100% dòng/công thức/tổng sau làm tròn khớp đúng bộ tham chiếu tương ứng; không lấy tổng khớp tình cờ để che sai từng dòng.
+- [ ] **EVAL-01**: Kỹ sư có bộ đối chứng và giao thức chấm được khóa trước đánh giá cuối, tách dữ liệu phát triển với hold-out theo tài liệu nguồn, gồm vector độc lập và scan rõ thật có đáp án được kiểm tra; thiếu mẫu, đáp án hoặc mẫu số hợp lệ phải báo `accuracy_not_demonstrated`, không đánh dấu đạt. Đóng Phase 13 ngày 2026-09-21: kỹ sư hoãn hold-out độc lập sang version sau; catalog giữ `accuracy_not_demonstrated`; KM122 không phải hold-out.
+- [ ] **EVAL-02**: Kỹ sư xem báo cáo trích xuất trước sửa/duyệt trên hold-out, đạt đồng thời exactness ≥98% vector / ≥95% scan rõ và coverage ≥80% / ≥70%, kèm số đếm, lỗi số/đơn vị/cấu kiện/locator, tỷ lệ nhập tay và giới hạn mẫu; từ chối tất cả hoặc chỉ đo phần dễ không được tính pass. Đóng Phase 13 ngày 2026-09-21: chưa đo (`not_measured`); hoãn scoring sang version sau; không tuyên bố ngưỡng đã đạt.
+- [ ] **EVAL-03**: Kỹ sư kiểm chứng các đầu ra OFFICIAL trên bộ nghiệm thu đã duyệt có 0 trường critical sai, 0 dữ liệu bịa, 0 vấn đề critical chưa giải và 100% dòng/công thức/tổng sau làm tròn khớp đúng bộ tham chiếu tương ứng; không lấy tổng khớp tình cờ để che sai từng dòng. Đóng Phase 13 ngày 2026-09-21: hoãn OFFICIAL/`culvert_release` sang version sau; KM122+212 còn DRAFT.
 
 ## Acceptance contract
 
@@ -183,18 +183,18 @@ Giữ backlog cũ, chưa ánh xạ vào roadmap v1.1. `PDF-01` đã được nâ
 | DOC-06 | Phase 12 | Complete |
 | DOC-07 | Phase 12 | Complete |
 | AUD-03 | Phase 12 | Complete |
-| EVAL-01 | Phase 13 | Pending |
-| EVAL-02 | Phase 13 | Pending |
-| EVAL-03 | Phase 13 | Pending |
-| AGY-02 | Phase 13 | Pending |
-| RUN-02 | Phase 13 | Pending |
+| EVAL-01 | Phase 13 | Deferred |
+| EVAL-02 | Phase 13 | Deferred |
+| EVAL-03 | Phase 13 | Deferred |
+| AGY-02 | Phase 13 | Deferred |
+| RUN-02 | Phase 13 | Complete |
 
 **Coverage:**
 
 - v1.1 requirements: 38
 - Mapped to phases: 38 (Phase 08–13, đã duyệt)
 - Unmapped: 0
-- Implemented/accepted in this milestone: 5 (Phase 08: BASE-01, PDF-01, UAT-01, AGY-01, MAP-07)
+- Implemented/accepted in this milestone: 34 Complete + 4 Deferred (EVAL-01/02/03, AGY-02 → later version, 2026-09-21)
 
 ---
 *Requirements defined: 2026-09-09 from confirmed scope and acceptance choices.*

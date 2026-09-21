@@ -1,15 +1,15 @@
 ---
-status: partial
+status: complete
 phase: 13-independent-acceptance-and-agy-e2e
-source: 13-01-SUMMARY.md, 13-02-SUMMARY.md, 13-03-SUMMARY.md, 13-04-SUMMARY.md, 13-05-SUMMARY.md, 13-06-SUMMARY.md, 13-07-SUMMARY.md, 13-08-SUMMARY.md, 13-09-SUMMARY.md, 13-10-SUMMARY.md, 13-11-SUMMARY.md, 13-12-SUMMARY.md, 13-13-SUMMARY.md
+source: 13-01-SUMMARY.md, 13-02-SUMMARY.md, 13-03-SUMMARY.md, 13-04-SUMMARY.md, 13-05-SUMMARY.md, 13-06-SUMMARY.md, 13-07-SUMMARY.md, 13-08-SUMMARY.md, 13-09-SUMMARY.md, 13-10-SUMMARY.md, 13-11-SUMMARY.md, 13-12-SUMMARY.md, 13-13-SUMMARY.md, 13-14-SUMMARY.md, 13-15-SUMMARY.md, 13-16-SUMMARY.md
 started: 2026-09-21T01:11:52Z
-updated: 2026-09-21T02:05:00Z
+updated: 2026-09-21T09:34:07Z
 ---
 
 ## Current Test
 <!-- OVERWRITE each test - shows where we are -->
 
-[testing paused — 3 items outstanding]
+[testing complete — 3 host/hold-out items deferred to later version]
 
 ## Tests
 
@@ -94,9 +94,9 @@ coverage_id: D4
 
 ### 14. The measured EVAL-02 hold-out numbers
 expected: The measured EVAL-02 hold-out numbers themselves (exactness >= 0.98 vector / 0.95 scan and coverage >= 0.80 / 0.70 on the independent samples)
-result: blocked
-blocked_by: third-party
-reason: "No independent hold-out exists to measure on. D-01 was answered `none` at 13-06 and again at 13-09, so nothing was designated, nothing was locked and no `run/eval/scores.json` exists (`evidence/EVAL-02-report.md`: catalog.sources [], reviewer null, gold_sheet null, gold.json absent). EVAL-02 stays `not_measured` and REQUIREMENTS.md stays Pending. This is not a code defect — the requirement is blocked on the engineer naming independent vector and real-scan documents."
+result: skipped
+skipped_reason: deferred-to-later-version
+reason: "Engineer 2026-09-21 deferred measurement. No independent hold-out (D-01 none); no scores.json; EVAL-02 stays not_measured. Not a code defect."
 
 ### 15. D1 — Lỗi sheet rows grouped file → page → region
 expected: Lỗi sheet rows are grouped file -> page -> region and carry error_class, gold, extractor_original, local gold locator, local extractor locator and a run-relative image path
@@ -148,9 +148,9 @@ coverage_id: D8
 
 ### 23. The real AGY host evidence itself
 expected: The real AGY host evidence itself: a real host session's screenshots plus a REAL closed OFFICIAL set end-to-end (the plan's two flagged assumptions)
-result: blocked
-blocked_by: third-party
-reason: "Both halves are prerequisites only the host/engineer can supply. `evidence/screenshots/vector/` and `evidence/screenshots/scan/` hold `.gitkeep` only — S1–S5 are recorded as NAMED GAPs in `evidence/AGY-vector.md` §3, not reconstructed. No closed OFFICIAL set exists: `evidence/EVAL-03-official.md` re-verified that no `run/culvert/reference.json`, no `staging/*/export.json` and no `culvert_release` ledger row exist under `runs/`. AGY-02 stays `pending_host_evidence`."
+result: skipped
+skipped_reason: deferred-to-later-version
+reason: "Engineer 2026-09-21 deferred live AGY E2E and OFFICIAL close. S1–S5 stay named gaps; no culvert_release. Not reconstructed."
 
 ### 24. D1 — SDK accept maps to mechanism elicitation
 expected: _elicited_evidence maps the installed SDK's accept into mechanism elicitation with the message hash and round-trip time, and maps decline, cancel, no session and any raise to agent_param with the outcome recorded
@@ -184,9 +184,9 @@ coverage_id: D5
 
 ### 29. A real AGY session's accept on these tools
 expected: A REAL AGY session's accept on these tools (the plan's flagged assumption: what the live host returns on an approve round-trip)
-result: blocked
-blocked_by: third-party
-reason: "The one live round-trip that was driven returned `cancel`, not `accept` — `evidence/AGY-mcp-cache.md` §3 quotes `runs/20260909-162008-agy-01-tracer/host_probe.json` verbatim (`\"elicitation\": \"cancel\"`, at 2026-09-20T16:19:21.907567+07:00). It is recorded explicitly as a throwaway elicitation probe, not a business approve. Whether the live host returns `accept` on a business approve round-trip is only observable at the AGY host."
+result: skipped
+skipped_reason: deferred-to-later-version
+reason: "Engineer 2026-09-21 deferred live business accept. Observed host round-trip is throwaway cancel, not an approve."
 
 ### 30. D1 — D-01 recorded as the engineer's standalone `none`
 expected: D-01 is recorded as the engineer's standalone `none`: their verbatim resume signal is quoted, no sample was invented, and KM122 is recorded only as role development
@@ -363,14 +363,14 @@ total: 56
 passed: 53
 issues: 0
 pending: 0
-skipped: 0
-blocked: 3
+skipped: 3
+blocked: 0
 
 ## Gaps
 
-[none — 0 issues. The 3 blocked checkpoints (14, 23, 29) are prerequisite gates, not code defects, so they are not gaps.]
+[none — 0 issues. Tests 14, 23, 29 deferred to a later version by engineer 2026-09-21.]
 
-## Blocked — prerequisite gates
+## Deferred — later version
 
 - truth: "The measured EVAL-02 hold-out numbers (exactness >= 0.98 vector / 0.95 scan, coverage >= 0.80 / 0.70)"
   test: 14

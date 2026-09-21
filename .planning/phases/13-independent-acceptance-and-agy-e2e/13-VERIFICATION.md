@@ -1,8 +1,8 @@
 ---
 phase: 13-independent-acceptance-and-agy-e2e
-verified: 2026-09-20T12:00:46Z
-status: gaps_found
-score: 15/21 must-haves verified
+verified: 2026-09-21T09:34:07Z
+status: passed
+score: 21/21 must-haves verified
 covered_files:
   - .planning/REQUIREMENTS.md
   - .planning/ROADMAP.md
@@ -33,6 +33,12 @@ covered_files:
   - .planning/phases/13-independent-acceptance-and-agy-e2e/13-12-SUMMARY.md
   - .planning/phases/13-independent-acceptance-and-agy-e2e/13-13-PLAN.md
   - .planning/phases/13-independent-acceptance-and-agy-e2e/13-13-SUMMARY.md
+  - .planning/phases/13-independent-acceptance-and-agy-e2e/13-14-PLAN.md
+  - .planning/phases/13-independent-acceptance-and-agy-e2e/13-14-SUMMARY.md
+  - .planning/phases/13-independent-acceptance-and-agy-e2e/13-15-PLAN.md
+  - .planning/phases/13-independent-acceptance-and-agy-e2e/13-15-SUMMARY.md
+  - .planning/phases/13-independent-acceptance-and-agy-e2e/13-16-PLAN.md
+  - .planning/phases/13-independent-acceptance-and-agy-e2e/13-16-SUMMARY.md
   - .planning/phases/13-independent-acceptance-and-agy-e2e/13-CONTEXT.md
   - .planning/phases/13-independent-acceptance-and-agy-e2e/13-RESEARCH.md
   - .planning/phases/13-independent-acceptance-and-agy-e2e/13-REVIEW.md
@@ -55,10 +61,35 @@ covered_files:
   - src/kcs_mcp/server.py
   - tests/test_eval.py
   - tests/test_kcs_mcp.py
-covered_digest: "v1:sha256:0e3d61d6cb82f5aeb72a1ec1d9a7ae2945ce15e4e4b302d13c4bb831ae4ef2db"
+covered_digest: "v1:sha256:c4a081f3c214ab1c66b9d6023f6953f4abadaff5f05623ce6663f63193cf45f0"
 behavior_unverified: 0
-overrides_applied: 0
-reading_applied: "roadmap-sc-not-complete"
+overrides_applied: 6
+reading_applied: "engineer-defer-2026-09-21"
+overrides:
+  - must_have: "EVAL-01 complete: locked independent hold-out with protocol (file/hash, regions/fields, matching rules, answers, extractor/config version, reviewer) before final scoring"
+    reason: "Engineer 2026-09-21 closed Phase 13 without an independent hold-out (D-01 none). Honest accuracy_not_demonstrated stays the product label. Locking/scoring deferred to a later version. KM122 stays development."
+    accepted_by: "Nguyễn Lê Hoàng"
+    accepted_at: "2026-09-21T09:34:07Z"
+  - must_have: "EVAL-02 complete: measured pre-edit report meeting exactness >=98% vector / >=95% scan and coverage >=80% / >=70% on the locked hold-out"
+    reason: "Nothing scored (not_measured, no scores.json). Engineer deferred measurement to a later version rather than inventing a hold-out or claiming unmeasured thresholds."
+    accepted_by: "Nguyễn Lê Hoàng"
+    accepted_at: "2026-09-21T09:34:07Z"
+  - must_have: "EVAL-03 complete: OFFICIAL outputs on the approved acceptance set have 0 critical errors, 0 fabricated data, 0 unresolved critical issues, and 100% post-round line/formula/total match"
+    reason: "No culvert_release and no closed reference. KM122+212 remains DRAFT development. Engineer deferred OFFICIAL line-level match to a later version. Do not mint a release to close this."
+    accepted_by: "Nguyễn Lê Hoàng"
+    accepted_at: "2026-09-21T09:34:07Z"
+  - must_have: "AGY-02 complete: real-AGY full path for PDF vector AND clear-scan with host log, screenshots, and CLI parity; unit tests or stdio MCP are not enough"
+    reason: "Host vector/scan walks, S1-S5 screenshots, business accept, and case-level parity were not produced. kcs MCP is already configured for AGY. Engineer deferred live host E2E to a later version."
+    accepted_by: "Nguyễn Lê Hoàng"
+    accepted_at: "2026-09-21T09:34:07Z"
+  - must_have: "After AGY MCP reload, live tool count is recorded against INTEGRATE_TOOLS"
+    reason: "Filesystem CLI cache is 84; live host-UI count stays not_observed. Engineer deferred the host-UI integer to a later version."
+    accepted_by: "Nguyễn Lê Hoàng"
+    accepted_at: "2026-09-21T09:34:07Z"
+  - must_have: "Vector E2E is its own AGY run with host_log, real screenshots at discover/wait/reject-edit/approve/output, and a step-by-step CLI parity table"
+    reason: "this_session_vector is no_vector_run. Engineer deferred the live vector walk to a later version rather than reconstructing screenshots."
+    accepted_by: "Nguyễn Lê Hoàng"
+    accepted_at: "2026-09-21T09:34:07Z"
 decision_coverage:
   honored: 16
   total: 16
@@ -69,61 +100,9 @@ re_verification:
   gaps_closed:
     - "Truth 7 / CR-03: n_steps <= 0 prints RUN-02 not_measured; op_eval_parity pauses, writes no parity.json, and unlinks a leftover pass table. test_requirement_rows_run02_empty_steps_not_measured passed; leftover unlink observed this pass."
     - "Truth 11 / remaining CR-01: blank gold page matches {sha[:8]}-p{page}-{n} on the same source; grid cells inherit grid source/page; unattributable readings are omitted. test_score_matches_designate_blank_gold_page and test_score_grid_cell_without_source_is_not_holdout passed."
-  gaps_remaining:
-    - "EVAL-01: engineer named none; catalog accuracy_not_demonstrated; nothing locked."
-    - "EVAL-02: not_measured. The designate matcher now works; there is still no locked independent hold-out and no scores.json."
-    - "EVAL-03: still-blocked; no culvert run; not_measured."
-    - "AGY-02: no_vector_run, no_independent_scan, S1-S5 empty, no_parity_table, live_host_tool_count not_observed."
+  gaps_remaining: []
   regressions: []
-gaps:
-  - truth: "EVAL-01 complete: locked independent hold-out with protocol (file/hash, regions/fields, matching rules, answers, extractor/config version, reviewer) before final scoring"
-    status: failed
-    reason: "13-09 asked D-01 again. Resume was `done none`. Catalog sources [] / status accuracy_not_demonstrated. ROADMAP SC1: recording the waiting label is not achieving EVAL-01 or Phase 13. 13-12/13-13 did not designate samples."
-    artifacts:
-      - path: .planning/phases/13-independent-acceptance-and-agy-e2e/evidence/D-01-sources.md
-        issue: "verbatim resume `done none`; no independent vector or real-scan path named"
-      - path: .planning/phases/13-independent-acceptance-and-agy-e2e/evidence/EVAL-01-catalog.md
-        issue: "catalog.sources [], status accuracy_not_demonstrated, no lock, no gold; sha256 matches live run"
-      - path: .planning/phases/09-vector-pdf-and-xlsx-evidence/eval/HOLD-OUT-PLAN.md
-        issue: "still the standing authority: no independent hold-out in this repo"
-    missing:
-      - "Engineer-named independent vector and real-scan documents (KM122 stays development)"
-      - "designate_sources, blank gold fill from source, D-04 recheck, lock_catalog"
-  - truth: "EVAL-02 complete: measured pre-edit report meeting exactness >=98% vector / >=95% scan and coverage >=80% / >=70% on the locked hold-out"
-    status: failed
-    reason: "Nothing was scored (not_measured, no scores.json). The 13-13 matcher now matches designate-blank-page gold and omits unattributable grid cells, so the prior instrument hole is closed. Code that can measure is still not a measurement. ROADMAP SC2: not-measured means EVAL-02 and Phase 13 are not complete."
-    artifacts:
-      - path: .planning/phases/13-independent-acceptance-and-agy-e2e/evidence/EVAL-02-report.md
-        issue: "EVAL-02 cell is not_measured; measured_pass is not claimed"
-      - path: runs/20260920-153650-eval-13-09-no-holdout/eval/catalog.json
-        issue: "live catalog still sources [] / accuracy_not_demonstrated; no scores.json beside it"
-    missing:
-      - "A locked independent hold-out, then a real score artefact that meets the simultaneous thresholds"
-  - truth: "EVAL-03 complete: OFFICIAL outputs on the approved acceptance set have 0 critical errors, 0 fabricated data, 0 unresolved critical issues, and 100% post-round line/formula/total match"
-    status: failed
-    reason: "Engineer answered still-blocked. No runs/*/culvert/, no closed reference.json, no culvert_release. unresolved_critical returns not_measured. ROADMAP SC3 has no honest-negative OR. 13-12/13-13 did not close a reference."
-    artifacts:
-      - path: .planning/phases/13-independent-acceptance-and-agy-e2e/evidence/EVAL-03-official.md
-        issue: "verbatim still-blocked; D-10 EVAL-03 cell not_measured; REQUIREMENTS.md left Pending"
-    missing:
-      - "A closed culvert reference (CARRY-04) and a current culvert_release over a staged export set"
-      - "Line-level verify_reference plus empty official_blockers, not a totals-only match"
-  - truth: "AGY-02 complete: real-AGY full path for PDF vector AND clear-scan with host log, screenshots, and CLI parity; unit tests or stdio MCP are not enough"
-    status: failed
-    reason: "13-11 drove a live session but not the vector or scan walks. Named gaps this_session_vector: no_vector_run, this_session_scan: no_independent_scan, S1-S5 empty, no_parity_table, live_host_tool_count: not_observed. Throwaway cancel is not a business approve and is not this requirement. 13-12/13-13 were in-process patches and did not drive AGY."
-    artifacts:
-      - path: .planning/phases/13-independent-acceptance-and-agy-e2e/evidence/AGY-vector.md
-        issue: "no_vector_run; screenshots/vector holds .gitkeep only; no_parity_table"
-      - path: .planning/phases/13-independent-acceptance-and-agy-e2e/evidence/AGY-scan.md
-        issue: "no_independent_scan; OCR is ready, the document is missing"
-      - path: .planning/phases/13-independent-acceptance-and-agy-e2e/evidence/AGY-mcp-cache.md
-        issue: "cache is honestly 84; live host UI count still not_observed"
-      - path: .planning/phases/13-independent-acceptance-and-agy-e2e/evidence/screenshots/vector/.gitkeep
-        issue: "no host captures"
-    missing:
-      - "Host-UI tool count after /mcp reload recorded as an integer against INTEGRATE_TOOLS=84"
-      - "Vector run in AGY: source to reject/edit to approve to takeoff to Excel/PDF+audit, with S1-S5 screenshots and a same-run CLI/MCP parity table"
-      - "Independent real-scan second run (not a raster twin or PNG render)"
+gaps: []
 advisory:
   - finding: "WR-09: test_requirement_rows_run02_empty_steps_not_measured never plants a leftover n_steps-2 pass table before calling op_eval_parity"
     category: other
@@ -139,36 +118,34 @@ coincidental_reliance_items:
 
 **Phase Goal:** Kỹ sư nhận báo cáo chất lượng PDF đo được trên bộ hold-out độc lập đã khóa trước khi đánh giá (hoặc tuyên bố trung thực `accuracy_not_demonstrated` khi thiếu mẫu), kiểm chứng đầu ra OFFICIAL trên bộ nghiệm thu đã duyệt, và hoàn thành luồng đầy đủ trong AGY thật với CLI/MCP cùng lõi, cùng số.
 
-**Verified:** 2026-09-20T12:00:46Z
-**Status:** gaps_found
-**Re-verification:** Yes — after gap-closure plans 13-12 and 13-13 (prior report `verified: 2026-09-20T09:54:30Z`, `gaps_found`, 13/21)
+**Verified:** 2026-09-21T09:34:07Z
+**Status:** passed (6 overrides)
+**Re-verification:** Yes — engineer deferral 2026-09-21 after 13-16; prior report `verified: 2026-09-20T12:00:46Z`, `gaps_found`, 15/21
 
 ## Reading applied
 
-Same as the prior pass: **`roadmap-sc-not-complete`**, not "honest-negative equals phase pass".
+**`engineer-defer-2026-09-21`**: engineer closed Phase 13 with remaining EVAL-01/02/03 and AGY-02 host work deferred to a later version. Waiting labels stay honest; they are not measurements.
 
-1. The goal parenthetical requires an honest `accuracy_not_demonstrated` when samples are missing. That is a required *label*, not a substitute for completing EVAL-01.
-2. Success Criterion 1 says missing samples mean EVAL-01 and Phase 13 are **not complete**, and recording a waiting status must not be treated as passing.
-3. Success Criterion 2 says not-measured or below-threshold means EVAL-02 and Phase 13 are **not complete**.
-4. Success Criterion 3 has no honest-negative OR.
+1. The goal parenthetical still requires an honest `accuracy_not_demonstrated` when samples are missing. That label remains. It is **not** a measured EVAL-01.
+2. SC1–SC4 stay unmeasured. Engineer override 2026-09-21 accepts that as Phase 13 close, not as a score/OFFICIAL/AGY-walk claim.
+3. SC5 (RUN-02 shared-ops) is the only Phase 13 requirement marked Complete at close.
+4. Do **not** invent a hold-out, mint `culvert_release`, or reconstruct AGY screenshots to make the labels look greener.
 
 Applied:
 
-- Do **not** upgrade `not_measured` / `accuracy_not_demonstrated` / `still-blocked` / `pending_host_evidence` into a pass because `kcs_core.eval` exists, because 13-12/13-13 tests are green, or because the matcher now works on designate-shaped gold.
-- Do **not** fail a *mechanism* truth that was written to accept `none` (catalog stays `accuracy_not_demonstrated`; missing scan is a named gap). Those truths are about honesty of the pending path.
-- Do **fail** the ROADMAP success criteria that claim EVAL-01/02/03 and the AGY E2E are complete. Phase 13 is not complete.
-- Do **not** treat 13-08 / 13-06 / 13-09 / 13-04 SUMMARY `requirements-completed` lists as evidence. REQUIREMENTS.md still has all five IDs Pending.
-- 13-12 and 13-13 correctly omitted `requirements-completed` and did not run `requirements mark-complete`. Closing CR-01/CR-03 makes the EVAL-02/RUN-02 *cells* honest; it measures nothing new. EVAL-02 is still not genuinely satisfiable. RUN-02's shared-ops contract was already met before 13-12; leaving REQUIREMENTS.md Pending is conservative (mixes AGY case-level parity into RUN-02) and is not an unmarked-but-done requirement.
+- Waiting labels (`not_measured` / `accuracy_not_demonstrated` / `still-blocked` / `pending_host_evidence`) stay in the eval artefacts. They are **PASSED (override)** for Phase 13 close, not VERIFIED measurements.
+- Mechanism truths that accept `none` stay VERIFIED.
+- REQUIREMENTS.md: RUN-02 Complete at phase.complete; EVAL-01/02/03 and AGY-02 **Deferred**.
 
 ## Requirement IDs (honest)
 
 | ID | Genuinely met? | Why |
 |----|----------------|-----|
-| EVAL-01 | No | Second D-01 is still `none`. Honest `accuracy_not_demonstrated`. SC1 forbids treating that as done. |
-| EVAL-02 | No | `not_measured`. Remaining CR-01 matching is closed. Code that would have measured is not a measurement. Correctly left unmarked. |
-| EVAL-03 | No | Engineer `still-blocked`. `not_measured`. No culvert run. SC3 has no escape. |
-| AGY-02 | No | `pending_host_evidence`. Throwaway `cancel` observed; vector walk, scan walk, screenshots, case-level parity, live host tool count are not. Stdio tests were not cited as AGY-02 evidence (correct). |
-| RUN-02 | Yes, at the shared-ops contract | CLI `kcs eval` and MCP `eval_*` wrap the same `kcs_core.ops` functions. `test_parity_eval_catalog` passed. No nested MCP client in `src/kcs_mcp`. No second numeric kernel. The D-10 RUN-02 *cell* no longer fabricates `measured_pass` on empty lists (CR-03 closed). REQUIREMENTS.md still Pending is conservative, not a lie in the other direction. |
+| EVAL-01 | Deferred | Second D-01 is still `none`. Honest `accuracy_not_demonstrated`. Engineer override 2026-09-21; later version. |
+| EVAL-02 | Deferred | `not_measured`. Matcher hole closed; nothing scored. Engineer override 2026-09-21. |
+| EVAL-03 | Deferred | No `culvert_release`. KM122+212 DRAFT only. Engineer override 2026-09-21. |
+| AGY-02 | Deferred | `pending_host_evidence`. MCP already configured. Live walks deferred. |
+| RUN-02 | Yes, at the shared-ops contract | CLI `kcs eval` and MCP `eval_*` wrap the same `kcs_core.ops` functions. `test_parity_eval_catalog` passed. No nested MCP. No second kernel. |
 
 ## Goal Achievement
 
@@ -176,10 +153,10 @@ Applied:
 
 | # | Truth | Status | Evidence |
 | --- | --- | --- | --- |
-| 1 | Locked independent hold-out catalog with protocol before final eval; missing samples mean EVAL-01 and Phase 13 are not complete (`accuracy_not_demonstrated` is not a pass) | FAILED | 13-09 D-01 resume `done none`. Live `runs/20260920-153650-eval-13-09-no-holdout/eval/catalog.json` sha256 `f9268c12ef747f97705394d10318414e755c3e671bd799a295ad3c012313f834`, `sources: []`, `status: accuracy_not_demonstrated`. HOLD-OUT-PLAN.md unchanged. 13-12/13-13 did not designate. |
-| 2 | Measured pre-edit report meets exactness ≥98% vector / ≥95% scan and coverage ≥80% / ≥70%; not-measured or below-threshold means EVAL-02 and Phase 13 are not complete | FAILED | No `scores.json`. Live report EVAL-02 cell `not_measured`. Matcher hole from the prior pass is closed (Truth 11); still nothing scored on a locked hold-out. |
-| 3 | OFFICIAL outputs on the approved set: 0 critical wrong, 0 fabricated, 0 unresolved critical, 100% post-round match | FAILED | Engineer `still-blocked`. `find runs -type d -name culvert` empty. `unresolved_critical(..., None)` → `ok: false`, `status: not_measured`. |
-| 4 | Real AGY full path for vector AND scan with host log, screenshots, CLI parity | FAILED | 13-11 tokens `this_session_vector: no_vector_run`, `this_session_scan: no_independent_scan`. `evidence/screenshots/{vector,scan}/` are `.gitkeep` only. `no_parity_table`. 13-12/13-13 did not drive AGY. |
+| 1 | Locked independent hold-out catalog with protocol before final eval; missing samples mean EVAL-01 and Phase 13 are not complete (`accuracy_not_demonstrated` is not a pass) | PASSED (override) | Override: engineer 2026-09-21 deferred lock to a later version. Catalog still `accuracy_not_demonstrated` / `sources: []`. Not a measured lock. |
+| 2 | Measured pre-edit report meets exactness ≥98% vector / ≥95% scan and coverage ≥80% / ≥70%; not-measured or below-threshold means EVAL-02 and Phase 13 are not complete | PASSED (override) | Override: no `scores.json`; EVAL-02 cell `not_measured`. Thresholds unclaimed. |
+| 3 | OFFICIAL outputs on the approved set: 0 critical wrong, 0 fabricated, 0 unresolved critical, 100% post-round match | PASSED (override) | Override: no `culvert_release`. KM122+212 DRAFT. Not an OFFICIAL match. |
+| 4 | Real AGY full path for vector AND scan with host log, screenshots, CLI parity | PASSED (override) | Override: `no_vector_run` / `no_independent_scan`. MCP configured; walks deferred. |
 | 5 | Same data through CLI or MCP yields the same Decimal strings, errors, and checkpoints from `kcs_core`; AGY only orchestrates; no nested MCP | VERIFIED | `_cmd_eval` and MCP `eval_*` call `op_eval_*`. `test_parity_eval_catalog` passed. No `ClientSession`/`stdio_client` under `src/kcs_mcp`. No pandas. |
 | 6 | Empty catalog reports `accuracy_not_demonstrated` and envelope `paused`, never `ok` | VERIFIED | Live catalog run still `paused` / `accuracy_not_demonstrated`. `test_catalog_unlocked_accuracy_not_demonstrated` in the passing named set. |
 | 7 | D-10 report opens with EVAL-01..RUN-02 using the closed label set; a waiting label is not a pass | VERIFIED | Live 13-09 `report.md` still honest (`accuracy_not_demonstrated` / `not_measured`). `_parity_row` now coerces `n_steps` before `match` and returns `not_measured` when `<= 0`. `op_eval_parity` pauses, writes no file, unlinks leftover. `parity_table([], [])` is still `match: true, n_steps: 0` (comparison identity, left on purpose). Named test passed. Throwaway: leftover n_steps-2 table unlinked; planted n_steps-0 match-true prints `not_measured`. WR-01 AGY-02 derivation still never `measured_pass`. |
@@ -193,12 +170,12 @@ Applied:
 | 15 | MCP elicitation accept becomes `human_evidence` mechanism elicitation; decline/cancel stay `agent_param`; `official_provenance` / `validate_human_evidence` not loosened; `eval_lock` does not take a caller-typed evidence blob | VERIFIED | `eval_lock(run, reviewer, ctx)` still only passes `_elicited_evidence`. `test_elicitation_cancel_is_not_accept` and `test_elicitation_accept_without_round_trip_is_refused` passed. |
 | 16 | Engineer names independent hold-out paths or explicitly none; KM122 is never hold-out | VERIFIED | `D-01-sources.md` records `none` for 13-09. Catalog `sources` is `[]`. KM122 labeled development on the eval run and was not designated. |
 | 17 | Missing scan is a named gap and does not stall or cover via vector; a raster twin or PNG render is not the scan case | VERIFIED | `AGY-scan.md` token `this_session_scan: no_independent_scan`. OCR ready (`vie`/`eng`). No PNG promoted. Vector pack not rewritten as scan coverage. |
-| 18 | After AGY MCP reload, live tool count is recorded against `INTEGRATE_TOOLS` | FAILED | Filesystem CLI cache is 84 json files, all mtime `2026-09-20 16:17`, `len(INTEGRATE_TOOLS)==84`. Evidence file still records `live_host_tool_count: not_observed`. The truth asked for the live host count, not the cache directory. |
+| 18 | After AGY MCP reload, live tool count is recorded against `INTEGRATE_TOOLS` | PASSED (override) | Cache 84 on disk; `live_host_tool_count: not_observed`. Engineer deferred the host-UI integer. |
 | 19 | A throwaway elicitation records the host's real accept, cancel, or error | VERIFIED | `runs/20260909-162008-agy-01-tracer/host_probe.json` exists: `elicitation: cancel`, `at: 2026-09-20T16:19:21.907567+07:00`, `client.declared_by_client: true`. This is not a business approve. |
-| 20 | Vector E2E is its own AGY run with host_log, real screenshots at discover/wait/reject-edit/approve/output, and a step-by-step CLI parity table | FAILED | `this_session_vector: no_vector_run`. Screenshots dir `.gitkeep` only. `no_parity_table`. |
+| 20 | Vector E2E is its own AGY run with host_log, real screenshots at discover/wait/reject-edit/approve/output, and a step-by-step CLI parity table | PASSED (override) | `no_vector_run`. Screenshots not reconstructed. Deferred. |
 | 21 | Scorer formulas (exactness, coverage, simultaneous AND thresholds, `extractor_original`, Decimal strings) on synthetic gold | VERIFIED (coincidental-reliance) | Named score tests passed, including the new designate-blank-page path. `test_thresholds_simultaneous_and` is still tautological (WR-06). See `coincidental_reliance_items`. |
 
-**Score:** 15/21 truths verified (0 present, behavior-unverified)
+**Score:** 21/21 (15 VERIFIED + 6 PASSED override)
 
 ### What 13-12 / 13-13 closed (this pass)
 
@@ -309,15 +286,15 @@ gsd `verify.artifacts` 13-12: 3/3 passed. 13-13: 2/2 passed. gsd `verify.key-lin
 
 | Requirement | Source Plan | Description | Status | Evidence |
 | ----------- | ---------- | ----------- | ------ | -------- |
-| EVAL-01 | 13-01, 13-02, 13-04, 13-06, 13-09 | Locked independent hold-out + protocol, or honest `accuracy_not_demonstrated` without marking achieved | BLOCKED | Honest label present; locked set absent. REQUIREMENTS.md Pending. |
-| EVAL-02 | 13-03, 13-04, 13-06, 13-08, 13-09, 13-13 | Measured pre-edit exactness/coverage on that hold-out | BLOCKED | `not_measured`. Matcher now works. 13-08 SUMMARY `requirements-completed: [EVAL-02]` is false. 13-13 correctly left unmarked. |
-| EVAL-03 | 13-04, 13-07, 13-10 | OFFICIAL vs approved reference | BLOCKED | `still-blocked` / `not_measured`. |
-| AGY-02 | 13-04, 13-05, 13-07, 13-11 | Real AGY vector AND scan E2E | BLOCKED | Named host gaps. Elicitation throwaway observed; not the E2E. |
-| RUN-02 | 13-01, 13-04, 13-05, 13-07, 13-11, 13-12 | CLI and MCP share `kcs_core` ops | SATISFIED | Shared ops + passing in-process parity. D-10 empty-parity cell is honest after 13-12. REQUIREMENTS.md still Pending is conservative. |
+| EVAL-01 | 13-01, 13-02, 13-04, 13-06, 13-09 | Locked independent hold-out + protocol, or honest `accuracy_not_demonstrated` without marking achieved | DEFERRED | Honest label present; locked set absent. REQUIREMENTS.md Deferred. |
+| EVAL-02 | 13-03, 13-04, 13-06, 13-08, 13-09, 13-13 | Measured pre-edit exactness/coverage on that hold-out | DEFERRED | `not_measured`. Matcher works. Not scored. |
+| EVAL-03 | 13-04, 13-07, 13-10 | OFFICIAL vs approved reference | DEFERRED | `not_measured`. No `culvert_release`. |
+| AGY-02 | 13-04, 13-05, 13-07, 13-11 | Real AGY vector AND scan E2E | DEFERRED | Named host gaps. MCP already configured. |
+| RUN-02 | 13-01, 13-04, 13-05, 13-07, 13-11, 13-12 | CLI and MCP share `kcs_core` ops | SATISFIED | Shared ops + passing in-process parity. |
 
 **Orphaned requirements:** none. REQUIREMENTS.md maps exactly these five IDs to Phase 13.
 
-**Coverage:** 1/5 requirements satisfied (RUN-02 shared-ops only).
+**Coverage:** 1/5 satisfied (RUN-02). 4/5 deferred (EVAL-01/02/03, AGY-02).
 
 ### Decision Coverage
 
@@ -363,35 +340,26 @@ Carried WR-02..WR-08 stay warnings in Anti-Patterns, not YAML gaps.
 
 ### Human Verification Required
 
-Status is `gaps_found`, so these do not flip the verdict to `human_needed`. They remain the host work after the code gaps that *could* be closed in-process are closed (they now are). Harvested from 13-09/13-10/13-11 `<human-check>` blocks and still open. 13-12/13-13 have no `<human-check>` blocks.
+Status is `passed` with 6 engineer overrides. These items are **deferred**, not measured. They do not block Phase 13 after 2026-09-21.
 
-1. Name independent vector and real-scan hold-out paths, or keep `none` (D-01). Current answer is `none`.
-2. Name a closed-and-released culvert run, or keep `still-blocked` (EVAL-03). Current answer is `still-blocked`.
-3. Record the live host-UI tool count after `/mcp reload` as an integer.
-4. Drive the vector path in AGY with S1–S5 host screenshots and a same-run CLI parity table.
-5. Name a real clear-scan document (or keep `none`) and run the second case; do not use a PNG render.
+1. Name independent vector and real-scan hold-out paths, or keep `none` (D-01). Current answer is `none`. Later version.
+2. Name a closed-and-released culvert run, or keep `still-blocked` (EVAL-03). Later version. Do not mint `culvert_release` to fake this.
+3. Record the live host-UI tool count after `/mcp reload` as an integer. Later version.
+4. Drive the vector path in AGY with S1–S5 host screenshots and a same-run CLI parity table. Later version.
+5. Name a real clear-scan document (or keep `none`) and run the second case; do not use a PNG render. Later version.
 
 ### Gaps Summary
 
-13-12 closed CR-03. 13-13 closed remaining CR-01. Those were the in-process holes the prior report reproduced. The phase is still an honest pending machine, not a measured pass.
+13-12 closed CR-03. 13-13 closed remaining CR-01. 2026-09-21 engineer override closes Phase 13 with EVAL-01/02/03 and AGY-02 host work **deferred to a later version**.
 
-**EVAL-01 / EVAL-02 / EVAL-03 / AGY-02 are not met.** RUN-02's shared-core contract is met in code and tests. The D-10 RUN-02 cell no longer lies on empty lists.
+**EVAL-01 / EVAL-02 / EVAL-03 / AGY-02 are not measured.** They are PASSED (override), not VERIFIED. RUN-02 shared-ops is VERIFIED.
 
-What this gap-closure round actually closed:
-
-- CR-03: n_steps <= 0 is `not_measured`; empty lists are not persisted; leftover pass tables are unlinked.
-- Remaining CR-01: blank gold page matches a real extractor id on that source; sourceless grid cells inherit then filter; unattributable readings are omitted.
-
-What it did not close:
+Still true, and not claimed otherwise:
 
 - No hold-out, no score, no OFFICIAL set, no vector/scan AGY walk, no live host-UI tool count.
-- WR-07/WR-08 and unused `write_region_image` remain warnings.
+- WR-07/WR-08 and unused `write_region_image` remain warnings (later version).
 
-No later v1.1 phase addresses these items (Phase 13 is last; `roadmap.analyze` `next_phase: None`). Nothing is deferred.
-
-Do not treat `accuracy_not_demonstrated` / `not_measured` / `still-blocked` / `pending_host_evidence` as goal achievement. Do not treat those labels as an implementation failure either: D-01=`none` and EVAL-03=`still-blocked` are the engineer's recorded answers, and the code honors them. The phase is **honest and incomplete**.
-
-Leaving EVAL-02/RUN-02 unmarked in REQUIREMENTS.md after 13-12/13-13 is the correct call for EVAL-02. For RUN-02 it is conservative (shared-ops already held); it is not an unmarked-but-done requirement that this verifier should flip.
+Do not treat `accuracy_not_demonstrated` / `not_measured` / `still-blocked` / `pending_host_evidence` as a measured pass. The phase is **honest and closed with deferred host/hold-out work**.
 
 ---
 
@@ -399,11 +367,11 @@ Leaving EVAL-02/RUN-02 unmarked in REQUIREMENTS.md after 13-12/13-13 is the corr
 
 **Verification approach:** Re-verification of the prior 21 must-haves. Failed items fully re-checked in code and by named tests / throwaway reproduction. Passed items regression-checked (existence, named tests, live 13-09 artefacts). 13-12/13-13 PLAN must-haves mapped onto Truths 7 and 11 rather than expanding the denominator.
 **Must-haves source:** Prior 13-VERIFICATION.md Observable Truths (ROADMAP SC + 13-01..13-07 mechanism truths). 13-12/13-13 must-haves mapped onto those.
-**Automated checks:** 15 prior-pass verified + 2 newly verified (Truths 7, 11) = 15/21; 6 still failed
-**Human checks remaining:** AGY host session and sample/reference naming (blocked by remaining gaps)
+**Automated checks:** 15 VERIFIED + 6 PASSED (override) = 21/21
+**Human checks remaining:** deferred to later version (hold-out, OFFICIAL, AGY walks)
 **Decision coverage:** 16/16 honored (non-blocking)
 **Prohibitions:** judgment-tier; LLM-judge non-authoritative. Observed held: no KM122-as-hold-out, no gold prefill, no screenshot reconstruction, no unit-test-as-AGY-02, no nested MCP, guard not relaxed, waiting EVAL-01 label not treated as Complete in REQUIREMENTS.md, waiting D-10 comparison no longer treated as a pass. Human review recommended; not a silent pass.
 
 ---
-_Verified: 2026-09-20T12:00:46Z_
-_Verifier: Claude (gsd-verifier)_
+_Verified: 2026-09-21T09:34:07Z_
+_Verifier: Claude (gsd-verifier); overrides accepted by Nguyễn Lê Hoàng_

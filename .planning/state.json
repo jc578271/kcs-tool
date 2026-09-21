@@ -31,13 +31,13 @@
     {
       "number": "13",
       "name": "Independent Acceptance and AGY E2E",
-      "status": "in_progress"
+      "status": "complete"
     }
   ],
   "next": {
-    "command": "/gsd:progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 13 of 6 · 83% · executing"
+    "command": "/gsd:new-milestone",
+    "label": "Start a new milestone",
+    "reason": "All phases complete — start a new milestone"
   },
-  "updated_at": "2026-09-21T04:10:37.065Z"
+  "updated_at": "2026-09-21T09:40:24.822Z"
 }

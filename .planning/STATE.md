@@ -4,19 +4,19 @@ milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
-current_plan: 4
-status: executing
-stopped_at: Completed 13-16-PLAN.md — three AGY host walks resumed, all named gaps, AGY-02/RUN-02 stay pending_host_evidence
-last_updated: "2026-09-21T04:10:46.212Z"
+current_plan: Not started
+status: completed
+stopped_at: Phase 13 complete — all phases complete
+last_updated: "2026-09-21T09:40:24.782Z"
 last_activity: 2026-09-21
-last_activity_desc: Phase 13 execution started
-state_head: ce72be7fe2900b8b43ec8969e944a45fcadc9ccc
+last_activity_desc: Phase 13 complete
+state_head: d2992e6e86713a36f8bb499d83fb034efc0cb2ea
 progress:
   total_phases: 6
-  completed_phases: 5
+  completed_phases: 6
   total_plans: 49
   completed_plans: 49
-  percent: 83
+  percent: 100
 ---
 
 # Project State
@@ -26,18 +26,18 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-19)
 
 **Core value:** Tạo ra số liệu khối lượng nền đường và vật liệu cống có thể kiểm chứng tới nguồn đầu vào, khớp bộ số mẫu đã duyệt sau quy tắc làm tròn tương ứng.
-**Current focus:** Phase 13 — Independent Acceptance and AGY E2E
+**Current focus:** Phase 13 complete — v1.1 not released (EVAL/AGY deferred)
 
 ## Current Position
 
-Phase: 13 (Independent Acceptance and AGY E2E) — EXECUTING
+Phase: 13 (Independent Acceptance and AGY E2E) — COMPLETED
 Current Phase: 13
-Current Plan: 4
+Current Plan: Not started
 Total Plans in Phase: 16
-Status: Ready to execute
-Last activity: 2026-09-21 — Phase 13 execution started
+Status: All phases complete
+Last activity: 2026-09-21 — Phase 13 complete
 
-Progress: [████████░░] 83% (milestone v1.1)
+Progress: [██████████] 100% (milestone v1.1)
 
 ## Milestone Context
 
@@ -49,7 +49,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 
 **Velocity (v1 — lịch sử, chưa nghiệm thu):**
 
-- Total plans completed: 58
+- Total plans completed: 74
 - Average duration: —
 - Total execution time: 0 hours
 
@@ -66,8 +66,9 @@ Progress: [████████░░] 83% (milestone v1.1)
 | 10 | 5 | - | - |
 | 11 | 6 | - | - |
 | 12 | 10 | - | - |
+| 13 | 16 | - | - |
 
-**v1.1:** 5 phase hoàn thành (Phase 08 5 plans, Phase 09 7, Phase 10 5, Phase 11 6, Phase 12 10) — Phase 12 hoàn tất ngày 2026-09-19 (verification 5/5, code review 0 critical, 522 tests passed). Còn Phase 13. Sẵn sàng lập plan Phase 13.
+**v1.1:** 6 phase hoàn thành (08 5, 09 7, 10 5, 11 6, 12 10, 13 16/16 — 2026-09-21). EVAL-01/02/03 và AGY-02 hoãn sang version sau. Không `/gsd-complete-milestone`, không tag, không release.
 
 **Recent Trend:**
 
@@ -444,7 +445,7 @@ None yet.
 - ~~Bằng chứng AGY thật chưa có (CARRY-02)~~: 38 MCP tools và host probe payload đã xác nhận; yêu cầu screenshot AGY host được miễn cho Phase 08 carryover; phiên host AGY E2E sẽ thực hiện trong Phase 13.
 - ~~Lỗi calibration PDF nền (CARRY-03)~~: Đã giải quyết trong Phase 08 (`require_recorded_source`, fail-closed calibration validation, s_h/s_v unreversed).
 - ⚠️ Bộ tham chiếu cống chưa duyệt (CARRY-04): mâu thuẫn KM122 (C30 1043.150/886.076/346.055; đá dăm 83.190/83.20; C25 một/cả hai đầu; kg/m; tập trang) chờ kỹ sư quyết; chưa quyết thì không OFFICIAL.
-- ⚠️ Chưa có hold-out độc lập được duyệt ⇒ EVAL-01/02 ghi `accuracy_not_demonstrated`; Phase 13 chưa hoàn thành. Mốc thu thập 2 vector + 2 scan rõ thật là khuyến nghị, không phải cam kết giao mẫu của người dùng. **13-06 (2026-09-20): kỹ sư trả lời D-01 là `done ` và xác nhận không đưa file KM122 nào làm hold-out; catalog giữ `accuracy_not_demonstrated`, EVAL-02 `not_measured`, EVAL-01/02 vẫn Pending trong REQUIREMENTS.md.**
+- ⚠️ Chưa có hold-out độc lập được duyệt ⇒ EVAL-01/02 ghi `accuracy_not_demonstrated`. Mốc thu thập 2 vector + 2 scan rõ thật là khuyến nghị, không phải cam kết giao mẫu. **Phase 13 đóng 2026-09-21: kỹ sư hoãn EVAL-01/02/03 và AGY-02 sang version sau; catalog giữ `accuracy_not_demonstrated`; KM122 không phải hold-out. Chặn release/tag v1.1, không chặn đóng phase.**
 - ~~OCR host (Tesseract + tessdata vie/eng) chưa có trên máy~~: Đã giải quyết trong Phase 10 (10-04) — engine Tesseract bundle trong wheel pymupdf; tessdata_fast vie/eng đã cài per-user qua `ocr --setup --confirm` có xin phép (provenance sha256 trong `%LOCALAPPDATA%/kcs-tool/ocr.json`); `ocr --status` ready + smoke ok. Việc còn mở: thử đọc OCR thật (D-12, kỹ sư chọn vùng nhỏ) và đo chất lượng grouping trên scan BOQ thật (Phase 13).
 
 **Phase 11 (mới, chưa giải):**
@@ -466,7 +467,7 @@ None yet.
 **v1 (lịch sử, giữ nguyên):**
 
 - ⚠️ [Phase 5, deferred] 05-REVIEW warnings: failed `--pdf` leaves staged PDF and `--approve-pdf` picks newest by mtime (WR-04); D-07 `--template` explicit path keeps donor data in unmapped regions (WR-03); non-numeric remaining fields raise raw exceptions. Documented as accepted risks in 05-SECURITY.md.
-- [Phase 13] AGY-02/RUN-02 stay pending_host_evidence after 13-07: no live AGY session was driven, so the vector case, the scan case, the S1-S5 host screenshots and the run-level CLI parity table are all named gaps (no_vector_run / no_parity_table / no_independent_scan). The kcs MCP cache is stale (58 vs 84 tools) and must be reloaded before either case can be driven. The envelope:null extract finding needs a D-15 decision before any src change.
+- [Phase 13 closed 2026-09-21] AGY-02 stays Deferred (no live vector/scan walk, no S1–S5, no case-level parity). RUN-02 is Complete (shared-ops). MCP `kcs` is already configured for AGY; D-15 envelope scan was applied in 13-11. Host-UI tool count was never observed this session.
 
 ### Quick Tasks Completed
 
@@ -481,10 +482,13 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 | Category | Item | Status | Deferred At | Milestone |
 |----------|------|--------|-------------|-----------|
-| *(none)* | | | | |
+| requirement | EVAL-01 independent hold-out lock (not KM122) | Deferred | 2026-09-21 | later version |
+| requirement | EVAL-02 measured exactness/coverage on locked hold-out | Deferred | 2026-09-21 | later version |
+| requirement | EVAL-03 OFFICIAL `culvert_release` + line-level match | Deferred | 2026-09-21 | later version |
+| requirement | AGY-02 live AGY vector+scan, S1–S5, business accept, parity | Deferred | 2026-09-21 | later version |
 
 ## Session Continuity
 
-Last session: 2026-09-21T04:10:46.123Z
-Stopped at: Completed 13-16-PLAN.md — three AGY host walks resumed, all named gaps, AGY-02/RUN-02 stay pending_host_evidence
+Last session: 2026-09-21T09:40:24.782Z — Phase 13 complete (overrides + Deferred EVAL/AGY; do not complete-milestone)
+Stopped at: Phase 13 complete — all phases complete
 Resume file: None

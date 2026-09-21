@@ -21,7 +21,7 @@ v1.1 đưa kỹ sư KCS từ PDF vector hoặc scan rõ đến bảng khối lư
 - [x] **Phase 10: Clear-Scan OCR and Uncertainty** - Scan rõ và bảng raster qua OCR cục bộ có duyệt, dữ liệu không chắc chắn bị nêu thay vì bị đoán hộ (completed 2026-09-14)
 - [x] **Phase 11: Culvert Takeoff** - Bê tông, đá dăm, cốt thép, mối nối theo cấu kiện từ toán hạng đã duyệt, không AEA (completed 2026-09-17)
 - [x] **Phase 12: Reconciliation and Controlled Outputs** - Đối chiếu trung thực, xuất khối lượng/vật tư/đặt hàng Excel + PDF, cổng DRAFT/OFFICIAL và audit cống (completed 2026-09-19)
-- [ ] **Phase 13: Independent Acceptance and AGY E2E** - Đo chất lượng trên hold-out độc lập và luồng đầy đủ trong AGY thật với CLI/MCP cùng số
+- [x] **Phase 13: Independent Acceptance and AGY E2E** - Đo chất lượng trên hold-out độc lập và luồng đầy đủ trong AGY thật với CLI/MCP cùng số (completed 2026-09-21)
 
 ## Phase Details
 
@@ -243,7 +243,9 @@ Plans:
   4. Kỹ sư hoàn tất trong AGY thật luồng đầy đủ từ PDF vector VÀ scan rõ → đề xuất → từ chối/sửa → duyệt → tiếp tục → khối lượng/vật tư → Excel/PDF + audit, với bằng chứng host lưu lại và đối chiếu CLI; unit test hoặc client MCP stdio độc lập không đủ để đóng yêu cầu này
   5. Kỹ sư chạy cùng dữ liệu và quyết định qua CLI hoặc MCP và nhận cùng chuỗi Decimal, cùng lỗi và cùng checkpoint từ các operation chung trong `kcs_core`; AGY chỉ điều phối, không tính lại bằng kernel khác và không gọi MCP lồng nhau
 
-**Plans:** 16/16 plans executed
+**Đóng phase (2026-09-21):** kỹ sư chấp nhận SC1–SC4 (EVAL-01/02/03, AGY-02 host) hoãn sang version sau. Phase 13 đóng trên máy pending trung thực + RUN-02 shared-ops. Không tuyên bố PDF chính xác; không mint `culvert_release`; không reconstruct screenshot AGY.
+
+**Plans:** 16/16 plans complete
 
 **Wave 1**
 
@@ -305,7 +307,7 @@ Plans:
 
 ## Milestone release và acceptance blockers
 
-Các cổng dưới đây phải đóng trước khi milestone v1.1 được coi là nghiệm thu. Cho đến lúc đó: **không release, không tag**, và các phase liên quan vẫn mở.
+Các cổng dưới đây phải đóng trước khi milestone v1.1 được **phát hành**. Phase 13 đã đóng 2026-09-21 với EVAL-01/02/03 và AGY-02 hoãn sang version sau. Cho đến lúc các cổng này đóng: **không release, không tag**.
 
 1. **UAT D-16 / UAT-01 cần duyệt người thật.** Bằng chứng auto-run cũ (kể cả reviewer do agent tự điền tên) không phải duyệt nghiệp vụ. Thiếu duyệt của kỹ sư trên cùng mặt cắt, cùng loại/phạm vi DWG–PDF và raster twin: UAT-01 giữ `human_needed` và milestone chưa nghiệm thu. Đây là phân biệt giữa kiểm thử agent và chấp nhận nghiệp vụ — thiếu bằng chứng là việc còn mở, không phải một dependency library bị thiếu.
 2. **Hold-out độc lập chưa có.** EVAL-01/02 chỉ đo được khi có bộ mẫu có đáp án đã khóa (mốc thu thập đề xuất: tối thiểu 2 tài liệu vector độc lập và 2 tài liệu scan rõ thật — chưa phải dữ liệu đã giao hay cam kết giao). Thiếu mẫu: ghi `accuracy_not_demonstrated`, không đóng tiêu chí chất lượng hay nghiệm thu milestone. PNG render từ PDF đã tinh chỉnh không thay scan thật.
@@ -335,8 +337,15 @@ Phases execute in numeric order: 08 → 09 → 10 → 11 → 12 → 13. Phase 11
 | 10. Clear-Scan OCR and Uncertainty | 5/5 | Complete    | 2026-09-14 |
 | 11. Culvert Takeoff | 6/6 | Complete    | 2026-09-17 |
 | 12. Reconciliation and Controlled Outputs | 10/10 | Complete    | 2026-09-19 |
-| 13. Independent Acceptance and AGY E2E | 16/16 | In Progress|  |
+| 13. Independent Acceptance and AGY E2E | 16/16 | Complete    | 2026-09-21 |
 
 ## Coverage
 
 38/38 yêu cầu v1.1 đã ánh xạ đúng một phase chủ trì (5 + 9 + 3 + 8 + 8 + 5). Chi tiết ở `.planning/REQUIREMENTS.md` → Traceability. Các kiểm thử regression xuyên phase (nền K95/K98) không tạo ánh xạ trùng.
+
+## Backlog (later version)
+
+- EVAL-01: khóa hold-out độc lập (vector + scan rõ thật, không dùng KM122).
+- EVAL-02: đo exactness/coverage trên bộ đã khóa; đạt ngưỡng hoặc giữ `not_measured`.
+- EVAL-03: đóng reference + `culvert_release` OFFICIAL, khớp từng dòng.
+- AGY-02: walk host vector + scan, screenshot S1–S5, business accept, parity case-level, live host-UI tool count.
