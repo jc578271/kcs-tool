@@ -78,3 +78,70 @@ traceability table keeps `Pending`; `requirements mark-complete` is **not** run 
 What unblocks it is unchanged and is not an executor action: either CARRY-04's KM122 conflicts
 are settled and an OFFICIAL set is closed, or an existing run is taken through the Phase 12
 two-step close-then-release by the engineer who owns the reviewer identity.
+
+## Task 2 — the walk, on the still-blocked selector
+
+```
+this_resume_eval03_walk: skipped-still-blocked
+```
+
+The selector `this_resume_eval03` reads `still-blocked`, so the quoted branch does **not**
+apply: no run path and no `export_id` were named, and there is nothing to verify against.
+`kcs culvert --reference-verify` was therefore not called — it is skipped **by fact**, not by
+convenience — and no line-level `verify_reference` envelope exists to quote. **A matching
+total is not offered in its place**: no total is claimed anywhere in this file.
+
+### The D-10 EVAL-03 row, quoted from `kcs eval --report`
+
+Verbatim from `runs/20260921-102727-eval-13-14-no-holdout/eval/report.md` line 12 (the newest
+existing report on this machine, generated 2026-09-21T10:27:57+07:00). This plan writes no run
+artefact, so the row is unchanged by it:
+
+```
+| EVAL-03 | not_measured | no culvert_release decision names an export id | no released export set: EVAL-03 has no staged set to verify, so it is not measured (D-15, D-10) |
+```
+
+The status is **`not_measured`**. `preparing` would be the honest label only if a named run
+existed whose reference set was still unclosed; no run was named, so there is no
+partially-closed set to call `preparing` either.
+
+### The `unresolved_critical` payload (mechanism only, not an EVAL-03 pass)
+
+No `export_id` was named, so the predicate is quoted on its no-export-id branch — the branch
+that applies. `kcs_core.eval.unresolved_critical` is the existing 13-04 predicate; it is not
+reimplemented here and no second numeric kernel was created:
+
+```
+$ PYTHONUTF8=1 uv run python -c "
+from kcs_core.eval import unresolved_critical
+import json; print(json.dumps(unresolved_critical('runs', None), ensure_ascii=False, indent=2))"
+{
+  "ok": false,
+  "status": "not_measured",
+  "export_id": null,
+  "blockers": [
+    "no released export set: EVAL-03 has no staged set to verify, so it is not measured (D-15, D-10)"
+  ],
+  "evidence": "no culvert_release decision names an export id"
+}
+```
+
+`ok` is **false** for the correct reason: the first leg of the three-leg predicate has nothing
+to evaluate. The legs are all already existing (`src/kcs_core/eval.py:1642`) and their state
+here is: leg 1 (closed `verify_reference`) **not reached** — no `run/culvert/reference.json`
+exists in any run dir; leg 2 (`official_blockers` empty) **not reached** — no staged export
+set exists; leg 3 (`culvert_release` still hashes the staged set) **fails** — no
+`approvals.json` under `runs/` carries a `culvert_release` row.
+
+### Requirement labels for this file
+
+| Label | Meaning | Where it appears here |
+|-------|---------|-----------------------|
+| `not_measured` | a measurement has not been taken yet | **EVAL-03** |
+| `preparing` | a named set exists but is not yet closed | not reached (no run was named) |
+| `measured_pass` | measured and met the gates on the locked set | **not claimed anywhere** |
+
+**EVAL-03 stays `not_measured`** — required, not optional: ROADMAP SC3 has no honest-negative
+escape clause, and this label is the only truthful value until a closed-and-released run
+exists. `requirements mark-complete` was not run, and `REQUIREMENTS.md` keeps EVAL-03
+unchecked with `Pending` in the traceability table.
