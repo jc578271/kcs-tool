@@ -61,7 +61,7 @@ covered_files:
   - src/kcs_mcp/server.py
   - tests/test_eval.py
   - tests/test_kcs_mcp.py
-covered_digest: "v1:sha256:c4a081f3c214ab1c66b9d6023f6953f4abadaff5f05623ce6663f63193cf45f0"
+covered_digest: "v1:sha256:0c95dbaf8b4527f398f8165a2d8fdd8bfa8af3ed666950f4a6db921fef0d2477"
 behavior_unverified: 0
 overrides_applied: 6
 reading_applied: "engineer-defer-2026-09-21"
