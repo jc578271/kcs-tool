@@ -3,19 +3,19 @@ gsd_state_version: "1.0"
 milestone: v1.1
 milestone_name: Khối lượng cống & PDF kiểm chứng
 current_phase: 13
-current_phase_name: independent-acceptance-and-agy-e2e
-current_plan: 3
+current_phase_name: Independent Acceptance and AGY E2E
+current_plan: 2
 status: executing
-stopped_at: Completed 13-13-PLAN.md
-last_updated: "2026-09-21T02:25:50.137Z"
-last_activity: 2026-09-20
+stopped_at: Completed 13-14-PLAN.md — D-01 resume none, EVAL-01/02 stay unmeasured
+last_updated: "2026-09-21T03:29:35.189Z"
+last_activity: 2026-09-21
 last_activity_desc: Phase 13 execution started
-state_head: 13fec8e41930a8f654b1ca664030cd3d0a179bb6
+state_head: d5fd0154d0463a70b24b5c448ac9f39256e59004
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 49
-  completed_plans: 46
+  completed_plans: 47
   percent: 83
 ---
 
@@ -30,12 +30,12 @@ See: .planning/PROJECT.md (updated 2026-09-19)
 
 ## Current Position
 
-Phase: 13 (independent-acceptance-and-agy-e2e) — READY TO EXECUTE
+Phase: 13 (Independent Acceptance and AGY E2E) — EXECUTING
 Current Phase: 13
-Current Plan: 3
+Current Plan: 2
 Total Plans in Phase: 16
 Status: Ready to execute
-Last activity: 2026-09-20 — Phase 13 execution started
+Last activity: 2026-09-21 — Phase 13 execution started
 
 Progress: [████████░░] 83% (milestone v1.1)
 
@@ -156,6 +156,7 @@ Progress: [████████░░] 83% (milestone v1.1)
 | Phase 13 P11 | 37m | 3 tasks | 6 files |
 | Phase 13 P12 | 5 min | 2 tasks | 3 files |
 | Phase 13 P13 | 6 min | 3 tasks | 2 files |
+| Phase 13 P14 | 15min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -419,6 +420,9 @@ Decisions are logged in PROJECT.md Key Decisions table.
 - [Phase 13]: 13-13: _reading_is_holdout is now bool(source) and source in holdout, so a reading that still records no path after the inherit is OMITTED rather than kept as a hold-out extra — 'no path' is not a licence to enter the measurement set (EVAL-02, D-01, CR-01)
 - [Phase 13]: 13-13: test_group_split_vector_vs_raster's grid gained the grid-level source a real culvert.propose_grid always writes, because that cell only scored before via the very hole this plan closes (WR-06 fixture class, Rule 1 auto-fix)
 - [Phase 13]: 13-13: EVAL-02 stays not_measured and requirements mark-complete was NOT run — the matcher fix makes the instrument honest but locks no hold-out and measures nothing; requirements-completed is omitted from the SUMMARY rather than copied (13-06/13-11/13-12 precedent, D-01, D-10)
+- [Phase 13]: 13-14: this_resume_d01 is a fresh selector key; 13-06/13-09 none stay history and are never inherited
+- [Phase 13]: 13-14: none path keeps EVAL-01 accuracy_not_demonstrated and EVAL-02 not_measured; no designate, gold, lock, score, or requirements mark-complete
+- [Phase 13]: 13-14: the dedicated eval run carries KM122 with --role development for provenance only and is never designated
 
 ### Pending Todos
 
@@ -473,6 +477,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-20T11:27:22.574Z
-Stopped at: Completed 13-13-PLAN.md
+Last session: 2026-09-21T03:29:35.096Z
+Stopped at: Completed 13-14-PLAN.md — D-01 resume none, EVAL-01/02 stay unmeasured
 Resume file: None
