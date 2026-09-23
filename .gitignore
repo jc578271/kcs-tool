@@ -8,6 +8,8 @@ __pycache__/
 out/
 scratch/
 plot.log
+/logs.txt
+.planning/.tmp-*
 .planning/research/.cache/
 *.dwl
 *.dwl2
