@@ -62,16 +62,20 @@
                      m b objm objb res tp qp pp params pl sdup dupq
                      pieces lastent newent ok pc mid sp ep isbench)
 
-  ;; gate on the drawing name before anything is picked
+  ;; gate on the drawing name before anything is picked.
+  ;; Only a name that contains the template marker asks. Any other drawing continues.
   (setq dwn (strcase (getvar "DWGNAME")))
+  (setq ans "Yes")
   (if (vl-string-search "08_DTL_VNR" dwn)
-    (alert (strcat "The open drawing name contains 08_DTL_VNR."
-                   "\nThat looks like the KCS template."
-                   "\nThis command never writes the drawing to disk and never"
-                   "\nopens a drawing. Answer Yes only for a copy you mean to edit."))
+    (progn
+      (alert (strcat "The open drawing name contains 08_DTL_VNR."
+                     "\nThat looks like the KCS template."
+                     "\nThis command never writes the drawing to disk and never"
+                     "\nopens a drawing. Answer Yes only for a copy you mean to edit."))
+      (initget "Yes No")
+      (setq ans (getkword "\nContinue? [Yes/No] <No>: "))
+    )
   )
-  (initget "Yes No")
-  (setq ans (getkword "\nContinue? [Yes/No] <No>: "))
 
   (cond
 
