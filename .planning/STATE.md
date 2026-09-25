@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-09-25 — Completed quick task 260925-fw5: gắn pipe_scan, pipe_rows, pipe_volume vào MCP kcs
+Last activity: 2026-09-25 — Completed quick task 260925-v9h: trim vết bùn trên đánh cấp bằng AutoLISP
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -477,6 +477,7 @@ None yet.
 | 2 | commit all, cái nào cần thì thêm vào .gitignore | 2026-09-14 | c1ef1d9 | — |
 | 260925-f9a | Quét PDF ảnh, tính khối lượng cống tròn chỉ khi đã xác nhận | 2026-09-25 | d5511e7 | [260925-f9a-t-i-c-folder-c-ng-h-p-trong-folder-templ](./quick/260925-f9a-t-i-c-folder-c-ng-h-p-trong-folder-templ/) |
 | 260925-fw5 | Gắn pipe_scan, pipe_rows, pipe_volume vào MCP kcs | 2026-09-25 | a132e6c | [260925-fw5-g-n-kcs-pipe-v-o-mcp-kcs-agy-g-i-c](./quick/260925-fw5-g-n-kcs-pipe-v-o-mcp-kcs-agy-g-i-c/) |
+| 260925-v9h | Trim vết bùn trên đánh cấp hàng loạt bằng AutoLISP | 2026-09-25 | 6c975f9 | [260925-v9h-trong-autocad-trong-danh-s-ch-c-c-m-t-c-](./quick/260925-v9h-trong-autocad-trong-danh-s-ch-c-c-m-t-c-/) |
 
 ## Deferred Items
 
