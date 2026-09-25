@@ -1283,6 +1283,38 @@ async def host_probe(run: str, ctx: Context, root: str | None = None) -> str:
     return _dumps(ops.op_host_probe(run, probe, root=root))
 
 
+# ---------------------------------------------------------------------------
+# circular culvert (cống tròn) raster scan — quick 260925-f9a/fw5
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def pipe_scan(run: str, source: str) -> str:
+    """Classify every page of a recorded PDF and export image_or_scan pages as
+    preview PNGs under run/culvert/pipe_scan/pages/ (T-pipe-01/T-pipe-02). The
+    page pixels are evidence only: metres stays null and nothing is OCR'd or
+    measured here (D-05)."""
+    return _dumps(ops.op_pipe_scan(run, source))
+
+
+@mcp.tool()
+def pipe_rows(run: str, rows: str) -> str:
+    """Store the human-entered pipe rows and volume only the confirmed ones
+    (T-pipe-02). `rows` is a JSON list STRING of row objects, not a filesystem
+    path: the core parses it, so the tool never opens it. A row enters the
+    quantity only when a person has set scale and the four metre dimensions."""
+    return _dumps(ops.op_pipe_rows(run, rows))
+
+
+@mcp.tool()
+def pipe_volume(run: str) -> str:
+    """The circular-pipe quantity: the Decimal annulus of the CONFIRMED rows in
+    rows.json, summed into total_m3 (T-pipe-03). This is the pipe volume, not
+    the K95/K98 AEA `volume` tool, and it opens no PDF — an empty included set
+    gives total_m3 null, never zero."""
+    return _dumps(ops.op_pipe_volume(run))
+
+
 def main() -> None:
     """Run the MCP server on stdio transport (stderr logging only)."""
     logging.basicConfig(

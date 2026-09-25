@@ -323,6 +323,9 @@ INTEGRATE_TOOLS = {
     "culvert_purchase_compute",
     "culvert_reference_close",
     "culvert_reference_verify",
+    "pipe_scan",
+    "pipe_rows",
+    "pipe_volume",
     "eval_catalog",
     "eval_report",
     "eval_designate",
@@ -2613,3 +2616,74 @@ def test_parity_table_op_reads_the_recorded_step_lists(tmp_path):
     assert diverged["status"] == "paused", diverged
     assert diverged["data"]["diverging_step"] == "eval_report"
     assert diverged["data"]["steps"][0]["match"] is True
+
+
+@pytest.mark.anyio
+async def test_pipe_tools_envelope(tmp_path):
+    """Quick 260925-fw5: the kcs server exposes the circular-pipe ops over the
+    SAME kcs_core path the CLI uses. pipe_scan leaves metres null on an
+    image-only page and never OCRs it; pipe_rows takes a JSON list STRING (not a
+    filesystem path) and the op does the parsing; pipe_volume returns the Decimal
+    annulus of the confirmed row only, excluding the unconfirmed one."""
+    import pymupdf
+
+    from kcs_core.pipe_scan import PIPE_PI
+    from kcs_mcp.server import mcp as kcs_server
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    src = tmp_path / "scan.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=842, height=595)
+    pix = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 300, 300))
+    page.insert_image(pymupdf.Rect(400, 200, 700, 500), pixmap=pix)
+    doc.save(str(src))
+    doc.close()
+    run_dir = start_run(tmp_path, [src])
+
+    dimensions = {
+        "scale": "1:100",
+        "inner_diameter_m": "1",
+        "wall_thickness_m": "0.1",
+        "length_m": "10",
+        "count": "1",
+    }
+    rows = [
+        {"row_id": "r1", "confirmed": True, **dimensions},
+        {"row_id": "r2", "confirmed": False, **dimensions},
+    ]
+    # outer 1.2 m, inner 1 m: (PI/4) * (outer^2 - inner^2) * length * count
+    expected = str(PIPE_PI * Decimal("0.44") / Decimal(4) * Decimal(10))
+
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        scan = json.loads(
+            (
+                await session.call_tool(
+                    "pipe_scan", {"run": str(run_dir), "source": str(src)}
+                )
+            ).content[0].text
+        )
+        assert set(scan) == {"status", "data", "artifacts", "checkpoints", "errors"}
+        assert scan["status"] == "ok", scan
+        scanned = scan["data"]["pages"][0]
+        assert scanned["class"] == "image_or_scan"
+        assert scanned["metres"] is None
+        assert scan["data"]["pixels_are_metres"] is False
+
+        stored = json.loads(
+            (
+                await session.call_tool(
+                    "pipe_rows", {"run": str(run_dir), "rows": json.dumps(rows)}
+                )
+            ).content[0].text
+        )
+        assert stored["status"] == "ok", stored
+
+        vol = json.loads(
+            (await session.call_tool("pipe_volume", {"run": str(run_dir)})).content[0].text
+        )
+
+    assert set(vol) == {"status", "data", "artifacts", "checkpoints", "errors"}
+    assert vol["status"] == "ok", vol
+    assert vol["data"]["included"] == [{"row_id": "r1", "volume_m3": expected}]
+    assert vol["data"]["excluded"] == [{"row_id": "r2", "reason": "not_confirmed"}]
+    assert vol["data"]["total_m3"] == expected
