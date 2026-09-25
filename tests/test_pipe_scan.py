@@ -2,12 +2,15 @@
 confirmed-pipe volume. Synthetic fixtures only — the 38 MB
 templates/cong_tron sample is never opened."""
 
+import json
 from decimal import Decimal
 from pathlib import Path
 
 import pymupdf
+import pytest
 
-from kcs_core.pipe_scan import PIPE_PI, save_rows, scan_raster, volume
+from kcs_core.pdfimg import PdfImgError
+from kcs_core.pipe_scan import PIPE_PI, PipeScanError, save_rows, scan_raster, volume
 from kcs_core.run import sha256_file, start_run
 
 
@@ -90,3 +93,73 @@ def test_lone_unconfirmed_row_leaves_total_null(tmp_path):
     assert vol["included"] == []
     assert vol["excluded"] == [{"row_id": "r2", "reason": "not_confirmed"}]
     assert vol["total_m3"] is None
+
+
+def test_unrecorded_source_is_refused_and_writes_nothing(tmp_path):
+    recorded = _image_only_pdf(tmp_path / "recorded.pdf")
+    stray = _image_only_pdf(tmp_path / "stray.pdf")
+    run_dir = start_run(tmp_path, [recorded])
+
+    with pytest.raises(PdfImgError):
+        scan_raster(run_dir, stray)
+
+    assert not (run_dir / "culvert" / "pipe_scan").exists()
+
+
+def test_text_only_page_is_not_image_or_scan(tmp_path):
+    pdf = _text_only_pdf(tmp_path / "text.pdf")
+    run_dir = start_run(tmp_path, [pdf])
+
+    inv = scan_raster(run_dir, pdf)
+
+    page = inv["pages"][0]
+    assert page["class"] != "image_or_scan"
+    assert page["png"] is None
+    assert page["metres"] is None
+    assert not (run_dir / "culvert" / "pipe_scan" / "pages").exists()
+
+
+def test_row_id_with_separator_writes_no_rows(tmp_path):
+    pdf = _image_only_pdf(tmp_path / "scan.pdf")
+    run_dir = start_run(tmp_path, [pdf])
+    rows_path = run_dir / "culvert" / "pipe_scan" / "rows.json"
+
+    with pytest.raises(PipeScanError):
+        save_rows(run_dir, [{**_CONFIRMED, "row_id": "a/b"}])
+    assert not rows_path.exists()
+
+    with pytest.raises(PipeScanError):
+        save_rows(run_dir, [{**_CONFIRMED, "row_id": ".."}])
+    assert not rows_path.exists()
+
+
+def test_cli_pipe_scan_rows_volume_round_trip(tmp_path, capsys):
+    from kcs_cli.main import main
+
+    pdf = _image_only_pdf(tmp_path / "scan.pdf")
+    stray = _image_only_pdf(tmp_path / "stray.pdf")
+    run_dir = start_run(tmp_path, [pdf])
+
+    assert main(["pipe", "--run", str(run_dir), "--scan", "--source", str(pdf)]) == 0
+    assert (
+        main(
+            [
+                "pipe",
+                "--run",
+                str(run_dir),
+                "--rows",
+                json.dumps([_CONFIRMED, _UNCONFIRMED]),
+            ]
+        )
+        == 0
+    )
+    assert main(["pipe", "--run", str(run_dir), "--volume"]) == 0
+    capsys.readouterr()
+
+    payload = json.loads(
+        (run_dir / "culvert" / "pipe_scan" / "volume.json").read_text(encoding="utf-8")
+    )
+    assert payload["total_m3"] == _EXPECTED_TOTAL
+    assert payload["included"] == [{"row_id": "r1", "volume_m3": _EXPECTED_TOTAL}]
+
+    assert main(["pipe", "--run", str(run_dir), "--scan", "--source", str(stray)]) == 1

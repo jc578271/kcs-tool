@@ -24,6 +24,7 @@ from kcs_core import (
     eval as kcs_eval,
     ocrimg,
     pdfimg,
+    pipe_scan,
     reconcile,
     takeoff,
     template_map,
@@ -73,6 +74,7 @@ from kcs_core.lift import (
 )
 from kcs_core.ocrimg import OcrError
 from kcs_core.pdfimg import PdfImgError
+from kcs_core.pipe_scan import PipeScanError
 from kcs_core.profile import (
     MappingProfile,
     ProfileError,
@@ -2825,6 +2827,69 @@ def op_culvert_convention_units(
         "ok",
         data={**triple, "new": updated["new"], "preview": updated["preview"]},
         artifacts=[updated["artifact"]],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Quick 260925-f9a: circular-culvert (cống tròn) raster scan — previews plus a
+# volume from human-confirmed rows only. No OCR and no box-culvert takeoff.
+# ---------------------------------------------------------------------------
+
+
+def op_pipe_scan(run: str, source) -> dict:
+    """Classify every page of a recorded PDF and export image_or_scan pages as
+    preview PNGs under run/culvert/pipe_scan/pages/ (T-pipe-01/T-pipe-02). Page
+    points and pixels are evidence; no metre is produced here (D-05)."""
+    run_dir = resolve_run(run)
+    try:
+        data = pipe_scan.scan_raster(run_dir, source)
+    except (PipeScanError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok",
+        data=data,
+        artifacts=[str(run_dir / "culvert" / "pipe_scan" / "inventory.json")],
+    )
+
+
+def op_pipe_rows(run: str, rows_json) -> dict:
+    """Store the human-entered rows verbatim (T-pipe-02): a row_id that is a
+    path, or a duplicate, writes nothing."""
+    run_dir = resolve_run(run)
+    try:
+        rows = json.loads(rows_json)
+    except (TypeError, ValueError) as e:
+        return envelope("error", errors=[f"--rows must be JSON: {e}"])
+    try:
+        data = pipe_scan.save_rows(run_dir, rows)
+    except (PipeScanError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok",
+        data=data,
+        artifacts=[str(run_dir / "culvert" / "pipe_scan" / "rows.json")],
+    )
+
+
+def op_pipe_volume(run: str) -> dict:
+    """The Decimal annulus of confirmed rows only, summed into total_m3
+    (T-pipe-03). Reads rows.json and opens no PDF; an empty included set gives
+    total_m3 null, never zero."""
+    run_dir = resolve_run(run)
+    try:
+        data = pipe_scan.volume(run_dir)
+    except (PipeScanError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope(
+        "ok",
+        data=data,
+        artifacts=[str(run_dir / "culvert" / "pipe_scan" / "volume.json")],
     )
 
 

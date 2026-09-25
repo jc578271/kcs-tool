@@ -11,6 +11,7 @@ from kcs_core.ops import (
 )
 from kcs_core.ops import (
     _repo_templates_root,
+    envelope,
     op_areas,
     op_audit_export,
     op_check,
@@ -88,6 +89,9 @@ from kcs_core.ops import (
     op_pdf_raster_draft,
     op_pdf_select_primary,
     op_pdf_volume,
+    op_pipe_rows,
+    op_pipe_scan,
+    op_pipe_volume,
     op_repair_accept,
     op_repair_propose,
     op_repair_reject,
@@ -513,6 +517,23 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
             )
         )
     return render_envelope(op_culvert_edit(args.run, args.evidence_id, args.patches))
+
+
+def _cmd_pipe(args: argparse.Namespace) -> int:
+    """kcs pipe: circular-culvert raster scan, human rows, and the volume of
+    confirmed rows only (quick 260925-f9a)."""
+    if args.scan:
+        if not args.source:
+            return render_envelope(
+                envelope(
+                    "error",
+                    errors=["--scan requires --source (a source recorded by kcs start, D-08)"],
+                )
+            )
+        return render_envelope(op_pipe_scan(args.run, args.source))
+    if args.rows is not None:
+        return render_envelope(op_pipe_rows(args.run, args.rows))
+    return render_envelope(op_pipe_volume(args.run))
 
 
 def _cmd_ocr(args: argparse.Namespace) -> int:
@@ -1332,6 +1353,36 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_culvert.add_argument("--reason", help="rejection reason (--reject; required, D-04)")
     p_culvert.set_defaults(func=_cmd_culvert)
+
+    p_pipe = sub.add_parser(
+        "pipe",
+        help="circular-culvert (cống tròn) raster scan and confirmed-pipe volume "
+        "(quick 260925-f9a): classify a recorded PDF's pages, export image_or_scan "
+        "previews under the run, store human rows, and compute the Decimal "
+        "annulus of confirmed rows only",
+    )
+    p_pipe.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    pipe_action = p_pipe.add_mutually_exclusive_group(required=True)
+    pipe_action.add_argument(
+        "--scan",
+        action="store_true",
+        help="classify every page of a recorded PDF and export an image_or_scan "
+        "page as a preview PNG under run/culvert/pipe_scan/pages/ (needs --source)",
+    )
+    pipe_action.add_argument(
+        "--rows",
+        help="JSON list of human rows (row_id, confirmed, scale, inner_diameter_m, "
+        "wall_thickness_m, length_m, count) to store verbatim; a path-like or "
+        "duplicate row_id writes nothing",
+    )
+    pipe_action.add_argument(
+        "--volume",
+        action="store_true",
+        help="compute volume.json from the stored rows: confirmed rows only, "
+        "total_m3 null when the included set is empty",
+    )
+    p_pipe.add_argument("--source", help="recorded source registered by kcs start (--scan)")
+    p_pipe.set_defaults(func=_cmd_pipe)
 
     p_pending = sub.add_parser(
         "pending",
