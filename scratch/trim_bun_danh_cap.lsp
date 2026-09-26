@@ -148,15 +148,15 @@
   (reverse pts)
 )
 
-;; tb-poly-data builds an open straight LWPOLYLINE from pts.
-(defun tb-poly-data (ed pts / elev)
+;; tb-poly-data builds a straight LWPOLYLINE from pts. cls makes it closed.
+(defun tb-poly-data (ed pts cls / elev)
   (setq elev (cdr (assoc 38 ed)))
   (append
     (list (cons 0 "LWPOLYLINE") (cons 100 "AcDbEntity")
           (cons 8 (cdr (assoc 8 ed)))
           (cons 100 "AcDbPolyline")
           (cons 90 (length pts))
-          (cons 70 0))
+          (cons 70 (if cls 1 0)))
     (if elev (list (cons 38 elev)) nil)
     (tb-keep ed 6) (tb-keep ed 62) (tb-keep ed 370) (tb-keep ed 43)
     (apply 'append
@@ -712,13 +712,12 @@
 )
 
 ;; ---------------------------------------------------------------------------
-;; c:K98BIEN draws two open polylines on the K98 bottom, one at each side edge,
-;; then lengthens each outward.
+;; c:K98BIEN draws an open polyline on the K98 bottom at each side edge,
+;; then runs EXTEND so that end lengthens to the next boundary.
 ;; APPLOAD this file in a drawing you opened yourself, then run K98BIEN.
 ;; The command never opens a drawing and never writes a drawing to disk.
-;; It picks one K98-bottom entity to learn the one layer name, then windows
-;; every section, or takes the entire drawing on Enter, then asks how far each
-;; side edge is to be stuck out. The picked bottom curve stays as it is.
+;; One pick names the K98-bottom layer. Then a window, or Enter for the whole
+;; drawing. The source curve stays as it is.
 ;; ---------------------------------------------------------------------------
 
 ;; kb-clusters groups segment items that touch or nearly touch.
@@ -773,36 +772,52 @@
   groups
 )
 
-;; kb-endseg returns the two ends of the straight segment in segs that has an
-;; endpoint on pt, as inner then outer. When several segments match, the one
-;; whose far end is closest to pt on X wins, then the shorter one.
-(defun kb-endseg (segs pt / best sa a b pr op ot dx dlen cand)
+;; kb-bottom returns inner then outer of the lowest mostly-horizontal segment.
+;; side is -1 for the left end and +1 for the right end.
+(defun kb-bottom (segs side / best sa a b dx dy outer inner score)
   (setq best nil)
   (foreach sa segs
     (setq a (car sa) b (cadr sa))
-    (foreach pr (list (list a b) (list b a))
-      (setq op (car pr) ot (cadr pr))
-      (if (< (distance (list (car op) (cadr op)) (list (car pt) (cadr pt))) 1e-6)
-        (progn
-          (setq dx (abs (- (car ot) (car pt))))
-          (setq dlen (tb-len (tb-v- op ot)))
-          (setq cand (list dx dlen (list ot op)))
-          (if (or (null best)
-                  (< dx (car best))
-                  (and (<= dx (car best)) (< dlen (cadr best))))
-            (setq best cand)
-          )
-        )
+    (setq dx (- (car b) (car a)) dy (- (cadr b) (cadr a)))
+    (if (and (>= (abs dx) (abs dy)) (> (+ (abs dx) (abs dy)) 1e-8))
+      (progn
+        (if (< (* side (car a)) (* side (car b)))
+          (setq outer b inner a)
+          (setq outer a inner b))
+        (setq score (list (cadr outer) (* -1.0 side (car outer))))
+        (if (or (null best)
+                (< (car score) (car (car best)))
+                (and (= (car score) (car (car best)))
+                     (< (cadr score) (cadr (car best)))))
+          (setq best (list score inner outer)))
       )
     )
   )
-  (if best (caddr best) nil)
+  (if best (cdr best) nil)
+)
+
+;; kb-inpt is a point on the segment, near outer and toward inner, so Extend
+;; picks that end and not the far end.
+(defun kb-inpt (outer inner / vx vy ln back)
+  (setq vx (- (car inner) (car outer)))
+  (setq vy (- (cadr inner) (cadr outer)))
+  (setq ln (distance (list (car outer) (cadr outer))
+                     (list (car inner) (cadr inner))))
+  (if (< ln 1e-8)
+    outer
+    (progn
+      (setq back (min 0.5 (* 0.25 ln)))
+      (list (+ (car outer) (* (/ back ln) vx))
+            (+ (cadr outer) (* (/ back ln) vy))
+            (if (and (caddr outer) (numberp (caddr outer))) (caddr outer) 0.0))
+    )
+  )
 )
 
 (defun c:K98BIEN ( / olderr osmd cmdch uopen ent ed etyp lay badch wc ltab f70
-                     p1 p2 flt ss i e sg segs clusters cl epts lp rp p sa sl sr sd
-                     pr cnt-closed cnt-ns cnt-skip cnt-draw dist dv llen op ip
-                     ux uy ad pairs)
+                     p1 p2 flt ss i e sg segs clusters cl epts lp rp p sa sl
+                     sr pr cnt-closed cnt-ns cnt-skip cnt-draw specs
+                     todo en mode)
 
   ;; install the handler before any prompt, and never bind the symbol T
   (setq olderr *error*)
@@ -811,6 +826,12 @@
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
       (princ (strcat "\nK98BIEN dừng vì lỗi: " msg))
+    )
+    (if (/= (getvar "CMDACTIVE") 0)
+      (vl-catch-all-apply 'command (list nil))
+    )
+    (if (numberp mode)
+      (vl-catch-all-apply 'setvar (list "TRIMEXTENDMODE" mode))
     )
     (if (and uopen (= (getvar "CMDACTIVE") 0))
       (progn
@@ -883,11 +904,7 @@
           (if (null ss)
             (princ "\nVùng chọn không có nét đáy K98. K98BIEN dừng.")
             (progn
-              ;; ponytail: 0.05 drawing units joins pieces of one bottom. Sections farther apart stay separate. Default added length is 1.0. Enter keeps it.
-              (initget 4)
-              (setq dist (getdist "\nKéo dài mỗi biên ra ngoài <1>: "))
-              (if (null dist) (setq dist 1.0))
-
+              ;; ponytail: 0.05 joins one bottom. Extend uses every object as a boundary, standard mode only while this command runs.
               ;; one item per straight run, closed curves and odd types counted
               (setq segs '() cnt-closed 0 cnt-ns 0 i 0)
               (while (< i (sslength ss))
@@ -897,7 +914,7 @@
                   (progn
                     (setq sg (tb-segs e))
                     (if sg
-                      (setq segs (cons sg segs))
+                      (foreach sa sg (setq segs (cons sa segs)))
                       (setq cnt-ns (1+ cnt-ns))
                     )
                   )
@@ -906,7 +923,7 @@
               )
 
               (setq clusters (kb-clusters segs 0.05))
-              (setq pairs '() cnt-skip 0)
+              (setq specs '() cnt-skip 0)
               (foreach cl clusters
                 (setq epts '())
                 (foreach sa cl
@@ -926,31 +943,33 @@
                                  (list (car rp) (cadr rp))) 1e-6)
                   (setq cnt-skip (1+ cnt-skip))
                   (progn
-                    (setq sl (kb-endseg cl lp) sr (kb-endseg cl rp))
-                    (if (and sl sr
-                             (> (tb-len (tb-v- (cadr sl) (car sl))) 1e-8)
-                             (> (tb-len (tb-v- (cadr sr) (car sr))) 1e-8))
-                      (foreach sd (list sl sr)
-                        (setq op (cadr sd) ip (car sd))
-                        (setq dv (tb-v- op ip) llen (tb-len dv))
-                        (setq ux (/ (car dv) llen) uy (/ (cadr dv) llen))
-                        (setq ad (list (+ (car op) (* dist ux))
-                                       (+ (cadr op) (* dist uy))
-                                       (caddr op)))
-                        (setq pairs (cons (list ip ad) pairs))
-                      )
-                      (setq cnt-skip (1+ cnt-skip))
-                    )
+                    (setq sl (kb-bottom cl -1.0) sr (kb-bottom cl 1.0))
+                    (cond
+                      ((or (null sl) (null sr))
+                        (setq cnt-skip (1+ cnt-skip)))
+                      ((and (< (distance (cadr sl) (car sr)) 1e-4)
+                            (< (distance (car sl) (cadr sr)) 1e-4))
+                        (setq specs (cons (list (list (cadr sl) (cadr sr))
+                                                (list (cadr sl) (car sl))
+                                                (list (cadr sr) (car sr)))
+                                          specs)))
+                      (T
+                        (setq specs (cons (list (list (car sl) (cadr sl))
+                                                (list (cadr sl) (car sl)))
+                                          specs))
+                        (setq specs (cons (list (list (car sr) (cadr sr))
+                                                (list (cadr sr) (car sr)))
+                                          specs))))
                   )
                 )
               )
 
-              (if (null pairs)
+              (if (null specs)
                 (progn
                   (princ (strcat "\nK98BIEN đọc " (itoa (length segs))
                                  " nét đáy trong " (itoa (length clusters))
                                  " cụm, bỏ qua " (itoa cnt-skip)
-                                 " cụm không có đoạn thẳng đầu mút, bỏ qua "
+                                 " biên, bỏ qua "
                                  (itoa cnt-closed) " đường kín, bỏ qua "
                                  (itoa cnt-ns) " nét không thẳng."))
                   (princ "\nKhông có gì để vẽ. Không ghi bản vẽ ra đĩa.")
@@ -958,22 +977,40 @@
                 (progn
                   (setvar "OSMODE" 0)
                   (setvar "CMDECHO" 0)
+                  (setq mode (vl-catch-all-apply 'getvar (list "TRIMEXTENDMODE")))
+                  (if (numberp mode) (setvar "TRIMEXTENDMODE" 0))
                   (command "_.UNDO" "_Begin")
                   (setq uopen T)
-                  (setq cnt-draw 0)
-                  (foreach pr pairs
-                    (if (entmake (tb-poly-data ed pr))
-                      (setq cnt-draw (1+ cnt-draw))
+                  (setq cnt-draw 0 todo '())
+                  (foreach pr specs
+                    (if (entmake (tb-poly-data ed (car pr) nil))
+                      (progn
+                        (setq en (entlast) cnt-draw (1+ cnt-draw))
+                        (foreach sa (cdr pr)
+                          (setq todo (cons (list en (kb-inpt (car sa) (cadr sa))) todo))
+                        )
+                      )
+                    )
+                  )
+                  (if todo
+                    (progn
+                      (command "_.EXTEND" "")
+                      (foreach pr todo
+                        (command (list (car pr) (cadr pr)))
+                      )
+                      (command "")
                     )
                   )
                   (command "_.UNDO" "_End")
                   (setq uopen nil)
+                  (if (numberp mode) (setvar "TRIMEXTENDMODE" mode))
+                  (setq mode nil)
                   (setvar "OSMODE" osmd)
                   (setvar "CMDECHO" cmdch)
                   (setq *error* olderr)
-                  (princ (strcat "\nK98BIEN đã vẽ " (itoa cnt-draw)
-                                 " đường biên, bỏ qua " (itoa cnt-skip)
-                                 " cụm không có đoạn thẳng đầu mút, bỏ qua "
+                  (princ (strcat "\nK98BIEN đã đè " (itoa cnt-draw)
+                                 " pline lên đáy K98 và Extend các đầu biên, bỏ qua "
+                                 (itoa cnt-skip) " biên, bỏ qua "
                                  (itoa cnt-closed) " đường kín, bỏ qua "
                                  (itoa cnt-ns)
                                  " nét không thẳng. Một lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
