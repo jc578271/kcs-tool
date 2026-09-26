@@ -2893,6 +2893,20 @@ def op_pipe_volume(run: str) -> dict:
     )
 
 
+def op_pipe_catalog(source, xlsx) -> dict:
+    """Title-sheet index of a circular-culvert PDF into a new .xlsx.
+
+    Not a concrete quantity: diameter, chainage and barrel count only.
+    """
+    try:
+        data = pipe_scan.write_catalog(source, xlsx)
+    except (PipeScanError, PdfImgError) as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=[str(e)])
+    return envelope("ok", data=data, artifacts=[data["xlsx"]])
+
+
 def op_culvert_xlsx_read(run: str, source, sheet=None) -> dict:
     """Read one recorded culvert XLSX source as per-cell evidence (ING-08,
     D-08): dual-open with openpyxl distinguishes value/formula/cached, the

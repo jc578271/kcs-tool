@@ -1,13 +1,14 @@
-"""Circular-culvert (cống tròn) raster scan (quick task 260925-f9a).
+"""Circular-culvert (cống tròn) scan and title-sheet index.
 
-`templates/cong_tron/*.pdf` is a raster, not vectors: page pixels are exported
-as run-local previews and never become metres (D-05). No row becomes a quantity
-until a person sets a scale and the four metre dimensions — an unconfirmed row
-is stored, listed as excluded, and adds nothing (T-pipe-01..T-pipe-03). OCR,
+`scan_raster` exports image-only pages as previews; pixels are never metres.
+`index_titles` reads short Unicode title sheets (diameter, chainage, barrels).
+It does not measure drawings and it does not emit m3. No row becomes a concrete
+quantity until a person sets a scale and the four metre dimensions. OCR,
 box-culvert takeoff and the K95/K98 path are untouched.
 """
 
 import json
+import re
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -210,3 +211,88 @@ def volume(run_dir: Path) -> dict:
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     return payload
+
+
+# Title sheets are at most 7 words. Drawing sheets are thousands (a wrapped
+# insert_text still lands above this). ponytail: word cap, not a layout parser.
+_TITLE_WORD_CAP = 12
+_TITLE = re.compile(
+    r"CỐNG TRÒN(?P<super> SIÊU CAO)? BTCT "
+    r"(?:(?P<barrels>\d+)?D)(?P<dia>\d+(?:\.\d+)?)M "
+    r"KM(?P<km>\d+\+\d+(?:\.\d+)?)"
+)
+
+
+def index_titles(source) -> list[dict]:
+    """Read short 'CỐNG TRÒN … D…M KM…' title sheets. Not a quantity takeoff."""
+    src = Path(source)
+    if not src.is_file():
+        raise PipeScanError([f"source not found: {src}"])
+    doc = pymupdf.open(src)
+    rows: list[dict] = []
+    try:
+        for n, page in enumerate(doc):
+            words = page.get_text("words")
+            if len(words) > _TITLE_WORD_CAP:
+                continue
+            text = " ".join(word[4] for word in words)
+            match = _TITLE.search(text)
+            if match is None:
+                continue
+            if match.group("super"):
+                route = "siêu cao"
+            elif "ĐƯỜNG GOM" in text:
+                route = "đường gom"
+            else:
+                route = "tuyến chính"
+            rows.append(
+                {
+                    "page": n + 1,
+                    "barrels": int(match.group("barrels") or "1"),
+                    "diameter_m": str(Decimal(match.group("dia"))),
+                    "chainage": match.group("km"),
+                    "route": route,
+                    "title": match.group(0),
+                }
+            )
+    finally:
+        doc.close()
+    return rows
+
+
+def write_catalog(source, dest) -> dict:
+    """Write a new .xlsx index beside neither the source nor an existing file."""
+    src = Path(source).resolve()
+    out = Path(dest).resolve()
+    if out.suffix.lower() != ".xlsx":
+        raise PipeScanError(["catalog output must be a new .xlsx"])
+    if out.exists():
+        raise PipeScanError(["catalog output already exists"])
+    if out == src or src.parent == out.parent or src.parent in out.parents:
+        raise PipeScanError(["refusing to write the catalog beside the source PDF"])
+    rows = index_titles(src)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    from openpyxl import Workbook
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "cong_tron"
+    sheet.append(["page", "barrels", "diameter_m", "chainage", "route", "title"])
+    for row in rows:
+        sheet.append(
+            [
+                row["page"],
+                row["barrels"],
+                row["diameter_m"],
+                row["chainage"],
+                row["route"],
+                row["title"],
+            ]
+        )
+    book.save(out)
+    return {
+        "count": len(rows),
+        "xlsx": str(out),
+        "note": "title-sheet index only; not concrete m3",
+        "rows": rows,
+    }

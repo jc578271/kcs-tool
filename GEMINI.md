@@ -9,6 +9,7 @@ Use the named MCP servers / `uv run kcs` before reaching for ad-hoc Python.
 
 | Task | First choice |
 |------|--------------|
+| Cống tròn: danh mục từ PDF `templates/cong_tron` ra Excel | MCP `kcs` tool `pipe_catalog(source, xlsx)`, hoặc `uv run kcs pipe --catalog --source <pdf> --xlsx <new.xlsx>`. **Một lần gọi.** Không viết `scratch/inspect_*.py`, không tự lật từng trang. File ra là đường kính / lý trình / số cửa, **không phải m³**. Không bịa khối lượng bê tông. |
 | Inspect or export `.xlsx` in this repo | MCP server id `excel-mcp` — tools `get_workbook_metadata`, `read_data_from_excel`, `write_data_to_excel`, `create_workbook`. Pass **absolute Windows paths**. |
 | KCS runs, quantities, approvals, dossier | MCP server id `kcs`, or `uv run kcs` from this repo. Same `kcs_core`. Do not reimplement quantities in a side script. |
 | DWG open / DXF export / draw | MCP server id `autocad-mcp`. Open source drawings read-only; write only `SaveAs` copies under `out/` or `runs/`. **Never QSAVE the source DWG.** |
@@ -34,6 +35,10 @@ Two different files, do not confuse them:
 Do not use a home-directory conversation scratch folder as the first Excel/CAD/KCS
 inspect or export path. If a throwaway script is genuinely unavoidable, write it under
 this repo `scratch/` and run it with `uv run python`, then delete it.
+A culvert PDF index is not unavoidable: call `pipe_catalog` once. Repeated edits of
+`scratch/inspect_*.py` are what stall on Antigravity "Verification Required".
+Never run `python -c` or `uv run python -c`. That inline command is the other thing
+Antigravity stops with "Verification Required". Read an `.xlsx` with `excel-mcp`.
 
 ## Do not nest MCP
 

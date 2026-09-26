@@ -89,6 +89,7 @@ from kcs_core.ops import (
     op_pdf_raster_draft,
     op_pdf_select_primary,
     op_pdf_volume,
+    op_pipe_catalog,
     op_pipe_rows,
     op_pipe_scan,
     op_pipe_volume,
@@ -520,8 +521,18 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
 
 
 def _cmd_pipe(args: argparse.Namespace) -> int:
-    """kcs pipe: circular-culvert raster scan, human rows, and the volume of
-    confirmed rows only (quick 260925-f9a)."""
+    """kcs pipe: circular-culvert raster scan, human rows, confirmed volume,
+    and a title-sheet catalog (.xlsx). The catalog is not m3."""
+    if args.catalog:
+        if not args.source or not args.xlsx:
+            return render_envelope(
+                envelope("error", errors=["--catalog requires --source and --xlsx"])
+            )
+        return render_envelope(op_pipe_catalog(args.source, args.xlsx))
+    if not args.run:
+        return render_envelope(
+            envelope("error", errors=["--run is required unless --catalog"])
+        )
     if args.scan:
         if not args.source:
             return render_envelope(
@@ -1356,12 +1367,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_pipe = sub.add_parser(
         "pipe",
-        help="circular-culvert (cống tròn) raster scan and confirmed-pipe volume "
-        "(quick 260925-f9a): classify a recorded PDF's pages, export image_or_scan "
-        "previews under the run, store human rows, and compute the Decimal "
-        "annulus of confirmed rows only",
+        help="circular-culvert (cống tròn): raster scan, confirmed volume, or a "
+        "title-sheet catalog to a new .xlsx (diameter, chainage, barrels — not m3)",
     )
-    p_pipe.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_pipe.add_argument(
+        "--run", help="run dir path or run_id under cwd/runs/ (not used by --catalog)"
+    )
     pipe_action = p_pipe.add_mutually_exclusive_group(required=True)
     pipe_action.add_argument(
         "--scan",
@@ -1381,7 +1392,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="compute volume.json from the stored rows: confirmed rows only, "
         "total_m3 null when the included set is empty",
     )
-    p_pipe.add_argument("--source", help="recorded source registered by kcs start (--scan)")
+    pipe_action.add_argument(
+        "--catalog",
+        action="store_true",
+        help="read short CỐNG TRÒN title sheets and write a new .xlsx index; "
+        "not concrete m3; do not page through the PDF in a scratch script",
+    )
+    p_pipe.add_argument("--source", help="PDF path (--scan: a recorded source; --catalog: any PDF)")
+    p_pipe.add_argument("--xlsx", help="new .xlsx path for --catalog; must not sit beside the PDF")
     p_pipe.set_defaults(func=_cmd_pipe)
 
     p_pending = sub.add_parser(

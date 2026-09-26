@@ -326,6 +326,7 @@ INTEGRATE_TOOLS = {
     "pipe_scan",
     "pipe_rows",
     "pipe_volume",
+    "pipe_catalog",
     "eval_catalog",
     "eval_report",
     "eval_designate",

@@ -10,7 +10,15 @@ import pymupdf
 import pytest
 
 from kcs_core.pdfimg import PdfImgError
-from kcs_core.pipe_scan import PIPE_PI, PipeScanError, save_rows, scan_raster, volume
+from kcs_core.pipe_scan import (
+    PIPE_PI,
+    PipeScanError,
+    index_titles,
+    save_rows,
+    scan_raster,
+    volume,
+    write_catalog,
+)
 from kcs_core.run import sha256_file, start_run
 
 
@@ -163,3 +171,52 @@ def test_cli_pipe_scan_rows_volume_round_trip(tmp_path, capsys):
     assert payload["included"] == [{"row_id": "r1", "volume_m3": _EXPECTED_TOTAL}]
 
     assert main(["pipe", "--run", str(run_dir), "--scan", "--source", str(stray)]) == 1
+
+
+def _title_pdf(path: Path) -> Path:
+    # Built-in PDF fonts have no Ố/Ư; Arial does. ponytail: Windows font, skip if absent.
+    font = Path(r"C:\Windows\Fonts\arial.ttf")
+    if not font.is_file():
+        pytest.skip("arial.ttf required for Vietnamese title text")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    doc = pymupdf.open()
+    lines = [
+        "CỐNG TRÒN BTCT D1.25M KM115+666.64",
+        "CỐNG TRÒN SIÊU CAO BTCT D0.75M KM115+648.11",
+        "CỐNG TRÒN BTCT 2D1.50M KM117+450.00",
+        "CỐNG TRÒN BTCT D1.00M KM118+318.11-ĐƯỜNG GOM",
+        "CỐNG TRÒN BTCT 2D1.50M KM117+450.00 " + " ".join(["word"] * 50),
+    ]
+    for line in lines:
+        page = doc.new_page(width=842, height=595)
+        page.insert_text((72, 72), line, fontname="F0", fontfile=str(font))
+    doc.save(path)
+    doc.close()
+    return path
+
+
+def test_catalog_reads_short_title_sheets_only(tmp_path):
+    pdf = _title_pdf(tmp_path / "src" / "book.pdf")
+    rows = index_titles(pdf)
+    assert [row["chainage"] for row in rows] == [
+        "115+666.64",
+        "115+648.11",
+        "117+450.00",
+        "118+318.11",
+    ]
+    assert rows[0]["barrels"] == 1 and rows[0]["diameter_m"] == "1.25"
+    assert rows[0]["route"] == "tuyến chính"
+    assert rows[1]["route"] == "siêu cao" and rows[1]["diameter_m"] == "0.75"
+    assert rows[2]["barrels"] == 2 and rows[2]["diameter_m"] == "1.50"
+    assert rows[3]["route"] == "đường gom" and rows[3]["barrels"] == 1
+
+    out = tmp_path / "out" / "danh_muc.xlsx"
+    payload = write_catalog(pdf, out)
+    assert payload["count"] == 4
+    assert payload["note"].endswith("not concrete m3")
+    assert out.is_file()
+
+    with pytest.raises(PipeScanError):
+        write_catalog(pdf, tmp_path / "src" / "beside.xlsx")
+    with pytest.raises(PipeScanError):
+        write_catalog(pdf, out)

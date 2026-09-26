@@ -1315,6 +1315,15 @@ def pipe_volume(run: str) -> str:
     return _dumps(ops.op_pipe_volume(run))
 
 
+@mcp.tool()
+def pipe_catalog(source: str, xlsx: str) -> str:
+    """Write a new .xlsx index of short CỐNG TRÒN title sheets: page, barrels,
+    diameter_m, chainage, route. This is not concrete m3 and it does not OCR.
+    `xlsx` must be a new .xlsx that does not sit beside the source PDF. Call
+    this once — do not walk the PDF from a scratch script."""
+    return _dumps(ops.op_pipe_catalog(source, xlsx))
+
+
 def main() -> None:
     """Run the MCP server on stdio transport (stderr logging only)."""
     logging.basicConfig(
