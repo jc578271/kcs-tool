@@ -1,4 +1,4 @@
-(vl-load-com)
+﻿(vl-load-com)
 ;; ---------------------------------------------------------------------------
 ;; c:TRIMBUN - strip mud-layer curve pieces that lie on the fill benches.
 ;; APPLOAD this file in a drawing you opened yourself, then run TRIMBUN.
@@ -55,40 +55,521 @@
   hit
 )
 
-(defun c:TRIMBUN ( / olderr osmd cmdch dwn ans mud-sel bench-sel mud-ent bench-ent
+;; tb-pt forces a 3d point. Missing z uses the fallback.
+(defun tb-pt (p z)
+  (list (* 1.0 (car p)) (* 1.0 (cadr p))
+        (if (and (caddr p) (numberp (caddr p))) (* 1.0 (caddr p)) (* 1.0 z)))
+)
+
+;; tb-keep copies one dxf pair into an entmake list.
+(defun tb-keep (ed code / a)
+  (if (setq a (assoc code ed)) (list (cons (car a) (cdr a))) nil)
+)
+
+;; tb-line-data builds one LINE from a to b on the source layer.
+(defun tb-line-data (ed a b)
+  (append
+    (list (cons 0 "LINE") (cons 8 (cdr (assoc 8 ed))) (cons 10 a) (cons 11 b))
+    (tb-keep ed 6) (tb-keep ed 62) (tb-keep ed 370) (tb-keep ed 48)
+  )
+)
+
+;; tb-line-split cuts a LINE at interior points. No BREAK command.
+;; Returns the new enames and deletes the source, or nil if nothing was cut.
+(defun tb-line-split (ent pairs / ed p0 z chain q a b made fail nseg)
+  (setq ed (entget ent))
+  (setq p0 (cdr (assoc 10 ed)))
+  (setq z (if (and (caddr p0) (numberp (caddr p0))) (caddr p0) 0.0))
+  (setq pairs (vl-sort pairs (function (lambda (a b) (< (car a) (car b))))))
+  (setq chain (list (tb-pt p0 z)))
+  (foreach q pairs
+    (setq q (tb-pt (cdr q) z))
+    (if (> (distance q (car chain)) 1e-6)
+      (setq chain (cons q chain))
+    )
+  )
+  (setq q (tb-pt (cdr (assoc 11 ed)) z))
+  (if (> (distance q (car chain)) 1e-6)
+    (setq chain (cons q chain))
+  )
+  (setq chain (reverse chain))
+  (setq nseg (1- (length chain)))
+  (if (< (length chain) 3)
+    nil
+    (progn
+      (setq made '() fail nil a (car chain) chain (cdr chain))
+      (while chain
+        (setq b (car chain) chain (cdr chain))
+        (if (> (distance a b) 1e-8)
+          (if (entmake (tb-line-data ed a b))
+            (setq made (cons (entlast) made))
+            (setq fail T)
+          )
+          (setq nseg (1- nseg))
+        )
+        (setq a b)
+      )
+      (if (or fail (/= (length made) nseg) (< (length made) 2))
+        (progn (foreach a made (if a (entdel a))) nil)
+        (progn (entdel ent) made)
+      )
+    )
+  )
+)
+
+;; tb-lwverts reads straight-polyline vertices as point plus bulge.
+(defun tb-lwverts (ent / ed vs v)
+  (setq ed (entget ent) vs '())
+  (foreach pair ed
+    (cond
+      ((= (car pair) 10)
+        (setq vs (cons (list (cdr pair) 0.0) vs)))
+      ((and (= (car pair) 42) vs)
+        (setq v (car vs))
+        (setq vs (cons (list (car v) (cdr pair)) (cdr vs))))
+    )
+  )
+  (reverse vs)
+)
+
+;; tb-heavyverts reads a 2d POLYLINE vertex chain. SEQEND stops the walk.
+(defun tb-heavyverts (ent / e ed pts bul)
+  (setq e (entnext ent) pts '())
+  (while (and e (setq ed (entget e)) (/= "SEQEND" (cdr (assoc 0 ed))))
+    (if (= "VERTEX" (cdr (assoc 0 ed)))
+      (progn
+        (setq bul (cdr (assoc 42 ed)))
+        (if (null bul) (setq bul 0.0))
+        (setq pts (cons (list (cdr (assoc 10 ed)) bul) pts))
+      )
+    )
+    (setq e (entnext e))
+  )
+  (reverse pts)
+)
+
+;; tb-poly-data builds an open straight LWPOLYLINE from pts.
+(defun tb-poly-data (ed pts / elev)
+  (setq elev (cdr (assoc 38 ed)))
+  (append
+    (list (cons 0 "LWPOLYLINE") (cons 100 "AcDbEntity")
+          (cons 8 (cdr (assoc 8 ed)))
+          (cons 100 "AcDbPolyline")
+          (cons 90 (length pts))
+          (cons 70 0))
+    (if elev (list (cons 38 elev)) nil)
+    (tb-keep ed 6) (tb-keep ed 62) (tb-keep ed 370) (tb-keep ed 43)
+    (apply 'append
+      (mapcar (function (lambda (p) (list (cons 10 (list (car p) (cadr p))) (cons 42 0.0)))) pts))
+  )
+)
+
+;; tb-poly-split cuts a straight LWPOLYLINE or 2d POLYLINE at param pairs.
+;; Bulged or extruded curves are refused. No BREAK command.
+(defun tb-poly-split (ent pairs / ed ex elev verts bad i chain par pt item cur acc hit made pts)
+  (setq ed (entget ent))
+  (setq ex (cdr (assoc 210 ed)))
+  (if (and ex (or (> (abs (car ex)) 1e-6)
+                  (> (abs (cadr ex)) 1e-6)
+                  (> (abs (- (caddr ex) 1.0)) 1e-6)))
+    nil
+    (progn
+      (setq verts (if (= "POLYLINE" (cdr (assoc 0 ed))) (tb-heavyverts ent) (tb-lwverts ent)))
+      (setq bad nil)
+      (foreach v verts (if (> (abs (cadr v)) 1e-8) (setq bad T)))
+      (if (or bad (< (length verts) 2))
+        nil
+        (progn
+          (setq elev (cdr (assoc 38 ed)))
+          (if (null elev) (setq elev 0.0))
+          (setq pairs (vl-sort pairs (function (lambda (a b) (< (car a) (car b))))))
+          (setq chain (list (list 0.0 (tb-pt (car (car verts)) elev))))
+          (setq i 0)
+          (foreach v (cdr verts)
+            (setq i (1+ i))
+            (foreach par pairs
+              (if (and (> (car par) (+ (- i 1) 1e-6)) (< (car par) (- i 1e-6)))
+                (progn
+                  (setq pt (vl-catch-all-apply 'vlax-curve-getPointAtParam (list ent (car par))))
+                  (if (not (vl-catch-all-error-p pt))
+                    (setq chain (cons (list (car par) (tb-pt pt elev)) chain))
+                  )
+                )
+              )
+            )
+            (setq chain (cons (list (* 1.0 i) (tb-pt (car v) elev)) chain))
+          )
+          (setq chain (reverse chain))
+          (setq cur (list (cadr (car chain))) acc '())
+          (foreach item (cdr chain)
+            (setq cur (append cur (list (cadr item))))
+            (setq hit nil)
+            (foreach par pairs
+              (if (< (abs (- (car item) (car par))) 1e-4) (setq hit T))
+            )
+            (if hit
+              (progn
+                (if (> (length cur) 1) (setq acc (cons cur acc)))
+                (setq cur (list (cadr item)))
+              )
+            )
+          )
+          (if (> (length cur) 1) (setq acc (cons cur acc)))
+          (setq acc (reverse acc))
+          (if (< (length acc) 2)
+            nil
+            (progn
+              (setq made '())
+              (foreach pts acc
+                (if (and (> (length pts) 1) (entmake (tb-poly-data ed pts)))
+                  (setq made (cons (entlast) made))
+                )
+              )
+              (if (< (length made) 2)
+                (progn (foreach pts made (if pts (entdel pts))) nil)
+                (progn (entdel ent) made)
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+)
+
+;; tb-split dispatches a straight cut. Returns new enames, or nil.
+(defun tb-split (ent pairs / typ)
+  (setq typ (cdr (assoc 0 (entget ent))))
+  (cond
+    ((= typ "LINE") (tb-line-split ent pairs))
+    ((or (= typ "LWPOLYLINE") (= typ "POLYLINE")) (tb-poly-split ent pairs))
+    (T nil)
+  )
+)
+
+(defun tb-v- (a b)
+  (list (- (car a) (car b)) (- (cadr a) (cadr b)))
+)
+
+(defun tb-dot (a b)
+  (+ (* (car a) (car b)) (* (cadr a) (cadr b)))
+)
+
+(defun tb-cross (a b)
+  (- (* (car a) (cadr b)) (* (cadr a) (car b)))
+)
+
+(defun tb-len (a)
+  (sqrt (max 0.0 (tb-dot a a)))
+)
+
+;; tb-ovl returns the overlap of mud segment a-b with bench segment c-d,
+;; measured along a-b. Nil when the segments are not nearly parallel,
+;; not within tol, or only touch at a point.
+(defun tb-ovl (a b c d tol / ab cd lab lcd allow gc gd axis tc td lo hi o0 o1)
+  (setq ab (tb-v- b a) cd (tb-v- d c))
+  (setq lab (tb-len ab) lcd (tb-len cd))
+  (if (or (< lab 1e-8) (< lcd 1e-8))
+    nil
+    (progn
+      (setq allow (max tol (* 0.02 (min lab lcd))))
+      (setq gc (abs (/ (tb-cross (tb-v- c a) ab) lab)))
+      (setq gd (abs (/ (tb-cross (tb-v- d a) ab) lab)))
+      (if (or (> gc allow) (> gd allow))
+        nil
+        (progn
+          (setq axis (list (/ (car ab) lab) (/ (cadr ab) lab)))
+          (setq tc (tb-dot (tb-v- c a) axis))
+          (setq td (tb-dot (tb-v- d a) axis))
+          (setq lo (min tc td) hi (max tc td))
+          (setq o0 (max 0.0 lo) o1 (min lab hi))
+          (if (> (- o1 o0) 1e-6) (cons o0 o1) nil)
+        )
+      )
+    )
+  )
+)
+
+(defun tb-same (a b)
+  (< (distance (list (car a) (cadr a)) (list (car b) (cadr b))) 0.001)
+)
+
+;; tb-chain-of returns the two free ends and the path length, or nil.
+(defun tb-chain-of (ent / typ ed verts bad prev v p0 p1 L)
+  (setq typ (cdr (assoc 0 (entget ent))))
+  (cond
+    ((= typ "LINE")
+      (setq ed (entget ent))
+      (setq p0 (tb-pt (cdr (assoc 10 ed)) 0.0))
+      (setq p1 (tb-pt (cdr (assoc 11 ed)) 0.0))
+      (setq L (distance p0 p1))
+      (if (> L 1e-8) (list p0 p1 L) nil))
+    ((or (= typ "LWPOLYLINE") (= typ "POLYLINE"))
+      (setq verts (if (= typ "POLYLINE") (tb-heavyverts ent) (tb-lwverts ent)))
+      (setq bad nil)
+      (foreach prev verts
+        (if (> (abs (cadr prev)) 1e-8) (setq bad T))
+      )
+      (if bad
+        nil
+        (progn
+          (setq p0 nil p1 nil L 0.0 prev nil)
+          (foreach v verts
+            (setq p1 (tb-pt (car v) 0.0))
+            (if prev (setq L (+ L (distance prev p1))))
+            (if (null p0) (setq p0 p1))
+            (setq prev p1)
+          )
+          (if (and p0 p1 (> L 1e-8) (> (distance p0 p1) 0.001))
+            (list p0 p1 L)
+            nil))))
+    (T nil)
+  )
+)
+
+;; tb-link joins chains whose ends touch. Each item is p0 p1 length.
+(defun tb-link (cs / changed a b keep merged)
+  (setq changed T)
+  (while changed
+    (setq changed nil keep '())
+    (while cs
+      (setq a (car cs) cs (cdr cs) merged nil)
+      (foreach b keep
+        (if (not merged)
+          (cond
+            ((tb-same (cadr a) (car b))
+              (setq a (list (car a) (cadr b) (+ (caddr a) (caddr b))) merged b changed T))
+            ((tb-same (cadr a) (cadr b))
+              (setq a (list (car a) (car b) (+ (caddr a) (caddr b))) merged b changed T))
+            ((tb-same (car a) (car b))
+              (setq a (list (cadr a) (cadr b) (+ (caddr a) (caddr b))) merged b changed T))
+            ((tb-same (car a) (cadr b))
+              (setq a (list (cadr a) (car b) (+ (caddr a) (caddr b))) merged b changed T))
+          )
+        )
+      )
+      (if merged (setq keep (vl-remove merged keep)))
+      (setq keep (cons a keep))
+    )
+    (setq cs keep)
+  )
+  cs
+)
+
+;; tb-along returns (gap along) for the closest point of pt on segs.
+(defun tb-along (segs pt / best acc seg a b ab lab u q d)
+  (setq best nil acc 0.0)
+  (foreach seg segs
+    (setq a (car seg) b (cadr seg))
+    (setq ab (tb-v- b a) lab (tb-len ab))
+    (if (> lab 1e-8)
+      (progn
+        (setq u (max 0.0 (min lab (/ (tb-dot (tb-v- pt a) ab) lab))))
+        (setq q (tb-at a b u lab))
+        (setq d (distance (list (car q) (cadr q)) (list (car pt) (cadr pt))))
+        (if (or (null best) (< d (car best)))
+          (setq best (list d (+ acc u)))
+        )
+      )
+    )
+    (setq acc (+ acc (distance a b)))
+  )
+  best
+)
+
+;; tb-spans returns along-path intervals that run from one bench-chain end
+;; to the other. A slope across the steps is not collinear with a tread.
+(defun tb-spans (segs chains / acc c h0 h1 d0 d1 s0 s1 lo hi clen tol span nd)
+  (setq acc '())
+  (foreach c chains
+    (if (> (distance (car c) (cadr c)) 0.001)
+      (progn
+        (setq h0 (tb-along segs (car c)))
+        (setq h1 (tb-along segs (cadr c)))
+        (if (and h0 h1)
+          (progn
+            (setq d0 (car h0) d1 (car h1) s0 (cadr h0) s1 (cadr h1))
+            (setq nd (max d0 d1))
+            (if (or (null *tb-gap*) (< nd *tb-gap*)) (setq *tb-gap* nd))
+            (setq clen (caddr c))
+            (setq tol (max 0.05 (* 0.02 clen)))
+            (if (and (< d0 tol) (< d1 tol))
+              (progn
+                (setq lo (min s0 s1) hi (max s0 s1) span (- hi lo))
+                (if (and (> span (* 0.15 clen)) (< span (* 1.25 clen)))
+                  (setq acc (cons (cons lo hi) acc))
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  acc
+)
+
+;; tb-merge joins overlapping cut intervals. Each item is lo . hi.
+(defun tb-merge (iv / s r a)
+  (setq s (vl-sort iv (function (lambda (x y) (< (car x) (car y))))))
+  (setq r '())
+  (foreach a s
+    (if (or (null r) (> (car a) (+ (cdr (car r)) 1e-6)))
+      (setq r (cons a r))
+      (setq r (cons (cons (car (car r)) (max (cdr (car r)) (cdr a))) (cdr r)))
+    )
+  )
+  (reverse r)
+)
+
+;; tb-keep-iv returns the parts of 0..L that are outside the cut intervals.
+(defun tb-keep-iv (L cuts / cur out a)
+  (setq cur 0.0 out '())
+  (foreach a cuts
+    (if (> (car a) (+ cur 1e-6))
+      (setq out (cons (cons cur (car a)) out))
+    )
+    (if (> (cdr a) cur) (setq cur (cdr a)))
+  )
+  (if (< cur (- L 1e-6))
+    (setq out (cons (cons cur L) out))
+  )
+  (reverse out)
+)
+
+(defun tb-at (a b dst lab / f)
+  (setq f (if (> lab 1e-8) (/ dst lab) 0.0))
+  (list (+ (car a) (* f (- (car b) (car a))))
+        (+ (cadr a) (* f (- (cadr b) (cadr a))))
+        (if (and (caddr a) (numberp (caddr a))) (caddr a) 0.0))
+)
+
+;; tb-segs returns straight edges of a LINE or a straight polyline.
+;; A bulge or an arc returns nil so the caller leaves that entity alone.
+(defun tb-segs (ent / typ ed verts bad segs prev v)
+  (setq typ (cdr (assoc 0 (entget ent))))
+  (cond
+    ((= typ "LINE")
+      (setq ed (entget ent))
+      (list (list (tb-pt (cdr (assoc 10 ed)) 0.0) (tb-pt (cdr (assoc 11 ed)) 0.0))))
+    ((or (= typ "LWPOLYLINE") (= typ "POLYLINE"))
+      (setq verts (if (= typ "POLYLINE") (tb-heavyverts ent) (tb-lwverts ent)))
+      (setq bad nil)
+      (foreach prev verts
+        (if (> (abs (cadr prev)) 1e-8) (setq bad T))
+      )
+      (if bad
+        nil
+        (progn
+          (setq segs '() prev nil)
+          (foreach v verts
+            (if prev
+              (setq segs (cons (list (tb-pt (car prev) 0.0) (tb-pt (car v) 0.0)) segs))
+            )
+            (setq prev v)
+          )
+          (reverse segs)
+        )
+      ))
+    (T nil)
+  )
+)
+
+;; tb-trim-one removes the parts of ent that lie along bench segments.
+;; Returns the number of removed overlaps, 0 when nothing overlapped,
+;; or nil when the entity is not a straight line or straight polyline.
+(defun tb-trim-one (ent benches chains fuzz / segs seg a b L cuts iv hit todo ncut made fail ed p0 p1 base spans sp lo2 hi2)
+  (setq segs (tb-segs ent))
+  (if (null segs)
+    nil
+    (progn
+      (setq todo '() ncut 0 base 0.0 spans (tb-spans segs chains))
+      (foreach seg segs
+        (setq a (car seg) b (cadr seg) L (distance a b) cuts '())
+        (if (> L 1e-8)
+          (progn
+            (foreach iv benches
+              (setq hit (tb-ovl a b (car iv) (cadr iv) fuzz))
+              (if hit (setq cuts (cons hit cuts)))
+            )
+            (foreach sp spans
+              (setq lo2 (max 0.0 (- (car sp) base)))
+              (setq hi2 (min L (- (cdr sp) base)))
+              (if (> (- hi2 lo2) 1e-6)
+                (setq cuts (cons (cons lo2 hi2) cuts))
+              )
+            )
+            (setq cuts (tb-merge cuts))
+            (if cuts (setq ncut (+ ncut (length cuts))))
+            (foreach iv (tb-keep-iv L cuts)
+              (setq p0 (tb-at a b (car iv) L) p1 (tb-at a b (cdr iv) L))
+              (if (> (distance p0 p1) 1e-8)
+                (setq todo (cons (list p0 p1) todo))
+              )
+            )
+          )
+        )
+        (setq base (+ base L))
+      )
+      (cond
+        ((= ncut 0) 0)
+        (T
+          (setq made '() fail nil ed (entget ent))
+          (foreach seg todo
+            (if (entmake (tb-line-data ed (car seg) (cadr seg)))
+              (setq made (cons (entlast) made))
+              (setq fail T)
+            )
+          )
+          (if fail
+            (progn
+              (foreach p0 made (if p0 (entdel p0)))
+              nil
+            )
+            (progn
+              (entdel ent)
+              ncut
+            )
+          ))
+      )
+    )
+  )
+)
+
+(defun c:TRIMBUN ( / olderr osmd cmdch mud-sel bench-sel mud-ent bench-ent
                      med bed mtyp btyp mlay blay badch wc mtab btab mf70 bf70
                      p1 p2 flt ss i e lay mud-lst bench-lst
                      uopen fuzz cnt-erase cnt-closed
-                     m b objm objb res tp qp pp params pl sdup dupq
-                     pieces lastent newent ok pc mid sp ep isbench)
+                     m b bench-segs seg ncut
+                     pieces made cnt-skip skip-typ)
 
-  ;; gate on the drawing name before anything is picked.
-  ;; Only a name that contains the template marker asks. Any other drawing continues.
-  (setq dwn (strcase (getvar "DWGNAME")))
-  (setq ans "Yes")
-  (if (vl-string-search "08_DTL_VNR" dwn)
-    (progn
-      (alert (strcat "The open drawing name contains 08_DTL_VNR."
-                     "\nThat looks like the KCS template."
-                     "\nThis command never writes the drawing to disk and never"
-                     "\nopens a drawing. Answer Yes only for a copy you mean to edit."))
-      (initget "Yes No")
-      (setq ans (getkword "\nContinue? [Yes/No] <No>: "))
+  ;; install the handler before any prompt, and never bind the symbol T
+  (setq olderr *error*)
+  (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
+  (defun *error* (msg)
+    (setq *error* olderr)
+    (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
+      (princ (strcat "\nTRIMBUN dừng vì lỗi: " msg))
     )
+    (if (and uopen (= (getvar "CMDACTIVE") 0))
+      (progn
+        (setq uopen nil)
+        (vl-catch-all-apply 'command (list "_.UNDO" "_End"))
+        (vl-catch-all-apply 'command (list "_.U"))
+      )
+    )
+    (if (numberp osmd) (setvar "OSMODE" osmd))
+    (if (numberp cmdch) (setvar "CMDECHO" cmdch))
+    (princ)
   )
 
   (cond
 
-    ;; gate 1 - the template name check defaults to No
-    ( (/= ans "Yes")
-      (princ "\nTRIMBUN cancelled. Nothing was changed.") )
-
-    ;; gate 2 - the two sample picks define the two layer names, so nothing
-    ;; else is read or edited until both are known
-    ( (not (setq mud-sel (entsel "\nPick one mud-trace entity: ")))
-      (princ "\nNothing picked for the mud layer. TRIMBUN stopped.") )
-    ( (not (setq bench-sel (entsel "\nPick one bench entity: ")))
-      (princ "\nNothing picked for the bench layer. TRIMBUN stopped.") )
+    ;; the two sample picks define the two layer names
+    ( (not (setq mud-sel (entsel "\nChọn một nét vết bùn: ")))
+      (princ "\nChưa chọn vết bùn. TRIMBUN dừng.") )
+    ( (not (setq bench-sel (entsel "\nChọn một nét đánh cấp: ")))
+      (princ "\nChưa chọn đánh cấp. TRIMBUN dừng.") )
 
     ;; gate 3 - both picks must be plain curves, on two different layers
     ( (progn
@@ -97,9 +578,9 @@
         (setq mtyp (cdr (assoc 0 med)) btyp (cdr (assoc 0 bed)))
         (setq mlay (cdr (assoc 8 med)) blay (cdr (assoc 8 bed)))
         (or (= mtyp "INSERT") (= btyp "INSERT")))
-      (alert "One pick is an INSERT. Blocks are not exploded here. TRIMBUN stopped.") )
+      (alert "Một đối tượng chọn là BLOCK. Lệnh không phá khối. TRIMBUN dừng.") )
     ( (= mlay blay)
-      (alert "Both picks are on the same layer. TRIMBUN stopped.") )
+      (alert "Hai đối tượng cùng một layer. TRIMBUN dừng.") )
 
     ;; gate 4 - a wildcard inside a layer name would make ssget match more
     ;; than the user asked for, and no escaper is written here
@@ -110,9 +591,8 @@
             (setq badch wc))
         )
         badch)
-      (alert (strcat "A layer name holds a bar, a comma, a star, a question mark,"
-                     "\nor a backtick. ssget would read it as a wildcard."
-                     "\nTRIMBUN stopped.")) )
+      (alert (strcat "Tên layer chứa ký tự đặc biệt mà ssget hiểu là wildcard."
+                     "\nTRIMBUN dừng.")) )
 
     ;; gate 5 - a frozen bench layer cannot be edited, and neither can a
     ;; frozen or locked mud layer
@@ -127,19 +607,19 @@
                 (/= 0 (logand 4 mf70)))
           )
         ))
-      (alert (strcat "A picked layer is frozen, or the mud layer is locked,"
-                     "\nor a layer is missing from this drawing."
-                     "\nTRIMBUN stopped.")) )
+      (alert (strcat "Layer đang đóng băng, layer vết bùn đang khóa,"
+                     "\nhoặc không thấy layer trong bản vẽ."
+                     "\nTRIMBUN dừng.")) )
 
     ;; -----------------------------------------------------------------------
     ;; the edit
     ( T
-      (setq p1 (getpoint "\nFirst corner, or Enter for the entire drawing: "))
+      (setq p1 (getpoint "\nGóc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
       (if p1
-        (setq p2 (getcorner p1 "\nOther corner: "))
+        (setq p2 (getcorner p1 "\nGóc còn lại: "))
       )
       (if (and p1 (not p2))
-        (princ "\nNo second corner. TRIMBUN stopped.")
+        (princ "\nChưa chọn góc thứ hai. TRIMBUN dừng.")
         (progn
           (setq flt (list (cons 0 "LINE,ARC,SPLINE,LWPOLYLINE,POLYLINE")
                           (cons 8 (strcat mlay "," blay))))
@@ -163,128 +643,42 @@
           )
 
           (if (or (null mud-lst) (null bench-lst))
-            (princ "\nThe selection holds no mud curve, or no bench curve. TRIMBUN stopped.")
+            (princ "\nVùng chọn không có vết bùn hoặc không có đánh cấp. TRIMBUN dừng.")
             (progn
-              (setq olderr *error*)
-              (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO"))
-
-              ;; an error inside the undo group must not leave a partial break
-              (defun *error* (msg)
-                (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
-                  (princ (strcat "\nTRIMBUN stopped on error: " msg))
-                )
-                (if uopen
-                  (progn
-                    (setq uopen nil)
-                    (vl-catch-all-apply 'command (list "_.UNDO" "_End"))
-                    (vl-catch-all-apply 'command (list "_.U"))
-                  )
-                )
-                (vl-catch-all-apply 'setvar (list "OSMODE" osmd))
-                (vl-catch-all-apply 'setvar (list "CMDECHO" cmdch))
-                (setq *error* olderr)
-                (princ)
-              )
-
               (setvar "OSMODE" 0)
               (setvar "CMDECHO" 0)
               (command "_.UNDO" "_Begin")
               (setq uopen T)
 
-              ;; ponytail: 0.01 drawing units. A collinear overlap that
-              ;; IntersectWith does not split is removed only when the piece
-              ;; midpoint is within this distance. Raise the number if a real
-              ;; bench sits slightly off the mud. Nested mud-times-bench scan,
-              ;; no spatial index. A dot inside a layer name is still a wcmatch
-              ;; wildcard; rejected names are only bar, comma, star, question
-              ;; mark, and backtick.
-              (setq fuzz 0.01)
-              (setq cnt-erase 0 cnt-closed 0)
+              ;; ponytail: 0.05 drawing units is the floor. A mud edge also matches a
+              ;; bench edge out to 2 percent of the shorter one, and a mud curve
+              ;; is cut between the two ends of a bench chain.
+              (setq fuzz 0.05)
+              (setq *tb-gap* nil)
+              (setq cnt-erase 0 cnt-closed 0 cnt-skip 0 skip-typ nil)
+              (setq bench-segs '() chains '())
+              (foreach b bench-lst
+                (foreach seg (tb-segs b)
+                  (setq bench-segs (cons seg bench-segs))
+                )
+                (setq seg (tb-chain-of b))
+                (if seg (setq chains (cons seg chains)))
+              )
+              (setq chains (tb-link chains))
 
               (foreach m mud-lst
                 (if (tb-closed-p m)
                   (setq cnt-closed (1+ cnt-closed))
                   (progn
-                    (setq objm (vlax-ename->vla-object m))
-                    (setq params '())
-
-                    ;; every crossing of this mud curve with every bench curve
-                    (foreach b bench-lst
-                      (setq objb (vlax-ename->vla-object b))
-                      (setq res (vl-catch-all-apply 'vlax-invoke
-                                  (list objm 'IntersectWith objb 0)))
-                      (if (not (vl-catch-all-error-p res))
-                        (foreach tp (tb-triples res)
-                          (setq qp (vl-catch-all-apply 'vlax-curve-getClosestPointTo
-                                      (list m tp)))
-                          (if (and (not (vl-catch-all-error-p qp)) qp)
-                            (progn
-                              (setq pp (vl-catch-all-apply 'vlax-curve-getParamAtPoint
-                                          (list m qp)))
-                              (if (and (not (vl-catch-all-error-p pp)) pp
-                                       (> pp (+ (vlax-curve-getStartParam m) 1e-4))
-                                       (< pp (- (vlax-curve-getEndParam m) 1e-4)))
-                                ;; keep the snapped WCS point with its param: a
-                                ;; LINE renormalises its own param space after a
-                                ;; break, the point does not move
-                                (setq params (cons (cons pp qp) params))
-                              )
-                            )
-                          )
-                        )
-                      )
-                    )
-
-                    ;; drop params that land on the same break point
-                    (setq pl '())
-                    (foreach pp params
-                      (setq sdup nil)
-                      (foreach dupq pl
-                        (if (< (abs (- (car dupq) (car pp))) 1e-6) (setq sdup T))
-                      )
-                      (if (not sdup) (setq pl (cons pp pl)))
-                    )
-
-                    (setq pieces (list m) ok T)
-                    (if pl
-                      (progn
-                        ;; high param first, so the original ename stays the
-                        ;; start-side piece and each peel-off is trackable
-                        (setq pl (vl-sort pl (function (lambda (a b) (> (car a) (car b))))))
-                        (while (and pl ok)
-                          (setq pp (car pl) pl (cdr pl))
-                          (setq sp (trans (cdr pp) 0 1))
-                          (setq lastent (entlast))
-                          (command "_.BREAK" m "_F" sp sp)
-                          (setq newent (entlast))
-                          (if (and (not (eq newent lastent))
-                                   (= (cdr (assoc 8 (entget newent))) mlay))
-                            (setq pieces (cons newent pieces))
-                            (setq ok nil)
-                          )
-                        )
-                      )
-                    )
-
-                    ;; erase a piece only when its midpoint lies on a bench and
-                    ;; the piece is not one of the bench entities itself
-                    (foreach pc pieces
-                      (setq sp (vlax-curve-getStartParam pc))
-                      (setq ep (vlax-curve-getEndParam pc))
-                      (setq mid (vl-catch-all-apply 'vlax-curve-getPointAtDist
-                                  (list pc (/ (+ (vlax-curve-getDistAtParam pc sp)
-                                                 (vlax-curve-getDistAtParam pc ep)) 2.0))))
-                      (if (vl-catch-all-error-p mid) (setq mid nil))
-                      (setq isbench nil)
-                      (foreach b bench-lst
-                        (if (eq b pc) (setq isbench T))
-                      )
-                      (if (and mid (not isbench) (tb-near-p mid bench-lst fuzz))
-                        (progn
-                          (entdel pc)
-                          (setq cnt-erase (1+ cnt-erase))
-                        )
-                      )
+                    (setq ncut (tb-trim-one m bench-segs chains fuzz))
+                    (cond
+                      ((null ncut)
+                        (setq cnt-skip (1+ cnt-skip))
+                        (if (null skip-typ)
+                          (setq skip-typ (cdr (assoc 0 (entget m))))
+                        ))
+                      ((> ncut 0)
+                        (setq cnt-erase (+ cnt-erase ncut)))
                     )
                   )
                 )
@@ -296,15 +690,301 @@
               (setvar "CMDECHO" cmdch)
               (setq *error* olderr)
 
-              (princ (strcat "\nTRIMBUN erased " (itoa cnt-erase)
-                             " mud pieces that lay on a bench, and left "
-                             (itoa cnt-closed) " closed curves alone."))
-              (princ "\nOne U reverts the whole group. Nothing was written to disk.")
+              (princ (strcat "\nTRIMBUN đã xóa " (itoa cnt-erase)
+                             " đoạn vết bùn trên đánh cấp, để lại "
+                             (itoa cnt-closed) " đường kín, bỏ qua "
+                             (itoa cnt-skip)
+                             (if skip-typ (strcat " kiểu " skip-typ) "")
+                             ". Chuỗi đánh cấp " (itoa (length chains))
+                             (if *tb-gap*
+                               (strcat ", khe gần nhất " (rtos *tb-gap* 2 3))
+                               "")
+                             "."))
+              (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa.")
             )
           )
         )
       )
     )
   )
+  (setq *error* olderr)
+  (princ)
+)
+
+;; ---------------------------------------------------------------------------
+;; c:K98BIEN draws two open polylines on the K98 bottom, one at each side edge,
+;; then lengthens each outward.
+;; APPLOAD this file in a drawing you opened yourself, then run K98BIEN.
+;; The command never opens a drawing and never writes a drawing to disk.
+;; It picks one K98-bottom entity to learn the one layer name, then windows
+;; every section, or takes the entire drawing on Enter, then asks how far each
+;; side edge is to be stuck out. The picked bottom curve stays as it is.
+;; ---------------------------------------------------------------------------
+
+;; kb-clusters groups segment items that touch or nearly touch.
+;; Two items join when an endpoint of one lies within fuzz of a finite segment
+;; of the other, checked both ways in XY. One item alone is its own cluster.
+;; Pairwise scan, no spatial index.
+(defun kb-clusters (items fuzz / groups a b hit grow out pr sa sb p ab lab u q d)
+  (setq groups '())
+  (foreach a items
+    (setq groups (cons (list a) groups))
+  )
+  (setq grow T)
+  (while grow
+    (setq grow nil out '())
+    (while groups
+      (setq a (car groups) groups (cdr groups) hit nil)
+      (foreach b groups
+        (if (not hit)
+          (progn
+            (foreach pr (list (cons a b) (cons b a))
+              (foreach sa (car pr)
+                (foreach sb (cdr pr)
+                  (foreach p (list (car sa) (cadr sa))
+                    (setq ab (tb-v- (cadr sb) (car sb)) lab (tb-len ab))
+                    (setq u (if (> lab 1e-8)
+                              (max 0.0 (min lab (/ (tb-dot (tb-v- p (car sb)) ab) lab)))
+                              0.0))
+                    (setq q (tb-at (car sb) (cadr sb) u lab))
+                    (setq d (if (> lab 1e-8)
+                              (distance (list (car p) (cadr p)) (list (car q) (cadr q)))
+                              (distance (list (car p) (cadr p))
+                                        (list (car (car sb)) (cadr (car sb))))))
+                    (if (<= d fuzz) (setq hit b))
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+      (if hit
+        (progn
+          (setq a (append a hit))
+          (setq groups (vl-remove hit groups))
+          (setq grow T)
+        )
+      )
+      (setq out (cons a out))
+    )
+    (setq groups out)
+  )
+  groups
+)
+
+;; kb-endseg returns the two ends of the straight segment in segs that has an
+;; endpoint on pt, as inner then outer. When several segments match, the one
+;; whose far end is closest to pt on X wins, then the shorter one.
+(defun kb-endseg (segs pt / best sa a b pr op ot dx dlen cand)
+  (setq best nil)
+  (foreach sa segs
+    (setq a (car sa) b (cadr sa))
+    (foreach pr (list (list a b) (list b a))
+      (setq op (car pr) ot (cadr pr))
+      (if (< (distance (list (car op) (cadr op)) (list (car pt) (cadr pt))) 1e-6)
+        (progn
+          (setq dx (abs (- (car ot) (car pt))))
+          (setq dlen (tb-len (tb-v- op ot)))
+          (setq cand (list dx dlen (list ot op)))
+          (if (or (null best)
+                  (< dx (car best))
+                  (and (<= dx (car best)) (< dlen (cadr best))))
+            (setq best cand)
+          )
+        )
+      )
+    )
+  )
+  (if best (caddr best) nil)
+)
+
+(defun c:K98BIEN ( / olderr osmd cmdch uopen ent ed etyp lay badch wc ltab f70
+                     p1 p2 flt ss i e sg segs clusters cl epts lp rp p sa sl sr sd
+                     pr cnt-closed cnt-ns cnt-skip cnt-draw dist dv llen op ip
+                     ux uy ad pairs)
+
+  ;; install the handler before any prompt, and never bind the symbol T
+  (setq olderr *error*)
+  (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
+  (defun *error* (msg)
+    (setq *error* olderr)
+    (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
+      (princ (strcat "\nK98BIEN dừng vì lỗi: " msg))
+    )
+    (if (and uopen (= (getvar "CMDACTIVE") 0))
+      (progn
+        (setq uopen nil)
+        (vl-catch-all-apply 'command (list "_.UNDO" "_End"))
+        (vl-catch-all-apply 'command (list "_.U"))
+      )
+    )
+    (if (numberp osmd) (setvar "OSMODE" osmd))
+    (if (numberp cmdch) (setvar "CMDECHO" cmdch))
+    (princ)
+  )
+
+  (cond
+
+    ;; one pick names the only layer the new curves may land on
+    ( (not (setq ent (car (entsel "\nChọn một nét đáy K98: "))))
+      (princ "\nChưa chọn đáy K98. K98BIEN dừng.") )
+
+    ;; a block would have to be taken apart, and this command does not
+    ( (progn
+        (setq ed (entget ent))
+        (setq etyp (cdr (assoc 0 ed)) lay (cdr (assoc 8 ed)))
+        (= etyp "INSERT"))
+      (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. K98BIEN dừng.") )
+
+    ;; a wildcard inside the layer name would make ssget match more than the
+    ;; user asked for, and no escaper is written here
+    ( (progn
+        (setq badch nil)
+        (foreach wc (list "|" "," "*" "?" "`")
+          (if (vl-string-search wc lay)
+            (setq badch wc))
+        )
+        badch)
+      (alert (strcat "Tên layer chứa ký tự đặc biệt mà ssget hiểu là wildcard."
+                     "\nK98BIEN dừng.")) )
+
+    ;; a frozen layer cannot be edited, and neither can a locked one
+    ( (progn
+        (setq ltab (tblsearch "LAYER" lay))
+        (if (not ltab)
+          T
+          (progn
+            (setq f70 (cdr (assoc 70 ltab)))
+            (or (/= 0 (logand 1 f70))
+                (/= 0 (logand 4 f70)))
+          )
+        ))
+      (alert (strcat "Layer đang đóng băng, đang khóa,"
+                     "\nhoặc không thấy layer trong bản vẽ."
+                     "\nK98BIEN dừng.")) )
+
+    ;; -----------------------------------------------------------------------
+    ;; the edit
+    ( T
+      (setq p1 (getpoint "\nGóc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
+      (if p1
+        (setq p2 (getcorner p1 "\nGóc còn lại: "))
+      )
+      (if (and p1 (not p2))
+        (princ "\nChưa chọn góc thứ hai. K98BIEN dừng.")
+        (progn
+          (setq flt (list (cons 0 "LINE,LWPOLYLINE,POLYLINE")
+                          (cons 8 lay)))
+          (if p1
+            (setq ss (ssget "C" p1 p2 flt))
+            (setq ss (ssget "X" flt))
+          )
+          (if (null ss)
+            (princ "\nVùng chọn không có nét đáy K98. K98BIEN dừng.")
+            (progn
+              ;; ponytail: 0.05 drawing units joins pieces of one bottom. Sections farther apart stay separate. Default added length is 1.0. Enter keeps it.
+              (initget 4)
+              (setq dist (getdist "\nKéo dài mỗi biên ra ngoài <1>: "))
+              (if (null dist) (setq dist 1.0))
+
+              ;; one item per straight run, closed curves and odd types counted
+              (setq segs '() cnt-closed 0 cnt-ns 0 i 0)
+              (while (< i (sslength ss))
+                (setq e (ssname ss i))
+                (if (tb-closed-p e)
+                  (setq cnt-closed (1+ cnt-closed))
+                  (progn
+                    (setq sg (tb-segs e))
+                    (if sg
+                      (setq segs (cons sg segs))
+                      (setq cnt-ns (1+ cnt-ns))
+                    )
+                  )
+                )
+                (setq i (1+ i))
+              )
+
+              (setq clusters (kb-clusters segs 0.05))
+              (setq pairs '() cnt-skip 0)
+              (foreach cl clusters
+                (setq epts '())
+                (foreach sa cl
+                  (setq epts (cons (car sa) epts))
+                  (setq epts (cons (cadr sa) epts))
+                )
+                (setq lp (car epts) rp (car epts))
+                (foreach p (cdr epts)
+                  (if (or (< (car p) (car lp))
+                          (and (= (car p) (car lp)) (< (cadr p) (cadr lp))))
+                    (setq lp p))
+                  (if (or (> (car p) (car rp))
+                          (and (= (car p) (car rp)) (< (cadr p) (cadr rp))))
+                    (setq rp p))
+                )
+                (if (< (distance (list (car lp) (cadr lp))
+                                 (list (car rp) (cadr rp))) 1e-6)
+                  (setq cnt-skip (1+ cnt-skip))
+                  (progn
+                    (setq sl (kb-endseg cl lp) sr (kb-endseg cl rp))
+                    (if (and sl sr
+                             (> (tb-len (tb-v- (cadr sl) (car sl))) 1e-8)
+                             (> (tb-len (tb-v- (cadr sr) (car sr))) 1e-8))
+                      (foreach sd (list sl sr)
+                        (setq op (cadr sd) ip (car sd))
+                        (setq dv (tb-v- op ip) llen (tb-len dv))
+                        (setq ux (/ (car dv) llen) uy (/ (cadr dv) llen))
+                        (setq ad (list (+ (car op) (* dist ux))
+                                       (+ (cadr op) (* dist uy))
+                                       (caddr op)))
+                        (setq pairs (cons (list ip ad) pairs))
+                      )
+                      (setq cnt-skip (1+ cnt-skip))
+                    )
+                  )
+                )
+              )
+
+              (if (null pairs)
+                (progn
+                  (princ (strcat "\nK98BIEN đọc " (itoa (length segs))
+                                 " nét đáy trong " (itoa (length clusters))
+                                 " cụm, bỏ qua " (itoa cnt-skip)
+                                 " cụm không có đoạn thẳng đầu mút, bỏ qua "
+                                 (itoa cnt-closed) " đường kín, bỏ qua "
+                                 (itoa cnt-ns) " nét không thẳng."))
+                  (princ "\nKhông có gì để vẽ. Không ghi bản vẽ ra đĩa.")
+                )
+                (progn
+                  (setvar "OSMODE" 0)
+                  (setvar "CMDECHO" 0)
+                  (command "_.UNDO" "_Begin")
+                  (setq uopen T)
+                  (setq cnt-draw 0)
+                  (foreach pr pairs
+                    (if (entmake (tb-poly-data ed pr))
+                      (setq cnt-draw (1+ cnt-draw))
+                    )
+                  )
+                  (command "_.UNDO" "_End")
+                  (setq uopen nil)
+                  (setvar "OSMODE" osmd)
+                  (setvar "CMDECHO" cmdch)
+                  (setq *error* olderr)
+                  (princ (strcat "\nK98BIEN đã vẽ " (itoa cnt-draw)
+                                 " đường biên, bỏ qua " (itoa cnt-skip)
+                                 " cụm không có đoạn thẳng đầu mút, bỏ qua "
+                                 (itoa cnt-closed) " đường kín, bỏ qua "
+                                 (itoa cnt-ns)
+                                 " nét không thẳng. Một lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  (setq *error* olderr)
   (princ)
 )
