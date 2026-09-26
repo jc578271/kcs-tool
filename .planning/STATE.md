@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-09-26 — Completed quick task 260926-k8y: kẻ pline lên đáy K98 hai biên rồi kéo dài
+Last activity: 2026-09-26 — Completed quick task 260926-m8f: vẽ đường hiện trạng chỉ trên hatch AoDuongCu1
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -479,6 +479,7 @@ None yet.
 | 260925-fw5 | Gắn pipe_scan, pipe_rows, pipe_volume vào MCP kcs | 2026-09-25 | a132e6c | [260925-fw5-g-n-kcs-pipe-v-o-mcp-kcs-agy-g-i-c](./quick/260925-fw5-g-n-kcs-pipe-v-o-mcp-kcs-agy-g-i-c/) |
 | 260925-v9h | Trim vết bùn trên đánh cấp hàng loạt bằng AutoLISP | 2026-09-25 | 6c975f9 | [260925-v9h-trong-autocad-trong-danh-s-ch-c-c-m-t-c-](./quick/260925-v9h-trong-autocad-trong-danh-s-ch-c-c-m-t-c-/) |
 | 260926-k8y | Kẻ pline lên đáy K98 hai biên rồi kéo dài | 2026-09-26 | 0b55575 | [260926-k8y-t-i-mu-n-th-m-v-o-lisp-tr-n-n-c-th-k-pli](./quick/260926-k8y-t-i-mu-n-th-m-v-o-lisp-tr-n-n-c-th-k-pli/) |
+| 260926-m8f | Vẽ đường hiện trạng chỉ trên hatch đường cũ AoDuongCu1 | 2026-09-26 | 833ebfd | [260926-m8f-c-m-t-c-i-n-a-aoduongcu1-l-ng-c-l-hatch-](./quick/260926-m8f-c-m-t-c-i-n-a-aoduongcu1-l-ng-c-l-hatch-/) |
 
 ## Deferred Items
 
