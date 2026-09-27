@@ -7,6 +7,16 @@
 ;; then windows every cross-section, or takes the entire drawing on Enter.
 ;; ---------------------------------------------------------------------------
 
+;; tb-pick keeps asking until the pick hits an object. Enter still returns nil.
+(defun tb-pick (msg / sel)
+  (setvar "ERRNO" 0)
+  (while (and (not (setq sel (entsel msg))) (/= 52 (getvar "ERRNO")))
+    (princ "\nChưa chọn được. Chọn lại.")
+    (setvar "ERRNO" 0)
+  )
+  sel
+)
+
 ;; tb-triples groups a flat list of doubles into a list of xyz points.
 (defun tb-triples (lst / out)
   (setq out '())
@@ -66,11 +76,65 @@
   (if (setq a (assoc code ed)) (list (cons (car a) (cdr a))) nil)
 )
 
+;; tb-drop removes every pair with this code.
+(defun tb-drop (ed code / p)
+  (while (setq p (assoc code ed))
+    (setq ed (vl-remove p ed))
+  )
+  ed
+)
+
+;; tb-ce-pairs is the current color as dxf pairs. ByLayer is 256.
+;; A true color string looks like RGB:r,g,b.
+(defun tb-ce-pairs (/ c rest i ch n nums)
+  (setq c (strcase (getvar "CECOLOR")))
+  (cond
+    ((= c "BYLAYER") (list (cons 62 256)))
+    ((= c "BYBLOCK") (list (cons 62 0)))
+    ((and (> (strlen c) 4) (= (substr c 1 4) "RGB:"))
+      (setq rest (substr c 5) i 1 n 0 nums '())
+      (while (<= i (strlen rest))
+        (setq ch (substr rest i 1))
+        (if (= ch ",")
+          (progn (setq nums (append nums (list n))) (setq n 0))
+          (if (and (>= (ascii ch) 48) (<= (ascii ch) 57))
+            (setq n (+ (* n 10) (- (ascii ch) 48)))
+          )
+        )
+        (setq i (1+ i))
+      )
+      (setq nums (append nums (list n)))
+      (if (= (length nums) 3)
+        (list (cons 62 7)
+              (cons 420 (+ (car nums)
+                           (* 256 (cadr nums))
+                           (* 65536 (caddr nums)))))
+        (list (cons 62 256))
+      ))
+    ((and (> (atoi c) 0) (< (atoi c) 256))
+      (list (cons 62 (atoi c))))
+    (T (list (cons 62 256)))
+  )
+)
+
+;; tb-cur-ed puts the current layer and the current color onto an entity list.
+;; The source color is dropped, so a purple K98 line does not stay purple.
+(defun tb-cur-ed (ed / lay)
+  (setq lay (getvar "CLAYER"))
+  (if (assoc 8 ed)
+    (setq ed (subst (cons 8 lay) (assoc 8 ed) ed))
+    (setq ed (append ed (list (cons 8 lay))))
+  )
+  (setq ed (tb-drop (tb-drop ed 62) 420))
+  (append ed (tb-ce-pairs))
+)
+
 ;; tb-line-data builds one LINE from a to b on the source layer.
+;; No command changes which layer is current.
 (defun tb-line-data (ed a b)
   (append
     (list (cons 0 "LINE") (cons 8 (cdr (assoc 8 ed))) (cons 10 a) (cons 11 b))
-    (tb-keep ed 6) (tb-keep ed 62) (tb-keep ed 370) (tb-keep ed 48)
+    (tb-keep ed 6) (tb-keep ed 62) (tb-keep ed 420) (tb-keep ed 370) (tb-keep ed 48)
   )
 )
 
@@ -149,6 +213,7 @@
 )
 
 ;; tb-poly-data builds a straight LWPOLYLINE from pts. cls makes it closed.
+;; The new polyline stays on the source layer. No command changes the current layer.
 (defun tb-poly-data (ed pts cls / elev)
   (setq elev (cdr (assoc 38 ed)))
   (append
@@ -158,7 +223,7 @@
           (cons 90 (length pts))
           (cons 70 (if cls 1 0)))
     (if elev (list (cons 38 elev)) nil)
-    (tb-keep ed 6) (tb-keep ed 62) (tb-keep ed 370) (tb-keep ed 43)
+    (tb-keep ed 6) (tb-keep ed 62) (tb-keep ed 420) (tb-keep ed 370) (tb-keep ed 43)
     (apply 'append
       (mapcar (function (lambda (p) (list (cons 10 (list (car p) (cadr p))) (cons 42 0.0)))) pts))
   )
@@ -566,9 +631,9 @@
   (cond
 
     ;; the two sample picks define the two layer names
-    ( (not (setq mud-sel (entsel "\nChọn một nét vết bùn: ")))
+    ( (not (setq mud-sel (tb-pick "\nChọn một nét vết bùn: ")))
       (princ "\nChưa chọn vết bùn. TRIMBUN dừng.") )
-    ( (not (setq bench-sel (entsel "\nChọn một nét đánh cấp: ")))
+    ( (not (setq bench-sel (tb-pick "\nChọn một nét đánh cấp: ")))
       (princ "\nChưa chọn đánh cấp. TRIMBUN dừng.") )
 
     ;; gate 3 - both picks must be plain curves, on two different layers
@@ -700,6 +765,7 @@
                                (strcat ", khe gần nhất " (rtos *tb-gap* 2 3))
                                "")
                              "."))
+              (princ "\nNét mới giữ layer của nét nguồn. Lệnh không đổi layer hiện hành.")
               (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa.")
             )
           )
@@ -848,7 +914,7 @@
   (cond
 
     ;; one pick names the only layer the new curves may land on
-    ( (not (setq ent (car (entsel "\nChọn một nét đáy K98: "))))
+    ( (not (setq ent (car (tb-pick "\nChọn một nét đáy K98: "))))
       (princ "\nChưa chọn đáy K98. K98BIEN dừng.") )
 
     ;; a block would have to be taken apart, and this command does not
@@ -983,7 +1049,7 @@
                   (setq uopen T)
                   (setq cnt-draw 0 todo '())
                   (foreach pr specs
-                    (if (entmake (tb-poly-data ed (car pr) nil))
+                    (if (entmake (tb-poly-data (tb-cur-ed ed) (car pr) nil))
                       (progn
                         (setq en (entlast) cnt-draw (1+ cnt-draw))
                         (foreach sa (cdr pr)
@@ -1013,7 +1079,7 @@
                                  (itoa cnt-skip) " biên, bỏ qua "
                                  (itoa cnt-closed) " đường kín, bỏ qua "
                                  (itoa cnt-ns)
-                                 " nét không thẳng. Một lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
+                                 " nét không thẳng. Nét mới nằm trên layer hiện hành, màu hiện hành. Một lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
                 )
               )
             )
@@ -1246,21 +1312,58 @@
   hit
 )
 
+;; hc-lay returns the real layer-table name for name, ignoring letter case.
+;; Nil when the drawing has no such layer.
+(defun hc-lay (name / tab hit nm)
+  (setq tab (tblnext "LAYER" T) hit nil)
+  (while (and tab (null hit))
+    (setq nm (cdr (assoc 2 tab)))
+    (if (= (strcase name) (strcase nm))
+      (setq hit nm)
+    )
+    (setq tab (tblnext "LAYER"))
+  )
+  hit
+)
+
+;; hc-off-p is T when the layer is turned off. Off is a negative color, not a 70 bit.
+(defun hc-off-p (lay / rec col)
+  (setq rec (tblsearch "LAYER" lay))
+  (setq col (if rec (cdr (assoc 62 rec)) nil))
+  (and (numberp col) (< col 0))
+)
+
+;; hc-lay-vis turns a layer on or off without a command. on is T to show it.
+(defun hc-lay-vis (lay on / e col nxt)
+  (setq e (entget (tblobjname "LAYER" lay)))
+  (setq col (if e (cdr (assoc 62 e)) nil))
+  (if (numberp col)
+    (progn
+      (setq nxt (if on (abs col) (- (abs col))))
+      (if (/= nxt col)
+        (entmod (subst (cons 62 nxt) (assoc 62 e) e))
+      )
+    )
+  )
+)
+
 ;; ---------------------------------------------------------------------------
-;; c:HTCU draws the straight pieces of the picked ground line that sit on the
-;; picked old-road hatch. APPLOAD this file in a drawing you opened yourself,
-;; then run HTCU. The command never opens a drawing and never writes a drawing
-;; to disk. The source curves stay.
+;; c:HTCU draws the straight pieces of layer plinetntn that sit on the picked
+;; old-road hatch. APPLOAD this file in a drawing you opened yourself, then
+;; run HTCU. The command never opens a drawing and never writes a drawing to
+;; disk. The source curves stay. Pick the hatch only. The ground layer name
+;; is plinetntn. A turned-off ground layer is shown only while selecting, then
+;; restored. New pieces go on the current layer. The command does not change it.
 ;; ---------------------------------------------------------------------------
 
-(defun c:HTCU ( / olderr osmd cmdch uopen g-sel h-sel g-ent h-ent ged hed
-                  gtyp htyp glay hlay badch wc gtab htab gf70 hf70
+(defun c:HTCU ( / olderr osmd cmdch uopen was-off h-sel h-ent hed
+                  htyp glay hlay badch wc gtab htab gf70 hf70
                   p1 p2 flt ss i e ed lay typ g-lst h-lst loops cnt-bad lp lo
                   specs cnt-closed cnt-ns segs seg run sp cnt-draw)
 
   ;; install the handler before any prompt, and never bind the symbol T
   (setq olderr *error*)
-  (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
+  (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil was-off nil)
   (defun *error* (msg)
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
@@ -1273,6 +1376,7 @@
         (vl-catch-all-apply 'command (list "_.U"))
       )
     )
+    (if was-off (hc-lay-vis glay nil))
     (if (numberp osmd) (setvar "OSMODE" osmd))
     (if (numberp cmdch) (setvar "CMDECHO" cmdch))
     (princ)
@@ -1280,26 +1384,24 @@
 
   (cond
 
-    ;; the two picks name the two layers
-    ( (not (setq g-sel (entsel "\nChọn một nét đường hiện trạng: ")))
-      (princ "\nChưa chọn đường hiện trạng. HTCU dừng.") )
-    ( (not (setq h-sel (entsel "\nChọn một hatch đường cũ: ")))
+    ;; the hatch pick names the hatch layer. The ground layer is always plinetntn.
+    ( (not (setq glay (hc-lay "plinetntn")))
+      (alert "Không thấy layer plinetntn. HTCU dừng.") )
+    ( (not (setq h-sel (tb-pick "\nChọn một hatch đường cũ: ")))
       (princ "\nChưa chọn đường cũ. HTCU dừng.") )
 
-    ;; gate 3 - both picks must be plain curves, and the second must be a hatch
+    ;; gate 3 - the pick must be a hatch, not a block
     ( (progn
-        (setq g-ent (car g-sel) h-ent (car h-sel))
-        (setq ged (entget g-ent) hed (entget h-ent))
-        (setq gtyp (cdr (assoc 0 ged)) htyp (cdr (assoc 0 hed)))
-        (setq glay (cdr (assoc 8 ged)) hlay (cdr (assoc 8 hed)))
-        (or (= gtyp "INSERT") (= htyp "INSERT")))
+        (setq h-ent (car h-sel))
+        (setq hed (entget h-ent))
+        (setq htyp (cdr (assoc 0 hed)))
+        (setq hlay (cdr (assoc 8 hed)))
+        (= htyp "INSERT"))
       (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. HTCU dừng.") )
-    ( (not (or (= gtyp "LINE") (= gtyp "LWPOLYLINE") (= gtyp "POLYLINE")))
-      (alert "Nét hiện trạng phải là LINE, LWPOLYLINE hoặc POLYLINE. HTCU dừng.") )
     ( (/= htyp "HATCH")
       (alert "Đường cũ phải là HATCH. HTCU dừng.") )
-    ( (= glay hlay)
-      (alert "Hai đối tượng cùng một layer. HTCU dừng.") )
+    ( (= (strcase glay) (strcase hlay))
+      (alert "Hatch nằm trên layer plinetntn. HTCU dừng.") )
 
     ;; gate 4 - a wildcard inside a layer name would make ssget match more
     ;; than the user asked for, and no escaper is written here
@@ -1340,6 +1442,12 @@
       (if (and p1 (not p2))
         (princ "\nChưa chọn góc thứ hai. HTCU dừng.")
         (progn
+          (if (hc-off-p glay)
+            (progn
+              (hc-lay-vis glay T)
+              (setq was-off T)
+            )
+          )
           (setq flt (list (cons 0 "LINE,LWPOLYLINE,POLYLINE,HATCH")
                           (cons 8 (strcat glay "," hlay))))
           (if p1
@@ -1364,6 +1472,12 @@
                   (setq h-lst (cons e h-lst)))
               )
               (setq i (1+ i))
+            )
+          )
+          (if was-off
+            (progn
+              (hc-lay-vis glay nil)
+              (setq was-off nil)
             )
           )
 
@@ -1391,7 +1505,7 @@
                     (if (null segs)
                       (setq cnt-ns (1+ cnt-ns))
                       (progn
-                        (setq ed (entget e))
+                        (setq ed (tb-cur-ed (entget e)))
                         (setq typ (cdr (assoc 0 ed)))
                         (if (= typ "LINE")
 
@@ -1465,6 +1579,7 @@
                                  (itoa cnt-closed) " đường kín, bỏ qua "
                                  (itoa cnt-ns) " nét không thẳng, bỏ qua "
                                  (itoa cnt-bad) " hatch không đọc được."
+                                 "\nNét mới nằm trên layer hiện hành, màu hiện hành."
                                  "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
                 )
               )
