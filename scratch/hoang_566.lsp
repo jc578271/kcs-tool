@@ -1093,13 +1093,11 @@
 )
 
 ;; ---------------------------------------------------------------------------
-;; c:HTCU copies the straight pieces of the picked ground line that sit on the
-;; picked old-road hatch. The hatch is only a cover test: no geometry is read
-;; out of it and nothing in the drawing is deleted.
+;; c:HTCU draws the lid of the picked old-road hatch, not the whole outline.
 ;; APPLOAD this file in a drawing you opened yourself, then run HTCU.
 ;; The command never opens a drawing and never writes a drawing to disk.
-;; The two picks name the two layers. Then a window, or Enter for the whole
-;; drawing. The source curves stay as they are.
+;; The hatch stays. No other layer is turned on. New lines use the current
+;; layer and the current color. Y is elevation. A curved edge is its chord.
 ;; ---------------------------------------------------------------------------
 
 ;; hc-take returns value dot rest when the next pair carries code, else nil.
@@ -1263,107 +1261,111 @@
   (if bad nil (reverse out))
 )
 
-;; hc-mid returns the XY midpoint of one segment.
-(defun hc-mid (a b)
-  (list (/ (+ (car a) (car b)) 2.0) (/ (+ (cadr a) (cadr b)) 2.0))
+;; hc-walk collects the ring from i0 to i1. step is 1 or -1.
+(defun hc-walk (pts i0 i1 step n / out i)
+  (setq out (list (nth i0 pts)) i i0)
+  (while (/= i i1)
+    (setq i (+ i step))
+    (if (>= i n) (setq i 0))
+    (if (< i 0) (setq i (1- n)))
+    (setq out (append out (list (nth i pts))))
+  )
+  out
 )
 
-;; hc-cover-p is T when pt lies on or inside the rings of the readable
-;; hatches. ponytail: 0.05 drawing units counts as on the hatch. Pairwise
-;; midpoint test, no spatial index.
-;; The edge distance is checked first, so a ground segment that lies along the
-;; hatch edge is kept. The ray then runs toward +X. An edge counts when one
-;; end is strictly above the point and the other end is at or below it, and
-;; only when the crossing is strictly to the right. Odd across every edge of
-;; every ring means covered, so a hole is not covered and the filled region is.
-(defun hc-cover-p (pt loops / hit lo ring a b ab lab u q y y1 y2 xi xc on)
-  (setq hit nil)
-  (if loops
+;; hc-mean-y is the average elevation of a chain.
+(defun hc-mean-y (pts / s k p)
+  (setq s 0.0 k 0)
+  (foreach p pts
+    (setq s (+ s (cadr p)) k (1+ k))
+  )
+  (if (> k 0) (/ s k) 0.0)
+)
+
+;; hc-span is width times height, so the outer ring beats a hole.
+(defun hc-span (pts / p minx maxx miny maxy)
+  (setq minx (car (car pts)) maxx minx miny (cadr (car pts)) maxy miny)
+  (foreach p pts
+    (if (< (car p) minx) (setq minx (car p)))
+    (if (> (car p) maxx) (setq maxx (car p)))
+    (if (< (cadr p) miny) (setq miny (cadr p)))
+    (if (> (cadr p) maxy) (setq maxy (cadr p)))
+  )
+  (* (- maxx minx) (- maxy miny))
+)
+
+;; hc-top is the higher chain from the left end to the right end.
+;; A tie on X keeps the higher point, so a vertical end starts on the lid.
+(defun hc-top (pts / n i p best imin imax up dn)
+  (setq n (length pts))
+  (if (< n 3)
+    nil
     (progn
-      (setq y (cadr pt) xc (car pt) on nil)
-      (foreach lo loops
-        ;; keep both ring ends, so the last edge closes back to the first
-        (setq ring (append lo (list (car lo))))
-        (setq a (car ring))
-        (foreach b (cdr ring)
-          (setq ab (tb-v- b a) lab (tb-len ab))
-          (if (> lab 1e-8)
-            (progn
-              (setq u (max 0.0 (min lab (/ (tb-dot (tb-v- pt a) ab) lab))))
-              (setq q (tb-at a b u lab))
-              (if (<= (distance (list (car q) (cadr q)) (list xc y)) 0.05)
-                (setq hit T)
-              )
-              (setq y1 (cadr a) y2 (cadr b))
-              (if (and (or (> y1 y) (> y2 y)) (or (<= y1 y) (<= y2 y)))
-                (progn
-                  (setq xi (+ (car a) (/ (* (- (car b) (car a)) (- y y1)) (- y2 y1))))
-                  (if (> xi xc) (setq on (not on)))
-                )
-              )
-            )
-          )
-          (setq a b)
+      (setq i 0 imin 0 best (car pts))
+      (foreach p pts
+        (if (or (< (car p) (car best))
+                (and (equal (car p) (car best) 1e-6) (> (cadr p) (cadr best))))
+          (setq imin i best p)
+        )
+        (setq i (1+ i))
+      )
+      (setq i 0 imax 0 best (car pts))
+      (foreach p pts
+        (if (or (> (car p) (car best))
+                (and (equal (car p) (car best) 1e-6) (> (cadr p) (cadr best))))
+          (setq imax i best p)
+        )
+        (setq i (1+ i))
+      )
+      (if (= imin imax)
+        nil
+        (progn
+          (setq up (hc-walk pts imin imax 1 n))
+          (setq dn (hc-walk pts imin imax -1 n))
+          (if (>= (hc-mean-y up) (hc-mean-y dn)) up dn)
         )
       )
-      (if on (setq hit T))
-    )
-  )
-  hit
-)
-
-;; hc-lay returns the real layer-table name for name, ignoring letter case.
-;; Nil when the drawing has no such layer.
-(defun hc-lay (name / tab hit nm)
-  (setq tab (tblnext "LAYER" T) hit nil)
-  (while (and tab (null hit))
-    (setq nm (cdr (assoc 2 tab)))
-    (if (= (strcase name) (strcase nm))
-      (setq hit nm)
-    )
-    (setq tab (tblnext "LAYER"))
-  )
-  hit
-)
-
-;; hc-off-p is T when the layer is turned off. Off is a negative color, not a 70 bit.
-(defun hc-off-p (lay / rec col)
-  (setq rec (tblsearch "LAYER" lay))
-  (setq col (if rec (cdr (assoc 62 rec)) nil))
-  (and (numberp col) (< col 0))
-)
-
-;; hc-lay-vis turns a layer on or off without a command. on is T to show it.
-(defun hc-lay-vis (lay on / e col nxt)
-  (setq e (entget (tblobjname "LAYER" lay)))
-  (setq col (if e (cdr (assoc 62 e)) nil))
-  (if (numberp col)
-    (progn
-      (setq nxt (if on (abs col) (- (abs col))))
-      (if (/= nxt col)
-        (entmod (subst (cons 62 nxt) (assoc 62 e) e))
-      )
     )
   )
 )
 
-;; ---------------------------------------------------------------------------
-;; c:HTCU draws the straight pieces of layer plinetntn that sit on the picked
-;; old-road hatch. APPLOAD this file in a drawing you opened yourself, then
-;; run HTCU. The command never opens a drawing and never writes a drawing to
-;; disk. The source curves stay. Pick the hatch only. The ground layer name
-;; is plinetntn. A turned-off ground layer is shown only while selecting, then
-;; restored. New pieces go on the current layer. The command does not change it.
-;; ---------------------------------------------------------------------------
+;; hc-steep-p is T when an end edge rises or falls at least as much as it runs.
+(defun hc-steep-p (a b / dx dy)
+  (setq dx (- (car b) (car a)) dy (- (cadr b) (cadr a)))
+  (>= (abs dy) (abs dx))
+)
 
-(defun c:HTCU ( / olderr osmd cmdch uopen was-off h-sel h-ent hed
-                  htyp glay hlay badch wc gtab htab gf70 hf70
-                  p1 p2 flt ss i e ed lay typ g-lst h-lst loops cnt-bad lp lo
-                  specs cnt-closed cnt-ns segs seg run sp cnt-draw)
+;; hc-lid drops steep end caps. A kink in the middle of the lid stays.
+;; ponytail: 45 degrees at an end counts as a side. A steeper lid needs a picked edge.
+(defun hc-lid (pts)
+  (while (and (cdr pts) (hc-steep-p (car pts) (cadr pts)))
+    (setq pts (cdr pts))
+  )
+  (setq pts (reverse pts))
+  (while (and (cdr pts) (hc-steep-p (car pts) (cadr pts)))
+    (setq pts (cdr pts))
+  )
+  (reverse pts)
+)
+
+;; hc-dedup drops a point that sits on the previous one.
+(defun hc-dedup (pts / out p)
+  (setq out '())
+  (foreach p pts
+    (if (or (null out) (> (distance p (car out)) 1e-8))
+      (setq out (cons p out))
+    )
+  )
+  (reverse out)
+)
+
+;; c:HTCU draws one open pline for the lid, on the current layer.
+(defun c:HTCU ( / olderr osmd cmdch uopen h-sel h-ent hed htyp
+                  loops z ed lo best besta lid p0)
 
   ;; install the handler before any prompt, and never bind the symbol T
   (setq olderr *error*)
-  (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil was-off nil)
+  (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
   (defun *error* (msg)
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
@@ -1376,215 +1378,182 @@
         (vl-catch-all-apply 'command (list "_.U"))
       )
     )
-    (if was-off (hc-lay-vis glay nil))
     (if (numberp osmd) (setvar "OSMODE" osmd))
     (if (numberp cmdch) (setvar "CMDECHO" cmdch))
     (princ)
   )
 
   (cond
-
-    ;; the hatch pick names the hatch layer. The ground layer is always plinetntn.
-    ( (not (setq glay (hc-lay "plinetntn")))
-      (alert "Không thấy layer plinetntn. HTCU dừng.") )
     ( (not (setq h-sel (tb-pick "\nChọn một hatch đường cũ: ")))
       (princ "\nChưa chọn đường cũ. HTCU dừng.") )
-
-    ;; gate 3 - the pick must be a hatch, not a block
     ( (progn
         (setq h-ent (car h-sel))
         (setq hed (entget h-ent))
         (setq htyp (cdr (assoc 0 hed)))
-        (setq hlay (cdr (assoc 8 hed)))
         (= htyp "INSERT"))
       (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. HTCU dừng.") )
     ( (/= htyp "HATCH")
       (alert "Đường cũ phải là HATCH. HTCU dừng.") )
-    ( (= (strcase glay) (strcase hlay))
-      (alert "Hatch nằm trên layer plinetntn. HTCU dừng.") )
+    ( (null (setq loops (hc-loops h-ent)))
+      (alert "Hatch không đọc được. HTCU dừng.") )
 
-    ;; gate 4 - a wildcard inside a layer name would make ssget match more
-    ;; than the user asked for, and no escaper is written here
-    ( (progn
-        (setq badch nil)
-        (foreach wc (list "|" "," "*" "?" "`")
-          (if (or (vl-string-search wc glay) (vl-string-search wc hlay))
-            (setq badch wc))
-        )
-        badch)
-      (alert (strcat "Tên layer chứa ký tự đặc biệt mà ssget hiểu là wildcard."
-                     "\nHTCU dừng.")) )
-
-    ;; gate 5 - a frozen or locked ground layer cannot be read cleanly, and a
-    ;; frozen hatch layer cannot be read either. A locked hatch layer is fine.
-    ( (progn
-        (setq gtab (tblsearch "LAYER" glay) htab (tblsearch "LAYER" hlay))
-        (if (not (and gtab htab))
-          T
-          (progn
-            (setq gf70 (cdr (assoc 70 gtab)) hf70 (cdr (assoc 70 htab)))
-            (or (/= 0 (logand 1 gf70))
-                (/= 0 (logand 1 hf70))
-                (/= 0 (logand 4 gf70)))
-          )
-        ))
-      (alert (strcat "Layer đường hiện trạng đang đóng băng hoặc khóa,"
-                     "\nlayer hatch đang đóng băng,"
-                     "\nhoặc không thấy layer trong bản vẽ. HTCU dừng.")) )
-
-    ;; -----------------------------------------------------------------------
-    ;; the edit
     ( T
-      (setq p1 (getpoint "\nGóc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
-      (if p1
-        (setq p2 (getcorner p1 "\nGóc còn lại: "))
+      (setq p0 (cdr (assoc 10 hed)))
+      (setq z (if (and p0 (caddr p0) (numberp (caddr p0))) (caddr p0) 0.0))
+      (setq best nil besta -1.0)
+      (foreach lo loops
+        (if (> (hc-span lo) besta)
+          (setq besta (hc-span lo) best lo)
+        )
       )
-      (if (and p1 (not p2))
-        (princ "\nChưa chọn góc thứ hai. HTCU dừng.")
+      (setq lid (hc-dedup (hc-lid (hc-top best))))
+      (if (< (length lid) 2)
+        (princ "\nKhông thấy nắp hatch. Không ghi bản vẽ ra đĩa.")
         (progn
-          (if (hc-off-p glay)
-            (progn
-              (hc-lay-vis glay T)
-              (setq was-off T)
+          (setq ed (tb-cur-ed (list (cons 0 "LWPOLYLINE") (cons 8 "0")
+                                    (cons 38 z) (cons 6 (getvar "CELTYPE")))))
+          (setvar "OSMODE" 0)
+          (setvar "CMDECHO" 0)
+          (command "_.UNDO" "_Begin")
+          (setq uopen T)
+          (if (entmake (tb-poly-data ed lid nil))
+            (princ "\nHTCU đã vẽ nắp hatch.")
+            (princ "\nKhông vẽ được nắp hatch.")
+          )
+          (command "_.UNDO" "_End")
+          (setq uopen nil)
+          (setvar "OSMODE" osmd)
+          (setvar "CMDECHO" cmdch)
+          (setq *error* olderr)
+          (princ "\nNét mới nằm trên layer hiện hành, màu hiện hành.")
+          (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa.")
+        )
+      )
+    )
+  )
+  (setq *error* olderr)
+  (princ)
+)
+
+;; c:BOCAT runs the command-line boundary command once per cross-section.
+;; APPLOAD this file in a drawing you opened yourself, then run BOCAT.
+;; The command never opens a drawing and never writes a drawing to disk.
+;; One U reverts every new boundary. The source geometry stays.
+
+(defun bc-in (pt box / lo hi)
+  (setq lo (car box) hi (cadr box))
+  (and (>= (car pt) (car lo)) (<= (car pt) (car hi))
+       (>= (cadr pt) (cadr lo)) (<= (cadr pt) (cadr hi)))
+)
+
+(defun bc-count (ent / n e)
+  (setq n 0)
+  (setq e (if ent (entnext ent) (entnext)))
+  (while e
+    (setq n (1+ n))
+    (setq e (entnext e))
+  )
+  n
+)
+
+(defun c:BOCAT ( / olderr osmd cmdch uopen bc-c1 bc-c2 bc-p1 bc-p2 bc-z
+                  bc-step bc-box bc-list bc-pt bc-n bc-last bc-err bc-cnt
+                  bc-made bc-miss bc-cap bc-hang)
+
+  ;; install the handler before any prompt, and never bind the symbol T
+  (setq olderr *error*)
+  (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
+  (defun *error* (msg)
+    (setq *error* olderr)
+    (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
+      (princ (strcat "\nBOCAT dừng vì lỗi: " msg))
+    )
+    (if (and uopen (= (getvar "CMDACTIVE") 0))
+      (progn
+        (setq uopen nil)
+        (vl-catch-all-apply 'command (list "_.UNDO" "_End"))
+        (vl-catch-all-apply 'command (list "_.U"))
+      )
+    )
+    (if (numberp osmd) (setvar "OSMODE" osmd))
+    (if (numberp cmdch) (setvar "CMDECHO" cmdch))
+    (princ)
+  )
+
+  (setq bc-c1 (getpoint "\nGóc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
+  (cond
+    ( (and bc-c1 (not (setq bc-c2 (getcorner bc-c1 "\nGóc còn lại: "))))
+      (princ "\nChưa chọn góc thứ hai. BOCAT dừng.") )
+    ( (not (setq bc-p1 (getpoint "\nĐiểm trong mặt cắt đầu: ")))
+      (princ "\nChưa chọn đủ hai điểm. BOCAT dừng.") )
+    ( (not (setq bc-p2 (getpoint bc-p1 "\nĐiểm cùng vị trí ở mặt cắt kế tiếp: ")))
+      (princ "\nChưa chọn đủ hai điểm. BOCAT dừng.") )
+    ( (progn
+        (setq bc-step (list (- (car bc-p2) (car bc-p1)) (- (cadr bc-p2) (cadr bc-p1))))
+        (< (distance bc-step (list 0.0 0.0)) 1e-6) )
+      (princ "\nHai điểm trùng nhau. BOCAT dừng.") )
+
+    ( T
+      (setq bc-z (if (caddr bc-p1) (caddr bc-p1) 0.0))
+
+      ;; ponytail: two interior points are the step. Enter uses drawing extents as the box.
+      ;; The walk does not stop on a miss. Repeated addition can drift past the box edge.
+      ;; Cap 2000.
+      (setq bc-box
+        (if bc-c1
+          (list (list (min (car bc-c1) (car bc-c2)) (min (cadr bc-c1) (cadr bc-c2)))
+                (list (max (car bc-c1) (car bc-c2)) (max (cadr bc-c1) (cadr bc-c2))))
+          (list (list (min (car (getvar "EXTMIN")) (car bc-p1))
+                      (min (cadr (getvar "EXTMIN")) (cadr bc-p1)))
+                (list (max (car (getvar "EXTMAX")) (car bc-p1))
+                      (max (cadr (getvar "EXTMAX")) (cadr bc-p1))))
+        )
+      )
+
+      (setq bc-list nil bc-pt bc-p1 bc-n 0)
+      (while (and (< bc-n 2000) (bc-in bc-pt bc-box))
+        (setq bc-list (cons bc-pt bc-list))
+        (setq bc-n (1+ bc-n))
+        (setq bc-pt (list (+ (car bc-pt) (car bc-step)) (+ (cadr bc-pt) (cadr bc-step)) bc-z))
+      )
+      (setq bc-cap (and (= bc-n 2000) (bc-in bc-pt bc-box)))
+      (setq bc-list (reverse bc-list))
+
+      (if (null bc-list)
+        (princ "\nĐiểm đầu nằm ngoài vùng chọn. BOCAT dừng.")
+        (progn
+          (setvar "OSMODE" 0)
+          (setvar "CMDECHO" 0)
+          (command "_.UNDO" "_Begin")
+          (setq uopen T bc-made 0 bc-miss 0 bc-hang nil)
+          (while (and bc-list (not bc-hang))
+            (setq bc-pt (car bc-list) bc-list (cdr bc-list))
+            (setq bc-last (entlast))
+            (setq bc-err (vl-catch-all-apply 'command (list "_.-BOUNDARY" bc-pt "")))
+            (setq bc-cnt (if (vl-catch-all-error-p bc-err) 0 (bc-count bc-last)))
+            (if (> bc-cnt 0)
+              (setq bc-made (+ bc-made bc-cnt))
+              (setq bc-miss (1+ bc-miss))
             )
-          )
-          (setq flt (list (cons 0 "LINE,LWPOLYLINE,POLYLINE,HATCH")
-                          (cons 8 (strcat glay "," hlay))))
-          (if p1
-            (setq ss (ssget "C" p1 p2 flt))
-            (setq ss (ssget "X" flt))
-          )
-
-          ;; split the window before any undo. A hatch on the ground layer is
-          ;; not a hatch candidate, and a curve on the hatch layer is not a
-          ;; ground candidate.
-          (setq g-lst '() h-lst '() i 0)
-          (if ss
-            (while (< i (sslength ss))
-              (setq e (ssname ss i))
-              (setq ed (entget e))
-              (setq lay (cdr (assoc 8 ed)) typ (cdr (assoc 0 ed)))
-              (cond
-                ((and (= lay glay)
-                      (or (= typ "LINE") (= typ "LWPOLYLINE") (= typ "POLYLINE")))
-                  (setq g-lst (cons e g-lst)))
-                ((and (= lay hlay) (= typ "HATCH"))
-                  (setq h-lst (cons e h-lst)))
-              )
-              (setq i (1+ i))
-            )
-          )
-          (if was-off
-            (progn
-              (hc-lay-vis glay nil)
-              (setq was-off nil)
-            )
-          )
-
-          (if (or (null g-lst) (null h-lst))
-            (princ "\nVùng chọn không có đường hiện trạng hoặc không có hatch đường cũ. HTCU dừng.")
-            (progn
-              ;; read every readable hatch first. An unreadable one is skipped
-              ;; and the other hatches still count.
-              (setq loops '() cnt-bad 0)
-              (foreach e h-lst
-                (setq lp (hc-loops e))
-                (if lp
-                  (foreach lo lp (setq loops (cons lo loops)))
-                  (setq cnt-bad (1+ cnt-bad))
-                )
-              )
-
-              ;; then the whole selection is split, still with no geometry made
-              (setq specs '() cnt-closed 0 cnt-ns 0)
-              (foreach e g-lst
-                (if (tb-closed-p e)
-                  (setq cnt-closed (1+ cnt-closed))
-                  (progn
-                    (setq segs (tb-segs e))
-                    (if (null segs)
-                      (setq cnt-ns (1+ cnt-ns))
-                      (progn
-                        (setq ed (tb-cur-ed (entget e)))
-                        (setq typ (cdr (assoc 0 ed)))
-                        (if (= typ "LINE")
-
-                          ;; a kept LINE stays a full LINE, end to end
-                          (progn
-                            (setq seg (car segs))
-                            (if (hc-cover-p (hc-mid (car seg) (cadr seg)) loops)
-                              (setq specs (cons (tb-line-data ed (car seg) (cadr seg))
-                                                specs))
-                            )
-                          )
-
-                          ;; consecutive kept segments of one open polyline
-                          ;; become one open LWPOLYLINE in source order
-                          (progn
-                            (setq run '())
-                            (foreach seg segs
-                              (if (hc-cover-p (hc-mid (car seg) (cadr seg)) loops)
-                                (progn
-                                  (if (and run (> (distance (car seg) (car run)) 1e-6))
-                                    (progn
-                                      (if (>= (length run) 2)
-                                        (setq specs (cons (tb-poly-data ed (reverse run) nil)
-                                                          specs))
-                                      )
-                                      (setq run '())
-                                    )
-                                  )
-                                  (if (null run) (setq run (list (car seg))))
-                                  (setq run (cons (cadr seg) run))
-                                )
-                              )
-                            )
-                            (if (>= (length run) 2)
-                              (setq specs (cons (tb-poly-data ed (reverse run) nil) specs))
-                            )
-                          )
-                        )
-                      )
-                    )
-                  )
-                )
-              )
-
-              (if (null specs)
-                (progn
-                  (princ (strcat "\nHTCU bỏ qua " (itoa cnt-closed)
-                                 " đường kín, bỏ qua " (itoa cnt-ns)
-                                 " nét không thẳng, bỏ qua " (itoa cnt-bad)
-                                 " hatch không đọc được."))
-                  (princ "\nKhông có gì để vẽ. Không ghi bản vẽ ra đĩa.")
-                )
-                (progn
-                  (setvar "OSMODE" 0)
-                  (setvar "CMDECHO" 0)
-                  (command "_.UNDO" "_Begin")
-                  (setq uopen T)
-                  (setq cnt-draw 0)
-                  (foreach sp specs
-                    (if (entmake sp)
-                      (setq cnt-draw (1+ cnt-draw))
-                    )
-                  )
-                  (command "_.UNDO" "_End")
-                  (setq uopen nil)
-                  (setvar "OSMODE" osmd)
-                  (setvar "CMDECHO" cmdch)
-                  (setq *error* olderr)
-                  (princ (strcat "\nHTCU đã vẽ " (itoa cnt-draw)
-                                 " nét hiện trạng trên đường cũ, bỏ qua "
-                                 (itoa cnt-closed) " đường kín, bỏ qua "
-                                 (itoa cnt-ns) " nét không thẳng, bỏ qua "
-                                 (itoa cnt-bad) " hatch không đọc được."
-                                 "\nNét mới nằm trên layer hiện hành, màu hiện hành."
-                                 "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
+            (if (/= (getvar "CMDACTIVE") 0)
+              (progn
+                (vl-catch-all-apply 'command (list ""))
+                (if (/= (getvar "CMDACTIVE") 0)
+                  (setq bc-hang T)
                 )
               )
             )
           )
+          (command "_.UNDO" "_End")
+          (setq uopen nil)
+          (setvar "OSMODE" osmd)
+          (setvar "CMDECHO" cmdch)
+          (setq *error* olderr)
+          (princ (strcat "\nBOCAT đã tạo " (itoa bc-made) " đường bao, bỏ qua "
+                         (itoa bc-miss) " mặt cắt không kín."))
+          (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa.")
+          (if bc-cap (princ "\nĐã dừng ở 2000 mặt cắt."))
+          (if bc-hang (princ "\nLệnh bo còn treo. BOCAT dừng phần còn lại."))
         )
       )
     )
