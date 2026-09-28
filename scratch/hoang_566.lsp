@@ -2378,3 +2378,156 @@
   (if (numberp cmdch) (setvar "CMDECHO" cmdch))
   (princ)
 )
+
+;; ---------------------------------------------------------------------------
+;; c:GUI opens one dialog from hoang_566.dcl beside this file.
+;; The left list is the line registry. The right side is one tick per output name. Ticks start off. Both stay in memory after the dialog closes.
+;; APPLOAD this file in a drawing you opened yourself, then run GUI.
+;; The command never opens a drawing and never writes a drawing to disk.
+;; ponytail: rows and ticks live in globals until a later command binds them. This command draws nothing.
+;; ---------------------------------------------------------------------------
+
+(defun gui-path (/ lsp)
+  (setq lsp (findfile "hoang_566.lsp"))
+  (if (null lsp)
+    nil
+    (strcat (vl-filename-directory lsp) "/hoang_566.dcl")
+  )
+)
+
+(defun gui-seed ()
+  (if (null *GUI-ROWS*)
+    (setq *GUI-ROWS*
+      (list
+        (cons "Tự nhiên" nil)
+        (cons "Vết bùn" nil)
+        (cons "Đánh cấp" nil)
+        (cons "K98" nil)
+      )
+    )
+  )
+  (if (null *GUI-TICK*)
+    (setq *GUI-TICK*
+      (list
+        (cons "trimbun" "0")
+        (cons "k98bien" "0")
+        (cons "htcu" "0")
+        (cons "bocat" "0")
+        (cons "k98giua" "0")
+      )
+    )
+  )
+)
+
+(defun gui-label (/ seeds used lab n try s)
+  (setq seeds (list "Tự nhiên" "Vết bùn" "Đánh cấp" "K98"))
+  (setq used (mapcar 'car *GUI-ROWS*))
+  (foreach s seeds
+    (if (and (null lab) (null (member s used)))
+      (setq lab s)
+    )
+  )
+  (if (null lab)
+    (progn
+      (setq n 1)
+      (while (null lab)
+        (setq try (strcat "Quét " (itoa n)))
+        (if (member try used)
+          (setq n (1+ n))
+          (setq lab try)
+        )
+      )
+    )
+  )
+  lab
+)
+
+(defun gui-save (/ pair key val out)
+  (setq out nil)
+  (foreach pair *GUI-TICK*
+    (setq key (car pair))
+    (setq val (get_tile key))
+    (if val
+      (setq out (cons (cons key val) out))
+      (setq out (cons pair out))
+    )
+  )
+  (setq *GUI-TICK* (reverse out))
+)
+
+(defun gui-actions (/ lp rp pair save act0 act2)
+  (setq lp (chr 40))
+  (setq rp (chr 41))
+  (setq save (strcat lp "gui-save" rp))
+  (setq act0 (strcat save lp "done_dialog 0" rp))
+  (setq act2 (strcat save lp "done_dialog 2" rp))
+  (foreach pair *GUI-TICK*
+    (action_tile (car pair) save)
+  )
+  (action_tile "close" act0)
+  (action_tile "scan" act2)
+)
+
+(defun gui-fill (/ row pair)
+  (start_list "lines" 3)
+  (foreach row *GUI-ROWS*
+    (add_list (car row))
+  )
+  (end_list)
+  (foreach pair *GUI-TICK*
+    (set_tile (car pair) (cdr pair))
+  )
+)
+
+(defun gui-show (/ path id rc)
+  (setq path (gui-path))
+  (if (null path)
+    (progn
+      (princ "\nKhông thấy hoang_566.lsp. GUI dừng.")
+      0
+    )
+    (progn
+      (setq id (load_dialog path))
+      (if (or (null id) (not (numberp id)) (< id 1))
+        (progn
+          (princ "\nKhông mở được hộp thoại. GUI dừng.")
+          0
+        )
+        (if (not (new_dialog "kcs_gui" id))
+          (progn
+            (unload_dialog id)
+            (princ "\nKhông mở được hộp thoại. GUI dừng.")
+            0
+          )
+          (progn
+            (gui-fill)
+            (gui-actions)
+            (setq rc (start_dialog))
+            (unload_dialog id)
+            rc
+          )
+        )
+      )
+    )
+  )
+)
+
+(defun gui-add (/ sel)
+  (setq sel (entsel "\nChọn một nét: "))
+  (if (null sel)
+    (princ "\nChưa chọn nét. Danh sách giữ nguyên.")
+    (setq *GUI-ROWS* (append *GUI-ROWS* (list (cons (gui-label) (car sel)))))
+  )
+)
+
+(defun c:GUI (/ rc)
+  (gui-seed)
+  (setq rc 2)
+  (while (= rc 2)
+    (setq rc (gui-show))
+    (if (= rc 2)
+      (gui-add)
+    )
+  )
+  (princ)
+)
