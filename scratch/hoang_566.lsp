@@ -2024,3 +2024,357 @@
   (if (numberp cmdch) (setvar "CMDECHO" cmdch))
   (princ)
 )
+
+;; ---------------------------------------------------------------------------
+;; c:K98GIUA draws one open polyline down the middle of the K98 outline.
+;; The lower end continues to the lowest line near that section, past the
+;; K98 edge. No EXTEND command, so another layer cannot steal the pick.
+;; APPLOAD this file in a drawing you opened yourself, then run K98GIUA.
+;; The command never opens a drawing and never writes a drawing to disk.
+;; One pick names the K98 layer. Then a window, or Enter for the whole drawing.
+;; The source curve stays as it is. New lines use the current layer and color.
+;; ---------------------------------------------------------------------------
+
+(defun kg-lo (sa)
+  (min (car (car sa)) (car (cadr sa)))
+)
+(defun kg-hi (sa)
+  (max (car (car sa)) (car (cadr sa)))
+)
+
+;; kg-segs adds the closing edge. tb-segs stops on the last vertex.
+(defun kg-segs (ent / segs a b)
+  (setq segs (tb-segs ent))
+  (if (and segs (tb-closed-p ent))
+    (progn
+      (setq a (car (car segs)))
+      (setq b (cadr (car (reverse segs))))
+      (if (> (distance (list (car a) (cadr a)) (list (car b) (cadr b))) 1e-8)
+        (setq segs (append segs (list (list b a))))
+      )
+    )
+  )
+  segs
+)
+
+;; kg-pack keeps one section together. A gap above half a unit starts another.
+;; ponytail: 0.5 drawing units. Sections closer than that stay one group.
+(defun kg-pack (segs / sorted groups acc glo gmax sa lo hi)
+  (if (null segs)
+    '()
+    (progn
+      (setq sorted (vl-sort (mapcar (function (lambda (a) a)) segs)
+                            (function (lambda (a b)
+                              (< (kg-lo a) (kg-lo b))))))
+      (setq groups '() acc (list (car sorted)))
+      (setq glo (kg-lo (car sorted)) gmax (kg-hi (car sorted)))
+      (foreach sa (cdr sorted)
+        (setq lo (kg-lo sa) hi (kg-hi sa))
+        (if (<= lo (+ gmax 0.5))
+          (progn
+            (setq acc (cons sa acc))
+            (if (< lo glo) (setq glo lo))
+            (if (> hi gmax) (setq gmax hi))
+          )
+          (progn
+            (setq groups (cons (reverse acc) groups))
+            (setq acc (list sa) glo lo gmax hi)
+          )
+        )
+      )
+      (reverse (cons (reverse acc) groups))
+    )
+  )
+)
+
+(defun kg-span (segs / lo hi sa)
+  (setq lo (kg-lo (car segs)) hi (kg-hi (car segs)))
+  (foreach sa (cdr segs)
+    (if (< (kg-lo sa) lo) (setq lo (kg-lo sa)))
+    (if (> (kg-hi sa) hi) (setq hi (kg-hi sa)))
+  )
+  (list lo hi)
+)
+
+;; kg-ys is every Y where a segment crosses the vertical line at x.
+(defun kg-ys (segs x / ys sa a b dx x0 x1 y)
+  (setq ys '())
+  (foreach sa segs
+    (setq a (car sa) b (cadr sa))
+    (setq x0 (car a) x1 (car b) dx (- x1 x0))
+    (if (< (abs dx) 1e-8)
+      (if (<= (abs (- x0 x)) 1e-4)
+        (setq ys (cons (cadr a) (cons (cadr b) ys)))
+      )
+      (if (<= (* (- x x0) (- x x1)) 0.0)
+        (setq y (+ (cadr a) (* (/ (- x x0) dx) (- (cadr b) (cadr a))))
+              ys (cons y ys))
+      )
+    )
+  )
+  ys
+)
+
+;; kg-ends is top then bottom. Nil when the outline has no height at this x.
+(defun kg-ends (ys / lo hi y)
+  (if (null ys)
+    nil
+    (progn
+      (setq lo (car ys) hi (car ys))
+      (foreach y (cdr ys)
+        (if (< y lo) (setq lo y))
+        (if (> y hi) (setq hi y))
+      )
+      (if (> (- hi lo) 1e-4) (list hi lo) nil)
+    )
+  )
+)
+
+;; kg-horiz-p is a segment that runs at least as far in X as in Y.
+(defun kg-horiz-p (sa / a b dx dy)
+  (setq a (car sa) b (cadr sa))
+  (setq dx (abs (- (car a) (car b))))
+  (setq dy (abs (- (cadr a) (cadr b))))
+  (and (>= dx dy) (> (+ dx dy) 1e-8))
+)
+
+;; kg-cover-p is true when x lies on the segment span.
+(defun kg-cover-p (sa x / a b x0 x1)
+  (setq a (car sa) b (cadr sa))
+  (setq x0 (min (car a) (car b)) x1 (max (car a) (car b)))
+  (and (<= x0 (+ x 1e-6)) (<= x (+ x1 1e-6)))
+)
+
+;; kg-low-p is a bottom segment: both ends stay near the lowest point.
+;; A side slope can touch that point and still be rejected.
+(defun kg-low-p (sa ymin / a b y dx)
+  (setq a (car sa) b (cadr sa))
+  (setq y (max (cadr a) (cadr b)))
+  (setq dx (abs (- (car a) (car b))))
+  (and (kg-horiz-p sa) (<= (- y ymin) (max 0.5 (* 0.25 dx))))
+)
+
+;; kg-floor-x is the middle of the lowest bottom band.
+;; If that middle misses every bottom segment, use the longest piece.
+(defun kg-floor-x (segs / sa a b y ymin xa xb x0 x1 cx hit best blen)
+  (setq ymin nil best nil blen 0.0)
+  (foreach sa segs
+    (if (kg-horiz-p sa)
+      (progn
+        (setq a (car sa) b (cadr sa))
+        (setq y (min (cadr a) (cadr b)))
+        (if (or (null ymin) (< y ymin)) (setq ymin y))
+      )
+    )
+  )
+  (if (null ymin)
+    nil
+    (progn
+      (setq x0 nil x1 nil)
+      (foreach sa segs
+        (if (kg-low-p sa ymin)
+          (progn
+            (setq a (car sa) b (cadr sa))
+            (setq xa (min (car a) (car b)) xb (max (car a) (car b)))
+            (if (or (null x0) (< xa x0)) (setq x0 xa))
+            (if (or (null x1) (> xb x1)) (setq x1 xb))
+            (if (> (- xb xa) blen)
+              (setq blen (- xb xa) best sa)
+            )
+          )
+        )
+      )
+      (cond
+        ((null x0) nil)
+        (T
+          (setq cx (/ (+ x0 x1) 2.0) hit nil)
+          (foreach sa segs
+            (if (and (kg-low-p sa ymin) (kg-cover-p sa cx))
+              (setq hit T)
+            )
+          )
+          (if hit
+            cx
+            (if best
+              (/ (+ (car (car best)) (car (cadr best))) 2.0)
+              nil)))
+      )
+    )
+  )
+)
+
+;; kg-lowest is the lowest crossing at x between ycut and y-from.
+(defun kg-lowest (segs x y-from ycut / ys y best)
+  (setq ys (kg-ys segs x) best nil)
+  (foreach y ys
+    (if (and (<= y y-from) (>= y ycut) (or (null best) (< y best)))
+      (setq best y)
+    )
+  )
+  best
+)
+
+(defun c:K98GIUA ( / olderr osmd cmdch uopen ent ed etyp lay badch wc ltab f70
+                     p1 p2 flt ss i e sg sa segs clusters cl span cx ends yhi ylo
+                     z specs pr cnt-skip cnt-ns cnt-draw ssall segsall ycut ydeep)
+
+  (setq olderr *error*)
+  (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
+  (defun *error* (msg)
+    (setq *error* olderr)
+    (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
+      (princ (strcat "\nK98GIUA dừng vì lỗi: " msg))
+    )
+    (if (/= (getvar "CMDACTIVE") 0) (command nil))
+    (if uopen
+      (progn
+        (setq uopen nil)
+        (command "_.UNDO" "_End")
+        (command "_.U")
+      )
+    )
+    (if (numberp osmd) (setvar "OSMODE" osmd))
+    (if (numberp cmdch) (setvar "CMDECHO" cmdch))
+    (princ)
+  )
+
+  (cond
+    ( (not (setq ent (car (tb-pick "\nChọn một nét K98: "))))
+      (princ "\nChưa chọn nét K98. K98GIUA dừng.") )
+    ( (progn
+        (setq ed (entget ent))
+        (setq etyp (cdr (assoc 0 ed)) lay (cdr (assoc 8 ed)))
+        (= etyp "INSERT"))
+      (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. K98GIUA dừng.") )
+    ( (progn
+        (setq badch nil)
+        (foreach wc (list "|" "," "*" "?" "`")
+          (if (vl-string-search wc lay) (setq badch wc))
+        )
+        badch)
+      (alert (strcat "Tên layer chứa ký tự đặc biệt mà ssget hiểu là wildcard."
+                     "\nK98GIUA dừng.")) )
+    ( (progn
+        (setq ltab (tblsearch "LAYER" lay))
+        (if (not ltab)
+          T
+          (progn
+            (setq f70 (cdr (assoc 70 ltab)))
+            (or (/= 0 (logand 1 f70))
+                (/= 0 (logand 4 f70)))
+          )
+        ))
+      (alert (strcat "Layer đang đóng băng, đang khóa,"
+                     "\nhoặc không thấy layer trong bản vẽ."
+                     "\nK98GIUA dừng.")) )
+    ( T
+      (setq p1 (getpoint "\nGóc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
+      (if p1 (setq p2 (getcorner p1 "\nGóc còn lại: ")))
+      (if (and p1 (not p2))
+        (princ "\nChưa chọn góc thứ hai. K98GIUA dừng.")
+        (progn
+          (setq flt (list (cons 0 "LINE,LWPOLYLINE,POLYLINE") (cons 8 lay)))
+          (if p1
+            (setq ss (ssget "C" p1 p2 flt))
+            (setq ss (ssget "X" flt))
+          )
+          (if (null ss)
+            (princ "\nVùng chọn không có nét K98. K98GIUA dừng.")
+            (progn
+              (setq segs '() cnt-ns 0 i 0)
+              (while (< i (sslength ss))
+                (setq e (ssname ss i))
+                (setq sg (kg-segs e))
+                (if sg
+                  (foreach sa sg (setq segs (cons sa segs)))
+                  (setq cnt-ns (1+ cnt-ns))
+                )
+                (setq i (1+ i))
+              )
+              (setq clusters (kg-pack segs))
+              (setq segsall segs)
+              (if p1
+                (setq ssall (ssget "C" p1 p2 (list (cons 0 "LINE,LWPOLYLINE,POLYLINE"))))
+              )
+              (if ssall
+                (progn
+                  (setq segsall '() i 0)
+                  (while (< i (sslength ssall))
+                    (setq sg (kg-segs (ssname ssall i)))
+                    (if sg (foreach sa sg (setq segsall (cons sa segsall))))
+                    (setq i (1+ i))
+                  )
+                )
+              )
+              (setq specs '() cnt-skip 0)
+              (foreach cl clusters
+                (setq span (kg-span cl))
+                (setq cx (kg-floor-x cl))
+                (if (null cx) (setq cx (/ (+ (car span) (cadr span)) 2.0)))
+                (setq ends (kg-ends (kg-ys cl cx)))
+                (if (null ends)
+                  (progn
+                    (setq cx (/ (+ (car span) (cadr span)) 2.0))
+                    (setq ends (kg-ends (kg-ys cl cx)))
+                  )
+                )
+                (if (null ends)
+                  (setq cnt-skip (1+ cnt-skip))
+                  (progn
+                    (setq yhi (car ends) ylo (cadr ends))
+                    (foreach sa cl
+                      (progn
+                        (setq ydeep (min (cadr (car sa)) (cadr (cadr sa))))
+                        (if (< ydeep ylo) (setq ylo ydeep))
+                      )
+                    )
+                    (setq ycut (- ylo (max 1.0 (* 10.0 (- yhi ylo)))))
+                    (setq ydeep (kg-lowest segsall cx ylo ycut))
+                    (if (and (numberp ydeep) (< ydeep ylo)) (setq ylo ydeep))
+                    (setq z (caddr (car (car cl))))
+                    (if (not (numberp z)) (setq z 0.0))
+                    (setq specs (cons (list (list cx yhi z) (list cx ylo z)) specs))
+                  )
+                )
+              )
+              (if (null specs)
+                (progn
+                  (princ (strcat "\nK98GIUA đọc " (itoa (length clusters))
+                                 " cụm, bỏ qua " (itoa cnt-skip)
+                                 " cụm không có chiều cao, bỏ qua "
+                                 (itoa cnt-ns) " nét không thẳng."))
+                  (princ "\nKhông có gì để vẽ. Không ghi bản vẽ ra đĩa.")
+                )
+                (progn
+                  (setvar "OSMODE" 0)
+                  (setvar "CMDECHO" 0)
+                  (command "_.UNDO" "_Begin")
+                  (setq uopen T cnt-draw 0)
+                  (foreach pr specs
+                    (if (entmake (tb-poly-data (tb-cur-ed ed) pr nil))
+                      (setq cnt-draw (1+ cnt-draw))
+                    )
+                  )
+                  (command "_.UNDO" "_End")
+                  (setq uopen nil)
+                  (setvar "OSMODE" osmd)
+                  (setvar "CMDECHO" cmdch)
+                  (setq *error* olderr)
+                  (princ (strcat "\nK98GIUA đã vẽ " (itoa cnt-draw)
+                                 " pline giữa K98, kéo xuống đáy thấp nhất gần mặt cắt, bỏ qua "
+                                 (itoa cnt-skip) " cụm không có chiều cao, bỏ qua "
+                                 (itoa cnt-ns)
+                                 " nét không thẳng. Nét mới nằm trên layer hiện hành, màu hiện hành. Một lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  (setq *error* olderr)
+  (if (numberp osmd) (setvar "OSMODE" osmd))
+  (if (numberp cmdch) (setvar "CMDECHO" cmdch))
+  (princ)
+)
