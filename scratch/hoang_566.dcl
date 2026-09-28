@@ -1,10 +1,25 @@
 ﻿kcs_gui : dialog {
-  label = "GUI";
+  label = "Nhấp đúp tên để đăng ký";
   : row {
-    : list_box {
-      key = "lines";
-      width = 24;
-      height = 10;
+    : column {
+      : text {
+        label = "Line";
+      }
+      : list_box {
+        key = "lines";
+        width = 18;
+        height = 10;
+      }
+    }
+    : column {
+      : text {
+        label = "Status";
+      }
+      : list_box {
+        key = "stat";
+        width = 22;
+        height = 10;
+      }
     }
     : column {
       : toggle {
