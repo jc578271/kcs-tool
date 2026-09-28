@@ -1,6 +1,7 @@
 ﻿(vl-load-com)
 ;; ---------------------------------------------------------------------------
-;; c:DANHCAP - strip mud-layer curve pieces that lie on the fill benches.
+;; c:DANHCAP - strip mud-layer curve pieces that lie on the fill benches,
+;; then join remaining mud and benches into one open polyline where ends meet.
 ;; APPLOAD this file in a drawing you opened yourself, then run đánh cấp.
 ;; The command never opens a drawing and never writes a drawing to disk.
 ;; It picks one mud entity and one bench entity to learn the two layer names,
@@ -613,6 +614,7 @@
             )
             (progn
               (entdel ent)
+              (setq *tb-made* (append *tb-made* made))
               ncut
             )
           ))
@@ -621,12 +623,206 @@
   )
 )
 
+;; tb-hit-p is T when p and q are within tol in XY.
+(defun tb-hit-p (p q tol)
+  (< (distance (list (car p) (cadr p)) (list (car q) (cadr q))) tol)
+)
+
+;; tb-path-len is the length through every vertex.
+(defun tb-path-len (pts / p prev L)
+  (setq L 0.0 prev nil)
+  (foreach p pts
+    (if prev (setq L (+ L (distance prev p))))
+    (setq prev p)
+  )
+  L
+)
+
+;; tb-cat joins point lists. The end of a meets the start of b.
+;; An exact hit drops the repeated vertex. A gap keeps both.
+(defun tb-cat (a b)
+  (if (tb-hit-p (last a) (car b) 1e-6)
+    (append a (cdr b))
+    (append a b)
+  )
+)
+
+;; tb-open-pts is the vertices of an open straight line or polyline, or nil.
+(defun tb-open-pts (ent / ed typ verts bad pts p0)
+  (setq ed (entget ent))
+  (if (or (null ed) (tb-closed-p ent))
+    nil
+    (progn
+      (setq typ (cdr (assoc 0 ed)))
+      (cond
+        ((= typ "LINE")
+          (setq pts (list (tb-pt (cdr (assoc 10 ed)) 0.0)
+                          (tb-pt (cdr (assoc 11 ed)) 0.0)))
+          (if (> (distance (car pts) (cadr pts)) 1e-8) pts nil))
+        ((or (= typ "LWPOLYLINE") (= typ "POLYLINE"))
+          (setq verts (if (= typ "POLYLINE") (tb-heavyverts ent) (tb-lwverts ent)))
+          (setq bad nil)
+          (foreach p0 verts
+            (if (> (abs (cadr p0)) 1e-8) (setq bad T))
+          )
+          (if bad
+            nil
+            (progn
+              (setq pts nil)
+              (foreach p0 verts
+                (setq pts (cons (tb-pt (car p0) 0.0) pts))
+              )
+              (setq pts (reverse pts))
+              (if (> (length pts) 1) pts nil))))
+        (T nil)
+      )
+    )
+  )
+)
+
+;; tb-twin-p is T when both ends match, so the curves already cover the same span.
+;; Joining those would fold one back over the other.
+(defun tb-twin-p (ae be tol)
+  (or (and (tb-hit-p (car ae) (car be) tol)
+           (tb-hit-p (last ae) (last be) tol))
+      (and (tb-hit-p (car ae) (last be) tol)
+           (tb-hit-p (last ae) (car be) tol)))
+)
+
+;; tb-weld-link joins chains whose ends meet. A chain is ents, points, length.
+;; ponytail: endpoint weld only. A tee in the middle stays a tee.
+(defun tb-weld-link (chains tol / changed a b ae be keep merged)
+  (setq changed T)
+  (while changed
+    (setq changed nil keep nil)
+    (while chains
+      (setq a (car chains) chains (cdr chains) merged nil)
+      (setq ae (cadr a))
+      (foreach b keep
+        (if (and (not merged) (not (tb-twin-p ae (cadr b) tol)))
+          (progn
+            (setq be (cadr b))
+            (cond
+              ((tb-hit-p (last ae) (car be) tol)
+                (setq a (list (append (car a) (car b))
+                              (tb-cat ae be)
+                              (+ (caddr a) (caddr b)))
+                      merged b changed T))
+              ((tb-hit-p (last ae) (last be) tol)
+                (setq a (list (append (car a) (car b))
+                              (tb-cat ae (reverse be))
+                              (+ (caddr a) (caddr b)))
+                      merged b changed T))
+              ((tb-hit-p (car ae) (car be) tol)
+                (setq a (list (append (car a) (car b))
+                              (tb-cat (reverse ae) be)
+                              (+ (caddr a) (caddr b)))
+                      merged b changed T))
+              ((tb-hit-p (car ae) (last be) tol)
+                (setq a (list (append (car a) (car b))
+                              (tb-cat be ae)
+                              (+ (caddr a) (caddr b)))
+                      merged b changed T))
+            )
+          )
+        )
+      )
+      (if merged (setq keep (vl-remove merged keep)))
+      (setq keep (cons a keep))
+    )
+    (setq chains keep)
+  )
+  chains
+)
+
+;; tb-blocked-p is T when the layer is locked, frozen, or missing.
+(defun tb-blocked-p (ent / ed lay rec f)
+  (setq ed (entget ent))
+  (setq lay (if ed (cdr (assoc 8 ed)) nil))
+  (setq rec (if lay (tblsearch "LAYER" lay) nil))
+  (if (null rec)
+    T
+    (progn
+      (setq f (cdr (assoc 70 rec)))
+      (and (numberp f) (/= 0 (logand 5 f)))
+    )
+  )
+)
+
+;; tb-prefer-ed picks a mud-layer source so a mixed chain stays with the mud.
+(defun tb-prefer-ed (ents lay / e ed name hit)
+  (setq hit nil)
+  (foreach e ents
+    (if (and (null hit) (setq ed (entget e)))
+      (progn
+        (setq name (cdr (assoc 8 ed)))
+        (if (or (= name lay)
+                (= name (strcat "H566_" lay)))
+          (setq hit ed)
+        )
+      )
+    )
+  )
+  hit
+)
+
+;; tb-weld replaces each touching run that contains mud with one open polyline.
+;; A bench run that never meets the mud is left as it is. Returns the run count.
+(defun tb-weld (ents lay tol / items e pts ch n ed)
+  (setq items nil)
+  (foreach e ents
+    (setq pts (if (tb-blocked-p e) nil (tb-open-pts e)))
+    (if pts
+      (setq items (cons (list (list e) pts (tb-path-len pts)) items))
+    )
+  )
+  (setq items (tb-weld-link items tol) n 0)
+  (foreach ch items
+    (if (and (> (length (car ch)) 1) (> (caddr ch) 1e-8))
+      (progn
+        (setq ed (tb-prefer-ed (car ch) lay))
+        (if (and ed (entmake (tb-poly-data ed (cadr ch) nil)))
+          (progn
+            (foreach e (car ch)
+              (if (entget e) (entdel e))
+            )
+            (setq n (1+ n))
+          )
+        )
+      )
+    )
+  )
+  n
+)
+
+;; tb-weld-demo checks a reversed middle segment. Silent on success.
+(defun tb-weld-demo (/ c pts)
+  (setq c (tb-weld-link
+            (list
+              (list '(a) '((0.0 0.0 0.0) (1.0 0.0 0.0)) 1.0)
+              (list '(b) '((2.0 1.0 0.0) (1.0 0.0 0.0)) 1.4)
+              (list '(c) '((2.0 1.0 0.0) (3.0 1.0 0.0)) 1.0))
+            0.05))
+  (setq pts (if (= (length c) 1) (cadr (car c)) nil))
+  (if (and pts (= (length pts) 4)
+           (or (and (equal (car pts) '(0.0 0.0 0.0) 1e-6)
+                    (equal (last pts) '(3.0 1.0 0.0) 1e-6))
+               (and (equal (car pts) '(3.0 1.0 0.0) 1e-6)
+                    (equal (last pts) '(0.0 0.0 0.0) 1e-6))))
+    T
+    (princ "\ntb-weld-demo failed"))
+)
+
+(if (vl-catch-all-error-p (vl-catch-all-apply 'tb-weld-demo nil))
+  (princ "\ntb-weld-demo failed")
+)
+
 (defun c:DANHCAP ( / olderr osmd cmdch mud-sel bench-sel mud-ent bench-ent
                      med bed mtyp btyp mlay blay badch wc mtab btab mf70 bf70
                      p1 p2 flt ss i e lay mud-lst bench-lst
                      uopen fuzz cnt-erase cnt-closed
                      m b bench-segs seg ncut
-                     pieces made cnt-skip skip-typ)
+                     pieces made cnt-skip skip-typ cnt-join)
 
   ;; install the handler before any prompt, and never bind the symbol T
   (setq olderr *error*)
@@ -746,6 +942,7 @@
               ;; is cut between the two ends of a bench chain.
               (setq fuzz 0.05)
               (setq *tb-gap* nil)
+              (setq *tb-made* nil)
               (setq cnt-erase 0 cnt-closed 0 cnt-skip 0 skip-typ nil)
               (setq bench-segs '() chains '())
               (foreach b bench-lst
@@ -775,6 +972,9 @@
                 )
               )
 
+              ;; ponytail: 0.05 joins ends. A wider khe is left open so a riser is not bridged.
+              (setq cnt-join (tb-weld (append *tb-made* mud-lst bench-lst) mlay 0.05))
+
               (command "_.UNDO" "_End")
               (setq uopen nil)
               (setvar "OSMODE" osmd)
@@ -782,7 +982,9 @@
               (setq *error* olderr)
 
               (princ (strcat "\nđánh cấp đã xóa " (itoa cnt-erase)
-                             " đoạn vết bùn trên đánh cấp, để lại "
+                             " đoạn vết bùn trên đánh cấp, nối "
+                             (itoa cnt-join)
+                             " cụm, để lại "
                              (itoa cnt-closed) " đường kín, bỏ qua "
                              (itoa cnt-skip)
                              (if skip-typ (strcat " kiểu " skip-typ) "")
@@ -1155,8 +1357,8 @@
 )
 
 ;; ---------------------------------------------------------------------------
-;; c:HIENTRANG draws the lid of the picked old-road hatch, not the whole outline.
-;; APPLOAD this file in a drawing you opened yourself, then run hiện trạng.
+;; c:DUONGCU draws the lid of the picked old-road hatch, not the whole outline.
+;; APPLOAD this file in a drawing you opened yourself, then run đường cũ.
 ;; The command never opens a drawing and never writes a drawing to disk.
 ;; The hatch stays. No other layer is turned on. New lines use the current
 ;; layer and the current color. Y is elevation. A curved edge is its chord.
@@ -1421,8 +1623,8 @@
   (reverse out)
 )
 
-;; c:HIENTRANG draws one open pline for the lid, on the current layer.
-(defun c:HIENTRANG ( / olderr osmd cmdch uopen h-sel h-ent hed htyp
+;; c:DUONGCU draws one open pline for the lid, on the current layer.
+(defun c:DUONGCU ( / olderr osmd cmdch uopen h-sel h-ent hed htyp
                   loops z ed lo best besta lid p0)
 
   ;; install the handler before any prompt, and never bind the symbol T
@@ -1432,7 +1634,7 @@
     (setq *GUI-FROM* nil *GUI-WIN* nil)
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
-      (princ (strcat "\nhiện trạng dừng vì lỗi: " msg))
+      (princ (strcat "\nđường cũ dừng vì lỗi: " msg))
     )
     (if (and uopen (= (getvar "CMDACTIVE") 0))
       (progn
@@ -1448,17 +1650,17 @@
 
   (cond
     ( (not (setq h-sel (if *GUI-FROM* (gui-hatch) (tb-pick "\nChọn một hatch đường cũ: "))))
-      (princ "\nChưa chọn đường cũ. hiện trạng dừng.") )
+      (princ "\nChưa chọn hatch đường cũ. đường cũ dừng.") )
     ( (progn
         (setq h-ent (car h-sel))
         (setq hed (entget h-ent))
         (setq htyp (cdr (assoc 0 hed)))
         (= htyp "INSERT"))
-      (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. hiện trạng dừng.") )
+      (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. đường cũ dừng.") )
     ( (/= htyp "HATCH")
-      (alert "Đường cũ phải là HATCH. hiện trạng dừng.") )
+      (alert "Đường cũ phải là HATCH. đường cũ dừng.") )
     ( (null (setq loops (hc-loops h-ent)))
-      (alert "Hatch không đọc được. hiện trạng dừng.") )
+      (alert "Hatch không đọc được. đường cũ dừng.") )
 
     ( T
       (setq p0 (cdr (assoc 10 hed)))
@@ -1481,7 +1683,7 @@
           (command "_.UNDO" "_Begin")
           (setq uopen T)
           (if (entmake (tb-poly-data ed lid nil))
-            (princ "\nhiện trạng đã vẽ nắp hatch.")
+            (princ "\nđường cũ đã vẽ nắp hatch.")
             (princ "\nKhông vẽ được nắp hatch.")
           )
           (command "_.UNDO" "_End")
@@ -2765,7 +2967,8 @@
   )
   (setq keep nil)
   (foreach row *GUI-TICK*
-    (if (/= (car row) "bocat")
+    (if (and (member (car row) (list "danhcap" "giuak98" "bienk98" "duongcu"))
+             (null (assoc (car row) keep)))
       (setq keep (cons row keep))
     )
   )
@@ -2775,10 +2978,10 @@
   (if (null *GUI-TICK*)
     (setq *GUI-TICK*
       (list
-        (cons "trimbun" "0")
-        (cons "k98bien" "0")
-        (cons "htcu" "0")
-        (cons "k98giua" "0")
+        (cons "danhcap" "0")
+        (cons "giuak98" "0")
+        (cons "bienk98" "0")
+        (cons "duongcu" "0")
       )
     )
   )
@@ -2809,19 +3012,11 @@
 (defun gui-stat (row / en ed lay)
   (setq en (cdr row))
   (cond
-    ((null en) "chưa")
-    ((and (listp en) (listp (car en)) (listp (cadr en))) "vùng")
-    ((/= (type en) 'ENAME) "chưa")
+    ((or (null en) (/= (type en) 'ENAME)) "")
     (T
       (setq ed (entget en))
-      (if (null ed)
-        "không còn"
-        (progn
-          (setq lay (cdr (assoc 8 ed)))
-          (if lay lay "đã chọn")
-        )
-      )
-    )
+      (setq lay (if ed (cdr (assoc 8 ed)) nil))
+      (if (and lay (/= lay "")) lay ""))
   )
 )
 
@@ -2922,10 +3117,10 @@
 )
 
 (defun gui-fire ()
-  (if (gui-on "trimbun") (c:DANHCAP))
-  (if (gui-on "k98bien") (c:BIENK98))
-  (if (gui-on "htcu") (c:HIENTRANG))
-  (if (gui-on "k98giua") (c:GIUAK98))
+  (if (gui-on "danhcap") (c:DANHCAP))
+  (if (gui-on "giuak98") (c:GIUAK98))
+  (if (gui-on "bienk98") (c:BIENK98))
+  (if (gui-on "duongcu") (c:DUONGCU))
 )
 
 (defun gui-add (/ p1 p2 on pair)

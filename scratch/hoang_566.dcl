@@ -23,23 +23,23 @@
     }
     : column {
       : toggle {
-        key = "trimbun";
+        key = "danhcap";
         label = "đánh cấp";
         value = "0";
       }
       : toggle {
-        key = "k98bien";
+        key = "giuak98";
+        label = "giữa k98";
+        value = "0";
+      }
+      : toggle {
+        key = "bienk98";
         label = "biên k98";
         value = "0";
       }
       : toggle {
-        key = "htcu";
-        label = "hiện trạng";
-        value = "0";
-      }
-      : toggle {
-        key = "k98giua";
-        label = "giữa k98";
+        key = "duongcu";
+        label = "đường cũ";
         value = "0";
       }
     }
