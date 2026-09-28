@@ -23,11 +23,6 @@
     }
     : column {
       : toggle {
-        key = "danhcap";
-        label = "đánh cấp";
-        value = "0";
-      }
-      : toggle {
         key = "giuak98";
         label = "giữa k98";
         value = "0";
@@ -40,6 +35,11 @@
       : toggle {
         key = "duongcu";
         label = "đường cũ";
+        value = "0";
+      }
+      : toggle {
+        key = "danhcap";
+        label = "đánh cấp";
         value = "0";
       }
     }

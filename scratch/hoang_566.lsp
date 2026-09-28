@@ -680,6 +680,26 @@
   )
 )
 
+;; tb-pts-segs is consecutive edges of a point list.
+(defun tb-pts-segs (pts / a b s)
+  (setq s nil a nil)
+  (foreach b pts
+    (if a (setq s (cons (list a b) s)))
+    (setq a b)
+  )
+  (reverse s)
+)
+
+;; tb-covers-p is T when every guest vertex lies on the host path.
+(defun tb-covers-p (host guest tol / p hit ok)
+  (setq ok (and host guest))
+  (foreach p guest
+    (setq hit (if ok (tb-along (tb-pts-segs host) p) nil))
+    (if (or (null hit) (> (car hit) tol)) (setq ok nil))
+  )
+  ok
+)
+
 ;; tb-twin-p is T when both ends match, so the curves already cover the same span.
 ;; Joining those would fold one back over the other.
 (defun tb-twin-p (ae be tol)
@@ -689,9 +709,9 @@
            (tb-hit-p (last ae) (car be) tol)))
 )
 
-;; tb-weld-link joins chains whose ends meet. A chain is ents, points, length.
-;; ponytail: endpoint weld only. A tee in the middle stays a tee.
-(defun tb-weld-link (chains tol / changed a b ae be keep merged)
+;; tb-weld-link joins chains whose ends meet. A chain is ents, points, length, lid flag.
+;; ponytail: endpoint weld only. A lid that lies on another chain is absorbed. A tee stays a tee.
+(defun tb-weld-link (chains tol / changed a b ae be keep merged lid)
   (setq changed T)
   (while changed
     (setq changed nil keep nil)
@@ -699,29 +719,33 @@
       (setq a (car chains) chains (cdr chains) merged nil)
       (setq ae (cadr a))
       (foreach b keep
-        (if (and (not merged) (not (tb-twin-p ae (cadr b) tol)))
+        (if (not merged)
           (progn
             (setq be (cadr b))
+            (setq lid (or (cadddr a) (cadddr b)))
             (cond
+              ((and lid (tb-covers-p be ae tol))
+                (setq a (list (append (car a) (car b)) be (caddr b) lid)
+                      merged b changed T))
+              ((and lid (tb-covers-p ae be tol))
+                (setq a (list (append (car a) (car b)) ae (caddr a) lid)
+                      merged b changed T))
+              ((tb-twin-p ae be tol) nil)
               ((tb-hit-p (last ae) (car be) tol)
-                (setq a (list (append (car a) (car b))
-                              (tb-cat ae be)
-                              (+ (caddr a) (caddr b)))
+                (setq a (list (append (car a) (car b)) (tb-cat ae be)
+                              (+ (caddr a) (caddr b)) lid)
                       merged b changed T))
               ((tb-hit-p (last ae) (last be) tol)
-                (setq a (list (append (car a) (car b))
-                              (tb-cat ae (reverse be))
-                              (+ (caddr a) (caddr b)))
+                (setq a (list (append (car a) (car b)) (tb-cat ae (reverse be))
+                              (+ (caddr a) (caddr b)) lid)
                       merged b changed T))
               ((tb-hit-p (car ae) (car be) tol)
-                (setq a (list (append (car a) (car b))
-                              (tb-cat (reverse ae) be)
-                              (+ (caddr a) (caddr b)))
+                (setq a (list (append (car a) (car b)) (tb-cat (reverse ae) be)
+                              (+ (caddr a) (caddr b)) lid)
                       merged b changed T))
               ((tb-hit-p (car ae) (last be) tol)
-                (setq a (list (append (car a) (car b))
-                              (tb-cat be ae)
-                              (+ (caddr a) (caddr b)))
+                (setq a (list (append (car a) (car b)) (tb-cat be ae)
+                              (+ (caddr a) (caddr b)) lid)
                       merged b changed T))
             )
           )
@@ -733,6 +757,14 @@
     (setq chains keep)
   )
   chains
+)
+
+;; tb-lay is the live layer, or the remembered one when the pick was deleted.
+(defun tb-lay (ent lab / ed lay)
+  (setq ed (if (and ent (= (type ent) 'ENAME)) (entget ent) nil))
+  (setq lay (if ed (cdr (assoc 8 ed)) nil))
+  (if (or (null lay) (= lay "")) (setq lay (gui-lay-get lab)))
+  (if (or (null lay) (= lay "")) nil lay)
 )
 
 ;; tb-blocked-p is T when the layer is locked, frozen, or missing.
@@ -773,7 +805,8 @@
   (foreach e ents
     (setq pts (if (tb-blocked-p e) nil (tb-open-pts e)))
     (if pts
-      (setq items (cons (list (list e) pts (tb-path-len pts)) items))
+      (setq items (cons (list (list e) pts (tb-path-len pts)
+                              (and *tb-lids* (member e *tb-lids*))) items))
     )
   )
   (setq items (tb-weld-link items tol) n 0)
@@ -809,6 +842,17 @@
                     (equal (last pts) '(3.0 1.0 0.0) 1e-6))
                (and (equal (car pts) '(3.0 1.0 0.0) 1e-6)
                     (equal (last pts) '(0.0 0.0 0.0) 1e-6))))
+    T
+    (princ "\ntb-weld-demo failed"))
+  (setq c (tb-weld-link
+            (list
+              (list '(m) '((0.0 0.0 0.0) (5.0 0.0 0.0)) 5.0 nil)
+              (list '(d) '((1.0 0.0 0.0) (4.0 0.0 0.0)) 3.0 T))
+            0.05))
+  (setq pts (if (= (length c) 1) (cadr (car c)) nil))
+  (if (and pts (= (length (car (car c))) 2)
+           (equal (car pts) '(0.0 0.0 0.0) 1e-6)
+           (equal (last pts) '(5.0 0.0 0.0) 1e-6))
     T
     (princ "\ntb-weld-demo failed"))
 )
@@ -854,13 +898,18 @@
       (princ "\nChưa chọn đánh cấp. đánh cấp dừng.") )
 
     ;; gate 3 - both picks must be plain curves, on two different layers
+    ;; ponytail: a deleted pick has no layer. Fall back to the remembered name.
+    ;; Two missing layers are not the same layer.
     ( (progn
         (setq mud-ent (car mud-sel) bench-ent (car bench-sel))
-        (setq med (entget mud-ent) bed (entget bench-ent))
+        (setq med (if (= (type mud-ent) 'ENAME) (entget mud-ent) nil))
+        (setq bed (if (= (type bench-ent) 'ENAME) (entget bench-ent) nil))
         (setq mtyp (cdr (assoc 0 med)) btyp (cdr (assoc 0 bed)))
-        (setq mlay (cdr (assoc 8 med)) blay (cdr (assoc 8 bed)))
+        (setq mlay (tb-lay mud-ent "Vết bùn") blay (tb-lay bench-ent "Đánh cấp"))
         (or (= mtyp "INSERT") (= btyp "INSERT")))
       (alert "Một đối tượng chọn là BLOCK. Lệnh không phá khối. đánh cấp dừng.") )
+    ( (or (null mlay) (null blay))
+      (alert "Chưa còn nét vết bùn hoặc đánh cấp. đánh cấp dừng.") )
     ( (= mlay blay)
       (alert "Hai đối tượng cùng một layer. đánh cấp dừng.") )
 
@@ -972,8 +1021,17 @@
                 )
               )
 
+              ;; ponytail: weld entdels the registered picks. Remember the layers for Status.
+              (gui-lay-put "Vết bùn" mlay)
+              (gui-lay-put "Đánh cấp" blay)
+              (setq *tb-lids* nil)
+              (foreach e *dc-made*
+                (if (and (= (type e) 'ENAME) (entget e))
+                  (setq *tb-lids* (cons e *tb-lids*))
+                )
+              )
               ;; ponytail: 0.05 joins ends. A wider khe is left open so a riser is not bridged.
-              (setq cnt-join (tb-weld (append *tb-made* mud-lst bench-lst) mlay 0.05))
+              (setq cnt-join (tb-weld (append *tb-lids* *tb-made* mud-lst bench-lst) mlay 0.05))
 
               (command "_.UNDO" "_End")
               (setq uopen nil)
@@ -1612,6 +1670,91 @@
   (reverse pts)
 )
 
+;; hc-box is xmin ymin xmax ymax of a two-corner window.
+(defun hc-box (w / a b)
+  (setq a (car w) b (cadr w))
+  (list (min (car a) (car b)) (min (cadr a) (cadr b))
+        (max (car a) (car b)) (max (cadr a) (cadr b)))
+)
+
+;; hc-clip-seg is the part of a-b inside box, or nil. Liang-Barsky.
+(defun hc-clip-seg (a b box / xmin ymin xmax ymax dx dy t0 t1 i p q r ok)
+  (setq xmin (nth 0 box) ymin (nth 1 box) xmax (nth 2 box) ymax (nth 3 box))
+  (setq dx (- (car b) (car a)) dy (- (cadr b) (cadr a)))
+  (setq t0 0.0 t1 1.0 ok T i 0)
+  (while (and ok (< i 4))
+    (cond
+      ((= i 0) (setq p (- dx) q (- (car a) xmin)))
+      ((= i 1) (setq p dx q (- xmax (car a))))
+      ((= i 2) (setq p (- dy) q (- (cadr a) ymin)))
+      ((= i 3) (setq p dy q (- ymax (cadr a))))
+    )
+    (if (< (abs p) 1e-12)
+      (if (< q 0.0) (setq ok nil))
+      (progn
+        (setq r (/ q p))
+        (if (< p 0.0)
+          (if (> r t1) (setq ok nil) (if (> r t0) (setq t0 r)))
+          (if (< r t0) (setq ok nil) (if (< r t1) (setq t1 r)))
+        )
+      )
+    )
+    (setq i (1+ i))
+  )
+  (if (and ok (<= t0 t1))
+    (list
+      (list (+ (car a) (* t0 dx)) (+ (cadr a) (* t0 dy)) 0.0)
+      (list (+ (car a) (* t1 dx)) (+ (cadr a) (* t1 dy)) 0.0))
+    nil)
+)
+
+(defun hc-near (a b)
+  (< (distance (list (car a) (cadr a)) (list (car b) (cadr b))) 1e-6)
+)
+
+;; hc-clip splits an open lid into the pieces inside box.
+(defun hc-clip (pts box / out cur a b seg p q)
+  (setq out nil cur nil a nil)
+  (foreach b pts
+    (if a
+      (progn
+        (setq seg (hc-clip-seg a b box))
+        (if (null seg)
+          (if cur (setq out (cons (reverse cur) out) cur nil))
+          (progn
+            (setq p (car seg) q (cadr seg))
+            (if (and cur (hc-near (car cur) p))
+              (setq cur (cons q cur))
+              (progn
+                (if cur (setq out (cons (reverse cur) out)))
+                (setq cur (cons q (cons p nil)))
+              )
+            )
+          )
+        )
+      )
+    )
+    (setq a b)
+  )
+  (if cur (setq out (cons (reverse cur) out)))
+  (reverse out)
+)
+
+(defun hc-clip-demo (/ c)
+  (setq c (hc-clip '((-1.0 0.0) (2.0 0.0)) '(0.0 -1.0 1.0 1.0)))
+  (if (or (/= (length c) 1)
+          (/= (length (car c)) 2)
+          (not (equal (car (car c)) '(0.0 0.0 0.0) 1e-6))
+          (not (equal (cadr (car c)) '(1.0 0.0 0.0) 1e-6))
+          (hc-clip '((5.0 5.0) (6.0 6.0)) '(0.0 -1.0 1.0 1.0)))
+    (princ "\nhc-clip-demo failed")
+  )
+)
+
+(if (vl-catch-all-error-p (vl-catch-all-apply 'hc-clip-demo nil))
+  (princ "\nhc-clip-demo failed")
+)
+
 ;; hc-dedup drops a point that sits on the previous one.
 (defun hc-dedup (pts / out p)
   (setq out '())
@@ -1624,8 +1767,24 @@
 )
 
 ;; c:DUONGCU draws one open pline for the lid, on the current layer.
+(defun hc-hatches (lay p1 p2 / ss i out flt)
+  (setq flt (list (cons 0 "HATCH") (cons 8 lay)) out nil)
+  (setq ss (if (and p1 p2) (ssget "C" p1 p2 flt) (ssget "X" flt)))
+  (if ss
+    (progn
+      (setq i 0)
+      (while (< i (sslength ss))
+        (setq out (cons (ssname ss i) out))
+        (setq i (1+ i))
+      )
+    )
+  )
+  out
+)
+
 (defun c:DUONGCU ( / olderr osmd cmdch uopen h-sel h-ent hed htyp
-                  loops z ed lo best besta lid p0)
+                  loops z ed lo best besta lid p0 hats box parts part n
+                  lay p1 p2)
 
   ;; install the handler before any prompt, and never bind the symbol T
   (setq olderr *error*)
@@ -1648,52 +1807,91 @@
     (princ)
   )
 
-  (cond
-    ( (not (setq h-sel (if *GUI-FROM* (gui-hatch) (tb-pick "\nChọn một hatch đường cũ: "))))
-      (princ "\nChưa chọn hatch đường cũ. đường cũ dừng.") )
-    ( (progn
-        (setq h-ent (car h-sel))
-        (setq hed (entget h-ent))
-        (setq htyp (cdr (assoc 0 hed)))
-        (= htyp "INSERT"))
-      (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. đường cũ dừng.") )
-    ( (/= htyp "HATCH")
-      (alert "Đường cũ phải là HATCH. đường cũ dừng.") )
-    ( (null (setq loops (hc-loops h-ent)))
-      (alert "Hatch không đọc được. đường cũ dừng.") )
-
-    ( T
-      (setq p0 (cdr (assoc 10 hed)))
-      (setq z (if (and p0 (caddr p0) (numberp (caddr p0))) (caddr p0) 0.0))
-      (setq best nil besta -1.0)
-      (foreach lo loops
-        (if (> (hc-span lo) besta)
-          (setq besta (hc-span lo) best lo)
+  (setq hats nil box nil)
+  (if *GUI-FROM*
+    (progn
+      (setq hats (gui-hatches))
+      (if (and *GUI-WIN* (car *GUI-WIN*) (cadr *GUI-WIN*))
+        (setq box (hc-box *GUI-WIN*))
+      )
+      (if (null hats)
+        (princ "\nVùng quét không có hatch đường cũ. đường cũ dừng.")
+      )
+    )
+    (cond
+      ( (not (setq h-sel (tb-pick "\nChọn một hatch đường cũ: ")))
+        (princ "\nChưa chọn hatch đường cũ. đường cũ dừng.") )
+      ( (= (cdr (assoc 0 (entget (car h-sel)))) "INSERT")
+        (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. đường cũ dừng.") )
+      ( (/= (cdr (assoc 0 (entget (car h-sel)))) "HATCH")
+        (alert "Đường cũ phải là HATCH. đường cũ dừng.") )
+      ( T
+        (setq lay (cdr (assoc 8 (entget (car h-sel)))))
+        (setq p1 (getpoint "\nGóc thứ nhất của vùng quét, hoặc Enter để lấy cả bản vẽ: "))
+        (if p1 (setq p2 (getcorner p1 "\nGóc còn lại: ")))
+        (cond
+          ( (and p1 (not p2))
+            (princ "\nChưa chọn góc thứ hai. đường cũ dừng.") )
+          ( T
+            (setq hats (hc-hatches lay p1 p2))
+            (if (and p1 p2) (setq box (hc-box (list p1 p2))))
+            (if (null hats)
+              (princ "\nVùng quét không có hatch đường cũ. đường cũ dừng.")
+            )
+          )
         )
       )
-      (setq lid (hc-dedup (hc-lid (hc-top best))))
-      (if (< (length lid) 2)
-        (princ "\nKhông thấy nắp hatch. Không ghi bản vẽ ra đĩa.")
-        (progn
-          (setq ed (tb-cur-ed (list (cons 0 "LWPOLYLINE")
-                                    (cons 8 (if (cdr (assoc 8 hed)) (cdr (assoc 8 hed)) "0"))
-                                    (cons 38 z) (cons 6 (getvar "CELTYPE")))))
-          (setvar "OSMODE" 0)
-          (setvar "CMDECHO" 0)
-          (command "_.UNDO" "_Begin")
-          (setq uopen T)
-          (if (entmake (tb-poly-data ed lid nil))
-            (princ "\nđường cũ đã vẽ nắp hatch.")
-            (princ "\nKhông vẽ được nắp hatch.")
+    )
+  )
+  (if hats
+    (progn
+      (setq *dc-made* nil)
+      (setvar "OSMODE" 0)
+      (setvar "CMDECHO" 0)
+      (command "_.UNDO" "_Begin")
+      (setq uopen T n 0)
+      (foreach h-ent hats
+        (setq hed (entget h-ent))
+        (setq htyp (if hed (cdr (assoc 0 hed)) nil))
+        (if (and (= htyp "HATCH") (setq loops (hc-loops h-ent)))
+          (progn
+            (setq p0 (cdr (assoc 10 hed)))
+            (setq z (if (and p0 (caddr p0) (numberp (caddr p0))) (caddr p0) 0.0))
+            (setq best nil besta -1.0)
+            (foreach lo loops
+              (if (> (hc-span lo) besta)
+                (setq besta (hc-span lo) best lo)
+              )
+            )
+            (setq lid (hc-dedup (hc-lid (hc-top best))))
+            (setq parts (if box (hc-clip lid box) (list lid)))
+            (setq ed (tb-cur-ed (list (cons 0 "LWPOLYLINE")
+                                      (cons 8 (if (cdr (assoc 8 hed)) (cdr (assoc 8 hed)) "0"))
+                                      (cons 38 z) (cons 6 (getvar "CELTYPE")))))
+            (foreach part parts
+              (if (and (>= (length part) 2)
+                       (entmake (tb-poly-data ed part nil)))
+                (progn
+                  (setq *dc-made* (cons (entlast) *dc-made*))
+                  (setq n (1+ n))
+                )
+              )
+            )
           )
-          (command "_.UNDO" "_End")
-          (setq uopen nil)
-          (setvar "OSMODE" osmd)
-          (setvar "CMDECHO" cmdch)
-          (setq *error* olderr)
+        )
+      )
+      (command "_.UNDO" "_End")
+      (setq uopen nil)
+      (setvar "OSMODE" osmd)
+      (setvar "CMDECHO" cmdch)
+      (setq *error* olderr)
+      (if (> n 0)
+        (progn
+          (princ (strcat "\nđường cũ đã vẽ " (itoa n) " nắp trong vùng quét."))
           (princ "\nNét mới nằm trên layer H566_ cộng layer nguồn, màu hiện hành.")
           (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa.")
         )
+        (princ "\nKhông thấy nắp hatch trong vùng quét. Không ghi bản vẽ ra đĩa.")
       )
     )
   )
@@ -2978,10 +3176,10 @@
   (if (null *GUI-TICK*)
     (setq *GUI-TICK*
       (list
-        (cons "danhcap" "0")
         (cons "giuak98" "0")
         (cons "bienk98" "0")
         (cons "duongcu" "0")
+        (cons "danhcap" "0")
       )
     )
   )
@@ -3009,15 +3207,54 @@
   )
 )
 
+(defun gui-lay-get (lab / pair)
+  (setq pair (assoc lab *GUI-LAY*))
+  (if (and pair (= (type (cdr pair)) 'STR) (/= (cdr pair) "")) (cdr pair) "")
+)
+
+(defun gui-lay-put (lab lay / old)
+  (if (and (= (type lab) 'STR) (= (type lay) 'STR) (/= lay ""))
+    (progn
+      (setq old (assoc lab *GUI-LAY*))
+      (setq *GUI-LAY*
+        (if old
+          (subst (cons lab lay) old *GUI-LAY*)
+          (cons (cons lab lay) *GUI-LAY*)))
+    )
+  )
+  lay
+)
+
 (defun gui-stat (row / en ed lay)
-  (setq en (cdr row))
-  (cond
-    ((or (null en) (/= (type en) 'ENAME)) "")
-    (T
+  (setq en (cdr row) lay nil)
+  (if (and en (= (type en) 'ENAME))
+    (progn
       (setq ed (entget en))
       (setq lay (if ed (cdr (assoc 8 ed)) nil))
-      (if (and lay (/= lay "")) lay ""))
+    )
   )
+  (if (and lay (/= lay ""))
+    (gui-lay-put (car row) lay)
+    (gui-lay-get (car row))
+  )
+)
+
+(defun gui-stat-demo (/ old)
+  (setq old *GUI-LAY* *GUI-LAY* nil)
+  (gui-lay-put "Vết bùn" "BUN")
+  (gui-lay-put "Đánh cấp" "CAP")
+  (if (or (/= (gui-stat (cons "Vết bùn" nil)) "BUN")
+          (/= (gui-stat (cons "Đánh cấp" nil)) "CAP")
+          (/= (tb-lay nil "Vết bùn") "BUN")
+          (/= (tb-lay nil "Đánh cấp") "CAP")
+          (= (tb-lay nil "Vết bùn") (tb-lay nil "Đánh cấp")))
+    (princ "\ngui-stat-demo failed")
+  )
+  (setq *GUI-LAY* old)
+)
+
+(if (vl-catch-all-error-p (vl-catch-all-apply 'gui-stat-demo nil))
+  (princ "\ngui-stat-demo failed")
 )
 
 (defun gui-actions (/ lp rp pair save act0 act2 act3)
@@ -3099,16 +3336,31 @@
   (list (/ (+ (car a) (car b)) 2.0) (/ (+ (cadr a) (cadr b)) 2.0) 0.0)
 )
 
-(defun gui-hatch (/ en ed ss)
+;; gui-hatches is every AoDuongCu hatch that crosses the scan window.
+;; The registered hatch is only a layer name. It is not drawn when it sits outside.
+(defun gui-hatches (/ en ed lay ss i out)
   (setq en (gui-src "AoDuongCu"))
   (setq ed (if en (entget en) nil))
-  (if (and ed (= (cdr (assoc 0 ed)) "HATCH"))
-    (list en (list 0 0 0))
+  (setq lay "AoDuongCu")
+  (if (and ed (= (cdr (assoc 0 ed)) "HATCH")
+           (cdr (assoc 8 ed)) (/= (cdr (assoc 8 ed)) ""))
+    (setq lay (cdr (assoc 8 ed)))
+  )
+  (setq out nil ss nil)
+  (if (and *GUI-WIN* (car *GUI-WIN*) (cadr *GUI-WIN*))
+    (setq ss (ssget "C" (car *GUI-WIN*) (cadr *GUI-WIN*)
+                    (list (cons 0 "HATCH") (cons 8 lay))))
+  )
+  (if ss
     (progn
-      (setq ss (ssget "C" (car *GUI-WIN*) (cadr *GUI-WIN*) (list (cons 0 "HATCH") (cons 8 "AoDuongCu"))))
-      (if ss (list (ssname ss 0) (list 0 0 0)) nil)
+      (setq i 0)
+      (while (< i (sslength ss))
+        (setq out (cons (ssname ss i) out))
+        (setq i (1+ i))
+      )
     )
   )
+  out
 )
 
 (defun gui-on (key / pair)
@@ -3117,10 +3369,11 @@
 )
 
 (defun gui-fire ()
-  (if (gui-on "danhcap") (c:DANHCAP))
+  (setq *dc-made* nil)
   (if (gui-on "giuak98") (c:GIUAK98))
   (if (gui-on "bienk98") (c:BIENK98))
   (if (gui-on "duongcu") (c:DUONGCU))
+  (if (gui-on "danhcap") (c:DANHCAP))
 )
 
 (defun gui-add (/ p1 p2 on pair)
@@ -3152,7 +3405,7 @@
   )
 )
 
-(defun gui-bind (/ sel row)
+(defun gui-bind (/ sel row ed lay)
   (setq row (if (numberp *GUI-PICK*) (nth *GUI-PICK* *GUI-ROWS*) nil))
   (if (null row)
     (princ "\nChưa chọn tên. Danh sách giữ nguyên.")
@@ -3160,7 +3413,12 @@
       (setq sel (entsel (strcat "\nChọn nét cho " (car row) ": ")))
       (if (null sel)
         (princ "\nChưa chọn nét. Danh sách giữ nguyên.")
-        (setq *GUI-ROWS* (subst (cons (car row) (car sel)) row *GUI-ROWS*))
+        (progn
+          (setq *GUI-ROWS* (subst (cons (car row) (car sel)) row *GUI-ROWS*))
+          (setq ed (entget (car sel)))
+          (setq lay (if ed (cdr (assoc 8 ed)) nil))
+          (if lay (gui-lay-put (car row) lay))
+        )
       )
     )
   )
