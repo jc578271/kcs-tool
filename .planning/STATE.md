@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-09-28 - Completed quick task 260928-mio: GUI dialog for line registry and ticks
+Last activity: 2026-09-28 - Completed quick task 260928-q5n: drop natural and scan rows, add AoDuongCu, find the lisp
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -482,6 +482,7 @@ None yet.
 | 260926-m8f | Vẽ đường hiện trạng chỉ trên hatch đường cũ AoDuongCu1 | 2026-09-26 | 833ebfd | [260926-m8f-c-m-t-c-i-n-a-aoduongcu1-l-ng-c-l-hatch-](./quick/260926-m8f-c-m-t-c-i-n-a-aoduongcu1-l-ng-c-l-hatch-/) |
 | 260927-cy4 | thêm command bo (BOUNDARY) hàng loạt mặt cắt | 2026-09-27 | c68e0ad | [260927-cy4-th-m-command-bo-boundary-h-ng-lo-t-m-t-c](./quick/260927-cy4-th-m-command-bo-boundary-h-ng-lo-t-m-t-c/) |
 | 260928-mio | GUI cột trái đăng ký line, cột phải tick, Đóng và Thêm quét | 2026-09-28 | 3291e16 | [260928-mio-t-i-mu-n-m-t-gui-c-t-tr-i-ng-k-line-t-nh](./quick/260928-mio-t-i-mu-n-m-t-gui-c-t-tr-i-ng-k-line-t-nh/) |
+| 260928-q5n | xóa Tự nhiên và vùng quét, thêm AoDuongCu, tự tìm lisp | 2026-09-28 | 66d6357 | [260928-q5n-x-a-ng-t-nhi-n-v-v-ng-qu-t-1-kh-i-list-l](./quick/260928-q5n-x-a-ng-t-nhi-n-v-v-ng-qu-t-1-kh-i-list-l/) |
 
 ## Deferred Items
 
