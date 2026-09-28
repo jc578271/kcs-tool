@@ -612,6 +612,7 @@
   (setq olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
   (defun *error* (msg)
+    (setq *GUI-FROM* nil *GUI-WIN* nil)
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
       (princ (strcat "\nTRIMBUN dừng vì lỗi: " msg))
@@ -631,9 +632,9 @@
   (cond
 
     ;; the two sample picks define the two layer names
-    ( (not (setq mud-sel (tb-pick "\nChọn một nét vết bùn: ")))
+    ( (not (setq mud-sel (if *GUI-FROM* (gui-picked "Vết bùn") (tb-pick "\nChọn một nét vết bùn: "))))
       (princ "\nChưa chọn vết bùn. TRIMBUN dừng.") )
-    ( (not (setq bench-sel (tb-pick "\nChọn một nét đánh cấp: ")))
+    ( (not (setq bench-sel (if *GUI-FROM* (gui-picked "Đánh cấp") (tb-pick "\nChọn một nét đánh cấp: "))))
       (princ "\nChưa chọn đánh cấp. TRIMBUN dừng.") )
 
     ;; gate 3 - both picks must be plain curves, on two different layers
@@ -679,9 +680,14 @@
     ;; -----------------------------------------------------------------------
     ;; the edit
     ( T
-      (setq p1 (getpoint "\nGóc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
-      (if p1
-        (setq p2 (getcorner p1 "\nGóc còn lại: "))
+      (if *GUI-FROM*
+        (setq p1 (car *GUI-WIN*) p2 (cadr *GUI-WIN*))
+        (progn
+          (setq p1 (getpoint "\nGóc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
+          (if p1
+            (setq p2 (getcorner p1 "\nGóc còn lại: "))
+          )
+        )
       )
       (if (and p1 (not p2))
         (princ "\nChưa chọn góc thứ hai. TRIMBUN dừng.")
@@ -889,6 +895,7 @@
   (setq olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
   (defun *error* (msg)
+    (setq *GUI-FROM* nil *GUI-WIN* nil)
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
       (princ (strcat "\nK98BIEN dừng vì lỗi: " msg))
@@ -914,7 +921,7 @@
   (cond
 
     ;; one pick names the only layer the new curves may land on
-    ( (not (setq ent (car (tb-pick "\nChọn một nét đáy K98: "))))
+    ( (not (setq ent (car (if *GUI-FROM* (gui-picked "K98") (tb-pick "\nChọn một nét đáy K98: ")))))
       (princ "\nChưa chọn đáy K98. K98BIEN dừng.") )
 
     ;; a block would have to be taken apart, and this command does not
@@ -954,9 +961,14 @@
     ;; -----------------------------------------------------------------------
     ;; the edit
     ( T
-      (setq p1 (getpoint "\nGóc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
-      (if p1
-        (setq p2 (getcorner p1 "\nGóc còn lại: "))
+      (if *GUI-FROM*
+        (setq p1 (car *GUI-WIN*) p2 (cadr *GUI-WIN*))
+        (progn
+          (setq p1 (getpoint "\nGóc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
+          (if p1
+            (setq p2 (getcorner p1 "\nGóc còn lại: "))
+          )
+        )
       )
       (if (and p1 (not p2))
         (princ "\nChưa chọn góc thứ hai. K98BIEN dừng.")
@@ -1367,6 +1379,7 @@
   (setq olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
   (defun *error* (msg)
+    (setq *GUI-FROM* nil *GUI-WIN* nil)
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
       (princ (strcat "\nHTCU dừng vì lỗi: " msg))
@@ -1384,7 +1397,7 @@
   )
 
   (cond
-    ( (not (setq h-sel (tb-pick "\nChọn một hatch đường cũ: ")))
+    ( (not (setq h-sel (if *GUI-FROM* (gui-hatch) (tb-pick "\nChọn một hatch đường cũ: "))))
       (princ "\nChưa chọn đường cũ. HTCU dừng.") )
     ( (progn
         (setq h-ent (car h-sel))
@@ -1865,6 +1878,7 @@
   (setq olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
   (defun *error* (msg)
+    (setq *GUI-FROM* nil *GUI-WIN* nil)
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
       (princ (strcat "\nBOCAT dừng vì lỗi: " msg))
@@ -1886,7 +1900,7 @@
   (setvar "OSMODE" 0)
   (setvar "CMDECHO" 0)
   (cond
-    ( (not (setq bc-p1 (getpoint "\nĐiểm trong vùng kín của mặt cắt: ")))
+    ( (not (setq bc-p1 (if *GUI-FROM* (gui-mid (car *GUI-WIN*) (cadr *GUI-WIN*)) (getpoint "\nĐiểm trong vùng kín của mặt cắt: "))))
       (princ "\nChưa chọn điểm bo. BOCAT dừng.") )
     ( T
       (command "_.UNDO" "_Begin")
@@ -1915,13 +1929,17 @@
             (princ "\nKhông tách được nét bọc. Bo theo mọi nét đang thấy.")
           )
           (cond
-            ( (and (setq bc-c1 (getpoint "\nZoom ra. Góc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
+            ( (and (not *GUI-FROM*)
+                   (setq bc-c1 (getpoint "\nZoom ra. Góc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
                    (not (setq bc-c2 (getcorner bc-c1 "\nGóc còn lại: "))))
               (command "_.UNDO" "_End")
               (command "_.U")
               (setq uopen nil)
               (princ "\nChưa chọn góc thứ hai. BOCAT dừng.") )
             ( T
+              (if *GUI-FROM*
+                (setq bc-c1 (car *GUI-WIN*) bc-c2 (cadr *GUI-WIN*))
+              )
               (setq bc-box
                 (if bc-c1
                   (list (list (min (car bc-c1) (car bc-c2)) (min (cadr bc-c1) (cadr bc-c2)))
@@ -2221,6 +2239,7 @@
   (setq olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
   (defun *error* (msg)
+    (setq *GUI-FROM* nil *GUI-WIN* nil)
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
       (princ (strcat "\nK98GIUA dừng vì lỗi: " msg))
@@ -2239,7 +2258,7 @@
   )
 
   (cond
-    ( (not (setq ent (car (tb-pick "\nChọn một nét K98: "))))
+    ( (not (setq ent (car (if *GUI-FROM* (gui-picked "K98") (tb-pick "\nChọn một nét K98: ")))))
       (princ "\nChưa chọn nét K98. K98GIUA dừng.") )
     ( (progn
         (setq ed (entget ent))
@@ -2268,8 +2287,13 @@
                      "\nhoặc không thấy layer trong bản vẽ."
                      "\nK98GIUA dừng.")) )
     ( T
-      (setq p1 (getpoint "\nGóc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
-      (if p1 (setq p2 (getcorner p1 "\nGóc còn lại: ")))
+      (if *GUI-FROM*
+        (setq p1 (car *GUI-WIN*) p2 (cadr *GUI-WIN*))
+        (progn
+          (setq p1 (getpoint "\nGóc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
+          (if p1 (setq p2 (getcorner p1 "\nGóc còn lại: ")))
+        )
+      )
       (if (and p1 (not p2))
         (princ "\nChưa chọn góc thứ hai. K98GIUA dừng.")
         (progn
@@ -2384,26 +2408,79 @@
 ;; The left list is the line registry. The right side is one tick per output name. Ticks start off. Both stay in memory after the dialog closes.
 ;; APPLOAD this file in a drawing you opened yourself, then run GUI.
 ;; The command never opens a drawing and never writes a drawing to disk.
+;; The dialog is the sibling of the found lisp, a findfile of the dcl name, or the lisp APPLOAD stored for this product.
 ;; ponytail: rows and ticks live in globals until a later command binds them. This command draws nothing.
 ;; ---------------------------------------------------------------------------
 
-(defun gui-path (/ lsp)
+(defun gui-path (/ lsp dcl key prof n raw hit)
   (setq lsp (findfile "hoang_566.lsp"))
-  (if (null lsp)
-    nil
-    (strcat (vl-filename-directory lsp) "/hoang_566.dcl")
+  (if lsp
+    (setq dcl (findfile (strcat (vl-filename-directory lsp) "/hoang_566.dcl")))
+  )
+  (if (null dcl)
+    (setq dcl (findfile "hoang_566.dcl"))
+  )
+  (if dcl
+    dcl
+    (progn
+      (setq key (vlax-product-key))
+      (setq prof (getvar "CPROFILE"))
+      (if (and key prof)
+        (progn
+          (setq key (strcat "HKEY_CURRENT_USER\\" key "\\Profiles\\" prof "\\Dialogs\\Appload\\History"))
+          (setq n 0)
+          (setq hit nil)
+          (setq raw (vl-registry-read key (strcat "File" (itoa n))))
+          (while (and raw (null hit))
+            (if (and
+                  (= (type raw) 'STR)
+                  (= (strcase (vl-filename-base raw)) "HOANG_566")
+                  (vl-filename-extension raw)
+                  (= (strcase (vl-filename-extension raw)) ".LSP")
+                  (setq hit (findfile raw))
+                )
+              T
+              (progn
+                (setq n (1+ n))
+                (setq raw (vl-registry-read key (strcat "File" (itoa n))))
+              )
+            )
+          )
+          (if hit
+            (findfile (strcat (vl-filename-directory hit) "/hoang_566.dcl"))
+          )
+        )
+      )
+    )
   )
 )
 
-(defun gui-seed ()
-  (if (null *GUI-ROWS*)
-    (setq *GUI-ROWS*
-      (list
-        (cons "Tự nhiên" nil)
-        (cons "Vết bùn" nil)
-        (cons "Đánh cấp" nil)
-        (cons "K98" nil)
-      )
+(defun gui-seed (/ seeds s keep row lab val)
+  (setq seeds (list "Vết bùn" "Đánh cấp" "K98" "AoDuongCu"))
+  (setq keep nil)
+  (foreach row *GUI-ROWS*
+    (setq lab (car row))
+    (setq val (cdr row))
+    (if (and
+          (/= lab "Tự nhiên")
+          (null (wcmatch lab "Quét*"))
+          (null (and
+            val
+            (listp val)
+            (listp (car val))
+            (car val)
+            (listp (cadr val))
+            (cadr val)
+            (null (caddr val))
+          ))
+        )
+      (setq keep (cons row keep))
+    )
+  )
+  (setq *GUI-ROWS* (reverse keep))
+  (foreach s seeds
+    (if (null (assoc s *GUI-ROWS*))
+      (setq *GUI-ROWS* (append *GUI-ROWS* (list (cons s nil))))
     )
   )
   (if (null *GUI-TICK*)
@@ -2419,29 +2496,6 @@
   )
 )
 
-(defun gui-label (/ seeds used lab n try s)
-  (setq seeds (list "Tự nhiên" "Vết bùn" "Đánh cấp" "K98"))
-  (setq used (mapcar 'car *GUI-ROWS*))
-  (foreach s seeds
-    (if (and (null lab) (null (member s used)))
-      (setq lab s)
-    )
-  )
-  (if (null lab)
-    (progn
-      (setq n 1)
-      (while (null lab)
-        (setq try (strcat "Quét " (itoa n)))
-        (if (member try used)
-          (setq n (1+ n))
-          (setq lab try)
-        )
-      )
-    )
-  )
-  lab
-)
-
 (defun gui-save (/ pair key val out)
   (setq out nil)
   (foreach pair *GUI-TICK*
@@ -2455,17 +2509,47 @@
   (setq *GUI-TICK* (reverse out))
 )
 
-(defun gui-actions (/ lp rp pair save act0 act2)
+(defun gui-arm (/ raw)
+  (gui-save)
+  (setq raw (get_tile "lines"))
+  (if (and raw (/= raw ""))
+    (setq *GUI-PICK* (atoi raw))
+    (setq *GUI-PICK* nil)
+  )
+)
+
+(defun gui-stat (row / en ed lay)
+  (setq en (cdr row))
+  (cond
+    ((null en) "chưa")
+    ((and (listp en) (listp (car en)) (listp (cadr en))) "vùng")
+    ((/= (type en) 'ENAME) "chưa")
+    (T
+      (setq ed (entget en))
+      (if (null ed)
+        "không còn"
+        (progn
+          (setq lay (cdr (assoc 8 ed)))
+          (if lay lay "đã chọn")
+        )
+      )
+    )
+  )
+)
+
+(defun gui-actions (/ lp rp pair save act0 act2 act3)
   (setq lp (chr 40))
   (setq rp (chr 41))
   (setq save (strcat lp "gui-save" rp))
   (setq act0 (strcat save lp "done_dialog 0" rp))
   (setq act2 (strcat save lp "done_dialog 2" rp))
+  (setq act3 (strcat lp "gui-arm" rp lp "done_dialog 3" rp))
   (foreach pair *GUI-TICK*
     (action_tile (car pair) save)
   )
   (action_tile "close" act0)
   (action_tile "scan" act2)
+  (action_tile "lines" act3)
 )
 
 (defun gui-fill (/ row pair)
@@ -2474,16 +2558,22 @@
     (add_list (car row))
   )
   (end_list)
+  (start_list "stat" 3)
+  (foreach row *GUI-ROWS*
+    (add_list (gui-stat row))
+  )
+  (end_list)
   (foreach pair *GUI-TICK*
     (set_tile (car pair) (cdr pair))
   )
 )
 
 (defun gui-show (/ path id rc)
+  (gui-seed)
   (setq path (gui-path))
   (if (null path)
     (progn
-      (princ "\nKhông thấy hoang_566.lsp. GUI dừng.")
+      (princ "\nKhông thấy hoang_566.dcl. GUI dừng.")
       0
     )
     (progn
@@ -2512,21 +2602,97 @@
   )
 )
 
-(defun gui-add (/ sel)
-  (setq sel (entsel "\nChọn một nét: "))
-  (if (null sel)
-    (princ "\nChưa chọn nét. Danh sách giữ nguyên.")
-    (setq *GUI-ROWS* (append *GUI-ROWS* (list (cons (gui-label) (car sel)))))
+(defun gui-src (lab / row)
+  (setq row (assoc lab *GUI-ROWS*))
+  (if (and row (= (type (cdr row)) 'ENAME)) (cdr row) nil)
+)
+
+(defun gui-picked (lab / en)
+  (setq en (gui-src lab))
+  (if en (list en (list 0 0 0)) nil)
+)
+
+(defun gui-mid (a b)
+  (list (/ (+ (car a) (car b)) 2.0) (/ (+ (cadr a) (cadr b)) 2.0) 0.0)
+)
+
+(defun gui-hatch (/ en ed ss)
+  (setq en (gui-src "AoDuongCu"))
+  (setq ed (if en (entget en) nil))
+  (if (and ed (= (cdr (assoc 0 ed)) "HATCH"))
+    (list en (list 0 0 0))
+    (progn
+      (setq ss (ssget "C" (car *GUI-WIN*) (cadr *GUI-WIN*) (list (cons 0 "HATCH") (cons 8 "AoDuongCu"))))
+      (if ss (list (ssname ss 0) (list 0 0 0)) nil)
+    )
+  )
+)
+
+(defun gui-on (key / pair)
+  (setq pair (assoc key *GUI-TICK*))
+  (and pair (= (cdr pair) "1"))
+)
+
+(defun gui-fire ()
+  (if (gui-on "trimbun") (c:TRIMBUN))
+  (if (gui-on "k98bien") (c:K98BIEN))
+  (if (gui-on "htcu") (c:HTCU))
+  (if (gui-on "bocat") (c:BOCAT))
+  (if (gui-on "k98giua") (c:K98GIUA))
+)
+
+(defun gui-add (/ p1 p2 on pair)
+  (setq on nil)
+  (foreach pair *GUI-TICK*
+    (if (= (cdr pair) "1") (setq on T))
+  )
+  (if (null on)
+    (princ "\nChưa tick đường nào. Không có gì để kẻ.")
+    (progn
+      (setq p1 (getpoint "\nGóc thứ nhất của vùng quét: "))
+      (if (null p1)
+        (princ "\nChưa chọn vùng. Không kẻ.")
+        (progn
+          (setq p2 (getcorner p1 "\nGóc còn lại: "))
+          (if (null p2)
+            (princ "\nChưa chọn góc thứ hai. Không kẻ.")
+            (progn
+              (setq *GUI-FROM* T)
+              (setq *GUI-WIN* (list p1 p2))
+              (vl-catch-all-apply 'gui-fire nil)
+              (setq *GUI-FROM* nil)
+              (setq *GUI-WIN* nil)
+            )
+          )
+        )
+      )
+    )
+  )
+)
+
+(defun gui-bind (/ sel row)
+  (setq row (if (numberp *GUI-PICK*) (nth *GUI-PICK* *GUI-ROWS*) nil))
+  (if (null row)
+    (princ "\nChưa chọn tên. Danh sách giữ nguyên.")
+    (progn
+      (setq sel (entsel (strcat "\nChọn nét cho " (car row) ": ")))
+      (if (null sel)
+        (princ "\nChưa chọn nét. Danh sách giữ nguyên.")
+        (setq *GUI-ROWS* (subst (cons (car row) (car sel)) row *GUI-ROWS*))
+      )
+    )
   )
 )
 
 (defun c:GUI (/ rc)
   (gui-seed)
-  (setq rc 2)
-  (while (= rc 2)
+  (princ "\nNhấp đúp tên bên trái để đăng ký nét. Thêm quét kẻ các đường đang tick trong vùng vừa chọn.")
+  (setq rc 1)
+  (while (and rc (/= rc 0))
     (setq rc (gui-show))
-    (if (= rc 2)
-      (gui-add)
+    (cond
+      ((= rc 2) (gui-add))
+      ((= rc 3) (gui-bind))
     )
   )
   (princ)
