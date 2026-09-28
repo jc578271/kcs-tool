@@ -1,7 +1,7 @@
 ﻿(vl-load-com)
 ;; ---------------------------------------------------------------------------
-;; c:TRIMBUN - strip mud-layer curve pieces that lie on the fill benches.
-;; APPLOAD this file in a drawing you opened yourself, then run TRIMBUN.
+;; c:DANHCAP - strip mud-layer curve pieces that lie on the fill benches.
+;; APPLOAD this file in a drawing you opened yourself, then run đánh cấp.
 ;; The command never opens a drawing and never writes a drawing to disk.
 ;; It picks one mud entity and one bench entity to learn the two layer names,
 ;; then windows every cross-section, or takes the entire drawing on Enter.
@@ -117,23 +117,43 @@
   )
 )
 
-;; tb-cur-ed puts the current layer and the current color onto an entity list.
+;; tb-cur-ed puts the current color onto an entity list.
 ;; The source color is dropped, so a purple K98 line does not stay purple.
-(defun tb-cur-ed (ed / lay)
-  (setq lay (getvar "CLAYER"))
-  (if (assoc 8 ed)
-    (setq ed (subst (cons 8 lay) (assoc 8 ed) ed))
-    (setq ed (append ed (list (cons 8 lay))))
-  )
+;; The source layer stays. tb-h566-lay renames it when the entity is built.
+(defun tb-cur-ed (ed)
   (setq ed (tb-drop (tb-drop ed 62) 420))
   (append ed (tb-ce-pairs))
 )
 
-;; tb-line-data builds one LINE from a to b on the source layer.
+;; tb-h566-lay is H566_ plus the source layer. It creates that layer once.
+;; No command changes which layer is current.
+(defun tb-h566-lay (lay / name rec col)
+  (if (or (null lay) (= lay "")) (setq lay "0"))
+  (setq name (if (= (strcase (substr lay 1 5)) "H566_") lay (strcat "H566_" lay)))
+  (if (null (tblsearch "LAYER" name))
+    (progn
+      (setq rec (tblsearch "LAYER" lay))
+      (setq col (if rec (cdr (assoc 62 rec)) 7))
+      (if (not (numberp col)) (setq col 7))
+      (setq col (abs col))
+      (if (= col 0) (setq col 7))
+      (entmake (list (cons 0 "LAYER")
+                     (cons 100 "AcDbSymbolTableRecord")
+                     (cons 100 "AcDbLayerTableRecord")
+                     (cons 2 name)
+                     (cons 70 0)
+                     (cons 62 col)
+                     (cons 6 "Continuous")))
+    )
+  )
+  name
+)
+
+;; tb-line-data builds one LINE from a to b on H566_ plus the source layer.
 ;; No command changes which layer is current.
 (defun tb-line-data (ed a b)
   (append
-    (list (cons 0 "LINE") (cons 8 (cdr (assoc 8 ed))) (cons 10 a) (cons 11 b))
+    (list (cons 0 "LINE") (cons 8 (tb-h566-lay (cdr (assoc 8 ed)))) (cons 10 a) (cons 11 b))
     (tb-keep ed 6) (tb-keep ed 62) (tb-keep ed 420) (tb-keep ed 370) (tb-keep ed 48)
   )
 )
@@ -213,12 +233,12 @@
 )
 
 ;; tb-poly-data builds a straight LWPOLYLINE from pts. cls makes it closed.
-;; The new polyline stays on the source layer. No command changes the current layer.
+;; The new polyline is on H566_ plus the source layer. No command changes the current layer.
 (defun tb-poly-data (ed pts cls / elev)
   (setq elev (cdr (assoc 38 ed)))
   (append
     (list (cons 0 "LWPOLYLINE") (cons 100 "AcDbEntity")
-          (cons 8 (cdr (assoc 8 ed)))
+          (cons 8 (tb-h566-lay (cdr (assoc 8 ed))))
           (cons 100 "AcDbPolyline")
           (cons 90 (length pts))
           (cons 70 (if cls 1 0)))
@@ -601,7 +621,7 @@
   )
 )
 
-(defun c:TRIMBUN ( / olderr osmd cmdch mud-sel bench-sel mud-ent bench-ent
+(defun c:DANHCAP ( / olderr osmd cmdch mud-sel bench-sel mud-ent bench-ent
                      med bed mtyp btyp mlay blay badch wc mtab btab mf70 bf70
                      p1 p2 flt ss i e lay mud-lst bench-lst
                      uopen fuzz cnt-erase cnt-closed
@@ -615,7 +635,7 @@
     (setq *GUI-FROM* nil *GUI-WIN* nil)
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
-      (princ (strcat "\nTRIMBUN dừng vì lỗi: " msg))
+      (princ (strcat "\nđánh cấp dừng vì lỗi: " msg))
     )
     (if (and uopen (= (getvar "CMDACTIVE") 0))
       (progn
@@ -633,9 +653,9 @@
 
     ;; the two sample picks define the two layer names
     ( (not (setq mud-sel (if *GUI-FROM* (gui-picked "Vết bùn") (tb-pick "\nChọn một nét vết bùn: "))))
-      (princ "\nChưa chọn vết bùn. TRIMBUN dừng.") )
+      (princ "\nChưa chọn vết bùn. đánh cấp dừng.") )
     ( (not (setq bench-sel (if *GUI-FROM* (gui-picked "Đánh cấp") (tb-pick "\nChọn một nét đánh cấp: "))))
-      (princ "\nChưa chọn đánh cấp. TRIMBUN dừng.") )
+      (princ "\nChưa chọn đánh cấp. đánh cấp dừng.") )
 
     ;; gate 3 - both picks must be plain curves, on two different layers
     ( (progn
@@ -644,9 +664,9 @@
         (setq mtyp (cdr (assoc 0 med)) btyp (cdr (assoc 0 bed)))
         (setq mlay (cdr (assoc 8 med)) blay (cdr (assoc 8 bed)))
         (or (= mtyp "INSERT") (= btyp "INSERT")))
-      (alert "Một đối tượng chọn là BLOCK. Lệnh không phá khối. TRIMBUN dừng.") )
+      (alert "Một đối tượng chọn là BLOCK. Lệnh không phá khối. đánh cấp dừng.") )
     ( (= mlay blay)
-      (alert "Hai đối tượng cùng một layer. TRIMBUN dừng.") )
+      (alert "Hai đối tượng cùng một layer. đánh cấp dừng.") )
 
     ;; gate 4 - a wildcard inside a layer name would make ssget match more
     ;; than the user asked for, and no escaper is written here
@@ -658,7 +678,7 @@
         )
         badch)
       (alert (strcat "Tên layer chứa ký tự đặc biệt mà ssget hiểu là wildcard."
-                     "\nTRIMBUN dừng.")) )
+                     "\nđánh cấp dừng.")) )
 
     ;; gate 5 - a frozen bench layer cannot be edited, and neither can a
     ;; frozen or locked mud layer
@@ -675,7 +695,7 @@
         ))
       (alert (strcat "Layer đang đóng băng, layer vết bùn đang khóa,"
                      "\nhoặc không thấy layer trong bản vẽ."
-                     "\nTRIMBUN dừng.")) )
+                     "\nđánh cấp dừng.")) )
 
     ;; -----------------------------------------------------------------------
     ;; the edit
@@ -690,7 +710,7 @@
         )
       )
       (if (and p1 (not p2))
-        (princ "\nChưa chọn góc thứ hai. TRIMBUN dừng.")
+        (princ "\nChưa chọn góc thứ hai. đánh cấp dừng.")
         (progn
           (setq flt (list (cons 0 "LINE,ARC,SPLINE,LWPOLYLINE,POLYLINE")
                           (cons 8 (strcat mlay "," blay))))
@@ -714,7 +734,7 @@
           )
 
           (if (or (null mud-lst) (null bench-lst))
-            (princ "\nVùng chọn không có vết bùn hoặc không có đánh cấp. TRIMBUN dừng.")
+            (princ "\nVùng chọn không có vết bùn hoặc không có đánh cấp. đánh cấp dừng.")
             (progn
               (setvar "OSMODE" 0)
               (setvar "CMDECHO" 0)
@@ -761,7 +781,7 @@
               (setvar "CMDECHO" cmdch)
               (setq *error* olderr)
 
-              (princ (strcat "\nTRIMBUN đã xóa " (itoa cnt-erase)
+              (princ (strcat "\nđánh cấp đã xóa " (itoa cnt-erase)
                              " đoạn vết bùn trên đánh cấp, để lại "
                              (itoa cnt-closed) " đường kín, bỏ qua "
                              (itoa cnt-skip)
@@ -771,7 +791,7 @@
                                (strcat ", khe gần nhất " (rtos *tb-gap* 2 3))
                                "")
                              "."))
-              (princ "\nNét mới giữ layer của nét nguồn. Lệnh không đổi layer hiện hành.")
+              (princ "\nNét mới nằm trên layer H566_ cộng layer nguồn. Lệnh không đổi layer hiện hành.")
               (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa.")
             )
           )
@@ -784,9 +804,9 @@
 )
 
 ;; ---------------------------------------------------------------------------
-;; c:K98BIEN draws an open polyline on the K98 bottom at each side edge,
+;; c:BIENK98 draws an open polyline on the K98 bottom at each side edge,
 ;; then runs EXTEND so that end lengthens to the next boundary.
-;; APPLOAD this file in a drawing you opened yourself, then run K98BIEN.
+;; APPLOAD this file in a drawing you opened yourself, then run biên k98.
 ;; The command never opens a drawing and never writes a drawing to disk.
 ;; One pick names the K98-bottom layer. Then a window, or Enter for the whole
 ;; drawing. The source curve stays as it is.
@@ -844,26 +864,56 @@
   groups
 )
 
-;; kb-bottom returns inner then outer of the lowest mostly-horizontal segment.
+;; kb-bottom returns inner then outer of the edge bottom on this side.
 ;; side is -1 for the left end and +1 for the right end.
-(defun kb-bottom (segs side / best sa a b dx dy outer inner score)
-  (setq best nil)
+;; A floor is a flat segment with no other flat segment below its middle.
+;; The chosen floor is the one farthest toward that side, then the lower one.
+(defun kb-bottom (segs side / hors sa a b dx dy xm ym floors best sb x0 x1 yq cover outer inner score)
+  (setq hors nil)
   (foreach sa segs
     (setq a (car sa) b (cadr sa))
     (setq dx (- (car b) (car a)) dy (- (cadr b) (cadr a)))
     (if (and (>= (abs dx) (abs dy)) (> (+ (abs dx) (abs dy)) 1e-8))
-      (progn
-        (if (< (* side (car a)) (* side (car b)))
-          (setq outer b inner a)
-          (setq outer a inner b))
-        (setq score (list (cadr outer) (* -1.0 side (car outer))))
-        (if (or (null best)
-                (< (car score) (car (car best)))
-                (and (= (car score) (car (car best)))
-                     (< (cadr score) (cadr (car best)))))
-          (setq best (list score inner outer)))
+      (setq hors (cons sa hors))
+    )
+  )
+  (setq floors nil)
+  (foreach sa hors
+    (setq a (car sa) b (cadr sa))
+    (setq xm (/ (+ (car a) (car b)) 2.0))
+    (setq ym (/ (+ (cadr a) (cadr b)) 2.0))
+    (setq cover nil)
+    (foreach sb hors
+      (if (and (null cover) (not (eq sa sb)))
+        (progn
+          (setq x0 (min (car (car sb)) (car (cadr sb))))
+          (setq x1 (max (car (car sb)) (car (cadr sb))))
+          (if (and (>= xm (- x0 1e-8)) (<= xm (+ x1 1e-8)) (> (- x1 x0) 1e-8))
+            (progn
+              (setq yq (+ (cadr (car sb))
+                          (* (/ (- xm (car (car sb))) (- (car (cadr sb)) (car (car sb))))
+                             (- (cadr (cadr sb)) (cadr (car sb))))))
+              (if (< yq (- ym 1e-4)) (setq cover T))
+            )
+          )
+        )
       )
     )
+    (if (null cover) (setq floors (cons sa floors)))
+  )
+  (if (null floors) (setq floors hors))
+  (setq best nil)
+  (foreach sa floors
+    (setq a (car sa) b (cadr sa))
+    (if (< (* side (car a)) (* side (car b)))
+      (setq outer b inner a)
+      (setq outer a inner b))
+    (setq score (list (* -1.0 side (car outer)) (cadr outer)))
+    (if (or (null best)
+            (< (car score) (car (car best)))
+            (and (= (car score) (car (car best)))
+                 (< (cadr score) (cadr (car best)))))
+      (setq best (list score inner outer)))
   )
   (if best (cdr best) nil)
 )
@@ -886,7 +936,7 @@
   )
 )
 
-(defun c:K98BIEN ( / olderr osmd cmdch uopen ent ed etyp lay badch wc ltab f70
+(defun c:BIENK98 ( / olderr osmd cmdch uopen ent ed etyp lay badch wc ltab f70
                      p1 p2 flt ss i e sg segs clusters cl epts lp rp p sa sl
                      sr pr cnt-closed cnt-ns cnt-skip cnt-draw specs
                      todo en mode)
@@ -898,7 +948,7 @@
     (setq *GUI-FROM* nil *GUI-WIN* nil)
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
-      (princ (strcat "\nK98BIEN dừng vì lỗi: " msg))
+      (princ (strcat "\nbiên k98 dừng vì lỗi: " msg))
     )
     (if (/= (getvar "CMDACTIVE") 0)
       (vl-catch-all-apply 'command (list nil))
@@ -922,14 +972,14 @@
 
     ;; one pick names the only layer the new curves may land on
     ( (not (setq ent (car (if *GUI-FROM* (gui-picked "K98") (tb-pick "\nChọn một nét đáy K98: ")))))
-      (princ "\nChưa chọn đáy K98. K98BIEN dừng.") )
+      (princ "\nChưa chọn đáy K98. biên k98 dừng.") )
 
     ;; a block would have to be taken apart, and this command does not
     ( (progn
         (setq ed (entget ent))
         (setq etyp (cdr (assoc 0 ed)) lay (cdr (assoc 8 ed)))
         (= etyp "INSERT"))
-      (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. K98BIEN dừng.") )
+      (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. biên k98 dừng.") )
 
     ;; a wildcard inside the layer name would make ssget match more than the
     ;; user asked for, and no escaper is written here
@@ -941,7 +991,7 @@
         )
         badch)
       (alert (strcat "Tên layer chứa ký tự đặc biệt mà ssget hiểu là wildcard."
-                     "\nK98BIEN dừng.")) )
+                     "\nbiên k98 dừng.")) )
 
     ;; a frozen layer cannot be edited, and neither can a locked one
     ( (progn
@@ -956,7 +1006,7 @@
         ))
       (alert (strcat "Layer đang đóng băng, đang khóa,"
                      "\nhoặc không thấy layer trong bản vẽ."
-                     "\nK98BIEN dừng.")) )
+                     "\nbiên k98 dừng.")) )
 
     ;; -----------------------------------------------------------------------
     ;; the edit
@@ -971,7 +1021,7 @@
         )
       )
       (if (and p1 (not p2))
-        (princ "\nChưa chọn góc thứ hai. K98BIEN dừng.")
+        (princ "\nChưa chọn góc thứ hai. biên k98 dừng.")
         (progn
           (setq flt (list (cons 0 "LINE,LWPOLYLINE,POLYLINE")
                           (cons 8 lay)))
@@ -980,7 +1030,7 @@
             (setq ss (ssget "X" flt))
           )
           (if (null ss)
-            (princ "\nVùng chọn không có nét đáy K98. K98BIEN dừng.")
+            (princ "\nVùng chọn không có nét đáy K98. biên k98 dừng.")
             (progn
               ;; ponytail: 0.05 joins one bottom. Extend uses every object as a boundary, standard mode only while this command runs.
               ;; one item per straight run, closed curves and odd types counted
@@ -1044,7 +1094,7 @@
 
               (if (null specs)
                 (progn
-                  (princ (strcat "\nK98BIEN đọc " (itoa (length segs))
+                  (princ (strcat "\nbiên k98 đọc " (itoa (length segs))
                                  " nét đáy trong " (itoa (length clusters))
                                  " cụm, bỏ qua " (itoa cnt-skip)
                                  " biên, bỏ qua "
@@ -1086,12 +1136,12 @@
                   (setvar "OSMODE" osmd)
                   (setvar "CMDECHO" cmdch)
                   (setq *error* olderr)
-                  (princ (strcat "\nK98BIEN đã đè " (itoa cnt-draw)
+                  (princ (strcat "\nbiên k98 đã đè " (itoa cnt-draw)
                                  " pline lên đáy K98 và Extend các đầu biên, bỏ qua "
                                  (itoa cnt-skip) " biên, bỏ qua "
                                  (itoa cnt-closed) " đường kín, bỏ qua "
                                  (itoa cnt-ns)
-                                 " nét không thẳng. Nét mới nằm trên layer hiện hành, màu hiện hành. Một lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
+                                 " nét không thẳng. Nét mới nằm trên layer H566_ cộng layer nguồn, màu hiện hành. Một lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
                 )
               )
             )
@@ -1105,8 +1155,8 @@
 )
 
 ;; ---------------------------------------------------------------------------
-;; c:HTCU draws the lid of the picked old-road hatch, not the whole outline.
-;; APPLOAD this file in a drawing you opened yourself, then run HTCU.
+;; c:HIENTRANG draws the lid of the picked old-road hatch, not the whole outline.
+;; APPLOAD this file in a drawing you opened yourself, then run hiện trạng.
 ;; The command never opens a drawing and never writes a drawing to disk.
 ;; The hatch stays. No other layer is turned on. New lines use the current
 ;; layer and the current color. Y is elevation. A curved edge is its chord.
@@ -1371,8 +1421,8 @@
   (reverse out)
 )
 
-;; c:HTCU draws one open pline for the lid, on the current layer.
-(defun c:HTCU ( / olderr osmd cmdch uopen h-sel h-ent hed htyp
+;; c:HIENTRANG draws one open pline for the lid, on the current layer.
+(defun c:HIENTRANG ( / olderr osmd cmdch uopen h-sel h-ent hed htyp
                   loops z ed lo best besta lid p0)
 
   ;; install the handler before any prompt, and never bind the symbol T
@@ -1382,7 +1432,7 @@
     (setq *GUI-FROM* nil *GUI-WIN* nil)
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
-      (princ (strcat "\nHTCU dừng vì lỗi: " msg))
+      (princ (strcat "\nhiện trạng dừng vì lỗi: " msg))
     )
     (if (and uopen (= (getvar "CMDACTIVE") 0))
       (progn
@@ -1398,17 +1448,17 @@
 
   (cond
     ( (not (setq h-sel (if *GUI-FROM* (gui-hatch) (tb-pick "\nChọn một hatch đường cũ: "))))
-      (princ "\nChưa chọn đường cũ. HTCU dừng.") )
+      (princ "\nChưa chọn đường cũ. hiện trạng dừng.") )
     ( (progn
         (setq h-ent (car h-sel))
         (setq hed (entget h-ent))
         (setq htyp (cdr (assoc 0 hed)))
         (= htyp "INSERT"))
-      (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. HTCU dừng.") )
+      (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. hiện trạng dừng.") )
     ( (/= htyp "HATCH")
-      (alert "Đường cũ phải là HATCH. HTCU dừng.") )
+      (alert "Đường cũ phải là HATCH. hiện trạng dừng.") )
     ( (null (setq loops (hc-loops h-ent)))
-      (alert "Hatch không đọc được. HTCU dừng.") )
+      (alert "Hatch không đọc được. hiện trạng dừng.") )
 
     ( T
       (setq p0 (cdr (assoc 10 hed)))
@@ -1423,14 +1473,15 @@
       (if (< (length lid) 2)
         (princ "\nKhông thấy nắp hatch. Không ghi bản vẽ ra đĩa.")
         (progn
-          (setq ed (tb-cur-ed (list (cons 0 "LWPOLYLINE") (cons 8 "0")
+          (setq ed (tb-cur-ed (list (cons 0 "LWPOLYLINE")
+                                    (cons 8 (if (cdr (assoc 8 hed)) (cdr (assoc 8 hed)) "0"))
                                     (cons 38 z) (cons 6 (getvar "CELTYPE")))))
           (setvar "OSMODE" 0)
           (setvar "CMDECHO" 0)
           (command "_.UNDO" "_Begin")
           (setq uopen T)
           (if (entmake (tb-poly-data ed lid nil))
-            (princ "\nHTCU đã vẽ nắp hatch.")
+            (princ "\nhiện trạng đã vẽ nắp hatch.")
             (princ "\nKhông vẽ được nắp hatch.")
           )
           (command "_.UNDO" "_End")
@@ -1438,7 +1489,7 @@
           (setvar "OSMODE" osmd)
           (setvar "CMDECHO" cmdch)
           (setq *error* olderr)
-          (princ "\nNét mới nằm trên layer hiện hành, màu hiện hành.")
+          (princ "\nNét mới nằm trên layer H566_ cộng layer nguồn, màu hiện hành.")
           (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa.")
         )
       )
@@ -1843,6 +1894,19 @@
   best
 )
 
+;; bc-retag moves each new boundary onto layer H566_BO.
+(defun bc-retag (from / e ed lay)
+  (setq e (if from (entnext from) (entnext)))
+  (while e
+    (setq ed (entget e))
+    (setq lay (if ed (cdr (assoc 8 ed)) nil))
+    (if lay
+      (entmod (subst (cons 8 (tb-h566-lay "BO")) (assoc 8 ed) ed))
+    )
+    (setq e (entnext e))
+  )
+)
+
 ;; bc-bo runs one plain boundary at an interior point. bc-hang is set when it stays open.
 (defun bc-bo (pt / last)
   (setq last (entlast))
@@ -1851,6 +1915,7 @@
   (if (/= (getvar "CMDACTIVE") 0)
     (progn (command nil) (setq bc-hang T))
   )
+  (if (not bc-hang) (bc-retag last))
   (if bc-hang 0 (bc-count last))
 )
 
@@ -2044,10 +2109,10 @@
 )
 
 ;; ---------------------------------------------------------------------------
-;; c:K98GIUA draws one open polyline down the middle of the K98 outline.
-;; The lower end continues to the lowest line near that section, past the
-;; K98 edge. No EXTEND command, so another layer cannot steal the pick.
-;; APPLOAD this file in a drawing you opened yourself, then run K98GIUA.
+;; c:GIUAK98 uses one of the two K98 khuon in the middle of each road.
+;; The left khuon is the one used. A new pline lies on that khuon's right-hand
+;; line, then EXTEND lengthens the lower end to the next boundary.
+;; APPLOAD this file in a drawing you opened yourself, then run giữa k98.
 ;; The command never opens a drawing and never writes a drawing to disk.
 ;; One pick names the K98 layer. Then a window, or Enter for the whole drawing.
 ;; The source curve stays as it is. New lines use the current layer and color.
@@ -2232,24 +2297,236 @@
   best
 )
 
-(defun c:K98GIUA ( / olderr osmd cmdch uopen ent ed etyp lay badch wc ltab f70
-                     p1 p2 flt ss i e sg sa segs clusters cl span cx ends yhi ylo
-                     z specs pr cnt-skip cnt-ns cnt-draw ssall segsall ycut ydeep)
+;; kg-box is xmin xmax ymin ymax of one khuon.
+(defun kg-box (segs / x0 x1 y0 y1 sa p)
+  (setq x0 nil x1 nil y0 nil y1 nil)
+  (foreach sa segs
+    (foreach p (list (car sa) (cadr sa))
+      (if (or (null x0) (< (car p) x0)) (setq x0 (car p)))
+      (if (or (null x1) (> (car p) x1)) (setq x1 (car p)))
+      (if (or (null y0) (< (cadr p) y0)) (setq y0 (cadr p)))
+      (if (or (null y1) (> (cadr p) y1)) (setq y1 (cadr p)))
+    )
+  )
+  (list x0 x1 y0 y1)
+)
+
+(defun kg-box-add (a b)
+  (list (min (car a) (car b))
+        (max (cadr a) (cadr b))
+        (min (caddr a) (caddr b))
+        (max (cadddr a) (cadddr b)))
+)
+
+(defun kg-ubox (band / box b)
+  (setq box (kg-box (car band)))
+  (foreach b (cdr band)
+    (setq box (kg-box-add box (kg-box b)))
+  )
+  box
+)
+
+;; kg-near is true when two khuon can belong to the same road.
+;; A wide median still joins. The next cross-section does not.
+(defun kg-near (box kbox / w h gapx gapy)
+  (setq w (max (- (cadr box) (car box)) (- (cadr kbox) (car kbox))))
+  (setq h (max (- (cadddr box) (caddr box)) (- (cadddr kbox) (caddr kbox))))
+  (setq gapx (max 0.0 (- (car kbox) (cadr box)) (- (car box) (cadr kbox))))
+  (setq gapy (max 0.0 (- (caddr kbox) (cadddr box)) (- (caddr box) (cadddr kbox))))
+  (and (<= gapx (max 2.0 (* 0.75 w)))
+       (<= gapy (max 2.0 (* 0.75 h))))
+)
+
+(defun kg-bands (khuon / bands left out b k joined)
+  (setq bands '())
+  (foreach k khuon
+    (setq left bands out '() joined nil)
+    (while left
+      (setq b (car left) left (cdr left))
+      (if (and (null joined) (kg-near (kg-ubox b) (kg-box k)))
+        (progn
+          (setq b (append b (list k)))
+          (setq joined T)
+        )
+      )
+      (setq out (cons b out))
+    )
+    (if (null joined) (setq out (cons (list k) out)))
+    (setq bands out)
+  )
+  bands
+)
+
+;; kg-face is the line on one side of a khuon. side +1 is the right line.
+(defun kg-face (segs side / box rx best sa a b xa xb score)
+  (setq box (kg-box segs))
+  (setq rx (if (> side 0.0) (cadr box) (car box)))
+  (setq best nil)
+  (foreach sa segs
+    (setq a (car sa) b (cadr sa))
+    (setq xa (car a) xb (car b))
+    (if (and (> (distance (list xa (cadr a)) (list xb (cadr b))) 1e-6)
+             (or (<= (abs (- xa rx)) 1e-4) (<= (abs (- xb rx)) 1e-4)))
+      (progn
+        (setq score (if (> side 0.0) (- rx (min xa xb)) (- (max xa xb) rx)))
+        (if (or (null best) (< score (car best)))
+          (setq best (cons score sa))
+        )
+      )
+    )
+  )
+  (if best (cdr best) nil)
+)
+
+;; kg-mx is the X at the middle of one segment.
+(defun kg-mx (sa)
+  (/ (+ (car (car sa)) (car (cadr sa))) 2.0)
+)
+
+;; kg-steep-p is a line that rises at least as much as it runs.
+(defun kg-steep-p (sa / dx dy)
+  (setq dx (abs (- (car (car sa)) (car (cadr sa)))))
+  (setq dy (abs (- (cadr (car sa)) (cadr (cadr sa)))))
+  (and (> dy 1e-4) (>= dy dx))
+)
+
+;; kg-pave-span is the width of the flat top, slope at most 12 percent.
+;; Only lines near that top count, so a lower berm cannot move the middle.
+(defun kg-pave-span (segs / ymax sa a b dx dy y ylo x0 x1 xa xb)
+  (setq ymax nil)
+  (foreach sa segs
+    (setq a (car sa) b (cadr sa))
+    (setq dx (abs (- (car a) (car b))))
+    (setq dy (abs (- (cadr a) (cadr b))))
+    (if (and (> dx 1e-4) (<= dy (* 0.12 dx)))
+      (progn
+        (setq y (max (cadr a) (cadr b)))
+        (if (or (null ymax) (> y ymax)) (setq ymax y))
+      )
+    )
+  )
+  (if (null ymax)
+    nil
+    (progn
+      (setq x0 nil x1 nil)
+      (foreach sa segs
+        (setq a (car sa) b (cadr sa))
+        (setq dx (abs (- (car a) (car b))))
+        (setq dy (abs (- (cadr a) (cadr b))))
+        (setq ylo (min (cadr a) (cadr b)))
+        (if (and (> dx 1e-4) (<= dy (* 0.12 dx)) (>= ylo (- ymax 1.2)))
+          (progn
+            (setq xa (min (car a) (car b)) xb (max (car a) (car b)))
+            (if (or (null x0) (< xa x0)) (setq x0 xa))
+            (if (or (null x1) (> xb x1)) (setq x1 xb))
+          )
+        )
+      )
+      (if x0 (list x0 x1) nil)
+    )
+  )
+)
+
+;; kg-joint is the right-hand line of the left middle khuon.
+;; The outer line of the right shoulder is far from this middle, so it loses.
+(defun kg-joint (segs / span mid wide tol best sa a b xm dist)
+  (setq span (kg-pave-span segs))
+  (if (null span)
+    nil
+    (progn
+      (setq mid (/ (+ (car span) (cadr span)) 2.0))
+      (setq wide (- (cadr span) (car span)))
+      (setq tol (max 0.8 (* 0.15 wide)))
+      (setq best nil)
+      (foreach sa segs
+        (if (kg-steep-p sa)
+          (progn
+            (setq a (car sa) b (cadr sa))
+            (setq xm (/ (+ (car a) (car b)) 2.0))
+            (setq dist (abs (- xm mid)))
+            (if (and (<= dist tol)
+                     (or (null best)
+                         (< dist (car (car best)))
+                         (and (<= (abs (- dist (car (car best)))) 1e-6)
+                              (< xm (cadr (car best))))))
+              (setq best (list (list dist xm) sa))
+            )
+          )
+        )
+      )
+      (if best (cadr best) nil)
+    )
+  )
+)
+
+(defun kg-band-segs (band / acc k sa)
+  (setq acc '())
+  (foreach k band
+    (foreach sa k (setq acc (cons sa acc)))
+  )
+  acc
+)
+
+;; kg-left-seg is the right-hand line of the left khuon in a pair.
+;; The pair is the two khuon whose shared side sits nearest the road middle.
+(defun kg-left-seg (band / sorted n i best a b face gap mid x0 x1)
+  (if (< (length band) 2)
+    nil
+    (progn
+      (setq sorted (vl-sort (mapcar (function (lambda (a) a)) band)
+                            (function (lambda (a b)
+                              (< (car (kg-box a)) (car (kg-box b)))))))
+      (setq x0 (car (kg-box (car sorted))))
+      (setq x1 (cadr (kg-box (car (reverse sorted)))))
+      (setq mid (/ (+ x0 x1) 2.0))
+      (setq best nil i 0 n (length sorted))
+      (repeat (1- n)
+        (setq a (nth i sorted) b (nth (1+ i) sorted))
+        (setq face (/ (+ (cadr (kg-box a)) (car (kg-box b))) 2.0))
+        (setq gap (abs (- face mid)))
+        (if (or (null best) (< gap (car best)))
+          (setq best (list gap a))
+        )
+        (setq i (1+ i))
+      )
+      (if best (kg-face (cadr best) 1.0) nil)
+    )
+  )
+)
+
+;; kg-pair is one elevation at x, used when the outline is flat there.
+(defun kg-pair (segs x / ys y hi)
+  (setq ys (kg-ys segs x) hi nil)
+  (foreach y ys
+    (if (or (null hi) (> y hi)) (setq hi y))
+  )
+  (if hi (list hi hi) nil)
+)
+
+(defun c:GIUAK98 ( / olderr osmd cmdch uopen ent ed etyp lay badch wc ltab f70
+                     p1 p2 flt ss i e sg sa cnt-ns open-segs khuon cl
+                     bands band face seg hi lo specs pr cnt-skip cnt-draw
+                     todo en mode)
 
   (setq olderr *error*)
-  (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
+  (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil mode nil)
   (defun *error* (msg)
     (setq *GUI-FROM* nil *GUI-WIN* nil)
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
-      (princ (strcat "\nK98GIUA dừng vì lỗi: " msg))
+      (princ (strcat "\ngiữa k98 dừng vì lỗi: " msg))
     )
-    (if (/= (getvar "CMDACTIVE") 0) (command nil))
-    (if uopen
+    (if (/= (getvar "CMDACTIVE") 0)
+      (vl-catch-all-apply 'command (list nil))
+    )
+    (if (numberp mode)
+      (vl-catch-all-apply 'setvar (list "TRIMEXTENDMODE" mode))
+    )
+    (if (and uopen (= (getvar "CMDACTIVE") 0))
       (progn
         (setq uopen nil)
-        (command "_.UNDO" "_End")
-        (command "_.U")
+        (vl-catch-all-apply 'command (list "_.UNDO" "_End"))
+        (vl-catch-all-apply 'command (list "_.U"))
       )
     )
     (if (numberp osmd) (setvar "OSMODE" osmd))
@@ -2259,12 +2536,12 @@
 
   (cond
     ( (not (setq ent (car (if *GUI-FROM* (gui-picked "K98") (tb-pick "\nChọn một nét K98: ")))))
-      (princ "\nChưa chọn nét K98. K98GIUA dừng.") )
+      (princ "\nChưa chọn nét K98. giữa k98 dừng.") )
     ( (progn
         (setq ed (entget ent))
         (setq etyp (cdr (assoc 0 ed)) lay (cdr (assoc 8 ed)))
         (= etyp "INSERT"))
-      (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. K98GIUA dừng.") )
+      (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. giữa k98 dừng.") )
     ( (progn
         (setq badch nil)
         (foreach wc (list "|" "," "*" "?" "`")
@@ -2272,7 +2549,7 @@
         )
         badch)
       (alert (strcat "Tên layer chứa ký tự đặc biệt mà ssget hiểu là wildcard."
-                     "\nK98GIUA dừng.")) )
+                     "\ngiữa k98 dừng.")) )
     ( (progn
         (setq ltab (tblsearch "LAYER" lay))
         (if (not ltab)
@@ -2285,7 +2562,7 @@
         ))
       (alert (strcat "Layer đang đóng băng, đang khóa,"
                      "\nhoặc không thấy layer trong bản vẽ."
-                     "\nK98GIUA dừng.")) )
+                     "\ngiữa k98 dừng.")) )
     ( T
       (if *GUI-FROM*
         (setq p1 (car *GUI-WIN*) p2 (cadr *GUI-WIN*))
@@ -2295,7 +2572,7 @@
         )
       )
       (if (and p1 (not p2))
-        (princ "\nChưa chọn góc thứ hai. K98GIUA dừng.")
+        (princ "\nChưa chọn góc thứ hai. giữa k98 dừng.")
         (progn
           (setq flt (list (cons 0 "LINE,LWPOLYLINE,POLYLINE") (cons 8 lay)))
           (if p1
@@ -2303,92 +2580,86 @@
             (setq ss (ssget "X" flt))
           )
           (if (null ss)
-            (princ "\nVùng chọn không có nét K98. K98GIUA dừng.")
+            (princ "\nVùng chọn không có nét K98. giữa k98 dừng.")
             (progn
-              (setq segs '() cnt-ns 0 i 0)
+              (setq khuon '() open-segs '() cnt-ns 0 i 0)
               (while (< i (sslength ss))
                 (setq e (ssname ss i))
                 (setq sg (kg-segs e))
-                (if sg
-                  (foreach sa sg (setq segs (cons sa segs)))
+                (if (null sg)
                   (setq cnt-ns (1+ cnt-ns))
+                  (if (tb-closed-p e)
+                    (setq khuon (cons sg khuon))
+                    (foreach sa sg (setq open-segs (cons sa open-segs)))
+                  )
                 )
                 (setq i (1+ i))
               )
-              (setq clusters (kg-pack segs))
-              (setq segsall segs)
-              (if p1
-                (setq ssall (ssget "C" p1 p2 (list (cons 0 "LINE,LWPOLYLINE,POLYLINE"))))
-              )
-              (if ssall
-                (progn
-                  (setq segsall '() i 0)
-                  (while (< i (sslength ssall))
-                    (setq sg (kg-segs (ssname ssall i)))
-                    (if sg (foreach sa sg (setq segsall (cons sa segsall))))
-                    (setq i (1+ i))
-                  )
+              (if open-segs
+                (foreach cl (kb-clusters open-segs 0.05)
+                  (setq khuon (cons cl khuon))
                 )
               )
+              (setq bands (kg-bands khuon))
               (setq specs '() cnt-skip 0)
-              (foreach cl clusters
-                (setq span (kg-span cl))
-                (setq cx (kg-floor-x cl))
-                (if (null cx) (setq cx (/ (+ (car span) (cadr span)) 2.0)))
-                (setq ends (kg-ends (kg-ys cl cx)))
-                (if (null ends)
-                  (progn
-                    (setq cx (/ (+ (car span) (cadr span)) 2.0))
-                    (setq ends (kg-ends (kg-ys cl cx)))
-                  )
-                )
-                (if (null ends)
+              (foreach band bands
+                (setq face (kg-joint (kg-band-segs band)))
+                (if (null face)
                   (setq cnt-skip (1+ cnt-skip))
                   (progn
-                    (setq yhi (car ends) ylo (cadr ends))
-                    (foreach sa cl
-                      (progn
-                        (setq ydeep (min (cadr (car sa)) (cadr (cadr sa))))
-                        (if (< ydeep ylo) (setq ylo ydeep))
-                      )
+                    (setq seg face)
+                    (setq hi (car seg) lo (cadr seg))
+                    (if (< (cadr hi) (cadr lo))
+                      (setq sa hi hi lo lo sa)
                     )
-                    (setq ycut (- ylo (max 1.0 (* 10.0 (- yhi ylo)))))
-                    (setq ydeep (kg-lowest segsall cx ylo ycut))
-                    (if (and (numberp ydeep) (< ydeep ylo)) (setq ylo ydeep))
-                    (setq z (caddr (car (car cl))))
-                    (if (not (numberp z)) (setq z 0.0))
-                    (setq specs (cons (list (list cx yhi z) (list cx ylo z)) specs))
+                    (setq specs (cons (list hi lo (kb-inpt lo hi)) specs))
                   )
                 )
               )
               (if (null specs)
                 (progn
-                  (princ (strcat "\nK98GIUA đọc " (itoa (length clusters))
-                                 " cụm, bỏ qua " (itoa cnt-skip)
-                                 " cụm không có chiều cao, bỏ qua "
+                  (princ (strcat "\ngiữa k98 đọc " (itoa (length bands))
+                                 " nhóm, bỏ qua " (itoa cnt-skip)
+                                 " nhóm không thấy cạnh giữa, bỏ qua "
                                  (itoa cnt-ns) " nét không thẳng."))
                   (princ "\nKhông có gì để vẽ. Không ghi bản vẽ ra đĩa.")
                 )
                 (progn
                   (setvar "OSMODE" 0)
                   (setvar "CMDECHO" 0)
+                  (setq mode (vl-catch-all-apply 'getvar (list "TRIMEXTENDMODE")))
+                  (if (numberp mode) (setvar "TRIMEXTENDMODE" 0))
                   (command "_.UNDO" "_Begin")
-                  (setq uopen T cnt-draw 0)
+                  (setq uopen T cnt-draw 0 todo '())
                   (foreach pr specs
-                    (if (entmake (tb-poly-data (tb-cur-ed ed) pr nil))
-                      (setq cnt-draw (1+ cnt-draw))
+                    (if (entmake (tb-poly-data (tb-cur-ed ed) (list (car pr) (cadr pr)) nil))
+                      (progn
+                        (setq en (entlast) cnt-draw (1+ cnt-draw))
+                        (setq todo (cons (list en (caddr pr)) todo))
+                      )
+                    )
+                  )
+                  (if todo
+                    (progn
+                      (command "_.EXTEND" "")
+                      (foreach pr todo
+                        (command (list (car pr) (cadr pr)))
+                      )
+                      (command "")
                     )
                   )
                   (command "_.UNDO" "_End")
                   (setq uopen nil)
+                  (if (numberp mode) (setvar "TRIMEXTENDMODE" mode))
+                  (setq mode nil)
                   (setvar "OSMODE" osmd)
                   (setvar "CMDECHO" cmdch)
                   (setq *error* olderr)
-                  (princ (strcat "\nK98GIUA đã vẽ " (itoa cnt-draw)
-                                 " pline giữa K98, kéo xuống đáy thấp nhất gần mặt cắt, bỏ qua "
-                                 (itoa cnt-skip) " cụm không có chiều cao, bỏ qua "
+                  (princ (strcat "\ngiữa k98 đã đè " (itoa cnt-draw)
+                                 " pline lên cạnh phải của khuôn trái và Extend đầu dưới, bỏ qua "
+                                 (itoa cnt-skip) " nhóm không thấy cạnh phải, bỏ qua "
                                  (itoa cnt-ns)
-                                 " nét không thẳng. Nét mới nằm trên layer hiện hành, màu hiện hành. Một lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
+                                 " nét không thẳng. Nét mới nằm trên layer H566_ cộng layer nguồn, màu hiện hành. Một lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
                 )
               )
             )
@@ -2398,21 +2669,26 @@
     )
   )
   (setq *error* olderr)
+  (if (numberp mode) (setvar "TRIMEXTENDMODE" mode))
   (if (numberp osmd) (setvar "OSMODE" osmd))
   (if (numberp cmdch) (setvar "CMDECHO" cmdch))
   (princ)
 )
 
 ;; ---------------------------------------------------------------------------
-;; c:GUI opens one dialog from hoang_566.dcl beside this file.
+;; c:H566 opens one dialog from hoang_566.dcl in C:/h566.
 ;; The left list is the line registry. The right side is one tick per output name. Ticks start off. Both stay in memory after the dialog closes.
-;; APPLOAD this file in a drawing you opened yourself, then run GUI.
+;; APPLOAD this file in a drawing you opened yourself, then run H566.
 ;; The command never opens a drawing and never writes a drawing to disk.
-;; The dialog is the sibling of the found lisp, a findfile of the dcl name, or the lisp APPLOAD stored for this product.
+;; The dialog is C:/h566/hoang_566.dcl, else a findfile of the dcl name, or the lisp APPLOAD stored for this product.
 ;; ponytail: rows and ticks live in globals until a later command binds them. This command draws nothing.
 ;; ---------------------------------------------------------------------------
 
 (defun gui-path (/ lsp dcl key prof n raw hit)
+  (setq dcl (findfile "C:/h566/hoang_566.dcl"))
+  (if dcl
+    dcl
+    (progn
   (setq lsp (findfile "hoang_566.lsp"))
   (if lsp
     (setq dcl (findfile (strcat (vl-filename-directory lsp) "/hoang_566.dcl")))
@@ -2453,16 +2729,20 @@
       )
     )
   )
+    )
+  )
 )
 
 (defun gui-seed (/ seeds s keep row lab val)
-  (setq seeds (list "Vết bùn" "Đánh cấp" "K98" "AoDuongCu"))
+  (setq seeds (list "Đường tự nhiên" "Vết bùn" "Đánh cấp" "K98" "AoDuongCu"))
   (setq keep nil)
   (foreach row *GUI-ROWS*
     (setq lab (car row))
     (setq val (cdr row))
+    (if (= lab "Tự nhiên")
+      (setq lab "Đường tự nhiên" row (cons lab val))
+    )
     (if (and
-          (/= lab "Tự nhiên")
           (null (wcmatch lab "Quét*"))
           (null (and
             val
@@ -2483,13 +2763,21 @@
       (setq *GUI-ROWS* (append *GUI-ROWS* (list (cons s nil))))
     )
   )
+  (setq keep nil)
+  (foreach row *GUI-TICK*
+    (if (/= (car row) "bocat")
+      (setq keep (cons row keep))
+    )
+  )
+  (if *GUI-TICK*
+    (setq *GUI-TICK* (reverse keep))
+  )
   (if (null *GUI-TICK*)
     (setq *GUI-TICK*
       (list
         (cons "trimbun" "0")
         (cons "k98bien" "0")
         (cons "htcu" "0")
-        (cons "bocat" "0")
         (cons "k98giua" "0")
       )
     )
@@ -2573,20 +2861,20 @@
   (setq path (gui-path))
   (if (null path)
     (progn
-      (princ "\nKhông thấy hoang_566.dcl. GUI dừng.")
+      (princ "\nKhông thấy hoang_566.dcl. H566 dừng.")
       0
     )
     (progn
       (setq id (load_dialog path))
       (if (or (null id) (not (numberp id)) (< id 1))
         (progn
-          (princ "\nKhông mở được hộp thoại. GUI dừng.")
+          (princ "\nKhông mở được hộp thoại. H566 dừng.")
           0
         )
         (if (not (new_dialog "kcs_gui" id))
           (progn
             (unload_dialog id)
-            (princ "\nKhông mở được hộp thoại. GUI dừng.")
+            (princ "\nKhông mở được hộp thoại. H566 dừng.")
             0
           )
           (progn
@@ -2634,11 +2922,10 @@
 )
 
 (defun gui-fire ()
-  (if (gui-on "trimbun") (c:TRIMBUN))
-  (if (gui-on "k98bien") (c:K98BIEN))
-  (if (gui-on "htcu") (c:HTCU))
-  (if (gui-on "bocat") (c:BOCAT))
-  (if (gui-on "k98giua") (c:K98GIUA))
+  (if (gui-on "trimbun") (c:DANHCAP))
+  (if (gui-on "k98bien") (c:BIENK98))
+  (if (gui-on "htcu") (c:HIENTRANG))
+  (if (gui-on "k98giua") (c:GIUAK98))
 )
 
 (defun gui-add (/ p1 p2 on pair)
@@ -2684,7 +2971,7 @@
   )
 )
 
-(defun c:GUI (/ rc)
+(defun c:H566 (/ rc)
   (gui-seed)
   (princ "\nNhấp đúp tên bên trái để đăng ký nét. Thêm quét kẻ các đường đang tick trong vùng vừa chọn.")
   (setq rc 1)

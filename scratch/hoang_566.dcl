@@ -24,27 +24,22 @@
     : column {
       : toggle {
         key = "trimbun";
-        label = "TRIMBUN";
+        label = "đánh cấp";
         value = "0";
       }
       : toggle {
         key = "k98bien";
-        label = "K98BIEN";
+        label = "biên k98";
         value = "0";
       }
       : toggle {
         key = "htcu";
-        label = "HTCU";
-        value = "0";
-      }
-      : toggle {
-        key = "bocat";
-        label = "BOCAT";
+        label = "hiện trạng";
         value = "0";
       }
       : toggle {
         key = "k98giua";
-        label = "K98GIUA";
+        label = "giữa k98";
         value = "0";
       }
     }
