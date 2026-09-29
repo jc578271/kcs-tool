@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-09-28 - Completed quick task 260928-q5n: drop natural and scan rows, add AoDuongCu, find the lisp
+Last activity: 2026-09-30 - Completed quick task 260930-18u: agy TimeMark trip photos — sort, classify, count
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -484,6 +484,7 @@ None yet.
 | 260928-mio | GUI cột trái đăng ký line, cột phải tick, Đóng và Thêm quét | 2026-09-28 | 3291e16 | [260928-mio-t-i-mu-n-m-t-gui-c-t-tr-i-ng-k-line-t-nh](./quick/260928-mio-t-i-mu-n-m-t-gui-c-t-tr-i-ng-k-line-t-nh/) |
 | 260928-q5n | xóa Tự nhiên và vùng quét, thêm AoDuongCu, tự tìm lisp | 2026-09-28 | 66d6357 | [260928-q5n-x-a-ng-t-nhi-n-v-v-ng-qu-t-1-kh-i-list-l](./quick/260928-q5n-x-a-ng-t-nhi-n-v-v-ng-qu-t-1-kh-i-list-l/) |
 | 260929-hbo | Line H566_BO màu trắng | 2026-09-29 | 26651f7 | — |
+| 260930-18u | agy đọc ảnh TimeMark, sắp xếp, phân loại, tính chuyến | 2026-09-30 | aa37d20 | [260930-18u-trong-templates-xe-may-images-29-09-26-c](./quick/260930-18u-trong-templates-xe-may-images-29-09-26-c/) |
 
 ## Deferred Items
 
