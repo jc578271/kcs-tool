@@ -134,7 +134,8 @@
   (if (null (tblsearch "LAYER" name))
     (progn
       (setq rec (tblsearch "LAYER" lay))
-      (setq col (if rec (cdr (assoc 62 rec)) 7))
+      ;; H566_BO is always white. Other H566_ layers keep the source color.
+      (setq col (if (and rec (/= (strcase name) "H566_BO")) (cdr (assoc 62 rec)) 7))
       (if (not (numberp col)) (setq col 7))
       (setq col (abs col))
       (if (= col 0) (setq col 7))
@@ -2294,17 +2295,22 @@
   best
 )
 
-;; bc-retag moves each new boundary onto layer H566_BO.
-(defun bc-retag (from / e ed lay)
+;; bc-retag moves each new boundary onto layer H566_BO, color white (7).
+(defun bc-retag (from / e ed lay rec)
   (setq e (if from (entnext from) (entnext)))
   (while e
     (setq ed (entget e))
     (setq lay (if ed (cdr (assoc 8 ed)) nil))
     (if lay
-      (entmod (subst (cons 8 (tb-h566-lay "BO")) (assoc 8 ed) ed))
+      (progn
+        (setq ed (tb-drop (tb-drop (subst (cons 8 (tb-h566-lay "BO")) (assoc 8 ed) ed) 62) 420))
+        (entmod (append ed (list (cons 62 7))))
+      )
     )
     (setq e (entnext e))
   )
+  (setq rec (tblsearch "LAYER" "H566_BO"))
+  (if rec (entmod (append (tb-drop (tb-drop rec 62) 420) (list (cons 62 7)))))
 )
 
 ;; bc-bo runs one plain boundary at an interior point. bc-hang is set when it stays open.
