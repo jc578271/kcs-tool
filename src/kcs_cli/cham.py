@@ -503,6 +503,37 @@ def _band_crops(jpg: Path, work: Path, stem: str) -> list:
     return paths
 
 
+def _render(pix, dest: Path, height: int, pad: int = 28) -> None:
+    scale = height / pix.h
+    doc = pymupdf.open()
+    try:
+        page = doc.new_page(width=max(1, pix.w * scale) + pad * 2, height=height + pad * 2)
+        page.draw_rect(page.rect, color=(1, 1, 1), fill=(1, 1, 1))
+        page.insert_image(
+            pymupdf.Rect(pad, pad, pad + max(1, pix.w * scale), pad + height),
+            pixmap=pix,
+        )
+        page.get_pixmap(alpha=False).save(str(dest))
+    finally:
+        doc.close()
+
+
+def _clip(jpg: Path, y0: float, y1: float, x1: float, zoom: float = 2):
+    doc = pymupdf.open(jpg)
+    try:
+        page = doc[0]
+        rect = page.rect
+        clip = pymupdf.Rect(
+            rect.x0,
+            rect.y0 + y0 * rect.height,
+            rect.x0 + x1 * rect.width,
+            rect.y0 + y1 * rect.height,
+        )
+        return page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), clip=clip, alpha=False)
+    finally:
+        doc.close()
+
+
 def _raw_crop(jpg: Path, dest: Path) -> bool:
     """The lower-left 66%..94% strip scaled to 240 px tall."""
     doc = pymupdf.open(jpg)
@@ -532,7 +563,23 @@ def _raw_crop(jpg: Path, dest: Path) -> bool:
 
 
 def _unique_times(text: str) -> list:
-    return sorted({f"{h}:{m}" for h, m in _TIME.findall(text or "")})
+    """HH:MM values in text. A split `0 9: 08` is one time; two times stay two."""
+    flat = re.sub(
+        r"(?<!\d)(\d)\s+(\d)\s*:\s*(\d{2})(?!\d)",
+        r"\1\2:\3",
+        text or "",
+    )
+    flat = re.sub(
+        r"(?<!\d\s)(?<!\d)(\d{1,2})\s*:\s*(\d{2})(?!\d)",
+        lambda match: f"{int(match.group(1)):02d}:{match.group(2)}",
+        flat,
+    )
+    return sorted({f"{h}:{m}" for h, m in _TIME.findall(flat)})
+
+
+def _one_time(text: str) -> str:
+    seen = _unique_times(text)
+    return seen[0] if len(seen) == 1 else ""
 
 
 # --- Windows OCR ------------------------------------------------------------
@@ -645,6 +692,64 @@ def _templates(photos) -> dict:
     return templates
 
 
+def _date_ink(pix):
+    """Near-white date-line glyphs. Dirt fails the channel-gap test."""
+    width, height, channels = pix.w, pix.h, pix.n
+    src = pix.samples
+    dst = bytearray([255]) * (width * height * 3)
+    for y in range(height):
+        for x in range(width):
+            i = (y * width + x) * channels
+            r, g, b = src[i], src[i + 1], src[i + 2]
+            if r > 185 and g > 185 and b > 175 and abs(r - g) < 28 and abs(g - b) < 32:
+                j = (y * width + x) * 3
+                dst[j] = dst[j + 1] = dst[j + 2] = 0
+    return pymupdf.Pixmap(pymupdf.csRGB, width, height, bytes(dst), False)
+
+
+def _recover(rows, work: Path) -> None:
+    """One more read for stamps the first three crops did not see."""
+    pending = [row for row in rows if not row["skip"] and not row["time"]]
+    if not pending:
+        return
+    crops = []
+    for row in pending:
+        stem = row["name"].split("_", 1)[0]
+        made = []
+        wide = work / f"wide-{stem}.png"
+        _render(_clip(row["path"], 0.45, 0.92, 0.78), wide, 240)
+        made.append(wide)
+        half = work / f"half-{stem}.png"
+        mask = _mask_pixmap(row["path"])
+        _render(mask, half, max(1, mask.h // 2))
+        made.append(half)
+        low = work / f"low-{stem}.png"
+        _render(_clip(row["path"], 0.72, 1.0, 0.55), low, 220)
+        made.append(low)
+        clock = _clock_pixmap(row["path"])
+        if clock is not None:
+            clk = work / f"clk-{stem}.png"
+            _render(clock, clk, 140)
+            made.append(clk)
+        date = work / f"date-{stem}.png"
+        _render(_date_ink(_clip(row["path"], 0.80, 0.90, 0.55)), date, 80)
+        made.append(date)
+        big = work / f"big-{stem}.png"
+        _render(_date_ink(_clip(row["path"], 0.76, 0.96, 0.36)), big, 120, pad=36)
+        made.append(big)
+        crops.append((row, made))
+    texts = recognize_pngs([path for _row, made in crops for path in made])
+    for row, made in crops:
+        for path in made:
+            found = _one_time(texts.get(path, ""))
+            if not found:
+                continue
+            row["time"] = found
+            extra = texts.get(path, "")
+            row["note"] = f"{row['note']} | {extra}".strip(" |")
+            break
+
+
 def _row_sort(row) -> tuple:
     return (row["plate"], 1 if not row["time"] else 0, row["time"], row["name"])
 
@@ -735,9 +840,12 @@ def run(day) -> int:
             dest = raw.get(row["name"])
             text = texts.get(dest, "") if dest else ""
             row["note"] = f"{row['note']} | {text}".strip(" |")
-            seen = _unique_times(text)
-            if len(seen) == 1:
-                row["time"] = seen[0]
+            row["time"] = _one_time(text)
+
+        # ponytail: only photos the clock, the mask bands and the low strip all
+        # missed. A crop that reads two times is ignored. The blank 11C photo
+        # stays empty under every one of these.
+        _recover(rows, work)
 
         for row in rows:
             if row["note"]:

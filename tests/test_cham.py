@@ -104,6 +104,14 @@ def test_summarize_without_gaps_leaves_the_three_gap_fields_empty():
     assert row["gap_mean_phut"] == ""
 
 
+def test_unique_times_joins_a_split_hour_and_keeps_two_clocks():
+    assert cham._unique_times("89H14642 0 9: 08") == ["09:08"]
+    assert cham._unique_times("08 : 27") == ["08:27"]
+    assert cham._unique_times("06:13 07:44") == ["06:13", "07:44"]
+    assert cham._one_time("1 9:08") == "19:08"
+    assert cham._one_time("") == ""
+
+
 def test_template_labels_are_the_seventeen_43a_eye_clocks():
     assert set(cham.TEMPLATE_LABELS) == EYE_STEMS
     assert "1790698882036" not in cham.TEMPLATE_LABELS
