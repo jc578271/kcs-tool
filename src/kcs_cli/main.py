@@ -561,6 +561,19 @@ def _cmd_ocr(args: argparse.Namespace) -> int:
     return _envelope_exit_code(env["status"])
 
 
+def _cmd_cham(args: argparse.Namespace) -> int:
+    """kcs cham <thư-mục-ngày>: count TimeMark trips from one day folder. The
+    module is imported here, not at module level, so the CLI keeps starting when
+    the day folder is absent or pymupdf is not importable."""
+    from kcs_cli import cham
+
+    try:
+        return cham.run(args.day)
+    except cham.OcrError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
 def _cmd_areas(args: argparse.Namespace) -> int:
     return render_envelope(op_areas(args.run))
 
@@ -1535,6 +1548,14 @@ def build_parser() -> argparse.ArgumentParser:
         "comparison, and nothing is replayed (RUN-02, D-08)",
     )
     p_eval.set_defaults(func=_cmd_eval)
+
+    p_cham = sub.add_parser("cham", help="count TimeMark trips from a day folder")
+    p_cham.add_argument(
+        "day",
+        type=Path,
+        help="thư mục ngày, e.g. templates/xe_may/images/29-09-26",
+    )
+    p_cham.set_defaults(func=_cmd_cham)
 
     return parser
 

@@ -1,0 +1,152 @@
+"""kcs cham pure rules — no photo fixture, no OCR engine, no host needed."""
+
+from pathlib import Path
+
+from kcs_cli import cham
+from kcs_cli import main as cli_main
+
+# The 17 eye-checked 43A-94619 clock stems the template labels are cut from.
+# 1790698882036 (16:50) and 1790698882058 (17:02) are deliberately NOT here.
+EYE_STEMS = {
+    "1790698881809",
+    "1790698881832",
+    "1790698881855",
+    "1790698881879",
+    "1790698881900",
+    "1790698881924",
+    "1790698881947",
+    "1790698881971",
+    "1790698881993",
+    "1790698882015",
+    "1790698882079",
+    "1790698882101",
+    "1790698882122",
+    "1790698882146",
+    "1790698882169",
+    "1790698882191",
+    "1790698882212",
+}
+
+
+def _spy(monkeypatch, calls):
+    def fake(paths):
+        calls.append(list(paths))
+        return {}
+
+    monkeypatch.setattr(cham, "recognize_pngs", fake)
+
+
+def test_normalize_plate_inserts_one_hyphen_or_nothing():
+    assert cham.normalize_plate("43A94619") == "43A-94619"
+    assert cham.normalize_plate("43A 94619") == "43A-94619"
+    assert cham.normalize_plate("11 H-00243") == "11H-00243"
+    assert cham.normalize_plate("43A9461") is None
+    assert cham.normalize_plate("43AA94619") is None
+
+
+def test_note_disagrees_only_on_a_different_plate_of_the_same_shape():
+    assert cham.note_disagrees("43A-94619", "") is False
+    assert cham.note_disagrees("43A-94619", "Ghi chú: 43A 94619") is False
+    assert cham.note_disagrees("11H-00243", "Ghi chú: 111100243") is False
+    assert cham.note_disagrees("11H-00243", "Ghi chú: 111400243") is False
+    assert cham.note_disagrees("43A-94619", "Ghi chú: 43B94619") is True
+    assert cham.note_disagrees("11H-00243", "Ghi chú: 11C-00243") is True
+
+
+def test_summarize_counts_a_duplicated_minute_as_one_trip():
+    times = [
+        "06:13", "06:58", "07:44", "08:30", "09:10", "10:05", "13:37", "14:20", "15:09",
+        "16:01", "16:50", "17:02", "17:19", "17:41", "17:41", "17:54", "18:06", "19:00", "19:55",
+    ]
+    row = cham.summarize(("43A-94619", t) for t in times)["43A-94619"]
+    assert row == {
+        "anh": 19,
+        "chuyen": 18,
+        "anh_trung": 2,
+        "khong_doc_duoc": 0,
+        "gap_min_phut": 12,
+        "gap_max_phut": 212,
+        "gap_mean_phut": "48.4",
+    }
+
+
+def test_summarize_drops_empty_times_before_the_trip_count():
+    pairs = [("11C-05025", f"{6 + i:02d}:00") for i in range(14)]
+    pairs.append(("11C-05025", ""))
+    row = cham.summarize(pairs)["11C-05025"]
+    assert row["anh"] == 15
+    assert row["chuyen"] == 14
+    assert row["khong_doc_duoc"] == 1
+
+
+def test_summarize_two_duplicated_minutes_are_four_photos():
+    row = cham.summarize(
+        [("b", "07:00"), ("b", "07:00"), ("b", "08:00"), ("b", "08:00")]
+    )["b"]
+    assert row["chuyen"] == 2
+    assert row["anh_trung"] == 4
+    assert row["anh"] == 4
+
+
+def test_summarize_gap_mean_is_half_up_to_one_decimal():
+    row = cham.summarize(
+        ("b", t) for t in ["00:00", "00:01", "00:02", "00:03", "00:05"]
+    )["b"]
+    assert row["gap_min_phut"] == 1
+    assert row["gap_max_phut"] == 2
+    assert row["gap_mean_phut"] == "1.3"
+
+
+def test_summarize_without_gaps_leaves_the_three_gap_fields_empty():
+    row = cham.summarize([("b", "07:00"), ("b", "07:00")])["b"]
+    assert row["gap_min_phut"] == ""
+    assert row["gap_max_phut"] == ""
+    assert row["gap_mean_phut"] == ""
+
+
+def test_template_labels_are_the_seventeen_43a_eye_clocks():
+    assert set(cham.TEMPLATE_LABELS) == EYE_STEMS
+    assert "1790698882036" not in cham.TEMPLATE_LABELS
+    assert "1790698882058" not in cham.TEMPLATE_LABELS
+
+
+def test_build_parser_accepts_cham():
+    args = cli_main.build_parser().parse_args(["cham", "some-day"])
+    assert args.day == Path("some-day")
+    assert args.func is cli_main._cmd_cham
+
+
+def test_run_on_an_empty_day_writes_the_three_files_without_ocr(tmp_path, monkeypatch, capsys):
+    calls = []
+    _spy(monkeypatch, calls)
+
+    assert cham.run(tmp_path) == 0
+
+    assert "tong_chuyen 0" in capsys.readouterr().out
+    assert calls == []
+    assert (tmp_path / "cham.csv").read_text(encoding="utf-8-sig").splitlines() == [
+        "bien_so,thoi_gian,anh,ghi_chu"
+    ]
+    assert (tmp_path / "cham-tong.csv").read_text(encoding="utf-8-sig").splitlines() == [
+        "bien,anh,chuyen,anh_trung,khong_doc_duoc,gap_min_phut,gap_max_phut,gap_mean_phut"
+    ]
+    assert (tmp_path / "cham-fallback.txt").read_bytes() == b""
+
+
+def test_run_when_cham_csv_exists_keeps_the_bytes_and_returns_two(tmp_path, monkeypatch, capsys):
+    keep = "bien_so,thoi_gian,anh,ghi_chu\r\n43A-94619,17:41,43A-94619/keep.jpg,\r\n".encode()
+    (tmp_path / "cham.csv").write_bytes(keep)
+    calls = []
+    _spy(monkeypatch, calls)
+
+    assert cham.run(tmp_path) == 2
+
+    assert (tmp_path / "cham.csv").read_bytes() == keep
+    assert calls == []
+    assert "da_co" in capsys.readouterr().out
+
+
+def test_cham_source_uses_no_quantity_core_and_no_workbook_reader():
+    text = Path(cham.__file__).read_text(encoding="utf-8")
+    assert "kcs_core" not in text
+    assert "openpyxl" not in text
