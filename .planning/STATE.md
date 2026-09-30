@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-09-30 - Completed quick task 260930-pu6: culvert PDF is 233 embedded images, no text layer, do not vision the whole file
+Last activity: 2026-09-30 - Completed quick task 260930-qe1: culvert makeup guide at docs/cong-tron.md, pointed from GEMINI.md
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -487,6 +487,7 @@ None yet.
 | 260930-18u | agy đọc ảnh TimeMark, sắp xếp, phân loại, tính chuyến | 2026-09-30 | aa37d20 | [260930-18u-trong-templates-xe-may-images-29-09-26-c](./quick/260930-18u-trong-templates-xe-may-images-29-09-26-c/) |
 | 260930-jrr | kcs cham quét ảnh TimeMark, agy chỉ nhìn ảnh không đọc được | 2026-09-30 | a54e099 | [260930-jrr-h-y-code-c-c-tool-n-y-v-o-project-kcs-to](./quick/260930-jrr-h-y-code-c-c-tool-n-y-v-o-project-kcs-to/) |
 | 260930-pu6 | Đo PDF cống tròn: 233 trang ảnh, không chữ không nét | 2026-09-30 | — | [260930-pu6-c-c-ch-n-o-b-c-t-ch-c-ng-tr-n-t-n-token-](./quick/260930-pu6-c-c-ch-n-o-b-c-t-ch-c-ng-tr-n-t-n-token-/) |
+| 260930-qe1 | File md cấu tạo cống tròn, agy suy vật liệu từ đốt/móng | 2026-09-30 | 492ae48 | [260930-qe1-vi-t-file-md-c-u-t-o-v-c-ng-th-c-c-ng-tr](./quick/260930-qe1-vi-t-file-md-c-u-t-o-v-c-ng-th-c-c-ng-tr/) |
 
 ## Deferred Items
 
