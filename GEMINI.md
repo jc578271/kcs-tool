@@ -9,6 +9,7 @@ Use the named MCP servers / `uv run kcs` before reaching for ad-hoc Python.
 
 | Task | First choice |
 |------|--------------|
+| Bóc khối lượng cống tròn | Trước mọi bóc cống tròn, đọc `docs/cong-tron.md`. Số đã có thì excel-mcp, đường dẫn tuyệt đối. Không bịa m³. Hàng dưới vẫn là danh mục PDF, không phải m³. |
 | Cống tròn: danh mục từ PDF `templates/cong_tron` ra Excel | MCP `kcs` tool `pipe_catalog(source, xlsx)`, hoặc `uv run kcs pipe --catalog --source <pdf> --xlsx <new.xlsx>`. **Một lần gọi.** Không viết `scratch/inspect_*.py`, không tự lật từng trang. File ra là đường kính / lý trình / số cửa, **không phải m³**. Không bịa khối lượng bê tông. |
 | Inspect or export `.xlsx` in this repo | MCP server id `excel-mcp` — tools `get_workbook_metadata`, `read_data_from_excel`, `write_data_to_excel`, `create_workbook`. Pass **absolute Windows paths**. |
 | KCS runs, quantities, approvals, dossier | MCP server id `kcs`, or `uv run kcs` from this repo. Same `kcs_core`. Do not reimplement quantities in a side script. |
