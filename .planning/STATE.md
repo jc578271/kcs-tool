@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-09-30 - Completed quick task 260930-qe1: culvert makeup guide at docs/cong-tron.md, pointed from GEMINI.md
+Last activity: 2026-09-30 - Completed quick task 260930-qub: TimeMark cham rules moved to docs/cham-chuyen.md
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -488,6 +488,7 @@ None yet.
 | 260930-jrr | kcs cham quét ảnh TimeMark, agy chỉ nhìn ảnh không đọc được | 2026-09-30 | a54e099 | [260930-jrr-h-y-code-c-c-tool-n-y-v-o-project-kcs-to](./quick/260930-jrr-h-y-code-c-c-tool-n-y-v-o-project-kcs-to/) |
 | 260930-pu6 | Đo PDF cống tròn: 233 trang ảnh, không chữ không nét | 2026-09-30 | — | [260930-pu6-c-c-ch-n-o-b-c-t-ch-c-ng-tr-n-t-n-token-](./quick/260930-pu6-c-c-ch-n-o-b-c-t-ch-c-ng-tr-n-t-n-token-/) |
 | 260930-qe1 | File md cấu tạo cống tròn, agy suy vật liệu từ đốt/móng | 2026-09-30 | 492ae48 | [260930-qe1-vi-t-file-md-c-u-t-o-v-c-ng-th-c-c-ng-tr](./quick/260930-qe1-vi-t-file-md-c-u-t-o-v-c-ng-th-c-c-ng-tr/) |
+| 260930-qub | Tách quy tắc chấm chuyến TimeMark sang docs/cham-chuyen.md | 2026-09-30 | 2cb28df | [260930-qub-tach-quy-tac-cham-chuyen-timemark-sang-d](./quick/260930-qub-tach-quy-tac-cham-chuyen-timemark-sang-d/) |
 
 ## Deferred Items
 
