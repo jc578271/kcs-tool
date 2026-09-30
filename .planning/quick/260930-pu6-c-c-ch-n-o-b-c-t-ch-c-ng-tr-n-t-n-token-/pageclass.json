@@ -1,0 +1,57 @@
+{
+  "source_sha256": "32fbe3879be12aeeb75dc9420b5a72d446cef8b4f0e61b28d56f40c80aab597f",
+  "pages": 233,
+  "text_pages": 0,
+  "image_pages": 233,
+  "silent_pages": 0,
+  "full_raster_pages": 233,
+  "short_pages": 0,
+  "long_pages": 0,
+  "word_count_max": 0,
+  "title_rows": 0,
+  "title_examples": [],
+  "sample": [
+    {
+      "page": 1,
+      "words": 0,
+      "images": 1,
+      "drawings": 0,
+      "full_raster": true,
+      "text_prefix": "",
+      "width": 1169,
+      "height": 1653
+    },
+    {
+      "page": 51,
+      "words": 0,
+      "images": 1,
+      "drawings": 0,
+      "full_raster": true,
+      "text_prefix": "",
+      "width": 1169,
+      "height": 1653
+    },
+    {
+      "page": 117,
+      "words": 0,
+      "images": 1,
+      "drawings": 0,
+      "full_raster": true,
+      "text_prefix": "",
+      "width": 1169,
+      "height": 1653
+    },
+    {
+      "page": 233,
+      "words": 0,
+      "images": 1,
+      "drawings": 0,
+      "full_raster": true,
+      "text_prefix": "",
+      "width": 1169,
+      "height": 1653
+    }
+  ],
+  "pixels_are_metres": false,
+  "cheapest_path": "Chỉ ảnh: PyMuPDF đọc được cả chữ lẫn nét khi chúng là lớp PDF, nhưng file này không có lớp chữ và trang mẫu không có nét. Mỗi trang là một ảnh nhúng. Vision là cách đọc bản vẽ duy nhất và tốn token. Đừng xuất cả file, đừng gọi pipe --scan, đừng render lại. pipe --catalog không thấy các trang này. Điểm trang không phải mét. Không chạy OCR."
+}
