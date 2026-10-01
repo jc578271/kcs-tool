@@ -14,7 +14,9 @@ Stdout khi ghi mới: `cham.csv`, `cham-tong.csv`, `tong_chuyen`, `fallback`. S�
 
 Chỉ mở ảnh bằng vision khi đường dẫn nằm trong cham-fallback.txt. Không mở ảnh khác trong thư mục. Không đoán giờ cho ảnh chưa soi.
 
-Bốn ảnh fallback không rõ đã được soi mắt. Ba ảnh có dấu TimeMark hợp lệ (07:50, 10:56, 14:31) — tính là chuyến. Một ảnh là máy xúc, không có dấu — dòng đó vẫn `khong_doc_duoc`, không tính chuyến.
+Bốn ảnh fallback không rõ đã được soi mắt. Ba ảnh có dấu TimeMark hợp lệ (07:50, 10:56, 14:31) — agy thêm vào chuyến thật, không để riêng ở fallback. Một ảnh là máy xúc, không có dấu — dòng đó vẫn `khong_doc_duoc`, không thêm.
+
+Ảnh trong cham-fallback.txt, sau khi soi, có giờ hợp lệ thì thêm một dòng chuyến thật: cùng biển, cùng HH:MM, tính vào số chuyến và vào bảng chi tiết. Biển và HH:MM đã có thì không thêm lần nữa. Chưa soi thì không thêm, không đoán giờ. Không chạy lại `kcs cham`. Thêm vào đúng file Excel và PDF đang dùng, không tạo file mới.
 
 Bốn giờ đêm / sáng sớm là OCR đọc sai, đã sửa, không phải chuyến đêm:
 - 29H-26047: 01:41 thành 07:41
