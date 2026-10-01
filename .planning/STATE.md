@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-09-21T09:40:24.782Z"
-last_activity: 2026-09-21
+last_updated: "2026-10-01T15:15:45.249Z"
+last_activity: 2026-09-30
 last_activity_desc: Phase 13 complete
-state_head: d2992e6e86713a36f8bb499d83fb034efc0cb2ea
+state_head: ae023e4a9a6ef6f41ab26594d05b11d37b8e9c57
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-09-30 - Completed quick task 260930-qub: TimeMark cham rules moved to docs/cham-chuyen.md
+Last activity: 2026-10-01 - Completed quick task 261001-ul8: Sửa docs/cham-chuyen.md theo chỉnh sửa OCR, biển số, thời gian chạy và cột Excel/PDF
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -489,6 +489,7 @@ None yet.
 | 260930-pu6 | Đo PDF cống tròn: 233 trang ảnh, không chữ không nét | 2026-09-30 | — | [260930-pu6-c-c-ch-n-o-b-c-t-ch-c-ng-tr-n-t-n-token-](./quick/260930-pu6-c-c-ch-n-o-b-c-t-ch-c-ng-tr-n-t-n-token-/) |
 | 260930-qe1 | File md cấu tạo cống tròn, agy suy vật liệu từ đốt/móng | 2026-09-30 | 492ae48 | [260930-qe1-vi-t-file-md-c-u-t-o-v-c-ng-th-c-c-ng-tr](./quick/260930-qe1-vi-t-file-md-c-u-t-o-v-c-ng-th-c-c-ng-tr/) |
 | 260930-qub | Tách quy tắc chấm chuyến TimeMark sang docs/cham-chuyen.md | 2026-09-30 | 2cb28df | [260930-qub-tach-quy-tac-cham-chuyen-timemark-sang-d](./quick/260930-qub-tach-quy-tac-cham-chuyen-timemark-sang-d/) |
+| 261001-ul8 | Sửa docs/cham-chuyen.md theo chỉnh sửa OCR, biển số, thời gian chạy và cột Excel/PDF | 2026-10-01 | ae023e4 | [261001-ul8-update-docs-cham-chuyen-md-to-match-the-](./quick/261001-ul8-update-docs-cham-chuyen-md-to-match-the-/) |
 
 ## Deferred Items
 
