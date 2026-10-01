@@ -12,13 +12,47 @@ Stdout khi ghi mới: `cham.csv`, `cham-tong.csv`, `tong_chuyen`, `fallback`. S�
 
 ## Ảnh nào được mở
 
-Chỉ mở ảnh bằng vision khi đường dẫn nằm trong cham-fallback.txt. Những dòng đó là `khong_doc_duoc`: không có giờ, không tính là chuyến, không đoán giờ. Không mở ảnh khác trong thư mục.
+Chỉ mở ảnh bằng vision khi đường dẫn nằm trong cham-fallback.txt. Không mở ảnh khác trong thư mục. Không đoán giờ cho ảnh chưa soi.
+
+Bốn ảnh fallback không rõ đã được soi mắt. Ba ảnh có dấu TimeMark hợp lệ (07:50, 10:56, 14:31) — tính là chuyến. Một ảnh là máy xúc, không có dấu — dòng đó vẫn `khong_doc_duoc`, không tính chuyến.
+
+Bốn giờ đêm / sáng sớm là OCR đọc sai, đã sửa, không phải chuyến đêm:
+- 29H-26047: 01:41 thành 07:41
+- 89H-14628: 00:20 thành 10:20
+- 89H-14640: 00:41 thành 08:41
+- 11C-05339: 01:24 thành 07:24
 
 ## Biển và một chuyến
 
-Biển là tên thư mục. Lệnh đã chuẩn hoá 43A94619 / 43A 94619 / 11 H-00243 thành 43A-94619 / 11H-00243. Ghi chú in khác biển thư mục thì bien_lech, biển giữ của thư mục. OCR không thấy ghi chú thì không bịa biển. Chữ H đọc thành 11 hoặc 14 không phải bien_lech.
+Trong cham.csv, biển là tên thư mục. Lệnh đã chuẩn hoá 43A94619 / 43A 94619 / 11 H-00243 thành 43A-94619 / 11H-00243. Ghi chú in khác biển thư mục thì bien_lech, biển giữ của thư mục. OCR không thấy ghi chú thì không bịa biển. Chữ H đọc thành 11 hoặc 14 không phải bien_lech.
 
 Cùng biển và cùng HH:MM là một chuyến. Lệnh đã gộp. Không ghép Trước với Sau. Không đếm lại theo tên file hay EXIF.
+
+Bản xuất Excel và PDF khóa theo biển số thật, không theo tên thư mục tài xế. Cả 15 tài xế đã chuẩn về 15 biển thật.
+
+## Thời gian chạy
+
+Cột của từng chuyến. Công thức: giờ xuất bến chuyến sau trừ giờ xuất bến chuyến này.
+
+Nếu chuyến sau là buổi chiều (`>= 12:00`) và chuyến này là buổi sáng (`< 12:00`), thời gian chạy của chuyến này để trống `""` — không cộng giờ nghỉ trưa vào lúc chạy. Chuyến cuối trong ngày ghi `-`.
+
+## Excel và PDF
+
+Cùng bộ cột ở Excel và PDF.
+
+Chi tiết, đúng 4 cột: STT | Biển số | Giờ xuất bến | Thời gian chạy.
+
+Tổng hợp, đúng 5 cột: STT | Biển số | Số chuyến | Chuyến đầu | Chuyến cuối.
+
+Excel giữ kiểu công ty đã lưu: Navy #1F4E78, Highlight #D9E1F2, Arial, viền mỏng khớp mẫu.
+
+Bảng điều khiển xe gọn, nằm bên phải ở cột F và G, không chung cột với bảng chi tiết. Dropdown chọn một biển. Chọn biển thì bảng chi tiết chỉ hiện chuyến của xe đó.
+
+PDF là một file nhiều trang, chi tiết từng xe, mỗi xe vừa một trang. Đã bỏ trang cuối (đối soát ảnh fallback, trước là trang 17). PDF cố định 16 trang: trang 1 tổng hợp, trang 2–16 là 15 xe.
+
+File đang dùng, không tạo lại:
+- Excel: Tong_hop_chuyen_xe_01-10-2026.xlsx (tổng hợp 5 cột, chi tiết 4 cột, bảng điều khiển bên phải)
+- PDF: Bang_chi_tiet_lich_trinh_tung_xe_01-10-2026.pdf (16 trang, tổng hợp 5 cột, chi tiết 4 cột, đã bỏ trang fallback)
 
 ## Không làm
 
