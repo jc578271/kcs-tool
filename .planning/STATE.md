@@ -490,7 +490,7 @@ None yet.
 | 260930-qe1 | File md cấu tạo cống tròn, agy suy vật liệu từ đốt/móng | 2026-09-30 | 492ae48 | [260930-qe1-vi-t-file-md-c-u-t-o-v-c-ng-th-c-c-ng-tr](./quick/260930-qe1-vi-t-file-md-c-u-t-o-v-c-ng-th-c-c-ng-tr/) |
 | 260930-qub | Tách quy tắc chấm chuyến TimeMark sang docs/cham-chuyen.md | 2026-09-30 | 2cb28df | [260930-qub-tach-quy-tac-cham-chuyen-timemark-sang-d](./quick/260930-qub-tach-quy-tac-cham-chuyen-timemark-sang-d/) |
 | 261001-ul8 | Sửa docs/cham-chuyen.md theo chỉnh sửa OCR, biển số, thời gian chạy và cột Excel/PDF | 2026-10-01 | ae023e4 | [261001-ul8-update-docs-cham-chuyen-md-to-match-the-](./quick/261001-ul8-update-docs-cham-chuyen-md-to-match-the-/) |
-| 18 | Agy thêm chuyến fallback đã xác thực vào chuyến thật | 2026-10-01 | fe1fb42 | — |
+| 18 | Agy thêm chuyến fallback đã xác thực vào chuyến thật | 2026-10-01 | 1219276 | — |
 
 ## Deferred Items
 
