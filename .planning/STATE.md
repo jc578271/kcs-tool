@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-01T16:06:38.060Z"
+last_updated: "2026-10-01T16:19:13.526Z"
 last_activity: 2026-10-01
 last_activity_desc: Phase 13 complete
-state_head: db323167f17fc91420aaa59a6e604697151bdb8c
+state_head: bc11cd8b163a02bd6f8fe7f8e91b5ed6c35e37da
 progress:
   total_phases: 6
   completed_phases: 6
@@ -493,6 +493,7 @@ None yet.
 | 18 | Agy thêm chuyến fallback đã xác thực vào chuyến thật | 2026-10-01 | 1219276 | — |
 | 19 | Thời gian chạy: hết ca để trống, giờ Excel là Time HH:mm | 2026-10-01 | f392593 | — |
 | 20 | Sheet tổng hợp: mọi ô tính được phải là công thức | 2026-10-01 | db32316 | — |
+| 21 | Tên lái xe: lấy TimeMark, không thì tên thư mục, không đoán dấu | 2026-10-01 | bc11cd8 | — |
 
 ## Deferred Items
 
