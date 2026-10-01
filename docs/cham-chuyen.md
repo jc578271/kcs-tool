@@ -36,7 +36,15 @@ Bản xuất Excel và PDF khóa theo biển số thật, không theo tên thư 
 
 Cột của từng chuyến. Công thức: giờ xuất bến chuyến sau trừ giờ xuất bến chuyến này.
 
-Nếu chuyến sau là buổi chiều (`>= 12:00`) và chuyến này là buổi sáng (`< 12:00`), thời gian chạy của chuyến này để trống `""` — không cộng giờ nghỉ trưa vào lúc chạy. Chuyến cuối trong ngày ghi `-`.
+Giờ xuất bến và thời gian chạy là Time của Excel, format `HH:mm`. Không lưu chuỗi text. Không hiện phân số ngày. Trong ca, thời gian chạy hiện `HH:mm` (ví dụ `00:40`).
+
+Nếu chuyến này là buổi sáng (`< 12:00`) và chuyến sau là buổi chiều (`>= 12:00`), thời gian chạy của chuyến này để trống `""` — không cộng giờ nghỉ trưa. Chuyến cuối trong ngày cũng để trống `""`. Không ghi `-`. Ô trống dưới bảng để trống.
+
+Cột Giờ xuất bến là C, cột Thời gian chạy là D. Mỗi hàng dữ liệu dùng công thức sau (hàng 5 là mẫu, hàng kế là C6):
+
+`=IF(C5="","", IF(C6="","", IF(AND(C5<TIME(12,0,0), C6>=TIME(12,0,0)), "", C6-C5)))`
+
+Ô C trống thì ngắt. Hết chuyến thì ngắt. Qua trưa thì `""`. Còn lại thì trừ giờ. PDF cùng quy tắc: qua trưa và chuyến cuối là ô trống, không có dấu `-`. Áp vào đúng file đang dùng, không tạo file mới.
 
 ## Excel và PDF
 
