@@ -54,6 +54,10 @@ Chi tiết, đúng 4 cột: STT | Biển số | Giờ xuất bến | Thời gian
 
 Tổng hợp, đúng 5 cột: STT | Biển số | Số chuyến | Chuyến đầu | Chuyến cuối.
 
+Mọi ô tính được phải là công thức. Cấm dán số. Nguồn chỉ là sheet Du_Lieu_Toan_Doan (biển, giờ, ảnh) — các ô đó là giá trị. Ô chọn biển G5 là giá trị. Nhãn và tiêu đề là chữ.
+
+Tong_Hop_Theo_Bien_So đang gõ tay. Phải đổi thành công thức trỏ Du_Lieu_Toan_Doan: STT, Biển số, Số chuyến = COUNTIF theo biển, Chuyến đầu = MINIFS giờ, Chuyến cuối = MAXIFS giờ. Dòng KPI (số xe, tổng chuyến, khung giờ) cũng là công thức, không để "15 XE" hay "256 CHUYẾN" gõ sẵn. Chi_Tiet_Lich_Trinh giữ công thức. Doi_Soat_Fallback cũng vậy nếu ô đó tính được. Áp vào đúng file đang dùng, không tạo file mới.
+
 Excel giữ kiểu công ty đã lưu: Navy #1F4E78, Highlight #D9E1F2, Arial, viền mỏng khớp mẫu.
 
 Bảng điều khiển xe gọn, nằm bên phải ở cột F và G, không chung cột với bảng chi tiết. Dropdown chọn một biển. Chọn biển thì bảng chi tiết chỉ hiện chuyến của xe đó.
