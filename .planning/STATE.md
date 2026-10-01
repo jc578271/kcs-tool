@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-01T15:27:24.401Z"
+last_updated: "2026-10-01T15:59:50.354Z"
 last_activity: 2026-10-01
 last_activity_desc: Phase 13 complete
-state_head: fe1fb42d561b43c07164af455cd5cafd4d0625d5
+state_head: f39259340436abca7ad554169fdfd8ca1d290a68
 progress:
   total_phases: 6
   completed_phases: 6
@@ -491,6 +491,7 @@ None yet.
 | 260930-qub | Tách quy tắc chấm chuyến TimeMark sang docs/cham-chuyen.md | 2026-09-30 | 2cb28df | [260930-qub-tach-quy-tac-cham-chuyen-timemark-sang-d](./quick/260930-qub-tach-quy-tac-cham-chuyen-timemark-sang-d/) |
 | 261001-ul8 | Sửa docs/cham-chuyen.md theo chỉnh sửa OCR, biển số, thời gian chạy và cột Excel/PDF | 2026-10-01 | ae023e4 | [261001-ul8-update-docs-cham-chuyen-md-to-match-the-](./quick/261001-ul8-update-docs-cham-chuyen-md-to-match-the-/) |
 | 18 | Agy thêm chuyến fallback đã xác thực vào chuyến thật | 2026-10-01 | 1219276 | — |
+| 19 | Thời gian chạy: hết ca để trống, giờ Excel là Time HH:mm | 2026-10-01 | f392593 | — |
 
 ## Deferred Items
 
