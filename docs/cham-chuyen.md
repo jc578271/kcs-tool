@@ -32,6 +32,8 @@ Cùng biển và cùng HH:MM là một chuyến. Lệnh đã gộp. Không ghép
 
 Bản xuất Excel và PDF khóa theo biển số thật, không theo tên thư mục tài xế. Cả 15 tài xế đã chuẩn về 15 biển thật.
 
+Tên lái xe không đoán dấu. TimeMark có tên thì lấy đúng chuỗi đó. Không có thì dùng tên thư mục, để nguyên. Không thêm dấu, không sửa chính tả.
+
 ## Thời gian chạy
 
 Cột của từng chuyến. Công thức: giờ xuất bến chuyến sau trừ giờ xuất bến chuyến này.
