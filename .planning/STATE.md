@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-01T16:19:13.526Z"
+last_updated: "2026-10-03T16:27:44.203Z"
 last_activity: 2026-10-01
 last_activity_desc: Phase 13 complete
-state_head: bc11cd8b163a02bd6f8fe7f8e91b5ed6c35e37da
+state_head: ffdc2d373b727e80176a910cf716151dde492ac3
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-01 - Completed quick task 261001-ul8: Sửa docs/cham-chuyen.md theo chỉnh sửa OCR, biển số, thời gian chạy và cột Excel/PDF
+Last activity: 2026-10-03 - Completed quick task 261003-vwz: Thay Windows OCR trong kcs cham bằng RapidOCR cục bộ
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -494,6 +494,7 @@ None yet.
 | 19 | Thời gian chạy: hết ca để trống, giờ Excel là Time HH:mm | 2026-10-01 | f392593 | — |
 | 20 | Sheet tổng hợp: mọi ô tính được phải là công thức | 2026-10-01 | db32316 | — |
 | 21 | Tên lái xe: lấy TimeMark, không thì tên thư mục, không đoán dấu | 2026-10-01 | bc11cd8 | — |
+| 261003-vwz | Thay Windows OCR trong kcs cham bằng RapidOCR cục bộ | 2026-10-03 | ffdc2d3 | [261003-vwz-replace-windows-media-ocr-in-kcs-cham-wi](./quick/261003-vwz-replace-windows-media-ocr-in-kcs-cham-wi/) |
 
 ## Deferred Items
 
