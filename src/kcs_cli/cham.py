@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 from collections import defaultdict
@@ -49,7 +48,6 @@ _TIME = re.compile(r"(?<!\d)([01]\d|2[0-3])[:.]([0-5]\d)(?!\d)")
 
 _OUTPUTS = ("cham.csv", "cham-tong.csv", "cham-fallback.txt")
 _TONG_HEADER = "bien,anh,chuyen,anh_trung,khong_doc_duoc,gap_min_phut,gap_max_phut,gap_mean_phut"
-_BATCH = 40
 
 
 class OcrError(RuntimeError):
@@ -582,83 +580,44 @@ def _one_time(text: str) -> str:
     return seen[0] if len(seen) == 1 else ""
 
 
-# --- Windows OCR ------------------------------------------------------------
-
-_OCR_PS = r"""
-param([Parameter(Mandatory=$true)][string]$List, [Parameter(Mandatory=$true)][string]$Out)
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
-function Await($WinRtTask, $ResultType) {
-  $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
-  $netTask = $asTask.Invoke($null, @($WinRtTask))
-  $netTask.Wait(-1) | Out-Null
-  $netTask.Result
-}
-$null = [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
-$null = [Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
-$null = [Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
-$null = [Windows.Globalization.Language,Windows.Globalization,ContentType=WindowsRuntime]
-$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage((New-Object Windows.Globalization.Language -ArgumentList 'en-US'))
-if ($null -eq $engine) { [Console]::Error.WriteLine('ocr_engine_missing en-US'); exit 1 }
-$lines = New-Object System.Collections.Generic.List[string]
-foreach ($p in [System.IO.File]::ReadAllLines($List, [System.Text.Encoding]::UTF8)) {
-  if ([string]::IsNullOrWhiteSpace($p)) { continue }
-  $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($p)) ([Windows.Storage.StorageFile])
-  $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
-  $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
-  $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
-  $ocr = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
-  $stream.Dispose()
-  $text = ($ocr.Lines | ForEach-Object { $_.Text }) -join ' | '
-  $lines.Add($p + "`t" + $text)
-}
-[System.IO.File]::WriteAllLines($Out, $lines, (New-Object System.Text.UTF8Encoding $false))
-"""
-
-
 def recognize_pngs(paths) -> dict:
-    """path -> OCR text, one powershell process per batch. No path, no process."""
-    wanted = [Path(p) for p in paths]
+    """path -> OCR text. One local engine. No path, no engine."""
+    wanted = []
+    for raw in paths:
+        source = raw if isinstance(raw, str) else str(raw)
+        if source.lower().startswith(("http://", "https://")):
+            raise OcrError("refusing a URL")
+        wanted.append(Path(raw))
     if not wanted:
         return {}
-    work = Path(tempfile.mkdtemp(prefix="kcs-cham-"))
     try:
-        script = work / "ocr.ps1"
-        script.write_text(_OCR_PS, encoding="utf-8-sig")
-        found = {}
-        for start in range(0, len(wanted), _BATCH):
-            batch = wanted[start : start + _BATCH]
-            listing = work / f"paths{start}.txt"
-            listing.write_text("\n".join(str(p) for p in batch), encoding="utf-8")
-            out = work / f"out{start}.tsv"
-            try:
-                proc = subprocess.run(
-                    [
-                        "powershell.exe",
-                        "-NoProfile",
-                        "-File",
-                        str(script),
-                        "-List",
-                        str(listing),
-                        "-Out",
-                        str(out),
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=1800,
-                )
-            except (OSError, subprocess.SubprocessError) as exc:
-                raise OcrError(str(exc)) from exc
-            if proc.returncode != 0:
-                raise OcrError((proc.stderr or "").strip() or f"ocr rc {proc.returncode}")
-            for line in out.read_text(encoding="utf-8").splitlines():
-                name, _, text = line.partition("\t")
-                if name:
-                    found[Path(name)] = text
-        return found
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
+        import rapidocr
+        from rapidocr import RapidOCR
+    except ImportError as exc:
+        raise OcrError(str(exc)) from exc
+    models = Path(rapidocr.__file__).resolve().parent / "models"
+    try:
+        engine = RapidOCR(
+            params={
+                "Det.model_path": str(models / "PP-OCRv6_det_small.onnx"),
+                "Rec.model_path": str(models / "PP-OCRv6_rec_small.onnx"),
+                "Cls.model_path": str(models / "ch_ppocr_mobile_v2.0_cls_mobile.onnx"),
+            }
+        )
+    except Exception as exc:
+        raise OcrError(str(exc)) from exc
+    found = {}
+    for path in wanted:
+        local = str(path)
+        if local.lower().startswith(("http://", "https://")):
+            raise OcrError("refusing a URL")
+        try:
+            result = engine(local)
+        except Exception as exc:
+            raise OcrError(str(exc)) from exc
+        txts = () if result is None or not getattr(result, "txts", None) else result.txts
+        found[path] = " | ".join(txts)
+    return found
 
 
 # --- one day ----------------------------------------------------------------

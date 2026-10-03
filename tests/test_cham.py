@@ -158,3 +158,17 @@ def test_cham_source_uses_no_quantity_core_and_no_workbook_reader():
     text = Path(cham.__file__).read_text(encoding="utf-8")
     assert "kcs_core" not in text
     assert "openpyxl" not in text
+
+
+def test_recognize_pngs_empty_does_not_import_rapidocr(monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def blocked(name, *args, **kwargs):
+        if name == "rapidocr" or name.startswith("rapidocr."):
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", blocked)
+    assert cham.recognize_pngs([]) == {}
