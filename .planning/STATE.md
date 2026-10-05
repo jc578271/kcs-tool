@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-05T18:29:34.655Z"
+last_updated: "2026-10-05T18:57:29.336Z"
 last_activity: 2026-10-06
 last_activity_desc: Phase 13 complete
-state_head: e2db9ba1e763fc60c2140f657adb399fc08432f7
+state_head: 3fb91a2900962d561c2d646437d5bf4e8bbbdd60
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-06 - Quick task 261006-1pa: cham OCR skips det, keeps crops in RAM, rec batch 16
+Last activity: 2026-10-06 - Quick task 261006-2da: cham OCR classifies every crop; det only when a photo has no time
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -498,6 +498,7 @@ None yet.
 | 261005-x2g | Bật CUDA GPU cho RapidOCR trong kcs cham thay CPUExecutionProvider | 2026-10-05 | 0fa1904 | [261005-x2g-b-t-cuda-gpu-cho-rapidocr-trong-kcs-cham](./quick/261005-x2g-b-t-cuda-gpu-cho-rapidocr-trong-kcs-cham/) |
 | 261006-0vu | Vector hóa _clock_pixmap và _mask_pixmap bằng NumPy, bỏ vòng lặp pixel Python | 2026-10-05 | b837d35 | [261006-0vu-vector-h-a-clock-pixmap-v-mask-pixmap-b-](./quick/261006-0vu-vector-h-a-clock-pixmap-v-mask-pixmap-b-/) |
 | 261006-1pa | Cham OCR: bỏ Det trên dải cắt, truyền NumPy trong RAM, suy luận theo lô GPU | 2026-10-05 | e2db9ba | [261006-1pa-cham-ocr-b-det-tr-n-d-i-c-t-truy-n-numpy](./quick/261006-1pa-cham-ocr-b-det-tr-n-d-i-c-t-truy-n-numpy/) |
+| 261006-2da | Cham OCR: cls trước text_rec; det chỉ khi ảnh chưa ra giờ | 2026-10-05 | 3fb91a2 | [261006-2da-cham-ocr-cls-tr-c-text-rec-det-ch-khi-nh](./quick/261006-2da-cham-ocr-cls-tr-c-text-rec-det-ch-khi-nh/) |
 
 ## Deferred Items
 
