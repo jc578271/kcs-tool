@@ -178,6 +178,15 @@ def test_recognize_pngs_empty_does_not_import_rapidocr(monkeypatch):
     assert cham.recognize_pngs([]) == []
 
 
+def test_recognize_pngs_refuses_a_str_or_path_before_the_engine():
+    for crop in ("one.png", Path("one.png")):
+        try:
+            cham.recognize_pngs([crop])
+        except cham.OcrError:
+            continue
+        raise AssertionError(f"{crop!r} did not raise OcrError")
+
+
 def _fake_rapidocr(
     monkeypatch, tmp_path, calls, raise_on_cuda=False, texts=("07:01",), rec=None
 ):
@@ -264,6 +273,27 @@ def test_recognize_pngs_rebuilds_on_cpu_when_cuda_init_fails(
     assert calls[1]["EngineConfig.onnxruntime.use_cuda"] is False
     assert "RapidOCR CPUExecutionProvider (CUDA init failed)" in capsys.readouterr().err
     assert got == ["07:01"]
+
+
+def test_recognize_pngs_batches_once_and_keeps_order(monkeypatch, tmp_path):
+    import onnxruntime
+
+    calls, rec = [], []
+    _fake_rapidocr(monkeypatch, tmp_path, calls, texts=("aa", "bb"), rec=rec)
+    monkeypatch.setattr(
+        onnxruntime, "get_available_providers", lambda: ["CPUExecutionProvider"]
+    )
+    first = np.zeros((8, 8, 3), dtype=np.uint8)
+    second = np.full((10, 6, 3), 9, dtype=np.uint8)
+
+    got = cham.recognize_pngs([first, second])
+
+    assert len(rec) == 1
+    assert rec[0].return_word_box is False
+    assert len(rec[0].img) == 2
+    assert all(isinstance(img, np.ndarray) for img in rec[0].img)
+    assert calls[0]["Rec.rec_batch_num"] == 16
+    assert got == ["aa", "bb"]
 
 
 # --- the two pixmap masks against synthetic samples -------------------------
@@ -501,3 +531,10 @@ def test_pixmap_masks_match_the_predicate_oracles(monkeypatch):
 
     assert got is not None
     assert bytes(got.samples) == _oracle_mask(samples, width, height, channels)
+
+
+def test_bgr_helper_reverses_channels_into_an_owned_array():
+    got = cham._bgr(_StubPix(2, 1, bytes([1, 2, 3, 4, 5, 6])))
+
+    assert got.flags["C_CONTIGUOUS"]
+    assert got.tolist() == [[[3, 2, 1], [6, 5, 4]]]
