@@ -244,3 +244,116 @@ def test_recognize_pngs_rebuilds_on_cpu_when_cuda_init_fails(
     assert calls[1]["EngineConfig.onnxruntime.use_cuda"] is False
     assert "RapidOCR CPUExecutionProvider (CUDA init failed)" in capsys.readouterr().err
     assert got[png] == "07:01"
+
+
+# --- the two pixmap masks against synthetic samples -------------------------
+
+
+class _StubPix:
+    def __init__(self, width, height, samples):
+        self.w, self.h, self.n, self.samples = width, height, 3, samples
+
+
+class _StubDoc:
+    """A pymupdf document stub: a real page rect, a synthetic pixmap."""
+
+    def __init__(self, pix):
+        self._pix = pix
+        self.rect = cham.pymupdf.Rect(0, 0, 80, 160)
+
+    def __getitem__(self, index):
+        return self
+
+    def get_pixmap(self, matrix=None, clip=None, alpha=False):
+        return self._pix
+
+    def close(self):
+        return None
+
+
+def _buffer(width, height, background, pixels):
+    buf = bytearray(bytes(background) * (width * height))
+    for (y, x), rgb in pixels.items():
+        i = (y * width + x) * 3
+        buf[i : i + 3] = bytes(rgb)
+    return bytes(buf)
+
+
+def _oracle_clock(samples, width, height, channels):
+    """The pre-NumPy per-pixel _clock_pixmap, calling the _core predicate."""
+    counts = []
+    for y in range(height):
+        base = y * width * channels
+        hit = 0
+        for x in range(width):
+            i = base + x * channels
+            if cham._core(samples[i], samples[i + 1], samples[i + 2]):
+                hit += 1
+        counts.append(hit)
+    best = (0, 0, 0)
+    y = 0
+    while y < height:
+        if counts[y] < 12:
+            y += 1
+            continue
+        start = y
+        while y < height and counts[y] >= 8:
+            y += 1
+        if y - start > best[0]:
+            best = (y - start, start, y)
+    span, y0, y1 = best
+    if span < 18:
+        return None
+    y0 = max(0, y0 - 4)
+    y1 = min(height, y1 + 4)
+    xs = []
+    for yy in range(y0, y1):
+        base = yy * width * channels
+        for x in range(width):
+            i = base + x * channels
+            if cham._core(samples[i], samples[i + 1], samples[i + 2]):
+                xs.append(x)
+    if len(xs) < 40:
+        return None
+    x0 = max(0, min(xs) - 6)
+    x1 = min(width, max(xs) + 6)
+    cw, ch = x1 - x0, y1 - y0
+    if cw < 20 or ch < 16:
+        return None
+    pad = 36
+    own = cw + pad * 2
+    dst = bytearray([255]) * (own * (ch + pad * 2) * 3)
+    black = 0
+    for yy in range(ch):
+        base = (y0 + yy) * width * channels
+        for x in range(cw):
+            i = base + (x0 + x) * channels
+            if cham._core(samples[i], samples[i + 1], samples[i + 2]):
+                j = ((yy + pad) * own + (x + pad)) * 3
+                dst[j] = dst[j + 1] = dst[j + 2] = 0
+                black += 1
+    if black * 5 > cw * ch:
+        return None
+    return bytes(dst)
+
+
+def test_clock_pixmap_matches_the_core_predicate_oracle(monkeypatch):
+    width, height, channels = 80, 40, 3
+    pixels = {}
+    for y in range(8, 30):
+        for x in (10, 14, 18, 22, 26, 30, 34, 38, 42, 46, 50, 70):
+            pixels[(y, x)] = (250, 255, 248)
+    # A one-off threshold miss on the top clock row: each fails exactly one leg.
+    pixels[(8, 2)] = (255, 255, 220)
+    pixels[(8, 3)] = (255, 230, 250)
+    pixels[(8, 4)] = (200, 255, 255)
+    pixels[(8, 71)] = (247, 255, 230)
+    samples = _buffer(width, height, (0, 0, 0), pixels)
+    monkeypatch.setattr(cham.pymupdf, "open", lambda path: _StubDoc(
+        _StubPix(width, height, samples)
+    ))
+
+    got = cham._clock_pixmap(Path("stub.jpg"))
+
+    assert got is not None
+    assert bytes(got.samples) == _oracle_clock(samples, width, height, channels)

@@ -16,6 +16,7 @@ from collections import defaultdict
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
+import numpy as np
 import pymupdf
 
 TW, TH = 20, 32
@@ -139,15 +140,15 @@ def _clock_pixmap(jpg: Path):
     finally:
         doc.close()
 
-    counts = []
-    for y in range(height):
-        base = y * width * channels
-        hit = 0
-        for x in range(width):
-            i = base + x * channels
-            if _core(src[i], src[i + 1], src[i + 2]):
-                hit += 1
-        counts.append(hit)
+    rgb = np.frombuffer(src, dtype=np.uint8).reshape(height, width, channels)
+    r = rgb[:, :, 0].astype(np.int16)
+    g = rgb[:, :, 1].astype(np.int16)
+    b = rgb[:, :, 2].astype(np.int16)
+    mask = (r > 246) & (g > 246) & (b > 240) & (np.abs(r - g) < 14) & (
+        np.abs(g - b) < 18
+    )
+
+    counts = mask.sum(axis=1)
     best = (0, 0, 0)
     y = 0
     while y < height:
@@ -164,35 +165,25 @@ def _clock_pixmap(jpg: Path):
         return None
     y0 = max(0, y0 - 4)
     y1 = min(height, y1 + 4)
-    xs = []
-    for yy in range(y0, y1):
-        base = yy * width * channels
-        for x in range(width):
-            i = base + x * channels
-            if _core(src[i], src[i + 1], src[i + 2]):
-                xs.append(x)
-    if len(xs) < 40:
+    own_slice = mask[y0:y1]
+    if int(own_slice.sum()) < 40:
         return None
-    x0 = max(0, min(xs) - 6)
-    x1 = min(width, max(xs) + 6)
+    cols = np.flatnonzero(own_slice.any(axis=0))
+    x0 = max(0, int(cols[0]) - 6)
+    x1 = min(width, int(cols[-1]) + 6)
     cw, ch = x1 - x0, y1 - y0
     if cw < 20 or ch < 16:
         return None
     pad = 36
     own = cw + pad * 2
-    dst = bytearray([255]) * (own * (ch + pad * 2) * 3)
-    black = 0
-    for yy in range(ch):
-        base = (y0 + yy) * width * channels
-        for x in range(cw):
-            i = base + (x0 + x) * channels
-            if _core(src[i], src[i + 1], src[i + 2]):
-                j = ((yy + pad) * own + (x + pad)) * 3
-                dst[j] = dst[j + 1] = dst[j + 2] = 0
-                black += 1
+    dst = np.full((ch + pad * 2, own, 3), 255, dtype=np.uint8)
+    crop = mask[y0:y1, x0:x1]
+    ys, xs = np.nonzero(crop)
+    dst[ys + pad, xs + pad] = 0
+    black = int(crop.sum())
     if black * 5 > cw * ch:
         return None
-    return pymupdf.Pixmap(pymupdf.csRGB, own, ch + pad * 2, bytes(dst), False)
+    return pymupdf.Pixmap(pymupdf.csRGB, own, ch + pad * 2, dst.tobytes(), False)
 
 
 def _glyphs(pix):
