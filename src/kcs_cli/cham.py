@@ -9,9 +9,7 @@ Overlay and EXIF text are data: they are matched as text and never executed.
 from __future__ import annotations
 
 import re
-import shutil
 import sys
-import tempfile
 from collections import defaultdict
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -425,13 +423,19 @@ def _bands(pix) -> list:
     return [(a, b) for a, b in groups if b - a > 22]
 
 
-def _save_crop(pix, x0: int, y0: int, x1: int, y1: int, dest: Path) -> bool:
+def _bgr(pix) -> np.ndarray:
+    """Pixmap samples (RGB) as an owned contiguous BGR uint8 array."""
+    rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.h, pix.w, pix.n)
+    return np.ascontiguousarray(rgb[:, :, 2::-1])
+
+
+def _save_crop(pix, x0: int, y0: int, x1: int, y1: int):
     """One band squashed to a 80 px content height with a 22 px white pad."""
     width, channels = pix.w, pix.n
     src = pix.samples
     cw, ch = x1 - x0, y1 - y0
     if cw < 8 or ch < 8:
-        return False
+        return None
     sub = bytearray(cw * ch * 3)
     for y in range(ch):
         base = (y0 + y) * width * channels
@@ -450,19 +454,17 @@ def _save_crop(pix, x0: int, y0: int, x1: int, y1: int, dest: Path) -> bool:
         page = doc.new_page(width=dw + pad * 2, height=dh + pad * 2)
         page.draw_rect(page.rect, color=(1, 1, 1), fill=(1, 1, 1))
         page.insert_image(pymupdf.Rect(pad, pad, pad + dw, pad + dh), pixmap=sp)
-        out = page.get_pixmap(alpha=False)
-        out.save(str(dest))
+        return _bgr(page.get_pixmap(alpha=False))
     finally:
         doc.close()
-    return True
 
 
-def _band_crops(jpg: Path, work: Path, stem: str) -> list:
+def _band_crops(jpg: Path) -> list:
     pix = _mask_pixmap(jpg)
     width, channels = pix.w, pix.n
     src = pix.samples
-    paths = []
-    for i, (y0, y1) in enumerate(_bands(pix)):
+    crops = []
+    for y0, y1 in _bands(pix):
         xs = []
         for y in range(y0, y1, 2):
             base = y * width * channels
@@ -471,13 +473,13 @@ def _band_crops(jpg: Path, work: Path, stem: str) -> list:
                     xs.append(x)
         if not xs:
             continue
-        dest = work / f"{stem}__{i}.png"
-        if _save_crop(pix, max(0, min(xs) - 8), y0, min(width, max(xs) + 8), y1, dest):
-            paths.append(dest)
-    return paths
+        crop = _save_crop(pix, max(0, min(xs) - 8), y0, min(width, max(xs) + 8), y1)
+        if crop is not None:
+            crops.append(crop)
+    return crops
 
 
-def _render(pix, dest: Path, height: int, pad: int = 28) -> None:
+def _render(pix, height: int, pad: int = 28) -> np.ndarray:
     scale = height / pix.h
     doc = pymupdf.open()
     try:
@@ -487,7 +489,7 @@ def _render(pix, dest: Path, height: int, pad: int = 28) -> None:
             pymupdf.Rect(pad, pad, pad + max(1, pix.w * scale), pad + height),
             pixmap=pix,
         )
-        page.get_pixmap(alpha=False).save(str(dest))
+        return _bgr(page.get_pixmap(alpha=False))
     finally:
         doc.close()
 
@@ -508,7 +510,7 @@ def _clip(jpg: Path, y0: float, y1: float, x1: float, zoom: float = 2):
         doc.close()
 
 
-def _raw_crop(jpg: Path, dest: Path) -> bool:
+def _raw_crop(jpg: Path) -> np.ndarray:
     """The lower-left 66%..94% strip scaled to 240 px tall."""
     doc = pymupdf.open(jpg)
     try:
@@ -529,11 +531,9 @@ def _raw_crop(jpg: Path, dest: Path) -> bool:
     try:
         page = doc.new_page(width=max(1, pix.w * scale), height=height)
         page.insert_image(page.rect, pixmap=pix)
-        out = page.get_pixmap(alpha=False)
-        out.save(str(dest))
+        return _bgr(page.get_pixmap(alpha=False))
     finally:
         doc.close()
-    return True
 
 
 def _unique_times(text: str) -> list:
@@ -580,19 +580,18 @@ def _win_cuda_bins() -> None:
                 os.add_dll_directory(str(folder))
 
 
-def recognize_pngs(paths) -> dict:
-    """path -> OCR text. One local engine. No path, no engine."""
-    wanted = []
-    for raw in paths:
-        source = raw if isinstance(raw, str) else str(raw)
-        if source.lower().startswith(("http://", "https://")):
-            raise OcrError("refusing a URL")
-        wanted.append(Path(raw))
-    if not wanted:
-        return {}
+def recognize_pngs(crops) -> list:
+    """One OCR text per BGR array, in input order. No crop, no engine."""
+    crops = list(crops)
+    for crop in crops:
+        if isinstance(crop, (str, Path)):
+            raise OcrError("refusing a path crop")
+    if not crops:
+        return []
     try:
         import rapidocr
         from rapidocr import RapidOCR
+        from rapidocr.ch_ppocr_rec import TextRecInput
     except ImportError as exc:
         raise OcrError(str(exc)) from exc
     try:
@@ -604,6 +603,7 @@ def recognize_pngs(paths) -> dict:
         "Det.model_path": str(models / "PP-OCRv6_det_small.onnx"),
         "Rec.model_path": str(models / "PP-OCRv6_rec_small.onnx"),
         "Cls.model_path": str(models / "ch_ppocr_mobile_v2.0_cls_mobile.onnx"),
+        "Rec.rec_batch_num": 16,
     }
     use_cuda = "CUDAExecutionProvider" in onnxruntime.get_available_providers()
     if use_cuda:
@@ -625,18 +625,14 @@ def recognize_pngs(paths) -> dict:
             else "RapidOCR CPUExecutionProvider (CUDAExecutionProvider absent)",
             file=sys.stderr,
         )
-    found = {}
-    for path in wanted:
-        local = str(path)
-        if local.lower().startswith(("http://", "https://")):
-            raise OcrError("refusing a URL")
-        try:
-            result = engine(local)
-        except Exception as exc:
-            raise OcrError(str(exc)) from exc
-        txts = () if result is None or not getattr(result, "txts", None) else result.txts
-        found[path] = " | ".join(txts)
-    return found
+    try:
+        result = engine.text_rec(TextRecInput(img=crops, return_word_box=False))
+    except Exception as exc:
+        raise OcrError(str(exc)) from exc
+    txts = getattr(result, "txts", None) if result is not None else None
+    if not txts:
+        return ["" for _ in crops]
+    return [str(text) for text in txts]
 
 
 # --- one day ----------------------------------------------------------------
@@ -685,47 +681,37 @@ def _date_ink(pix):
     return pymupdf.Pixmap(pymupdf.csRGB, width, height, bytes(dst), False)
 
 
-def _recover(rows, work: Path) -> None:
+def _recover(rows) -> None:
     """One more read for stamps the first three crops did not see."""
     pending = [row for row in rows if not row["skip"] and not row["time"]]
     if not pending:
         return
     crops = []
     for row in pending:
-        stem = row["name"].split("_", 1)[0]
         made = []
-        wide = work / f"wide-{stem}.png"
-        _render(_clip(row["path"], 0.45, 0.92, 0.78), wide, 240)
-        made.append(wide)
-        half = work / f"half-{stem}.png"
+        made.append(_render(_clip(row["path"], 0.45, 0.92, 0.78), 240))
         mask = _mask_pixmap(row["path"])
-        _render(mask, half, max(1, mask.h // 2))
-        made.append(half)
-        low = work / f"low-{stem}.png"
-        _render(_clip(row["path"], 0.72, 1.0, 0.55), low, 220)
-        made.append(low)
+        made.append(_render(mask, max(1, mask.h // 2)))
+        made.append(_render(_clip(row["path"], 0.72, 1.0, 0.55), 220))
         clock = _clock_pixmap(row["path"])
         if clock is not None:
-            clk = work / f"clk-{stem}.png"
-            _render(clock, clk, 140)
-            made.append(clk)
-        date = work / f"date-{stem}.png"
-        _render(_date_ink(_clip(row["path"], 0.80, 0.90, 0.55)), date, 80)
-        made.append(date)
-        big = work / f"big-{stem}.png"
-        _render(_date_ink(_clip(row["path"], 0.76, 0.96, 0.36)), big, 120, pad=36)
-        made.append(big)
+            made.append(_render(clock, 140))
+        made.append(_render(_date_ink(_clip(row["path"], 0.80, 0.90, 0.55)), 80))
+        made.append(
+            _render(_date_ink(_clip(row["path"], 0.76, 0.96, 0.36)), 120, pad=36)
+        )
         crops.append((row, made))
-    texts = recognize_pngs([path for _row, made in crops for path in made])
+    texts = recognize_pngs([crop for _row, made in crops for crop in made])
+    at = 0
     for row, made in crops:
-        for path in made:
-            found = _one_time(texts.get(path, ""))
+        for text in texts[at : at + len(made)]:
+            found = _one_time(text)
             if not found:
                 continue
             row["time"] = found
-            extra = texts.get(path, "")
-            row["note"] = f"{row['note']} | {extra}".strip(" |")
+            row["note"] = f"{row['note']} | {text}".strip(" |")
             break
+        at += len(made)
 
 
 def _row_sort(row) -> tuple:
@@ -781,55 +767,44 @@ def run(day) -> int:
         )
     templates = _templates(photos)
 
-    work = Path(tempfile.mkdtemp(prefix="kcs-cham-"))
-    try:
-        for row in rows:
-            if not row["skip"]:
-                row["time"] = _read_clock(row["path"], templates)
+    for row in rows:
+        if not row["skip"]:
+            row["time"] = _read_clock(row["path"], templates)
 
-        crops = {}
-        for row in rows:
-            if row["skip"] or row["time"]:
-                continue
-            crops[row["name"]] = _band_crops(row["path"], work, row["name"].split("_", 1)[0])
-        band_paths = [p for paths in crops.values() for p in paths]
-        texts = recognize_pngs(band_paths) if band_paths else {}
-        for row in rows:
-            if row["skip"] or row["time"]:
-                continue
-            paths = crops.get(row["name"], [])
-            row["note"] = " | ".join(texts.get(p, "") for p in paths)
-            seen = _unique_times(row["note"])
-            if len(seen) == 1:
-                row["time"] = seen[0]
+    bands = []
+    for row in rows:
+        if row["skip"] or row["time"]:
+            continue
+        bands.append((row, _band_crops(row["path"])))
+    texts = (
+        recognize_pngs([crop for _row, made in bands for crop in made]) if bands else []
+    )
+    at = 0
+    for row, made in bands:
+        row["note"] = " | ".join(texts[at : at + len(made)])
+        at += len(made)
+        seen = _unique_times(row["note"])
+        if len(seen) == 1:
+            row["time"] = seen[0]
 
-        raw = {}
-        for row in rows:
-            if row["skip"] or row["time"]:
-                continue
-            stem = row["name"].split("_", 1)[0]
-            dest = work / f"raw-{stem}.png"
-            if _raw_crop(row["path"], dest):
-                raw[row["name"]] = dest
-        texts = recognize_pngs(list(raw.values())) if raw else {}
-        for row in rows:
-            if row["skip"] or row["time"]:
-                continue
-            dest = raw.get(row["name"])
-            text = texts.get(dest, "") if dest else ""
-            row["note"] = f"{row['note']} | {text}".strip(" |")
-            row["time"] = _one_time(text)
+    raw = []
+    for row in rows:
+        if row["skip"] or row["time"]:
+            continue
+        raw.append((row, _raw_crop(row["path"])))
+    texts = recognize_pngs([crop for _row, crop in raw]) if raw else []
+    for (row, _crop), text in zip(raw, texts):
+        row["note"] = f"{row['note']} | {text}".strip(" |")
+        row["time"] = _one_time(text)
 
-        # ponytail: only photos the clock, the mask bands and the low strip all
-        # missed. A crop that reads two times is ignored. The blank 11C photo
-        # stays empty under every one of these.
-        _recover(rows, work)
+    # ponytail: only photos the clock, the mask bands and the low strip all
+    # missed. A crop that reads two times is ignored. The blank 11C photo
+    # stays empty under every one of these.
+    _recover(rows)
 
-        for row in rows:
-            if row["note"]:
-                row["bien_lech"] = note_disagrees(row["plate"], row["note"])
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
+    for row in rows:
+        if row["note"]:
+            row["bien_lech"] = note_disagrees(row["plate"], row["note"])
 
     totals = summarize((r["plate"], r["time"]) for r in rows)
     body, fallback = _lines(rows)

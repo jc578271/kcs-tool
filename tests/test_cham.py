@@ -4,6 +4,8 @@ import sys
 import types
 from pathlib import Path
 
+import numpy as np
+
 from kcs_cli import cham
 from kcs_cli import main as cli_main
 
@@ -31,9 +33,9 @@ EYE_STEMS = {
 
 
 def _spy(monkeypatch, calls):
-    def fake(paths):
-        calls.append(list(paths))
-        return {}
+    def fake(crops):
+        calls.append(list(crops))
+        return []
 
     monkeypatch.setattr(cham, "recognize_pngs", fake)
 
@@ -173,17 +175,26 @@ def test_recognize_pngs_empty_does_not_import_rapidocr(monkeypatch):
         return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", blocked)
-    assert cham.recognize_pngs([]) == {}
+    assert cham.recognize_pngs([]) == []
 
 
-def _fake_rapidocr(monkeypatch, tmp_path, calls, raise_on_cuda=False):
-    """A fake rapidocr package whose RapidOCR records params and reads one time."""
+def _fake_rapidocr(
+    monkeypatch, tmp_path, calls, raise_on_cuda=False, texts=("07:01",), rec=None
+):
+    """A fake rapidocr package whose RapidOCR records params and text_rec batches."""
     package = tmp_path / "fakepkg"
     (package / "models").mkdir(parents=True, exist_ok=True)
     (package / "__init__.py").write_text("", encoding="utf-8")
+    seen = [] if rec is None else rec
 
     class FakeResult:
-        txts = ("07:01",)
+        def __init__(self, txts):
+            self.txts = txts
+
+    class TextRecInput:
+        def __init__(self, img=None, return_word_box=False):
+            self.img = img
+            self.return_word_box = return_word_box
 
     class FakeRapidOCR:
         def __init__(self, params=None):
@@ -191,13 +202,24 @@ def _fake_rapidocr(monkeypatch, tmp_path, calls, raise_on_cuda=False):
             if raise_on_cuda and (params or {}).get("EngineConfig.onnxruntime.use_cuda"):
                 raise RuntimeError("no cuda")
 
-        def __call__(self, path):
-            return FakeResult()
+        def __call__(self, img):
+            raise AssertionError("the engine object must not be called")
+
+        def text_rec(self, args):
+            seen.append(args)
+            batch = list(args.img)
+            txts = tuple(texts)
+            if len(txts) == 1:
+                txts = txts * len(batch)
+            return FakeResult(txts)
 
     module = types.ModuleType("rapidocr")
     module.__file__ = str(package / "__init__.py")
     module.RapidOCR = FakeRapidOCR
     monkeypatch.setitem(sys.modules, "rapidocr", module)
+    rec_module = types.ModuleType("rapidocr.ch_ppocr_rec")
+    rec_module.TextRecInput = TextRecInput
+    monkeypatch.setitem(sys.modules, "rapidocr.ch_ppocr_rec", rec_module)
 
 
 def test_recognize_pngs_uses_cpu_and_says_so_when_cuda_is_absent(
@@ -210,16 +232,15 @@ def test_recognize_pngs_uses_cpu_and_says_so_when_cuda_is_absent(
     monkeypatch.setattr(
         onnxruntime, "get_available_providers", lambda: ["CPUExecutionProvider"]
     )
-    png = tmp_path / "one.png"
-    png.write_bytes(b"")
+    img = np.zeros((8, 8, 3), dtype=np.uint8)
 
-    got = cham.recognize_pngs([png])
+    got = cham.recognize_pngs([img])
 
     assert calls[0]["EngineConfig.onnxruntime.use_cuda"] is False
     assert "RapidOCR CPUExecutionProvider (CUDAExecutionProvider absent)" in (
         capsys.readouterr().err
     )
-    assert got[png] == "07:01"
+    assert got == ["07:01"]
 
 
 def test_recognize_pngs_rebuilds_on_cpu_when_cuda_init_fails(
@@ -234,16 +255,15 @@ def test_recognize_pngs_rebuilds_on_cpu_when_cuda_init_fails(
         "get_available_providers",
         lambda: ["CUDAExecutionProvider", "CPUExecutionProvider"],
     )
-    png = tmp_path / "one.png"
-    png.write_bytes(b"")
+    img = np.zeros((8, 8, 3), dtype=np.uint8)
 
-    got = cham.recognize_pngs([png])
+    got = cham.recognize_pngs([img])
 
     assert len(calls) == 2
     assert calls[0]["EngineConfig.onnxruntime.use_cuda"] is True
     assert calls[1]["EngineConfig.onnxruntime.use_cuda"] is False
     assert "RapidOCR CPUExecutionProvider (CUDA init failed)" in capsys.readouterr().err
-    assert got[png] == "07:01"
+    assert got == ["07:01"]
 
 
 # --- the two pixmap masks against synthetic samples -------------------------
