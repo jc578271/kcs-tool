@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-06 - Quick task 261005-x2g incomplete: CUDA flag and optional extra landed; GPU session failed (missing cublasLt64_12.dll / CUDA 12 + cuDNN 9)
+Last activity: 2026-10-06 - Quick task 261005-x2g: cham OCR uses CUDAExecutionProvider on this machine
 
 Progress: [██████████] 100% (milestone v1.1)
 

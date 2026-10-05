@@ -19,14 +19,33 @@ kcs = "kcs_cli.main:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "ruff>=0.16"]
-cuda = ["onnxruntime-gpu>=1.21.1,<1.24"]
+cuda = [
+    "onnxruntime-gpu>=1.21.1,<1.24",
+    "nvidia-cublas-cu12>=12.4,<13",
+    "nvidia-cudnn-cu12>=9,<10",
+    "nvidia-cufft-cu12>=11,<12",
+    "nvidia-cuda-runtime-cu12>=12.4,<13",
+    "nvidia-curand-cu12>=10,<11",
+]
 
 [dependency-groups]
 cpu = ["onnxruntime>=1.21.1,<1.24"]
+# ponytail: default so `uv run kcs cham` keeps the GPU wheels; cpu group is the opt-out
+gpu = [
+    "onnxruntime-gpu>=1.21.1,<1.24",
+    "nvidia-cublas-cu12>=12.4,<13",
+    "nvidia-cudnn-cu12>=9,<10",
+    "nvidia-cufft-cu12>=11,<12",
+    "nvidia-cuda-runtime-cu12>=12.4,<13",
+    "nvidia-curand-cu12>=10,<11",
+]
 
 [tool.uv]
-default-groups = ["cpu"]
-conflicts = [[{ group = "cpu" }, { extra = "cuda" }]]
+default-groups = ["gpu"]
+conflicts = [
+    [{ group = "cpu" }, { group = "gpu" }],
+    [{ group = "cpu" }, { extra = "cuda" }],
+]
 
 [build-system]
 requires = ["hatchling"]

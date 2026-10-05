@@ -3,7 +3,7 @@ phase: 261005-x2g
 plan: 01
 subsystem: kcs_cli.cham (TimeMark OCR) + packaging
 tags: [ocr, rapidocr, onnxruntime, cuda, packaging, quick-task]
-status: incomplete
+status: complete
 requires:
   - rapidocr>=3.9.2,<3.10 (packaged ONNX models)
   - onnxruntime (default, CPU wheel via dependency-group cpu)
@@ -34,8 +34,9 @@ key-files:
 decisions:
   - "use_cuda is true only when CUDAExecutionProvider is in get_available_providers(); AzureExecutionProvider is ignored"
   - "a raising CUDA construct rebuilds once on CPU and prints one line; OcrError only if the CPU construct also raises"
-  - "onnxruntime moved from project.dependencies into dependency-group cpu so a plain uv sync still installs the CPU wheel"
-  - "the cuda extra is declared even though this machine cannot load it: the config is correct and inert by default"
+  - "onnxruntime CPU wheel stays in dependency-group cpu; default group is gpu"
+  - "gpu dependency-group is the default so uv run keeps CUDA; cpu group is the opt-out"
+  - "Windows: _win_cuda_bins adds pip nvidia wheel bin dirs before the CUDA construct. Proved 2026-10-06: cls onnx session providers start with CUDAExecutionProvider"
 metrics:
   duration: "~35 min"
   completed: "2026-10-05"
@@ -52,16 +53,14 @@ actuals:
 
 # Quick Task 261005-x2g: Bật CUDA GPU cho RapidOCR trong kcs cham — Summary
 
-`recognize_pngs` now selects CUDAExecutionProvider from the installed onnxruntime and falls back to
-one CPU rebuild with a single stderr line; the packaging half declares an opt-in `cuda` extra but
-the local GPU proof FAILED because this machine has no CUDA 12 runtime DLL.
+`recognize_pngs` selects CUDAExecutionProvider when the GPU wheel lists it, and falls back to one CPU rebuild. On this machine the cls model session reports CUDAExecutionProvider first (2026-10-06) after the pip CUDA runtime wheels are on the DLL search path.
 
 ## Tasks
 
 | # | Task | Status | Commit |
 |---|------|--------|--------|
 | 1 | Select CUDA inside recognize_pngs, else the current CPU path | done | `3cc2de0` |
-| 2 | Optional CUDA wheel, CPU wheel stays the default | BLOCKED (config done, GPU proof failed) | `0fa1904` |
+| 2 | CUDA runtime wheels and Windows DLL path | done | (this follow-up) |
 
 ## Task 1 — provider choice and CPU fallback (done)
 

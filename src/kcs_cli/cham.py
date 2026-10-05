@@ -580,6 +580,30 @@ def _one_time(text: str) -> str:
     return seen[0] if len(seen) == 1 else ""
 
 
+def _win_cuda_bins() -> None:
+    """Windows only: pip nvidia wheels keep CUDA DLLs off PATH."""
+    if sys.platform != "win32":
+        return
+    import importlib.util
+    import os
+
+    for name in (
+        "nvidia.cublas",
+        "nvidia.cudnn",
+        "nvidia.cuda_runtime",
+        "nvidia.cufft",
+        "nvidia.curand",
+    ):
+        spec = importlib.util.find_spec(name)
+        locs = spec.submodule_search_locations if spec is not None else None
+        if not locs:
+            continue
+        root = Path(next(iter(locs)))
+        for folder in (root / "bin", root / "lib"):
+            if any(folder.glob("*.dll")):
+                os.add_dll_directory(str(folder))
+
+
 def recognize_pngs(paths) -> dict:
     """path -> OCR text. One local engine. No path, no engine."""
     wanted = []
@@ -606,6 +630,8 @@ def recognize_pngs(paths) -> dict:
         "Cls.model_path": str(models / "ch_ppocr_mobile_v2.0_cls_mobile.onnx"),
     }
     use_cuda = "CUDAExecutionProvider" in onnxruntime.get_available_providers()
+    if use_cuda:
+        _win_cuda_bins()
     try:
         engine = RapidOCR(params={**params, "EngineConfig.onnxruntime.use_cuda": use_cuda})
     except Exception as exc:
