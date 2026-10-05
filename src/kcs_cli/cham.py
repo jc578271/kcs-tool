@@ -319,41 +319,39 @@ def _mask_pixmap(jpg: Path):
     finally:
         doc.close()
 
-    dst = bytearray([255]) * (width * height * 3)
+    rgb = np.frombuffer(src, dtype=np.uint8).reshape(height, width, channels)
+    r = rgb[:, :, 0].astype(np.int16)
+    g = rgb[:, :, 1].astype(np.int16)
+    b = rgb[:, :, 2].astype(np.int16)
+    orange = (r > 200) & (g > 130) & (g < 230) & (b < 120)
+    card = (r > 220) & (g > 220) & (b > 210)
+    white = (r > 214) & (g > 214) & (b > 200) & (np.abs(r - g) < 25) & (
+        np.abs(g - b) < 30
+    )
+    ink = ((b > 60) & (b > r + 20) & (r < 130) & (g < 170)) | (
+        (r < 90) & (g < 90) & (b < 120) & (r + g + b < 230)
+    )
+
     y_lo = int(height * 0.35)
     pill_rows = set()
     spans = {}
     windows = {}
     for y in range(y_lo, height):
-        base = y * width * channels
-        orange_xs = []
-        run = 0
-        best = 0
-        for x in range(width):
-            i = base + x * channels
-            r, g, b = src[i], src[i + 1], src[i + 2]
-            if _orange(r, g, b):
-                orange_xs.append(x)
-            if _card(r, g, b):
-                run += 1
-                best = max(best, run)
-            else:
-                run = 0
-        if len(orange_xs) < 25:
+        orange_xs = np.flatnonzero(orange[y])
+        if orange_xs.size < 25:
             continue
-        if best < 80 and len(orange_xs) < 80:
+        bounds = np.flatnonzero(
+            np.diff(np.concatenate(([0], card[y].astype(np.int8), [0])))
+        )
+        best = int((bounds[1::2] - bounds[::2]).max()) if bounds.size else 0
+        if best < 80 and orange_xs.size < 80:
             continue
-        x0 = orange_xs[0]
-        x1 = orange_xs[-1]
-        x = x1
-        while x + 1 < width:
-            i = base + (x + 1) * channels
-            r, g, b = src[i], src[i + 1], src[i + 2]
-            if _card(r, g, b) or _orange(r, g, b) or _ink(r, g, b):
-                x += 1
-                x1 = x
-            else:
-                break
+        x0 = int(orange_xs[0])
+        x1 = int(orange_xs[-1])
+        while x1 + 1 < width and (
+            card[y, x1 + 1] or orange[y, x1 + 1] or ink[y, x1 + 1]
+        ):
+            x1 += 1
         spans[y] = (x0, x1 + 1)
         windows[y] = (x0, min(width, x0 + 860))
         pill_rows.add(y)
@@ -380,37 +378,24 @@ def _mask_pixmap(jpg: Path):
                 spans[y] = (x0, x1)
                 windows[y] = (wx0, wx1)
                 pill_rows.add(y)
+    dst = np.full((height, width, 3), 255, dtype=np.uint8)
     for y in range(height):
-        base = y * width * channels
         region = windows.get(y) or spans.get(y)
         if region:
-            a, b = region
-            for x in range(a, min(b, width)):
-                i = base + x * channels
-                if _ink(src[i], src[i + 1], src[i + 2]):
-                    k = (y * width + x) * 3
-                    dst[k] = dst[k + 1] = dst[k + 2] = 0
-        x = 0
-        while x < width:
-            i = base + x * channels
-            if not _white(src[i], src[i + 1], src[i + 2]):
-                x += 1
+            rx0, rx1 = region
+            hit = np.flatnonzero(ink[y, rx0 : min(rx1, width)])
+            dst[y, hit + rx0] = 0
+        ends = np.flatnonzero(
+            np.diff(np.concatenate(([0], white[y].astype(np.int8), [0])))
+        )
+        for lo, hi in zip(ends[::2], ends[1::2]):
+            if hi - lo > 150:
                 continue
-            x2 = x + 1
-            while x2 < width:
-                j = base + x2 * channels
-                if _white(src[j], src[j + 1], src[j + 2]):
-                    x2 += 1
-                else:
-                    break
-            if x2 - x <= 150:
-                for xx in range(x, x2):
-                    if region and region[0] <= xx < region[1]:
-                        continue
-                    k = (y * width + xx) * 3
-                    dst[k] = dst[k + 1] = dst[k + 2] = 0
-            x = x2
-    return pymupdf.Pixmap(pymupdf.csRGB, width, height, bytes(dst), False)
+            cols = np.arange(lo, hi)
+            if region:
+                cols = cols[(cols < region[0]) | (cols >= region[1])]
+            dst[y, cols] = 0
+    return pymupdf.Pixmap(pymupdf.csRGB, width, height, dst.tobytes(), False)
 
 
 def _bands(pix) -> list:

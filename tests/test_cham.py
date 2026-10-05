@@ -337,7 +337,103 @@ def _oracle_clock(samples, width, height, channels):
     return bytes(dst)
 
 
-def test_clock_pixmap_matches_the_core_predicate_oracle(monkeypatch):
+def _oracle_mask(samples, width, height, channels):
+    """The pre-NumPy per-pixel _mask_pixmap, calling the four predicates."""
+    dst = bytearray([255]) * (width * height * 3)
+    y_lo = int(height * 0.35)
+    pill_rows = set()
+    spans = {}
+    windows = {}
+    for y in range(y_lo, height):
+        base = y * width * channels
+        orange_xs = []
+        run = 0
+        best = 0
+        for x in range(width):
+            i = base + x * channels
+            r, g, b = samples[i], samples[i + 1], samples[i + 2]
+            if cham._orange(r, g, b):
+                orange_xs.append(x)
+            if cham._card(r, g, b):
+                run += 1
+                best = max(best, run)
+            else:
+                run = 0
+        if len(orange_xs) < 25:
+            continue
+        if best < 80 and len(orange_xs) < 80:
+            continue
+        x0 = orange_xs[0]
+        x1 = orange_xs[-1]
+        x = x1
+        while x + 1 < width:
+            i = base + (x + 1) * channels
+            r, g, b = samples[i], samples[i + 1], samples[i + 2]
+            if cham._card(r, g, b) or cham._orange(r, g, b) or cham._ink(r, g, b):
+                x += 1
+                x1 = x
+            else:
+                break
+        spans[y] = (x0, x1 + 1)
+        windows[y] = (x0, min(width, x0 + 860))
+        pill_rows.add(y)
+    # digit rows sit inside the pill but orange may be only on the badge band
+    if pill_rows:
+        ys = sorted(pill_rows)
+        bands = []
+        a = b = ys[0]
+        for y in ys[1:]:
+            if y <= b + 18:
+                b = y
+            else:
+                bands.append((a, b))
+                a = b = y
+        bands.append((a, b))
+        for a, b in bands:
+            span_x = [spans[y] for y in range(a, b + 1) if y in spans]
+            x0 = min(s[0] for s in span_x)
+            x1 = max(s[1] for s in span_x)
+            win = [windows[y] for y in range(a, b + 1) if y in windows]
+            wx0 = min(s[0] for s in win) if win else x0
+            wx1 = max(s[1] for s in win) if win else x0
+            for y in range(max(y_lo, a - 6), min(height, b + 8)):
+                spans[y] = (x0, x1)
+                windows[y] = (wx0, wx1)
+                pill_rows.add(y)
+    for y in range(height):
+        base = y * width * channels
+        region = windows.get(y) or spans.get(y)
+        if region:
+            a, b = region
+            for x in range(a, min(b, width)):
+                i = base + x * channels
+                if cham._ink(samples[i], samples[i + 1], samples[i + 2]):
+                    k = (y * width + x) * 3
+                    dst[k] = dst[k + 1] = dst[k + 2] = 0
+        x = 0
+        while x < width:
+            i = base + x * channels
+            if not cham._white(samples[i], samples[i + 1], samples[i + 2]):
+                x += 1
+                continue
+            x2 = x + 1
+            while x2 < width:
+                j = base + x2 * channels
+                if cham._white(samples[j], samples[j + 1], samples[j + 2]):
+                    x2 += 1
+                else:
+                    break
+            if x2 - x <= 150:
+                for xx in range(x, x2):
+                    if region and region[0] <= xx < region[1]:
+                        continue
+                    k = (y * width + xx) * 3
+                    dst[k] = dst[k + 1] = dst[k + 2] = 0
+            x = x2
+    return bytes(dst)
+
+
+def test_pixmap_masks_match_the_predicate_oracles(monkeypatch):
     width, height, channels = 80, 40, 3
     pixels = {}
     for y in range(8, 30):
@@ -357,3 +453,31 @@ def test_clock_pixmap_matches_the_core_predicate_oracle(monkeypatch):
 
     assert got is not None
     assert bytes(got.samples) == _oracle_clock(samples, width, height, channels)
+
+    # The stamp mask: 1200x40 with signal on row 20 only.
+    width, height, channels = 1200, 40, 3
+    pixels = {
+        (20, 4): (255, 180, 120),  # b=120 misses the orange leg by one
+        (20, 6): (50, 50, 80),  # ink left of the first orange column
+        (20, 40): (89, 89, 119),  # r+g+b=297 would wrap in uint8
+        (20, 50): (50, 50, 80),
+        (20, 60): (240, 250, 245),  # a 1-px white run inside the window
+        (20, 1111): (255, 230, 220),
+    }
+    for x in range(10, 35):
+        pixels[(20, x)] = (255, 180, 40)  # exactly 25 orange columns
+    for x in range(100, 190):
+        pixels[(20, x)] = (255, 221, 211)  # the 90-px card run
+    for x in range(900, 1051):
+        pixels[(20, x)] = (240, 250, 245)  # a 151-px white run stays white
+    for x in range(1100, 1110):
+        pixels[(20, x)] = (240, 250, 245)  # a 10-px white run outside: painted
+    samples = _buffer(width, height, (0, 128, 0), pixels)
+    monkeypatch.setattr(
+        cham.pymupdf, "open", lambda path: _StubDoc(_StubPix(width, height, samples))
+    )
+
+    got = cham._mask_pixmap(Path("stub.jpg"))
+
+    assert got is not None
+    assert bytes(got.samples) == _oracle_mask(samples, width, height, channels)
