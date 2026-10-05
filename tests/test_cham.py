@@ -33,7 +33,7 @@ EYE_STEMS = {
 
 
 def _spy(monkeypatch, calls):
-    def fake(crops):
+    def fake(crops, groups=None, how="join"):
         calls.append(list(crops))
         return []
 
@@ -188,17 +188,36 @@ def test_recognize_pngs_refuses_a_str_or_path_before_the_engine():
 
 
 def _fake_rapidocr(
-    monkeypatch, tmp_path, calls, raise_on_cuda=False, texts=("07:01",), rec=None
+    monkeypatch,
+    tmp_path,
+    calls,
+    raise_on_cuda=False,
+    texts=("07:01",),
+    rec=None,
+    cls=None,
+    det=None,
+    crop=None,
+    rec_texts=None,
 ):
-    """A fake rapidocr package whose RapidOCR records params and text_rec batches."""
+    """A fake rapidocr package whose RapidOCR records params, cls, det, and rec."""
     package = tmp_path / "fakepkg"
     (package / "models").mkdir(parents=True, exist_ok=True)
     (package / "__init__.py").write_text("", encoding="utf-8")
     seen = [] if rec is None else rec
+    cls_seen = [] if cls is None else cls
+    rec_queue = list(rec_texts) if rec_texts is not None else None
 
     class FakeResult:
         def __init__(self, txts):
             self.txts = txts
+
+    class FakeCls:
+        def __init__(self, img_list):
+            self.img_list = img_list
+
+    class FakeDet:
+        def __init__(self):
+            self.boxes = np.zeros((1, 4), dtype=np.float32)
 
     class TextRecInput:
         def __init__(self, img=None, return_word_box=False):
@@ -212,15 +231,37 @@ def _fake_rapidocr(
                 raise RuntimeError("no cuda")
 
         def __call__(self, img):
+            # The assertion that the engine object is never called: reaching here fails.
             raise AssertionError("the engine object must not be called")
+
+        def text_cls(self, img_list):
+            cls_seen.append(list(img_list))
+            return FakeCls(list(img_list))
+
+        def text_det(self, img):
+            if det is None:
+                raise AssertionError("text_det must not run on the fast path")
+            det.append(img)
+            return FakeDet()
 
         def text_rec(self, args):
             seen.append(args)
             batch = list(args.img)
-            txts = tuple(texts)
-            if len(txts) == 1:
-                txts = txts * len(batch)
+            if rec_queue is not None:
+                txts = tuple(rec_queue.pop(0))
+            else:
+                txts = tuple(texts)
+                if len(txts) == 1:
+                    txts = txts * len(batch)
             return FakeResult(txts)
+
+    if crop is not None:
+
+        def crop_text_regions(self, img, boxes):
+            crop.append(img)
+            return [np.full((4, 4, 3), 200, dtype=np.uint8)]
+
+        FakeRapidOCR.crop_text_regions = crop_text_regions
 
     module = types.ModuleType("rapidocr")
     module.__file__ = str(package / "__init__.py")

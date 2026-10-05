@@ -580,14 +580,28 @@ def _win_cuda_bins() -> None:
                 os.add_dll_directory(str(folder))
 
 
-def recognize_pngs(crops) -> list:
-    """One OCR text per BGR array, in input order. No crop, no engine."""
+def recognize_pngs(crops, groups=None, how="join") -> list:
+    """One OCR text per BGR array, in input order. No crop, no engine.
+
+    groups is one crop count per photo, summing to len(crops). A photo the
+    clock rule already solved keeps its text_rec text; a missed photo is
+    re-read from text_det boxes. groups None skips detection entirely.
+    """
     crops = list(crops)
     for crop in crops:
         if isinstance(crop, (str, Path)):
             raise OcrError("refusing a path crop")
     if not crops:
         return []
+    if how not in ("join", "each"):
+        raise OcrError(f"unknown how {how!r}")
+    if groups is not None:
+        if not isinstance(groups, list) or any(
+            not isinstance(n, int) or n < 0 for n in groups
+        ):
+            raise OcrError("groups must be a list of crop counts")
+        if sum(groups) != len(crops):
+            raise OcrError("groups must sum to the crop count")
     try:
         import rapidocr
         from rapidocr import RapidOCR
@@ -626,13 +640,66 @@ def recognize_pngs(crops) -> list:
             file=sys.stderr,
         )
     try:
-        result = engine.text_rec(TextRecInput(img=crops, return_word_box=False))
+        cls = engine.text_cls(crops)
+        img_list = getattr(cls, "img_list", None)
+    except Exception as exc:
+        raise OcrError(str(exc)) from exc
+    if img_list is None or len(img_list) != len(crops):
+        raise OcrError("text_cls returned no usable images")
+    try:
+        result = engine.text_rec(TextRecInput(img=img_list, return_word_box=False))
     except Exception as exc:
         raise OcrError(str(exc)) from exc
     txts = getattr(result, "txts", None) if result is not None else None
-    if not txts:
-        return ["" for _ in crops]
-    return [str(text) for text in txts]
+    texts = [str(text) for text in txts] if txts else ["" for _ in crops]
+    if groups is None:
+        return texts
+
+    # A photo whose slice already reads one time is done. Only a missed photo
+    # goes through text_det, and only its boxes are re-recognized.
+    box_images = []
+    spans = {}
+    at = 0
+    for count in groups:
+        if count == 0:
+            continue
+        chunk = texts[at : at + count]
+        if how == "join":
+            missed = not _one_time(" | ".join(chunk))
+        else:
+            missed = not any(_one_time(text) for text in chunk)
+        if missed:
+            for idx in range(at, at + count):
+                try:
+                    found = engine.text_det(img_list[idx])
+                    boxes = getattr(found, "boxes", None)
+                    if boxes is None or len(boxes) == 0:
+                        continue
+                    made = engine.crop_text_regions(img_list[idx], boxes)
+                except Exception as exc:
+                    raise OcrError(str(exc)) from exc
+                if made:
+                    spans[idx] = len(made)
+                    box_images.extend(made)
+        at += count
+
+    if box_images:
+        try:
+            result = engine.text_rec(
+                TextRecInput(img=box_images, return_word_box=False)
+            )
+        except Exception as exc:
+            raise OcrError(str(exc)) from exc
+        txts = getattr(result, "txts", None) if result is not None else None
+        box_texts = (
+            [str(text) for text in txts] if txts else ["" for _ in box_images]
+        )
+        at = 0
+        for idx, count in spans.items():
+            part = " | ".join(box_texts[at : at + count])
+            texts[idx] = f"{texts[idx]} | {part}".strip(" |")
+            at += count
+    return texts
 
 
 # --- one day ----------------------------------------------------------------
@@ -701,7 +768,11 @@ def _recover(rows) -> None:
             _render(_date_ink(_clip(row["path"], 0.76, 0.96, 0.36)), 120, pad=36)
         )
         crops.append((row, made))
-    texts = recognize_pngs([crop for _row, made in crops for crop in made])
+    texts = recognize_pngs(
+        [crop for _row, made in crops for crop in made],
+        groups=[len(made) for _row, made in crops],
+        how="each",
+    )
     at = 0
     for row, made in crops:
         for text in texts[at : at + len(made)]:
@@ -777,7 +848,13 @@ def run(day) -> int:
             continue
         bands.append((row, _band_crops(row["path"])))
     texts = (
-        recognize_pngs([crop for _row, made in bands for crop in made]) if bands else []
+        recognize_pngs(
+            [crop for _row, made in bands for crop in made],
+            groups=[len(made) for _row, made in bands],
+            how="join",
+        )
+        if bands
+        else []
     )
     at = 0
     for row, made in bands:
@@ -792,7 +869,15 @@ def run(day) -> int:
         if row["skip"] or row["time"]:
             continue
         raw.append((row, _raw_crop(row["path"])))
-    texts = recognize_pngs([crop for _row, crop in raw]) if raw else []
+    texts = (
+        recognize_pngs(
+            [crop for _row, crop in raw],
+            groups=[1 for _row, _crop in raw],
+            how="join",
+        )
+        if raw
+        else []
+    )
     for (row, _crop), text in zip(raw, texts):
         row["note"] = f"{row['note']} | {text}".strip(" |")
         row["time"] = _one_time(text)
