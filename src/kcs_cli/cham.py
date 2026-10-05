@@ -595,17 +595,34 @@ def recognize_pngs(paths) -> dict:
         from rapidocr import RapidOCR
     except ImportError as exc:
         raise OcrError(str(exc)) from exc
-    models = Path(rapidocr.__file__).resolve().parent / "models"
     try:
-        engine = RapidOCR(
-            params={
-                "Det.model_path": str(models / "PP-OCRv6_det_small.onnx"),
-                "Rec.model_path": str(models / "PP-OCRv6_rec_small.onnx"),
-                "Cls.model_path": str(models / "ch_ppocr_mobile_v2.0_cls_mobile.onnx"),
-            }
-        )
-    except Exception as exc:
+        import onnxruntime
+    except ImportError as exc:
         raise OcrError(str(exc)) from exc
+    models = Path(rapidocr.__file__).resolve().parent / "models"
+    params = {
+        "Det.model_path": str(models / "PP-OCRv6_det_small.onnx"),
+        "Rec.model_path": str(models / "PP-OCRv6_rec_small.onnx"),
+        "Cls.model_path": str(models / "ch_ppocr_mobile_v2.0_cls_mobile.onnx"),
+    }
+    use_cuda = "CUDAExecutionProvider" in onnxruntime.get_available_providers()
+    try:
+        engine = RapidOCR(params={**params, "EngineConfig.onnxruntime.use_cuda": use_cuda})
+    except Exception as exc:
+        if not use_cuda:
+            raise OcrError(str(exc)) from exc
+        print("RapidOCR CPUExecutionProvider (CUDA init failed)", file=sys.stderr)
+        try:
+            engine = RapidOCR(params={**params, "EngineConfig.onnxruntime.use_cuda": False})
+        except Exception as cpu_exc:
+            raise OcrError(str(cpu_exc)) from cpu_exc
+    else:
+        print(
+            "RapidOCR CUDAExecutionProvider"
+            if use_cuda
+            else "RapidOCR CPUExecutionProvider (CUDAExecutionProvider absent)",
+            file=sys.stderr,
+        )
     found = {}
     for path in wanted:
         local = str(path)

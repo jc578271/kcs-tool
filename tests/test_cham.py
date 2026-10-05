@@ -1,5 +1,7 @@
 """kcs cham pure rules — no photo fixture, no OCR engine, no host needed."""
 
+import sys
+import types
 from pathlib import Path
 
 from kcs_cli import cham
@@ -172,3 +174,73 @@ def test_recognize_pngs_empty_does_not_import_rapidocr(monkeypatch):
 
     monkeypatch.setattr(builtins, "__import__", blocked)
     assert cham.recognize_pngs([]) == {}
+
+
+def _fake_rapidocr(monkeypatch, tmp_path, calls, raise_on_cuda=False):
+    """A fake rapidocr package whose RapidOCR records params and reads one time."""
+    package = tmp_path / "fakepkg"
+    (package / "models").mkdir(parents=True, exist_ok=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+
+    class FakeResult:
+        txts = ("07:01",)
+
+    class FakeRapidOCR:
+        def __init__(self, params=None):
+            calls.append(params or {})
+            if raise_on_cuda and (params or {}).get("EngineConfig.onnxruntime.use_cuda"):
+                raise RuntimeError("no cuda")
+
+        def __call__(self, path):
+            return FakeResult()
+
+    module = types.ModuleType("rapidocr")
+    module.__file__ = str(package / "__init__.py")
+    module.RapidOCR = FakeRapidOCR
+    monkeypatch.setitem(sys.modules, "rapidocr", module)
+
+
+def test_recognize_pngs_uses_cpu_and_says_so_when_cuda_is_absent(
+    monkeypatch, tmp_path, capsys
+):
+    import onnxruntime
+
+    calls = []
+    _fake_rapidocr(monkeypatch, tmp_path, calls)
+    monkeypatch.setattr(
+        onnxruntime, "get_available_providers", lambda: ["CPUExecutionProvider"]
+    )
+    png = tmp_path / "one.png"
+    png.write_bytes(b"")
+
+    got = cham.recognize_pngs([png])
+
+    assert calls[0]["EngineConfig.onnxruntime.use_cuda"] is False
+    assert "RapidOCR CPUExecutionProvider (CUDAExecutionProvider absent)" in (
+        capsys.readouterr().err
+    )
+    assert got[png] == "07:01"
+
+
+def test_recognize_pngs_rebuilds_on_cpu_when_cuda_init_fails(
+    monkeypatch, tmp_path, capsys
+):
+    import onnxruntime
+
+    calls = []
+    _fake_rapidocr(monkeypatch, tmp_path, calls, raise_on_cuda=True)
+    monkeypatch.setattr(
+        onnxruntime,
+        "get_available_providers",
+        lambda: ["CUDAExecutionProvider", "CPUExecutionProvider"],
+    )
+    png = tmp_path / "one.png"
+    png.write_bytes(b"")
+
+    got = cham.recognize_pngs([png])
+
+    assert len(calls) == 2
+    assert calls[0]["EngineConfig.onnxruntime.use_cuda"] is True
+    assert calls[1]["EngineConfig.onnxruntime.use_cuda"] is False
+    assert "RapidOCR CPUExecutionProvider (CUDA init failed)" in capsys.readouterr().err
+    assert got[png] == "07:01"
