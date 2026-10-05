@@ -337,6 +337,137 @@ def test_recognize_pngs_batches_once_and_keeps_order(monkeypatch, tmp_path):
     assert got == ["aa", "bb"]
 
 
+def test_recognize_pngs_detects_only_the_group_without_one_time(
+    monkeypatch, tmp_path
+):
+    import onnxruntime
+
+    calls, rec, cls, det, crop = [], [], [], [], []
+    _fake_rapidocr(
+        monkeypatch,
+        tmp_path,
+        calls,
+        rec=rec,
+        cls=cls,
+        det=det,
+        crop=crop,
+        rec_texts=[("07:01", "07:01", "nope"), ("18:05",)],
+    )
+    monkeypatch.setattr(
+        onnxruntime, "get_available_providers", lambda: ["CPUExecutionProvider"]
+    )
+    first = np.zeros((8, 8, 3), dtype=np.uint8)
+    second = np.full((10, 6, 3), 9, dtype=np.uint8)
+    third = np.full((12, 12, 3), 5, dtype=np.uint8)
+
+    got = cham.recognize_pngs([first, second, third], groups=[2, 1], how="join")
+
+    assert len(cls) == 1 and len(cls[0]) == 3
+    assert len(rec) == 2
+    assert len(rec[0].img) == 3
+    assert len(det) == 1 and det[0] is third
+    assert len(crop) == 1 and crop[0] is third
+    assert len(rec[1].img) == 1
+    assert rec[1].img[0] is not first
+    assert rec[1].img[0] is not second
+    assert rec[1].img[0] is not third
+    assert int(rec[1].img[0][0, 0, 0]) == 200
+    assert got[0] == "07:01"
+    assert got[1] == "07:01"
+    assert cham._one_time(got[2]) == "18:05"
+
+
+def test_run_skips_det_when_the_clock_or_a_band_batch_already_solved(
+    tmp_path, monkeypatch
+):
+    # A solved clock: the photo never reaches recognize_pngs.
+    solved_dir = tmp_path / "solved"
+    solved_dir.mkdir()
+    photo = solved_dir / "43A-94619_1.jpg"
+    monkeypatch.setattr(cham, "_day_photos", lambda day: [("43A-94619", photo)])
+    monkeypatch.setattr(cham, "_templates", lambda photos: {})
+    monkeypatch.setattr(cham, "_read_clock", lambda jpg, templates: "07:01")
+    seen = []
+    monkeypatch.setattr(
+        cham,
+        "recognize_pngs",
+        lambda crops, groups=None, how="join": seen.append((crops, groups, how)) or [],
+    )
+
+    assert cham.run(solved_dir) == 0
+
+    assert seen == []
+
+    # A solved band batch: one recognize call, then raw and recover add nothing.
+    band_dir = tmp_path / "band"
+    band_dir.mkdir()
+    photo2 = band_dir / "43A-94619_1.jpg"
+    monkeypatch.setattr(cham, "_day_photos", lambda day: [("43A-94619", photo2)])
+    monkeypatch.setattr(cham, "_read_clock", lambda jpg, templates: "")
+    band_a = np.zeros((8, 8, 3), dtype=np.uint8)
+    band_b = np.full((8, 8, 3), 3, dtype=np.uint8)
+    monkeypatch.setattr(cham, "_band_crops", lambda jpg: [band_a, band_b])
+    monkeypatch.setattr(
+        cham, "_raw_crop", lambda jpg: (_ for _ in ()).throw(AssertionError("raw"))
+    )
+
+    # The plan's raising _recover stub cannot fire because run always calls it;
+    # this stub raises only if that call still has a photo to recover (a deviation).
+    def no_pending(rows):
+        assert not [row for row in rows if not row["skip"] and not row["time"]]
+
+    monkeypatch.setattr(cham, "_recover", no_pending)
+    recorded = []
+    monkeypatch.setattr(
+        cham,
+        "recognize_pngs",
+        lambda crops, groups=None, how="join": (
+            recorded.append((list(crops), groups, how)) or ["07:01", "07:01"]
+        ),
+    )
+
+    assert cham.run(band_dir) == 0
+
+    assert len(recorded) == 1
+    crops, groups, how = recorded[0]
+    assert len(crops) == 2 and crops[0] is band_a and crops[1] is band_b
+    assert groups == [2]
+    assert how == "join"
+
+
+def test_recover_passes_each_group_as_one_photo(monkeypatch):
+    row = {
+        "plate": "43A-94619",
+        "name": "x.jpg",
+        "path": Path("must-not-open.jpg"),
+        "time": "",
+        "note": "",
+        "bien_lech": False,
+        "skip": False,
+    }
+    monkeypatch.setattr(cham, "_clip", lambda *a, **k: None)
+    monkeypatch.setattr(
+        cham, "_render", lambda pix, height, pad=28: np.zeros((4, 4, 3), np.uint8)
+    )
+    monkeypatch.setattr(cham, "_mask_pixmap", lambda path: types.SimpleNamespace(h=8))
+    monkeypatch.setattr(cham, "_clock_pixmap", lambda path: None)
+    monkeypatch.setattr(cham, "_date_ink", lambda pix: pix)
+    calls = []
+
+    def fake(crops, groups=None, how="join"):
+        calls.append((list(crops), groups, how))
+        return ["nope"] * len(crops)
+
+    monkeypatch.setattr(cham, "recognize_pngs", fake)
+
+    cham._recover([row])
+
+    crops, groups, how = calls[0]
+    assert how == "each"
+    assert groups == [len(crops)]
+    assert row["time"] == ""
+
+
 # --- the two pixmap masks against synthetic samples -------------------------
 
 
