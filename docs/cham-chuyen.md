@@ -10,19 +10,24 @@ Lệnh ghi ba file trong thư mục ngày, chỉ khi cả ba chưa có: cham.csv
 
 Stdout khi ghi mới: `cham.csv`, `cham-tong.csv`, `tong_chuyen`, `fallback`. Số chuyến là cột `chuyen` trong cham-tong.csv, và dòng stdout `tong_chuyen`. Cộng cột `chuyen`. Không lấy số chuyến từ cột `so_chuyen`.
 
-## Ảnh nào được mở
+## Ảnh nào được mở và Giờ đêm OCR đọc sai
 
-Chỉ mở ảnh bằng vision khi đường dẫn nằm trong cham-fallback.txt. Không mở ảnh khác trong thư mục. Không đoán giờ cho ảnh chưa soi.
+Chỉ mở ảnh bằng vision trong hai trường hợp:
+1. Đường dẫn nằm trong `cham-fallback.txt`.
+2. Dòng trong `cham.csv` có giờ đêm / sáng sớm bất thường (`00:xx`, `01:xx` hoặc `< 05:00`). Công trường chỉ chạy ca ngày và ca chiều tối, không có chuyến đêm. Mọi mốc 00:xx / 01:xx là RapidOCR đọc nhầm nét chữ số giờ (ví dụ `08` thành `00`, `07` thành `01`, `10` thành `00`). Bắt buộc mở ảnh đó bằng vision để soi giờ thật và sửa lại ngay, không để lọt chuyến đêm vào báo cáo.
 
-Bốn ảnh fallback không rõ đã được soi mắt. Ba ảnh có dấu TimeMark hợp lệ (07:50, 10:56, 14:31) — agy thêm vào chuyến thật, không để riêng ở fallback. Một ảnh là máy xúc, không có dấu — dòng đó vẫn `khong_doc_duoc`, không thêm.
+Không mở ảnh khác ngoài hai trường hợp trên. Không đoán giờ cho ảnh chưa soi.
 
-Ảnh trong cham-fallback.txt, sau khi soi, có giờ hợp lệ thì thêm một dòng chuyến thật: cùng biển, cùng HH:MM, tính vào số chuyến và vào bảng chi tiết. Biển và HH:MM đã có thì không thêm lần nữa. Chưa soi thì không thêm, không đoán giờ. Không chạy lại `kcs cham`. Thêm vào đúng file Excel và PDF đang dùng, không tạo file mới.
+Ảnh trong cham-fallback.txt, sau khi soi, có giờ hợp lệ thì thêm một dòng chuyến thật: cùng biển, cùng HH:MM, tính vào số chuyến và vào bảng chi tiết. Biển và HH:MM đã có thì không thêm lần nữa. Ảnh máy xúc không có tem thì vẫn `khong_doc_duoc`, không tính chuyến. Chưa soi thì không thêm, không đoán giờ. Không chạy lại `kcs cham`.
 
-Bốn giờ đêm / sáng sớm là OCR đọc sai, đã sửa, không phải chuyến đêm:
+Các giờ đêm / sáng sớm do OCR đọc sai đã soi mắt và sửa về giờ thật:
 - 29H-26047: 01:41 thành 07:41
 - 89H-14628: 00:20 thành 10:20
 - 89H-14640: 00:41 thành 08:41
 - 11C-05339: 01:24 thành 07:24
+- 37H-05037: 00:01 thành 08:01
+
+Mọi trường hợp soi fallback hay sửa giờ OCR đều ghi rõ vào sheet Doi_Soat_Fallback trong Excel và đưa giờ chuẩn vào bảng tổng hợp và chi tiết.
 
 ## Biển và một chuyến
 
@@ -30,7 +35,7 @@ Trong cham.csv, biển là tên thư mục. Lệnh đã chuẩn hoá 43A94619 / 
 
 Cùng biển và cùng HH:MM là một chuyến. Lệnh đã gộp. Không ghép Trước với Sau. Không đếm lại theo tên file hay EXIF.
 
-Bản xuất Excel và PDF khóa theo biển số thật, không theo tên thư mục tài xế. Cả 15 tài xế đã chuẩn về 15 biển thật.
+Bản xuất Excel và PDF khóa theo biển số thật, không theo tên thư mục tài xế. Toàn bộ các tài xế đã chuẩn về danh mục biển số thật tương ứng (ví dụ: giao bao lac -> 37C-58711, chu hung / nguyen hung -> 43B-08996).
 
 Tên lái xe không đoán dấu. TimeMark có tên thì lấy đúng chuỗi đó. Không có thì dùng tên thư mục, để nguyên. Không thêm dấu, không sửa chính tả.
 
@@ -64,7 +69,7 @@ Excel giữ kiểu công ty đã lưu: Navy #1F4E78, Highlight #D9E1F2, Arial, v
 
 Bảng điều khiển xe gọn, nằm bên phải ở cột F và G, không chung cột với bảng chi tiết. Dropdown chọn một biển. Chọn biển thì bảng chi tiết chỉ hiện chuyến của xe đó.
 
-PDF là một file nhiều trang, chi tiết từng xe, mỗi xe vừa một trang. Đã bỏ trang cuối (đối soát ảnh fallback, trước là trang 17). PDF cố định 16 trang: trang 1 tổng hợp, trang 2–16 là 15 xe.
+PDF là một file nhiều trang, chi tiết từng xe, mỗi xe vừa một trang (đã bỏ trang đối soát ảnh fallback). Trang 1 tổng hợp, các trang tiếp theo là chi tiết từng xe có chuyến hoạt động trong ngày (ví dụ 15 xe thì 16 trang, 17 xe thì 18 trang).
 
 File đang dùng, không tạo lại:
 - Excel: Tong_hop_chuyen_xe_01-10-2026.xlsx (tổng hợp 5 cột, chi tiết 4 cột, bảng điều khiển bên phải)
