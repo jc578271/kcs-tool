@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-05T18:57:29.336Z"
-last_activity: 2026-10-06
+last_updated: "2026-10-17T11:41:03.137Z"
+last_activity: 2026-10-17
 last_activity_desc: Phase 13 complete
-state_head: 3fb91a2900962d561c2d646437d5bf4e8bbbdd60
+state_head: bb04fcee502c8735dd8836588da7518b3f375c53
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-06 - Quick task 261006-2da: cham OCR classifies every crop; det only when a photo has no time
+Last activity: 2026-10-17 - Completed quick task 261017-nlx: Lisp CPDG trim đường tự nhiên rồi bo layer 566_CPDG, tách TC và LDXKC
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -499,6 +499,7 @@ None yet.
 | 261006-0vu | Vector hóa _clock_pixmap và _mask_pixmap bằng NumPy, bỏ vòng lặp pixel Python | 2026-10-05 | b837d35 | [261006-0vu-vector-h-a-clock-pixmap-v-mask-pixmap-b-](./quick/261006-0vu-vector-h-a-clock-pixmap-v-mask-pixmap-b-/) |
 | 261006-1pa | Cham OCR: bỏ Det trên dải cắt, truyền NumPy trong RAM, suy luận theo lô GPU | 2026-10-05 | e2db9ba | [261006-1pa-cham-ocr-b-det-tr-n-d-i-c-t-truy-n-numpy](./quick/261006-1pa-cham-ocr-b-det-tr-n-d-i-c-t-truy-n-numpy/) |
 | 261006-2da | Cham OCR: cls trước text_rec; det chỉ khi ảnh chưa ra giờ | 2026-10-05 | 3fb91a2 | [261006-2da-cham-ocr-cls-tr-c-text-rec-det-ch-khi-nh](./quick/261006-2da-cham-ocr-cls-tr-c-text-rec-det-ch-khi-nh/) |
+| 261017-nlx | Lisp CPDG: trim đường tự nhiên trong vùng, bo 566_CPDG tách TC và LDXKC | 2026-10-17 | bb04fce | [261017-nlx-autolisp-select-natural-ground-select-cp](./quick/261017-nlx-autolisp-select-natural-ground-select-cp/) |
 
 ## Deferred Items
 
