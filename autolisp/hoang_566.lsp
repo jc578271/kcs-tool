@@ -3435,14 +3435,15 @@
 )
 
 ;; The CPDG page keeps its own registrations. It never touches *GUI-ROWS* or *GUI-LAY*.
-;; Ground is one representative object. U LDXKC and U TC are lists of source layer names.
+;; U LDXKC and U TC are lists of source layer names. Ground is never a CPDG input.
 (defun cp-gui-seed ()
   (if (not (listp *CPDG-LDX*)) (setq *CPDG-LDX* nil))
   (if (not (listp *CPDG-TC*)) (setq *CPDG-TC* nil))
+  (setq *CPDG-PICK* nil)
 )
 
 (defun cp-gui-rows ()
-  (list "Đường tự nhiên" "U LDXKC" "U TC")
+  (list "U LDXKC" "U TC")
 )
 
 ;; cp-gui-join is the comma format for the layer lists shown on the dialog.
@@ -3466,15 +3467,8 @@
   (reverse out)
 )
 
-(defun cp-gui-lay (en / ed)
-  (setq ed (if (and en (= (type en) 'ENAME)) (entget en) nil))
-  (setq ed (if ed (cdr (assoc 8 ed)) nil))
-  (if (and ed (/= ed "")) ed "")
-)
-
 (defun cp-gui-stat (lab)
   (cond
-    ( (= lab "Đường tự nhiên") (cp-gui-lay *CPDG-GND*) )
     ( (= lab "U LDXKC") (cp-gui-join *CPDG-LDX*) )
     ( (= lab "U TC") (cp-gui-join *CPDG-TC*) )
     ( T "" )
@@ -3533,17 +3527,12 @@
 )
 
 ;; Double-click to register. A U row keeps layer names and toggles one already stored.
-(defun cp-gui-bind (/ lab sel lay lst)
+;; A stale index or any other label must not write either role's list.
+(defun cp-gui-bind (/ lab lay lst)
   (setq lab (if (numberp *CPDG-PICK*) (nth *CPDG-PICK* (cp-gui-rows)) nil))
   (cond
-    ( (null lab)
+    ( (not (member lab (list "U LDXKC" "U TC")))
       (princ "\nChưa chọn tên. Danh sách giữ nguyên.") )
-    ( (= lab "Đường tự nhiên")
-      (setq sel (entsel (strcat "\nChọn nét cho " lab ": ")))
-      (if (null sel)
-        (princ "\nChưa chọn nét. Danh sách giữ nguyên.")
-        (setq *CPDG-GND* (car sel))
-      ) )
     ( T
       (setq lay (cp-gui-pick-layer (strcat "\nChọn mẫu layer " lab ": ")))
       (if lay
@@ -3562,13 +3551,6 @@
           )
         )
       ) )
-  )
-)
-
-(defun cp-gui-src (en)
-  (if (and en (= (type en) 'ENAME) (entget en))
-    (list en (list 0.0 0.0 0.0))
-    nil
   )
 )
 
@@ -3597,11 +3579,11 @@
 )
 
 ;; ---------------------------------------------------------------------------
-;; c:CPDG breaks the natural ground inside each separate TC piece and each separate LDXKC piece, then runs the boundary command once per piece.
+;; c:CPDG boundaries each separate TC piece and each separate LDXKC piece from that role's own wall curves.
+;; The user turns the natural ground off before running it. CPDG never reads, trims or edits the ground.
 ;; APPLOAD this file in a drawing you opened yourself, then run CPDG.
 ;; The command never opens a drawing and never writes a drawing to disk.
-;; One U reverts the trims and the new outlines. Curves already on a target layer stay.
-;; Trim the selected natural-ground curves in place, not a copy, because a copy would leave the original crossing the interior and the boundary command would still see it.
+;; One U reverts the new outlines. Curves already on a target layer stay.
 ;; The U LDXKC and U TC layer lists are scanned in the window. Each cell uses only its own U centers.
 ;; Two pockets on one layer stay two outlines when their curve ends do not meet.
 ;; ---------------------------------------------------------------------------
@@ -3929,19 +3911,6 @@
   out
 )
 
-(defun cp-off-lay ()
-  (if (null (tblsearch "LAYER" "566_CPDG_OFF"))
-    (entmake (list (cons 0 "LAYER")
-                   (cons 100 "AcDbSymbolTableRecord")
-                   (cons 100 "AcDbLayerTableRecord")
-                   (cons 2 "566_CPDG_OFF")
-                   (cons 70 0)
-                   (cons 62 8)
-                   (cons 6 "Continuous")))
-  )
-  (if (tblsearch "LAYER" "566_CPDG_OFF") "566_CPDG_OFF" nil)
-)
-
 (defun cp-xy (p)
   (if (and (listp p) (numberp (car p)) (numberp (cadr p)))
     (list (car p) (cadr p))
@@ -4138,85 +4107,6 @@
   (if (= mode 0) lo hi)
 )
 
-(defun cp-spans (g ring pick far / L diag cen snap dmid win0 win1 step i d p on s0 s1 spans qa nudge)
-  (setq L (cp-curve-len g))
-  (if (or (null L) (null ring) (<= L 1e-8))
-    nil
-    (progn
-      (setq diag (cp-diag ring))
-      (setq cen (cp-center ring))
-      (setq snap (vl-catch-all-apply 'vlax-curve-getClosestPointTo (list g cen)))
-      (setq dmid nil)
-      (if (and (not (vl-catch-all-error-p snap)) (listp snap))
-        (progn
-          (setq dmid (vl-catch-all-apply 'vlax-curve-getDistAtPoint (list g snap)))
-          (if (or (vl-catch-all-error-p dmid) (not (numberp dmid))) (setq dmid nil))
-        )
-      )
-      (if dmid
-        (setq win0 (max 0.0 (- dmid (* 3.0 diag))) win1 (min L (+ dmid (* 3.0 diag))))
-        (setq win0 0.0 win1 L)
-      )
-      (setq step (max 0.05 (/ (max 0.05 (- win1 win0)) 80.0)))
-      (setq d win0 on nil spans nil i 0)
-      (while (and (<= d win1) (< i 200))
-        (setq p (cp-at-dist g d))
-        (setq qa (if (and p pick) (distance (cp-xy p) (cp-xy pick)) 0.0))
-        (setq nudge (if (and p pick)
-                      (list (+ (car p) (* 0.05 (/ (- (car pick) (car p)) (max 0.05 qa))))
-                            (+ (cadr p) (* 0.05 (/ (- (cadr pick) (cadr p)) (max 0.05 qa))))
-                            0.0)
-                      nil))
-        (if (and p
-                 (or (cp-inside p ring)
-                     (and nudge (cp-hit p ring 0.05) (cp-inside nudge ring)))
-                 (or (null pick) (not (numberp far))
-                     (<= (distance (list (car p) (cadr p))
-                                   (list (car pick) (cadr pick)))
-                         (max (* 2.0 far) diag))))
-          (progn
-            (if (not on) (setq on T s0 d))
-            (setq s1 d)
-          )
-          (if on
-            (progn
-              (setq spans (cons (list s0 s1) spans))
-              (setq on nil)
-            )
-          )
-        )
-        (setq d (+ d step) i (1+ i))
-      )
-      (if on
-        (setq spans (cons (list s0 s1) spans))
-      )
-      spans
-    )
-  )
-)
-
-(defun cp-holder (cbox glay pt / live sa g snap dist best bestd qa qb)
-  (setq live (cadr (bc-gather cbox (list glay))) best nil bestd nil)
-  (foreach sa live
-    (setq g (car sa))
-    (if (and g (not (tb-closed-p g)))
-      (progn
-        (setq snap (vl-catch-all-apply 'vlax-curve-getClosestPointTo (list g pt)))
-        (setq qa (cp-xy pt) qb (if (and (not (vl-catch-all-error-p snap)) (listp snap)) (cp-xy snap) nil))
-        (if (and qa qb)
-          (progn
-            (setq dist (distance qa qb))
-            (if (or (null bestd) (< dist bestd))
-              (setq bestd dist best g)
-            )
-          )
-        )
-      )
-    )
-  )
-  (if (and best bestd (<= bestd 0.25)) best nil)
-)
-
 (defun cp-bracket (dists dp / d lo hi on)
   (setq lo nil hi nil on nil)
   (foreach d dists
@@ -4237,76 +4127,6 @@
       (if (and (not (vl-catch-all-error-p d)) (numberp d)) (cons d out) out)
     )
     out
-  )
-)
-
-(defun cp-ix-span (g walls pick far ring / go obj hit lst p d out tol dp near it ends
-                            sorted nums prev lo hi mid qa best bestd lim nudge inn)
-  (setq tol (min 2.0 (max 0.5 (* 0.25 (if (numberp far) far 1.0)))))
-  (setq lim (max (* 2.0 (if (numberp far) far 1.0))
-                 (if ring (cp-diag ring) 0.0)))
-  (setq go (vlax-ename->vla-object g))
-  (setq out nil)
-  (foreach it walls
-    (setq obj (vlax-ename->vla-object (car it)))
-    (setq hit (vl-catch-all-apply 'vlax-invoke (list go 'IntersectWith obj 0)))
-    (if (and (not (vl-catch-all-error-p hit)) (listp hit))
-      (progn
-        (setq lst hit)
-        (while (>= (length lst) 3)
-          (setq p (list (car lst) (cadr lst) (caddr lst)))
-          (setq d (vl-catch-all-apply 'vlax-curve-getDistAtPoint (list g p)))
-          (if (and (not (vl-catch-all-error-p d)) (numberp d))
-            (setq out (cons d out))
-          )
-          (setq lst (cdddr lst))
-        )
-      )
-    )
-    (setq ends (cp-ent-ends it))
-    (if ends
-      (progn
-        (setq out (cp-push-dist g (car ends) tol out))
-        (setq out (cp-push-dist g (cadr ends) tol out))
-      )
-    )
-  )
-  (setq sorted (if out (vl-sort out '(lambda (aa bb) (< aa bb))) nil))
-  (setq nums nil prev nil)
-  (foreach d sorted
-    (if (or (null prev) (> (- d prev) 0.05))
-      (setq nums (append nums (list d)) prev d)
-    )
-  )
-  (setq best nil bestd nil lo (car nums))
-  (foreach hi (cdr nums)
-    (setq mid (cp-at-dist g (/ (+ lo hi) 2.0)))
-    (if (and mid ring pick (> (- hi lo) 0.02))
-      (progn
-        (setq qa (distance (cp-xy mid) (cp-xy pick)))
-        (setq nudge (list (+ (car mid) (* 0.05 (/ (- (car pick) (car mid)) (max 0.05 qa))))
-                          (+ (cadr mid) (* 0.05 (/ (- (cadr pick) (cadr mid)) (max 0.05 qa))))
-                          0.0))
-        (setq inn (or (cp-inside mid ring)
-                      (and (cp-hit mid ring 0.05) (cp-inside nudge ring))))
-        (if (and inn (or (null bestd) (< qa bestd)))
-          (setq bestd qa best (list lo hi))
-        )
-      )
-    )
-    (setq lo hi)
-  )
-  (if best
-    best
-    (progn
-      (setq dp (cp-push-dist g pick lim nil))
-      (setq dp (if dp (car dp) nil))
-      (setq near (if dp (cp-at-dist g dp) nil))
-      (if (and dp near pick (<= (distance (cp-xy near) (cp-xy pick)) lim))
-        (cp-bracket out dp)
-        nil
-      )
-    )
   )
 )
 
@@ -4349,214 +4169,12 @@
   (if best (list (car best) (cadr best) bestd r) nil)
 )
 
-(defun cp-near-ground (cbox glay pick radius zone / win box records it g ed snap)
-  (setq records nil)
-  (if (and (bc-in pick (bc-grow cbox 1.0)) (> radius 0.0))
-    (progn
-      (setq win (cp-clip
-                  (list (- (car pick) radius) (- (cadr pick) radius)
-                        (+ (car pick) radius) (+ (cadr pick) radius))
-                  (cp-flat zone)))
-      (if win
-        (progn
-          (setq box (list (list (car win) (cadr win)) (list (caddr win) (cadddr win))))
-          (foreach it (cadr (bc-gather box (list glay)))
-            (setq g (car it) ed (entget g))
-            (if (and ed (bc-lay-has (cdr (assoc 8 ed)) (list glay))
-                     (member (cdr (assoc 0 ed)) (list "LINE" "ARC" "SPLINE" "LWPOLYLINE" "POLYLINE"))
-                     (not (tb-closed-p g)))
-              (progn
-                (setq snap (vl-catch-all-apply 'vlax-curve-getClosestPointTo (list g pick)))
-                (if (and (not (vl-catch-all-error-p snap)) (cp-xy snap)
-                         (bc-in snap box) (bc-in snap (bc-grow cbox 1.0)))
-                  (setq records (cons (list g snap) records))
-                )
-              )
-            )
-          )
-        )
-      )
-    )
-  )
-  (cp-circle-nearest records pick radius)
-)
-
-;; Curve ends may bound an end trim. A crossing at the pick is ambiguous and stays untouched.
-(defun cp-trim-limits (g walls snap / obj it hit nums lst p dp L)
-  (setq L (cp-curve-len g) nums nil)
-  (setq obj (vlax-ename->vla-object g))
-  (foreach it walls
-    (setq hit (vl-catch-all-apply 'vlax-invoke
-                (list obj 'IntersectWith (vlax-ename->vla-object (car it)) 0)))
-    (if (and (not (vl-catch-all-error-p hit)) (listp hit))
-      (progn
-        (setq lst hit)
-        (while (>= (length lst) 3)
-          (setq p (list (car lst) (cadr lst) (caddr lst)))
-          (setq nums (cp-push-dist g p 0.05 nums))
-          (setq lst (cdddr lst))
-        )
-      )
-    )
-  )
-  (setq dp (cp-push-dist g snap 1e-4 nil))
-  (if (and nums dp (numberp L))
-    (cp-bracket (append (list 0.0 L) nums) (car dp))
-    nil
-  )
-)
-
-(defun cp-trim-near (cbox glay pick far walls zone / radius near g snap span p0 p1 cuts it before after cnt hung msg)
-  (setq cnt 0 hung nil radius (max 0.5 (if (numberp far) far 1.0)))
-  (setq near (cp-near-ground cbox glay pick radius zone))
-  (setq msg "không thấy đường tự nhiên trong bán kính")
-  (if near
-    (progn
-      (setq g (car near) snap (cadr near) radius (cadddr near))
-      (setq span (cp-trim-limits g walls snap))
-      (setq msg "không có đoạn cắt rõ ràng tại điểm gần nhất")
-      (if span
-        (progn
-          (setq p0 (cp-at-dist g (car span)) p1 (cp-at-dist g (cadr span)))
-          (setq msg "đoạn cắt vượt vùng quét hoặc mặt cắt")
-          (if (and p0 p1 (bc-in p0 zone) (bc-in p1 zone)
-                   (bc-in p0 (bc-grow cbox 1.0)) (bc-in p1 (bc-grow cbox 1.0)))
-            (progn
-              (setq cuts (ssadd))
-              (foreach it walls
-                (if (entget (car it)) (ssadd (car it) cuts))
-              )
-              (if (> (sslength cuts) 0)
-                (progn
-                  (setq before (cp-curve-len g))
-                  (cp-cmd (list "_.TRIM" cuts "" (list g (trans snap 0 1)) ""))
-                  (if (/= (getvar "CMDACTIVE") 0) (cp-esc))
-                  (if (/= (getvar "CMDACTIVE") 0)
-                    (setq hung T msg "lệnh trim còn treo")
-                    (progn
-                      (setq after (if (entget g) (cp-curve-len g) nil))
-                      (if (or (null (entget g))
-                              (and (numberp before) (numberp after) (< after (- before 1e-6))))
-                        (setq cnt 1 msg "đã trim đường tự nhiên gần nhất")
-                        (setq msg "TRIM không làm thay đổi đường tự nhiên")
-                      )
-                    )
-                  )
-                )
-              )
-            )
-          )
-        )
-      )
-    )
-  )
-  (if (bc-in pick (bc-grow cbox 1.0))
-    (princ (strcat "\nCPDG dò tròn X=" (rtos (car pick) 2 3) " Y=" (rtos (cadr pick) 2 3)
-                   ", R=" (rtos radius 2 3) ": " msg "."))
-  )
-  (list cnt hung)
-)
-
-(defun cp-cut-grounds (cbox glay ring pick far walls zone / grounds it g spans sp cnt hung L d0 d1 p0 p1 mid gent pts one box before after result)
-  (setq cnt 0 hung nil)
-  (setq box (cp-pad-box cbox (max 2.0 (if (numberp far) far 2.0))))
-  (setq grounds (cadr (bc-gather box (list glay))))
-  (foreach it grounds
-    (if (and (not hung) (car it) (not (tb-closed-p (car it))))
-      (progn
-        (setq g (car it))
-        (setq L (cp-curve-len g))
-        (setq one (if walls (cp-ix-span g walls pick far ring) nil))
-        (setq spans (if one (list one) (if L (cp-spans g ring pick far) nil)))
-        (setq pts nil)
-        (foreach sp spans
-          (setq d0 (car sp) d1 (cadr sp))
-          (if (< d0 0.01) (setq d0 0.01))
-          (if (and L (> d1 (- L 0.01))) (setq d1 (- L 0.01)))
-          (if (> (- d1 d0) 0.02)
-            (progn
-              (setq p0 (cp-at-dist g d0))
-              (setq p1 (cp-at-dist g d1))
-              (setq mid (cp-at-dist g (/ (+ d0 d1) 2.0)))
-              (if (and p0 p1 mid) (setq pts (cons (list p0 p1 mid) pts)))
-            )
-          )
-        )
-        (foreach sp pts
-          (if (not hung)
-            (progn
-              (setq gent (cp-holder box glay (caddr sp)))
-              (if gent
-                (progn
-                  (setq p0 (cp-on-curve gent (car sp)))
-                  (setq p1 (cp-on-curve gent (cadr sp)))
-                  (setq before (cp-curve-len gent))
-                  (if (and p0 p1 (bc-in p0 zone) (bc-in p1 zone)
-                           (cp-cmd (list "_.BREAK" gent "_F" "_non" (trans p0 0 1) "_non" (trans p1 0 1))))
-                    (progn
-                      (if (/= (getvar "CMDACTIVE") 0) (cp-esc))
-                      (if (/= (getvar "CMDACTIVE") 0)
-                        (setq hung T)
-                        (progn
-                          (setq after (cp-curve-len gent))
-                          (if (and (numberp before) (numberp after) (< after (- before 1e-6)))
-                            (setq cnt (1+ cnt))
-                          )
-                        )
-                      )
-                    )
-                  )
-                )
-              )
-            )
-          )
-        )
-      )
-    )
-  )
-  (if (and (= cnt 0) (not hung) (= (getvar "CMDACTIVE") 0))
-    (progn
-      (setq result (cp-trim-near cbox glay pick far walls zone))
-      (setq cnt (car result) hung (cadr result))
-    )
-  )
-  (list cnt hung)
-)
-
 (defun cp-in-grp (en grp / it hit)
   (setq hit nil)
   (foreach it grp
     (if (eq en (car it)) (setq hit T))
   )
   hit
-)
-
-(defun cp-stash (cell grp / it ed lay stash)
-  (setq stash nil)
-  (foreach it cell
-    (if (not (cp-in-grp (car it) grp))
-      (progn
-        (setq ed (entget (car it)))
-        (setq lay (if ed (cdr (assoc 8 ed)) nil))
-        (if (and lay (assoc 8 ed))
-          (progn
-            (setq stash (cons (cons (car it) lay) stash))
-            (entmod (subst (cons 8 "566_CPDG_OFF") (assoc 8 ed) ed))
-          )
-        )
-      )
-    )
-  )
-  stash
-)
-
-(defun cp-unstash (stash / a ed)
-  (foreach a stash
-    (setq ed (entget (car a)))
-    (if (and ed (assoc 8 ed))
-      (entmod (subst (cons 8 (cdr a)) (assoc 8 ed) ed))
-    )
-  )
 )
 
 (defun cp-seeds (segs avoid / x0 y0 x1 y1 sa p cx cy diag gap q ix iy out)
@@ -4615,9 +4233,9 @@
   free
 )
 
-(defun cp-bo-set (walls cbox glay / bset it)
+(defun cp-bo-set (walls / bset it)
   (setq bset (ssadd))
-  (foreach it (append walls (cadr (bc-gather cbox (list glay))))
+  (foreach it walls
     (if (entget (car it)) (ssadd (car it) bset))
   )
   bset
@@ -5215,19 +4833,17 @@
   (list owned sent)
 )
 
-(defun c:CPDG ( / olderr osmd cmdch mode uopen iso hang cap
-                  sel ed etyp glay ltab f70
+(defun c:CPDG ( / olderr osmd cmdch uopen hang cap
+                  ltab f70
                   lay i p1 p2 box cell keep caught
-                  badmode cbox lays segs sa it g
-                  pt pick pkt wide far grp ring cut stash clay oldgap bset
+                  cbox segs sa it
+                  pt pick pkt wide far grp ring clay oldgap bset
                   ldx tc ldx-items tc-items jobs job outlay src-lays
-                  pts bad ntrim nmiss nleft nmade nnew seeds zoomed rolled chg newlays ustate)
+                  pts bad nmiss nleft nmade nnew seeds zoomed rolled chg newlays ustate)
 
   (setq olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") clay (getvar "CLAYER"))
-  (setq mode (vl-catch-all-apply 'getvar (list "TRIMEXTENDMODE")))
-  (if (or (vl-catch-all-error-p mode) (not (numberp mode))) (setq mode nil))
-  (setq uopen nil iso nil hang nil cap nil)
+  (setq uopen nil hang nil cap nil)
   (defun *error* (msg)
     (setq *GUI-FROM* nil *GUI-WIN* nil *CPDG-FROM* nil)
     (setq *error* olderr)
@@ -5237,19 +4853,13 @@
     (if (/= (getvar "CMDACTIVE") 0)
       (cp-esc)
     )
-    (if stash (cp-unstash stash))
     (if (numberp oldgap)
       (vl-catch-all-apply 'setvar (list "HPGAPTOL" oldgap))
     )
-    (if (and iso (= (getvar "CMDACTIVE") 0))
-      (progn
-        (command "_.LAYERP")
-        (setq iso nil)
-      )
-    )
     (if uopen
       (progn
-        (setq chg (or chg (vl-some '(lambda (name) (tblsearch "LAYER" name)) newlays)))
+        (setq chg (or chg (and nmade (> nmade 0))
+                      (vl-some '(lambda (name) (tblsearch "LAYER" name)) newlays)))
         (setq ustate (cp-undo-close uopen chg T) uopen (car ustate))
         (if (or uopen (not (cadr ustate)))
           (princ "\nChưa xác nhận hoàn tác nhóm CPDG; kiểm tra bản sao trước khi tiếp tục."))
@@ -5257,7 +4867,6 @@
     )
     (if (numberp osmd) (setvar "OSMODE" osmd))
     (if (numberp cmdch) (setvar "CMDECHO" cmdch))
-    (if (numberp mode) (setvar "TRIMEXTENDMODE" mode))
     (if (and clay (= (type clay) 'STR)) (setvar "CLAYER" clay))
     (princ)
   )
@@ -5265,20 +4874,6 @@
   (cond
     ( (not (cp-undo-ready (getvar "UNDOCTL")))
       (princ "\nCPDG cần UNDO All và không có nhóm UNDO đang mở. CPDG dừng, chưa sửa hình học.") )
-    ( (not (setq sel (if *CPDG-FROM*
-                         (cp-gui-src *CPDG-GND*)
-                         (tb-pick "\nChọn đường tự nhiên: "))))
-      (princ "\nChưa chọn đường tự nhiên. CPDG dừng.") )
-    ( (progn
-        (setq ed (entget (car sel)))
-        (setq etyp (if ed (cdr (assoc 0 ed)) nil))
-        (setq glay (if ed (cdr (assoc 8 ed)) nil))
-        (= etyp "INSERT"))
-      (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. CPDG dừng.") )
-    ( (not (member etyp (list "LINE" "ARC" "SPLINE" "LWPOLYLINE" "POLYLINE")))
-      (alert "Chỉ nhận LINE ARC SPLINE LWPOLYLINE hoặc POLYLINE. CPDG dừng.") )
-    ( (cp-lay-bad glay)
-      (alert "Layer đường tự nhiên đang đóng băng hoặc đang khóa. CPDG dừng.") )
     ( T
       (setq ldx (if *CPDG-FROM*
                   *CPDG-LDX*
@@ -5289,8 +4884,6 @@
       (cond
         ( (and (null ldx) (null tc))
           (princ "\nChưa chọn layer U. CPDG dừng.") )
-        ( (or (bc-lay-has glay ldx) (bc-lay-has glay tc))
-          (alert "Layer đường tự nhiên trùng layer nét bao. CPDG dừng.") )
         ( (progn
             (setq bad nil)
             (foreach lay ldx
@@ -5299,20 +4892,20 @@
           (alert "Layer U trùng ở cả LDXKC và TC. CPDG dừng.") )
         ( (progn
             (setq bad nil)
-            (foreach lay (append ldx tc (list glay))
+            (foreach lay (append ldx tc)
               (if (bc-lay-has lay (list "566_CPDG" "566_CPDG_LDXKC" "566_CPDG_TC" "566_CPDG_OFF"))
                 (setq bad T)))
             bad)
           (alert "Layer U trùng layer kết quả hoặc layer tạm. CPDG dừng.") )
         ( (progn
             (setq bad nil)
-            (foreach lay (append ldx tc (list glay))
+            (foreach lay (append ldx tc)
               (if (cp-lay-bad lay) (setq bad T)))
             bad)
           (alert "Layer nguồn không có hoặc đang đóng băng hoặc đang khóa. CPDG dừng.") )
         ( (progn
             (setq bad nil)
-            (foreach lay (list "566_CPDG_LDXKC" "566_CPDG_TC" "566_CPDG_OFF")
+            (foreach lay (list "566_CPDG_LDXKC" "566_CPDG_TC")
               (setq ltab (tblsearch "LAYER" lay))
               (setq f70 (if ltab (cdr (assoc 70 ltab)) nil))
               (if (and ltab (or (not (numberp f70))
@@ -5320,7 +4913,7 @@
                                 (/= 0 (logand 4 f70))))
                 (setq bad T)))
             bad)
-          (alert "Layer kết quả hoặc layer tạm đang đóng băng hoặc đang khóa. CPDG dừng.") )
+          (alert "Layer kết quả đang đóng băng hoặc đang khóa. CPDG dừng.") )
         ( T
           (setq p1 (getpoint "\nGóc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
           (setq box nil)
@@ -5373,147 +4966,107 @@
               (if (null jobs)
                 (princ "\nKhông thấy nét U hợp lệ trong cửa sổ. CPDG dừng.")
                 (progn
+                  (setq nmiss 0 nleft 0 nmade 0)
+                  ;; ponytail: a missing layer is not a change until creation succeeds.
+                  (setq chg nil newlays nil)
+                  (foreach lay (list "566_CPDG_LDXKC" "566_CPDG_TC")
+                    (if (null (tblsearch "LAYER" lay)) (setq newlays (cons lay newlays))))
+                  (setq uopen (and (cp-undo-ready (getvar "UNDOCTL"))
+                                   (= (getvar "CMDACTIVE") 0)
+                                   (cp-cmd (list "_.UNDO" "_Begin"))
+                                   (= (getvar "CMDACTIVE") 0)
+                                   (= 8 (logand (getvar "UNDOCTL") 8))))
+                  (setq bad (or (not uopen)
+                                (not (and (cp-lay "566_CPDG_LDXKC")
+                                          (cp-lay "566_CPDG_TC")))))
+                  (setq chg (vl-some '(lambda (name) (tblsearch "LAYER" name)) newlays))
                   (setvar "OSMODE" 0)
                   (setvar "CMDECHO" 0)
                   (vl-catch-all-apply 'setvar (list "CLAYER" "0"))
-                  (setq badmode nil)
-                  (if (numberp mode)
+                  (if bad
                     (progn
-                      (setq caught (vl-catch-all-apply 'setvar (list "TRIMEXTENDMODE" 0)))
-                      (if (or (vl-catch-all-error-p caught) (not (numberp caught)))
-                        (setq badmode T)
-                      )
-                    )
-                  )
-                  (if badmode
-                    (progn
-                      (setvar "OSMODE" osmd)
-                      (setvar "CMDECHO" cmdch)
-                      (if (and clay (= (type clay) 'STR)) (setvar "CLAYER" clay))
-                      (princ "\nKhông đặt được chế độ trim. CPDG dừng.")
+                      (if uopen
+                        (princ "\nKhông tạo được layer kết quả. CPDG dừng.")
+                        (princ "\nChưa xác nhận mở được nhóm UNDO riêng. CPDG không tiếp tục sửa hình học."))
+                      (setq ustate (cp-undo-close uopen chg T) uopen (car ustate))
+                      (if (cadr ustate)
+                        (princ "\nĐã gửi lệnh U cho nhóm CPDG; kiểm tra lại bản sao.")
+                        (if (or uopen chg)
+                          (princ "\nChưa xác nhận hoàn tác nhóm CPDG; kiểm tra lại bản sao.")))
                     )
                     (progn
-                      (setq ntrim 0 nmiss 0 nleft 0 nmade 0)
-                      ;; ponytail: a missing layer is not a change until creation succeeds.
-                      (setq chg nil newlays nil)
-                      (foreach lay (list "566_CPDG_LDXKC" "566_CPDG_TC" "566_CPDG_OFF")
-                        (if (null (tblsearch "LAYER" lay)) (setq newlays (cons lay newlays))))
-                      (setq uopen (and (cp-undo-ready (getvar "UNDOCTL"))
-                                       (= (getvar "CMDACTIVE") 0)
-                                       (cp-cmd (list "_.UNDO" "_Begin"))
-                                       (= (getvar "CMDACTIVE") 0)
-                                       (= 8 (logand (getvar "UNDOCTL") 8))))
-                      (setq bad (or (not uopen)
-                                    (not (and (cp-lay "566_CPDG_LDXKC")
-                                              (cp-lay "566_CPDG_TC")
-                                              (cp-off-lay)))))
-                      (setq chg (vl-some '(lambda (name) (tblsearch "LAYER" name)) newlays))
-                      (if bad
-                        (progn
-                          (if uopen
-                            (princ "\nKhông tạo được layer kết quả. CPDG dừng.")
-                            (princ "\nChưa xác nhận mở được nhóm UNDO riêng. CPDG không tiếp tục sửa hình học."))
-                          (setq ustate (cp-undo-close uopen chg T) uopen (car ustate))
-                          (if (cadr ustate)
-                            (princ "\nĐã gửi lệnh U cho nhóm CPDG; kiểm tra lại bản sao.")
-                            (if (or uopen chg)
-                              (princ "\nChưa xác nhận hoàn tác nhóm CPDG; kiểm tra lại bản sao.")))
-                        )
-                        (progn
-                          (foreach job jobs
-                            (if (not hang)
+                      (foreach job jobs
+                        (if (not hang)
+                          (progn
+                            (setq outlay (car job) src-lays (cadr job) cell (caddr job))
+                            (setq cbox (bc-union cell))
+                            (if (car (bc-gather cbox (list outlay)))
+                              (setq nleft (1+ nleft))
                               (progn
-                                (setq outlay (car job) src-lays (cadr job) cell (caddr job))
-                                (setq cbox (bc-union cell))
-                                (if (car (bc-gather cbox (list outlay)))
-                                  (setq nleft (1+ nleft))
+                                (setq pts (cp-cell-pts cell src-lays))
+                                (if (null pts)
                                   (progn
-                                    (setq pts (cp-cell-pts cell src-lays))
-                                    (if (null pts)
+                                    (setq nmiss (1+ nmiss))
+                                    (princ (strcat "\nBỏ qua vùng X="
+                                                   (rtos (car (cp-box-cen cbox)) 2 3)
+                                                   " Y=" (rtos (cadr (cp-box-cen cbox)) 2 3)
+                                                   ", không có nét U."))
+                                  )
+                                  (foreach pt pts
+                                    (if (not hang)
                                       (progn
-                                        (setq nmiss (1+ nmiss))
-                                        (princ (strcat "\nBỏ qua vùng X="
-                                                       (rtos (car (cp-box-cen cbox)) 2 3)
-                                                       " Y=" (rtos (cadr (cp-box-cen cbox)) 2 3)
-                                                       ", không có nét U."))
-                                      )
-                                      (foreach pt pts
-                                        (if (not hang)
+                                        (setq pick pt)
+                                        ;; ponytail: walls are every curve on this role's own layers, not only the U-shaped picks.
+                                        (setq wide (cp-wall-items cbox src-lays cell))
+                                        (setq pkt (cp-pocket wide pick))
+                                        (setq grp (if pkt (car pkt) nil))
+                                        (setq far (if pkt (cadr pkt) nil))
+                                        (if (null grp)
+                                          (setq nmiss (1+ nmiss))
                                           (progn
-                                            (setq pick pt)
-                                            ;; ponytail: walls are every curve on this role's own layers, not only the U-shaped picks.
-                                            (setq wide (cp-wall-items cbox src-lays cell))
-                                            (setq pkt (cp-pocket wide pick))
-                                            (setq grp (if pkt (car pkt) nil))
-                                            (setq far (if pkt (cadr pkt) nil))
-                                            (if (null grp)
-                                              (setq nmiss (1+ nmiss))
+                                            (setq segs nil)
+                                            (foreach it grp
+                                              (setq sa (cp-curve-segs (car it)))
+                                              (if sa (setq segs (append segs sa))))
+                                            (setq ring (cp-ring segs (max 0.5 (* 2.0 (if (numberp far) far 0.5)))))
+                                            (setq zoomed nil)
+                                            (setq seeds (cp-bo-seeds pick (bc-grow cbox 1.0) box))
+                                            (setq nnew 0 oldgap nil)
+                                            (if seeds
                                               (progn
-                                                (setq lays (cp-ent-lays grp))
-                                                (setq segs nil)
-                                                (foreach it grp
-                                                  (setq sa (cp-curve-segs (car it)))
-                                                  (if sa (setq segs (append segs sa))))
-                                                (setq ring (cp-ring segs (max 0.5 (* 2.0 (if (numberp far) far 0.5)))))
+                                                (setq bset (cp-bo-set grp))
                                                 (setq zoomed (cp-zoom-pt pick far cbox grp))
-                                                (setq cut (cp-cut-grounds cbox glay ring pick far grp box))
-                                                (setq ntrim (+ ntrim (car cut)))
-                                                (if (> (car cut) 0) (setq chg T))
-                                                (if (cadr cut) (setq hang T))
-                                                (if (not hang)
+                                                (setq oldgap (vl-catch-all-apply 'getvar (list "HPGAPTOL")))
+                                                (if (numberp oldgap)
                                                   (progn
-                                                    (setq seeds (cp-bo-seeds pick (bc-grow cbox 1.0) box))
-                                                    (setq nnew 0 stash nil oldgap nil)
-                                                    (if seeds
-                                                      (progn
-                                                        (setq bset (cp-bo-set grp cbox glay))
-                                                        (setq stash (cp-stash wide grp))
-                                                        (setq iso (bc-lay-only (append lays (list glay))))
-                                                        (setq zoomed (or (cp-zoom-pt pick far cbox grp) zoomed))
-                                                        (setq oldgap (vl-catch-all-apply 'getvar (list "HPGAPTOL")))
-                                                        (if (numberp oldgap)
-                                                          (progn
-                                                            (setq caught (vl-catch-all-apply 'setvar (list "HPGAPTOL" 0.0)))
-                                                            (if (vl-catch-all-error-p caught)
-                                                              (princ "\nKhông đặt được dung sai bo. Không tự nối khe.")
-                                                              (setq nnew (cp-bo-one (car seeds) bset outlay))
-                                                            )
-                                                          )
-                                                          (setq nnew (cp-bo-one (car seeds) bset outlay))
-                                                        )
-                                                        (if (/= (getvar "CMDACTIVE") 0) (cp-esc))
-                                                        (if (numberp oldgap)
-                                                          (vl-catch-all-apply 'setvar (list "HPGAPTOL" oldgap)))
-                                                        (setq oldgap nil)
-                                                        (cp-unstash stash)
-                                                        (setq stash nil)
-                                                        (if (and iso (= (getvar "CMDACTIVE") 0))
-                                                          (progn
-                                                            (command "_.LAYERP")
-                                                            (setq iso nil)
-                                                          )
-                                                        )
-                                                      )
-                                                    )
-                                                    (if (/= (getvar "CMDACTIVE") 0)
-                                                      (setq hang T)
-                                                      (if (and (numberp nnew) (> nnew 0))
-                                                        (setq nmade (+ nmade nnew))
-                                                        (progn
-                                                          (setq nmiss (1+ nmiss))
-                                                          (princ (strcat "\nCPDG chưa bo vùng X=" (rtos (car pick) 2 3)
-                                                                         " Y=" (rtos (cadr pick) 2 3)
-                                                                         ", nét=" (itoa (length grp))
-                                                                         ", điểm bo=" (itoa (length seeds))
-                                                                         ", trim=" (itoa (car cut)) "."))
-                                                        )
-                                                      )
+                                                    (setq caught (vl-catch-all-apply 'setvar (list "HPGAPTOL" 0.0)))
+                                                    (if (vl-catch-all-error-p caught)
+                                                      (princ "\nKhông đặt được dung sai bo. Không tự nối khe.")
+                                                      (setq nnew (cp-bo-one (car seeds) bset outlay))
                                                     )
                                                   )
+                                                  (setq nnew (cp-bo-one (car seeds) bset outlay))
                                                 )
-                                                (if zoomed (cp-zoom-back))
+                                                (if (/= (getvar "CMDACTIVE") 0) (cp-esc))
+                                                (if (numberp oldgap)
+                                                  (vl-catch-all-apply 'setvar (list "HPGAPTOL" oldgap)))
+                                                (setq oldgap nil)
                                               )
                                             )
+                                            (if (/= (getvar "CMDACTIVE") 0)
+                                              (setq hang T)
+                                              (if (and (numberp nnew) (> nnew 0))
+                                                (setq nmade (+ nmade nnew))
+                                                (progn
+                                                  (setq nmiss (1+ nmiss))
+                                                  (princ (strcat "\nCPDG chưa bo vùng X=" (rtos (car pick) 2 3)
+                                                                 " Y=" (rtos (cadr pick) 2 3)
+                                                                 ", nét=" (itoa (length grp))
+                                                                 ", điểm bo=" (itoa (length seeds)) "."))
+                                                )
+                                              )
+                                            )
+                                            (if zoomed (cp-zoom-back))
                                           )
                                         )
                                       )
@@ -5523,48 +5076,41 @@
                               )
                             )
                           )
-                          (if (and uopen (/= (getvar "CMDACTIVE") 0))
-                            (cp-esc)
-                          )
-                          (if (and iso (= (getvar "CMDACTIVE") 0))
-                            (progn
-                              (command "_.LAYERP")
-                              (setq iso nil)
-                            )
-                          )
-                          (if iso (setq chg T))
-                          ;; ponytail: trim without any outline is not a result. Undo only a provable change in this run's group.
-                          (setq ustate (cp-undo-close uopen chg (= nmade 0)))
-                          (setq uopen (car ustate) rolled (cadr ustate))
-                          (if (= nmade 0)
-                            (progn
-                              (cond
-                                ( rolled
-                                  (princ (strcat "\nCPDG không tạo được đường bo nào. Đã gửi lệnh hoàn tác nhóm của lần chạy này"
-                                                 " (trước đó trim " (itoa ntrim) ", bỏ qua " (itoa nmiss) ").")) )
-                                ( uopen
-                                  (princ "\nCPDG không tạo được đường bo nào. Chưa xác nhận đóng nhóm CPDG; chưa tự hoàn tác.") )
-                                ( (not chg)
-                                  (princ "\nCPDG không tạo được đường bo nào. Không ghi nhận thay đổi cần hoàn tác; không tự gửi U.") )
-                                ( T
-                                  (princ "\nCPDG không tạo được đường bo nào. Chưa xác nhận hoàn tác; kiểm tra lịch sử trên bản sao trước khi tiếp tục.") )
-                              )
-                              (princ "\nKiểm tra lại bản vẽ trước khi dùng số liệu.")
-                            )
-                            (progn
-                              (princ (strcat "\nCPDG đã trim " (itoa ntrim)
-                                             " bo " (itoa nmade)
-                                             " đường trên 566_CPDG_LDXKC và 566_CPDG_TC, bỏ qua " (itoa nmiss)
-                                             ", để nguyên " (itoa nleft) "."))
-                              (if uopen
-                                (princ "\nChưa xác nhận đóng nhóm CPDG; kiểm tra bản sao trước khi tiếp tục.")
-                                (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
-                            )
-                          )
-                          (if cap (princ "\nĐã dừng ở 2000 mặt cắt."))
-                          (if hang (princ "\nLệnh bo còn treo. CPDG dừng phần còn lại."))
                         )
                       )
+                      (if (and uopen (/= (getvar "CMDACTIVE") 0))
+                        (cp-esc)
+                      )
+                      (if (and (numberp nmade) (> nmade 0)) (setq chg T))
+                      ;; ponytail: no outline is not a result. Undo only a provable change in this run's group.
+                      (setq ustate (cp-undo-close uopen chg (= nmade 0)))
+                      (setq uopen (car ustate) rolled (cadr ustate))
+                      (if (= nmade 0)
+                        (progn
+                          (cond
+                            ( rolled
+                              (princ (strcat "\nCPDG không tạo được đường bo nào. Đã gửi lệnh hoàn tác nhóm của lần chạy này;"
+                                             " chưa xác nhận khôi phục (bỏ qua " (itoa nmiss) ").")) )
+                            ( uopen
+                              (princ "\nCPDG không tạo được đường bo nào. Chưa xác nhận đóng nhóm CPDG; chưa tự hoàn tác.") )
+                            ( (not chg)
+                              (princ "\nCPDG không tạo được đường bo nào. Không ghi nhận thay đổi cần hoàn tác; không tự gửi U.") )
+                            ( T
+                              (princ "\nCPDG không tạo được đường bo nào. Chưa xác nhận hoàn tác; kiểm tra lịch sử trên bản sao trước khi tiếp tục.") )
+                          )
+                          (princ "\nKiểm tra lại bản vẽ trước khi dùng số liệu.")
+                        )
+                        (progn
+                          (princ (strcat "\nCPDG đã bo " (itoa nmade)
+                                         " đường trên 566_CPDG_LDXKC và 566_CPDG_TC, bỏ qua " (itoa nmiss)
+                                         ", để nguyên " (itoa nleft) "."))
+                          (if uopen
+                            (princ "\nChưa xác nhận đóng nhóm CPDG; kiểm tra bản sao trước khi tiếp tục.")
+                            (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
+                        )
+                      )
+                      (if cap (princ "\nĐã dừng ở 2000 mặt cắt."))
+                      (if hang (princ "\nLệnh bo còn treo. CPDG dừng phần còn lại."))
                     )
                   )
                 )
@@ -5578,7 +5124,6 @@
   ;; Restore on every normal exit, including a failed output-layer creation.
   (if (numberp osmd) (setvar "OSMODE" osmd))
   (if (numberp cmdch) (setvar "CMDECHO" cmdch))
-  (if (numberp mode) (setvar "TRIMEXTENDMODE" mode))
   (if (and clay (= (type clay) 'STR)) (setvar "CLAYER" clay))
   (setq *error* olderr)
   (setq *CPDG-FROM* nil)

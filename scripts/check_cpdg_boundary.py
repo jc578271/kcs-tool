@@ -156,6 +156,7 @@ def environment():
         "t": True,
         "=": lambda a, b: a == b,
         ">=": lambda a, b: a >= b,
+        ">": lambda a, b: a > b,
         "logand": lambda a, b: a & b,
         "length": lambda items: len(items or []),
         "not": lambda value: not truth(value),
@@ -202,7 +203,6 @@ def host(layers=(), fail=None, ctl=53, begin_ok=True, end_ok=True, end_effect=Tr
             "cp-cmd": command,
             "tblsearch": lambda table, name: name if name in state["layers"] else None,
             "cp-lay": create,
-            "cp-off-lay": lambda: create("566_CPDG_OFF"),
         }
     )
     return state, env
@@ -237,11 +237,45 @@ def main() -> None:
     assert cpdg.count("(cp-undo-close ") == 3, "all exits must share the guard"
     assert '"_.U"' not in cpdg and '(command "_.UNDO"' not in cpdg, "no unguarded undo"
     assert "(cp-undo-close uopen chg (= nmade 0))" in cpdg
-    assert "(if (> (car cut) 0) (setq chg T))" in cpdg
-    assert "(if iso (setq chg T))" in cpdg
+    assert "(if (and (numberp nmade) (> nmade 0)) (setq chg T))" in cpdg
+    assert "(and nmade (> nmade 0))" in cpdg, "error exit must count made outlines"
     assert cpdg.count('(vl-some \'(lambda (name) (tblsearch "LAYER" name)) newlays)') == 2
     assert "(setq wide (cp-wall-items cbox src-lays cell))" in cpdg
-    assert "(cp-cell-pts cell src-lays)" in cpdg and "(cp-bo-set grp cbox glay)" in cpdg
+    assert "(cp-cell-pts cell src-lays)" in cpdg
+    assert "(cp-bo-set grp)" in cpdg and "(cp-bo-set grp cbox" not in cpdg
+    for absent in (
+        "(cp-cut-grounds",
+        "(cp-trim-near",
+        "(cp-trim-limits",
+        "(cp-near-ground",
+        "(cp-holder",
+        "(cp-stash",
+        "(cp-unstash",
+        "(bc-lay-only",
+        "(cp-off-lay",
+        "(cp-gui-src",
+        "(cp-gui-lay",
+        '"_.BREAK"',
+        '"_.LAYER',
+        '"_OFF"',
+        "TRIMEXTENDMODE",
+        "*CPDG-GND*",
+        "Tự nhiên",
+        "(tb-pick",
+    ):
+        assert absent not in cpdg, absent
+    rows = body("cp-gui-rows")
+    assert '(list "U LDXKC" "U TC")' in rows and "Đường tự nhiên" not in rows
+    seed = body("cp-gui-seed")
+    assert "(setq *CPDG-PICK* nil)" in seed
+    bind = body("cp-gui-bind")
+    assert "(nth *CPDG-PICK* (cp-gui-rows))" in bind
+    assert '(member lab (list "U LDXKC" "U TC"))' in bind
+    assert "*CPDG-GND*" not in bind and "(1- *CPDG-PICK*)" not in bind
+    pld = body("gui-seed")
+    assert "Đường tự nhiên" in pld and "Tự nhiên" in pld
+    boset = body("cp-bo-set")
+    assert "(defun cp-bo-set (walls /" in boset and "bc-gather" not in boset
     scan = body("cp-role-items")
     assert "(cp-u-span" in scan and "tb-lwverts" in scan and "tb-heavyverts" in scan
     assert "cp-curve-segs" not in scan and "tb-segs" not in scan
@@ -271,28 +305,33 @@ def main() -> None:
     assert not invoke("cp-wall-items", ["box", None, items[:1]], env, helpers)
     assert not gathers, "empty role must not gather every layer"
 
-    # Exercise the actual initialization forms, including failed/partial creation.
+    # Exercise the actual two-layer initialization, including failed/partial creation.
     tree = read_form(cpdg)
     startup = next(
         node[1:7]
         for node in walk(tree)
-        if node and node[0] == "progn" and len(node) > 7 and node[1][:2] == ["setq", "ntrim"]
+        if node
+        and node[0] == "progn"
+        and len(node) > 7
+        and node[1][:2] == ["setq", "nmiss"]
+        and [node[1][i] for i in (1, 3, 5)] == ["nmiss", "nleft", "nmade"]
     )
-    targets = ("566_CPDG_LDXKC", "566_CPDG_TC", "566_CPDG_OFF")
+    targets = ("566_CPDG_LDXKC", "566_CPDG_TC")
     cases = [
-        ((), targets[0], 53, True, False, 0),
-        ((), targets[1], 53, True, True, 1),
-        (targets, None, 53, True, False, 0),
-        ((), None, 53, False, False, 0),
-        ((), None, 61, True, False, 0),
-        ((), None, 3, True, False, 0),
+        ((), targets[0], 53, True, 0),  # first layer fails: no write, no change
+        ((), targets[1], 53, True, 1),  # second layer fails: one write, a change
+        (targets, None, 53, True, 0),  # both exist: no write, no change
+        ((), None, 53, False, 0),  # begin refused: no create at all
+        ((), None, 61, True, 0),  # an undo group is already open
+        ((), None, 3, True, 0),  # UNDOCTL is not All/single-step
     ]
-    for existing, fail, ctl, begin_ok, changed, writes in cases:
+    for existing, fail, ctl, begin_ok, writes in cases:
         state, env = host(existing, fail, ctl, begin_ok)
         for form in startup:
             evaluate(form, env, helpers)
+        changed = writes > 0
         assert truth(env["chg"]) == changed, (existing, fail, state)
-        assert len(state["writes"]) == writes
+        assert len(state["writes"]) == writes, (existing, fail, state)
         invoke("cp-undo-close", [env["uopen"], env["chg"], True], env, helpers)
         assert (["_.U"] in state["commands"]) == changed, state
 
@@ -315,10 +354,12 @@ def main() -> None:
             assert not state["commands"], state
 
     print(
-        "PASS: syntax/BOM/CRLF; native U gate; exact role walls; owned, changed, closed group required for U"
+        "PASS: BO-only CPDG; syntax/BOM/CRLF; native U gate; exact role walls;"
+        " owned, changed, closed group required for U"
     )
     print(
-        "OFFLINE ONLY: bounded helper evaluation with host stubs; no AutoCAD, geometry or restoration verified"
+        "OFFLINE ONLY: bounded helper evaluation with host stubs; AutoCAD was not run,"
+        " no drawing or geometry was read, and no restoration was verified"
     )
 
 
