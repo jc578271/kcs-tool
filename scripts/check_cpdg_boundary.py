@@ -174,6 +174,57 @@ def is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _plus(*values):
+    total = values[0]
+    for value in values[1:]:
+        total += value
+    return total
+
+
+def _minus(*values):
+    total = values[0]
+    for value in values[1:]:
+        total -= value
+    return total
+
+
+def _times(*values):
+    total = values[0]
+    for value in values[1:]:
+        total *= value
+    return total
+
+
+def _divide(*values):
+    """AutoLISP division keeps integer results when every operand is an integer."""
+    total = values[0]
+    for value in values[1:]:
+        if isinstance(total, int) and isinstance(value, int):
+            total = int(total / value)
+        else:
+            total = total / value
+    return total
+
+
+def _substr(text, start, length=None):
+    """AutoLISP substr is 1-based with an optional length."""
+    start = int(start)
+    if start < 1 or start > len(text):
+        return ""
+    if length is None:
+        return text[start - 1 :]
+    return text[start - 1 : start - 1 + max(int(length), 0)]
+
+
+def _strcase(text, which=None):
+    return text.lower() if which is not None else text.upper()
+
+
+def _atoi(text):
+    match = re.match(r"\s*([+-]?\d+)", text)
+    return int(match.group(1)) if match else 0
+
+
 def environment():
     return {
         "nil": None,
@@ -184,10 +235,21 @@ def environment():
         "<=": lambda a, b: a <= b,
         ">": lambda a, b: a > b,
         "<": lambda a, b: a < b,
-        "+": lambda a, b: a + b,
-        "-": lambda a, b: a - b,
-        "*": lambda a, b: a * b,
+        "+": _plus,
+        "-": _minus,
+        "*": _times,
+        "/": _divide,
         "1+": lambda a: a + 1,
+        "strcat": lambda *texts: "".join(texts),
+        "substr": _substr,
+        "strlen": len,
+        "strcase": _strcase,
+        "atoi": _atoi,
+        "itoa": lambda value: str(int(value)),
+        "fix": lambda value: int(value),
+        "expt": lambda base, power: base**power,
+        "vl-string->list": lambda text: [ord(char) for char in text],
+        "vl-list->string": lambda codes: "".join(chr(int(code)) for code in codes),
         "abs": abs,
         "min": min,
         "max": max,
@@ -673,11 +735,130 @@ def main() -> None:
     ok, direct, applied = run_cp_cmd(["_.U"], True, in_err=True)
     assert truth(ok) and not direct and applied == [("command-s", ["_.U"])]
 
+    # ---- CPDGX: read-only CSV export of the two outlines with stations. ----
+    cpdgx = body("c:CPDGX")
+    raw_x = cpdgx
+    code_x = strip_lisp(cpdgx)
+    assert raw_x.count("(cp-ask-lays ") == 2, "CPDGX asks for two layers"
+    for token in (
+        "bc-lay-str",
+        "bc-records",
+        '"566_CPDG_LDXKC"',
+        '"566_CPDG_TC"',
+        "tb-closed-p",
+        "vlax-curve-getArea",
+        "vl-load-com",
+        "bc-ent-box",
+        "bc-mid",
+        '(getvar "INSUNITS")',
+        '(vl-registry-read "HKEY_CURRENT_USER\\\\Control Panel\\\\International" "sList")',
+        '(vl-registry-read "HKEY_CURRENT_USER\\\\Control Panel\\\\International" "sDecimal")',
+        "getfiled",
+        "(open ",
+        "(write-line ",
+        "(close ",
+        '"sep="',
+        "XLINE",
+        "RAY",
+        "trùng X",
+    ):
+        assert token in raw_x, token
+    # Row order is fixed before the interval step that applies the AEA formula.
+    assert "vl-sort" in raw_x and "cpg-intervals" in raw_x, "sorted rows feed the intervals"
+    assert raw_x.index("vl-sort") < raw_x.index("cpg-intervals"), "sort before intervals"
+    assert "cpg-aea" in code, "the AEA volume step stays defined"
+    for absent in (
+        "entmod",
+        "entdel",
+        "entmake",
+        "(command ",
+        "vla-delete",
+        "vla-put-",
+        "distance",
+        "UNDO",
+        "SAVE",
+        "QSAVE",
+    ):
+        assert absent not in code_x, absent
+
+    cpg_names = re.findall(r"\(defun (cpg-[^\s()]+) ", code)
+    for name in (
+        "cpg-flat",
+        "cpg-station-m",
+        "cpg-near",
+        "cpg-dup-x",
+        "cpg-aea",
+        "cpg-fixed",
+        "cpg-intervals",
+        "cpg-to-m2",
+        "cpg-cell",
+        "cpg-csv",
+    ):
+        assert name in cpg_names, f"missing defun: {name}"
+    for name in cpg_names:
+        helpers[name] = read_form(body(name))
+
+    def call(name, *args):
+        return invoke(name, list(args), env, helpers)
+
+    def near(actual, expected, tol=1e-6):
+        assert is_number(actual), actual
+        assert abs(actual - expected) <= tol, (actual, expected)
+
+    assert call("cpg-flat", "{\\fArial|b0;Km30+087}") == "Km30+087"
+    assert call("cpg-flat", "Km 30 + 087") == "Km30+087"
+
+    near(call("cpg-station-m", "Km30+087"), 30087)
+    near(call("cpg-station-m", "Km30+763,93"), 30763.93)
+    near(call("cpg-station-m", "Km30087"), 30087)
+    for junk in ("30.087", "30", "hello"):
+        assert call("cpg-station-m", junk) is None, junk
+
+    assert call("cpg-near", 10, [0, 12]) == 12
+    assert call("cpg-near", 5, [0, 10]) == 0
+    assert truth(call("cpg-dup-x", [0.0, 1e-6]))
+    assert not truth(call("cpg-dup-x", [0.0, 1e-4]))
+
+    near(call("cpg-aea", 2, 4, 10), 30)
+    assert call("cpg-fixed", 1.225, 2, ".") == "1.23"
+    assert call("cpg-fixed", -1.225, 2, ".") == "-1.23"
+    assert call("cpg-fixed", 1.5, 1, ",") == "1,5"
+    assert call("cpg-fixed", 1000000000.1235, 3, ".") == "1000000000.124"
+    assert call("cpg-cell", None, 3, ".") == ""
+
+    rows = call("cpg-intervals", [[30087, 10, 4], [30100, 12, None]])
+    assert len(rows) == 2
+    assert rows[0][3] is None and rows[0][4] is None and rows[0][5] is None, rows[0]
+    near(rows[1][3], 13)
+    near(rows[1][4], 143)
+    assert rows[1][5] is None, "a missing TC area must stay nil, not zero"
+
+    area, unit, warn = call("cpg-to-m2", 2e6, 4)
+    near(area, 2)
+    assert unit == "m2" and warn is None
+    area, unit, warn = call("cpg-to-m2", 2e4, 5)
+    near(area, 2)
+    assert unit == "m2"
+    area, unit, warn = call("cpg-to-m2", 2, 6)
+    near(area, 2)
+    assert unit == "m2" and warn is None
+    area, unit, warn = call("cpg-to-m2", 2, 0)
+    near(area, 2)
+    assert unit == "m2" and truth(warn)
+    area, unit, warn = call("cpg-to-m2", 2, 1)
+    near(area, 2)
+    assert unit == "raw" and truth(warn)
+
+    assert call("cpg-csv", ["Km30+763,93", "1.5"], ",") == '"Km30+763,93",1.5'
+    assert call("cpg-csv", ['a"b'], ",") == '"a""b"'
+
     print(
         "PASS: CPDG seeds each open U center on its own LDXKC or TC layers;"
         " exact layer filter, one source gather, pre-run output snapshot;"
         " wall exclusions; owned, changed, closed group required for U;"
-        " source curves untouched; WCS pick/zoom conversion"
+        " source curves untouched; WCS pick/zoom conversion;"
+        " CPDGX reads dóng X and closed outlines and writes a read-only CSV;"
+        " station grammar, X binding, AEA intervals, units, locale separators"
     )
     print(
         "OFFLINE ONLY: bounded helper evaluation with host stubs; AutoCAD was not run,"
