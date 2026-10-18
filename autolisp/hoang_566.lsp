@@ -5178,9 +5178,41 @@
 
 ;; cp-wall-items keeps every curve on the role's own source layers, so a short
 ;; cap that closes the U is not lost to the three-segment U eligibility gate.
-(defun cp-wall-items (cbox lays cell / out)
-  (setq out (if lays (cadr (bc-gather cbox lays)) nil))
-  (if out out cell)
+(defun cp-wall-items (cbox lays cell / out it ed)
+  (setq out nil)
+  (if lays
+    (progn
+      (foreach it (cadr (bc-gather cbox lays))
+        (setq ed (entget (car it)))
+        (if (and ed (bc-lay-has (cdr (assoc 8 ed)) lays))
+          (setq out (cons it out)))
+      )
+      (if out (reverse out) cell)
+    )
+  )
+)
+
+;; UNDOCTL: bit 1 on, bit 2 single-step off, bit 8 no existing group.
+(defun cp-undo-ready (ctl)
+  (and (= 1 (logand ctl 3)) (= 0 (logand ctl 8)))
+)
+
+;; ponytail: all three exit paths share the same owned-group guard.
+;; A true second result means U was sent, not that restoration was verified.
+(defun cp-undo-close (owned changed discard / sent)
+  (setq sent nil)
+  (if (and owned (= (getvar "CMDACTIVE") 0)
+           (= 8 (logand (getvar "UNDOCTL") 8))
+           (cp-cmd (list "_.UNDO" "_End"))
+           (= (getvar "CMDACTIVE") 0)
+           (= 0 (logand (getvar "UNDOCTL") 8)))
+    (progn
+      (setq owned nil)
+      (if (and changed discard)
+        (setq sent (and (cp-cmd (list "_.U")) (= (getvar "CMDACTIVE") 0))))
+    )
+  )
+  (list owned sent)
 )
 
 (defun c:CPDG ( / olderr osmd cmdch mode uopen iso hang cap
@@ -5189,7 +5221,7 @@
                   badmode cbox lays segs sa it g
                   pt pick pkt wide far grp ring cut stash clay oldgap bset
                   ldx tc ldx-items tc-items jobs job outlay src-lays
-                  pts bad ntrim nmiss nleft nmade nnew seeds zoomed rolled chg)
+                  pts bad ntrim nmiss nleft nmade nnew seeds zoomed rolled chg newlays ustate)
 
   (setq olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") clay (getvar "CLAYER"))
@@ -5215,11 +5247,12 @@
         (setq iso nil)
       )
     )
-    (if (and uopen (= (getvar "CMDACTIVE") 0))
+    (if uopen
       (progn
-        (setq uopen nil)
-        (command "_.UNDO" "_End")
-        (command "_.U")
+        (setq chg (or chg (vl-some '(lambda (name) (tblsearch "LAYER" name)) newlays)))
+        (setq ustate (cp-undo-close uopen chg T) uopen (car ustate))
+        (if (or uopen (not (cadr ustate)))
+          (princ "\nChưa xác nhận hoàn tác nhóm CPDG; kiểm tra bản sao trước khi tiếp tục."))
       )
     )
     (if (numberp osmd) (setvar "OSMODE" osmd))
@@ -5230,6 +5263,8 @@
   )
 
   (cond
+    ( (not (cp-undo-ready (getvar "UNDOCTL")))
+      (princ "\nCPDG cần UNDO All và không có nhóm UNDO đang mở. CPDG dừng, chưa sửa hình học.") )
     ( (not (setq sel (if *CPDG-FROM*
                          (cp-gui-src *CPDG-GND*)
                          (tb-pick "\nChọn đường tự nhiên: "))))
@@ -5359,25 +5394,30 @@
                     )
                     (progn
                       (setq ntrim 0 nmiss 0 nleft 0 nmade 0)
-                      ;; ponytail: U on an empty undo group can undo the user's previous edit. Track provable changes.
-                      (setq chg (if (and (tblsearch "LAYER" "566_CPDG_LDXKC")
-                                         (tblsearch "LAYER" "566_CPDG_TC")
-                                         (tblsearch "LAYER" "566_CPDG_OFF"))
-                                   nil T))
-                      (command "_.UNDO" "_Begin")
-                      (setq uopen T)
-                      (if (not (and (cp-lay "566_CPDG_LDXKC")
-                                    (cp-lay "566_CPDG_TC")
-                                    (cp-off-lay)))
+                      ;; ponytail: a missing layer is not a change until creation succeeds.
+                      (setq chg nil newlays nil)
+                      (foreach lay (list "566_CPDG_LDXKC" "566_CPDG_TC" "566_CPDG_OFF")
+                        (if (null (tblsearch "LAYER" lay)) (setq newlays (cons lay newlays))))
+                      (setq uopen (and (cp-undo-ready (getvar "UNDOCTL"))
+                                       (= (getvar "CMDACTIVE") 0)
+                                       (cp-cmd (list "_.UNDO" "_Begin"))
+                                       (= (getvar "CMDACTIVE") 0)
+                                       (= 8 (logand (getvar "UNDOCTL") 8))))
+                      (setq bad (or (not uopen)
+                                    (not (and (cp-lay "566_CPDG_LDXKC")
+                                              (cp-lay "566_CPDG_TC")
+                                              (cp-off-lay)))))
+                      (setq chg (vl-some '(lambda (name) (tblsearch "LAYER" name)) newlays))
+                      (if bad
                         (progn
-                          (princ "\nKhông tạo được layer kết quả. CPDG dừng.")
-                          (if (= (getvar "CMDACTIVE") 0)
-                            (progn
-                              (command "_.UNDO" "_End")
-                              (command "_.U")
-                              (setq uopen nil)
-                            )
-                          )
+                          (if uopen
+                            (princ "\nKhông tạo được layer kết quả. CPDG dừng.")
+                            (princ "\nChưa xác nhận mở được nhóm UNDO riêng. CPDG không tiếp tục sửa hình học."))
+                          (setq ustate (cp-undo-close uopen chg T) uopen (car ustate))
+                          (if (cadr ustate)
+                            (princ "\nĐã gửi lệnh U cho nhóm CPDG; kiểm tra lại bản sao.")
+                            (if (or uopen chg)
+                              (princ "\nChưa xác nhận hoàn tác nhóm CPDG; kiểm tra lại bản sao.")))
                         )
                         (progn
                           (foreach job jobs
@@ -5494,28 +5534,20 @@
                           )
                           (if iso (setq chg T))
                           ;; ponytail: trim without any outline is not a result. Undo only a provable change in this run's group.
-                          (setq rolled nil)
-                          (if (and uopen (= (getvar "CMDACTIVE") 0))
-                            (progn
-                              (command "_.UNDO" "_End")
-                              (setq uopen nil)
-                              (if (and (= nmade 0) chg)
-                                (setq rolled (cp-cmd (list "_.U")))
-                              )
-                            )
-                          )
+                          (setq ustate (cp-undo-close uopen chg (= nmade 0)))
+                          (setq uopen (car ustate) rolled (cadr ustate))
                           (if (= nmade 0)
                             (progn
                               (cond
                                 ( rolled
                                   (princ (strcat "\nCPDG không tạo được đường bo nào. Đã gửi lệnh hoàn tác nhóm của lần chạy này"
                                                  " (trước đó trim " (itoa ntrim) ", bỏ qua " (itoa nmiss) ").")) )
-                                ( (not chg)
-                                  (princ "\nCPDG không tạo được đường bo nào và không thay đổi bản vẽ.") )
                                 ( uopen
-                                  (princ "\nCPDG không tạo được đường bo nào. Nhóm thao tác của lần chạy này vẫn đang mở; chưa hoàn tác được.") )
+                                  (princ "\nCPDG không tạo được đường bo nào. Chưa xác nhận đóng nhóm CPDG; chưa tự hoàn tác.") )
+                                ( (not chg)
+                                  (princ "\nCPDG không tạo được đường bo nào. Không ghi nhận thay đổi cần hoàn tác; không tự gửi U.") )
                                 ( T
-                                  (princ "\nCPDG không tạo được đường bo nào. Chưa gửi được lệnh hoàn tác; gõ U để hoàn tác nhóm.") )
+                                  (princ "\nCPDG không tạo được đường bo nào. Chưa xác nhận hoàn tác; kiểm tra lịch sử trên bản sao trước khi tiếp tục.") )
                               )
                               (princ "\nKiểm tra lại bản vẽ trước khi dùng số liệu.")
                             )
@@ -5524,7 +5556,9 @@
                                              " bo " (itoa nmade)
                                              " đường trên 566_CPDG_LDXKC và 566_CPDG_TC, bỏ qua " (itoa nmiss)
                                              ", để nguyên " (itoa nleft) "."))
-                              (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa.")
+                              (if uopen
+                                (princ "\nChưa xác nhận đóng nhóm CPDG; kiểm tra bản sao trước khi tiếp tục.")
+                                (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
                             )
                           )
                           (if cap (princ "\nĐã dừng ở 2000 mặt cắt."))
