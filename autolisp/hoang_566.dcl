@@ -86,7 +86,7 @@ cpdg_gui : dialog {
   : row {
     : column {
       : text {
-        label = "Line";
+        label = "Mục";
       }
       : list_box {
         key = "lines";
