@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-18T04:50:46.486Z"
+last_updated: "2026-10-18T06:50:42.727Z"
 last_activity: 2026-10-18
-last_activity_desc: "Quick task 261018-ft2: CPDG lấy tâm hộp nét chữ U; chưa commit, chờ thử AutoCAD."
-state_head: b094a535dde05902c613a58a9a93c538b85ffbe9
+last_activity_desc: "Quick task 261018-ibd: H566 thêm tab PLD/CPDG; offline đạt, chờ thử AutoCAD."
+state_head: 7b8966500a081968320e0bcd9105e530cf2f1579
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-18 - Quick task 261018-ft2: CPDG lấy tâm hộp nét chữ U; chưa commit, chờ thử AutoCAD.
+Last activity: 2026-10-18 - Completed quick task 261018-ibd: H566 thêm tab PLD/CPDG; offline đạt, chờ thử AutoCAD.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -501,6 +501,7 @@ None yet.
 | 261006-2da | Cham OCR: cls trước text_rec; det chỉ khi ảnh chưa ra giờ | 2026-10-05 | 3fb91a2 | [261006-2da-cham-ocr-cls-tr-c-text-rec-det-ch-khi-nh](./quick/261006-2da-cham-ocr-cls-tr-c-text-rec-det-ch-khi-nh/) |
 | 261017-nlx | Lisp CPDG: trim đường tự nhiên trong vùng, bo 566_CPDG tách TC và LDXKC | 2026-10-17 | bb04fce | [261017-nlx-autolisp-select-natural-ground-select-cp](./quick/261017-nlx-autolisp-select-natural-ground-select-cp/) |
 | 261018-ft2 | CPDG chọn polyline chữ U, lấy tâm hộp thay điểm bo; chưa commit, chờ thử CAD | 2026-10-18 | — | [261018-ft2-cpdg-select-u-shaped-foundation-curves-a](./quick/261018-ft2-cpdg-select-u-shaped-foundation-curves-a/) |
+| 261018-ibd | H566: thêm tab PLD/CPDG, đăng ký nhiều nét chữ U cách nhau bằng dấu phẩy; offline đạt, chờ thử AutoCAD | 2026-10-18 | 7b89665 | [261018-ibd-h566-them-tab-pld-va-cpdg-chon-nhieu-duo](./quick/261018-ibd-h566-them-tab-pld-va-cpdg-chon-nhieu-duo/) |
 
 ## Deferred Items
 
