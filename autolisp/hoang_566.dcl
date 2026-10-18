@@ -1,6 +1,17 @@
 ﻿kcs_gui : dialog {
   label = "Nhấp đúp tên để đăng ký";
   : row {
+    : button {
+      key = "tab_pld";
+      label = "PLD";
+      is_enabled = false;
+    }
+    : button {
+      key = "tab_cpdg";
+      label = "CPDG";
+    }
+  }
+  : row {
     : column {
       : text {
         label = "Line";
@@ -55,6 +66,56 @@
     : button {
       key = "scan";
       label = "Thêm quét";
+    }
+  }
+}
+
+cpdg_gui : dialog {
+  label = "Nhấp đúp tên để đăng ký";
+  : row {
+    : button {
+      key = "tab_pld";
+      label = "PLD";
+    }
+    : button {
+      key = "tab_cpdg";
+      label = "CPDG";
+      is_enabled = false;
+    }
+  }
+  : row {
+    : column {
+      : text {
+        label = "Line";
+      }
+      : list_box {
+        key = "lines";
+        width = 18;
+        height = 10;
+      }
+    }
+    : column {
+      : text {
+        label = "Status";
+      }
+      : list_box {
+        key = "stat";
+        width = 22;
+        height = 10;
+      }
+    }
+  }
+  : row {
+    : spacer {
+    }
+    : button {
+      key = "close";
+      label = "Đóng";
+      is_cancel = true;
+    }
+    : button {
+      key = "run";
+      label = "Chạy";
     }
   }
 }

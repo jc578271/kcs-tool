@@ -3263,19 +3263,21 @@
   (princ "\ngui-stat-demo failed")
 )
 
-(defun gui-actions (/ lp rp pair save act0 act2 act3)
+(defun gui-actions (/ lp rp pair save act0 act2 act3 act4)
   (setq lp (chr 40))
   (setq rp (chr 41))
   (setq save (strcat lp "gui-save" rp))
   (setq act0 (strcat save lp "done_dialog 0" rp))
   (setq act2 (strcat save lp "done_dialog 2" rp))
   (setq act3 (strcat lp "gui-arm" rp lp "done_dialog 3" rp))
+  (setq act4 (strcat save lp "done_dialog 4" rp))
   (foreach pair *GUI-TICK*
     (action_tile (car pair) save)
   )
   (action_tile "close" act0)
   (action_tile "scan" act2)
   (action_tile "lines" act3)
+  (action_tile "tab_cpdg" act4)
 )
 
 (defun gui-fill (/ row pair)
@@ -3430,15 +3432,192 @@
   )
 )
 
+;; The CPDG page keeps its own registrations. It never touches *GUI-ROWS* or *GUI-LAY*.
+;; Tim and ground are one representative object each. U is a list of distinct open polylines.
+(defun cp-gui-seed ()
+  (if (not (listp *CPDG-ULIST*)) (setq *CPDG-ULIST* nil))
+)
+
+(defun cp-gui-rows ()
+  (list "Tim tuyến" "Đường tự nhiên" "Nét chữ U")
+)
+
+;; cp-gui-join is the comma format for the U identifiers shown on the dialog.
+(defun cp-gui-join (lst / out s)
+  (setq out "")
+  (foreach s lst
+    (setq out (if (= out "") s (strcat out "," s)))
+  )
+  out
+)
+
+(defun cp-gui-demo ()
+  (if (or (/= (cp-gui-join nil) "")
+          (/= (cp-gui-join (list "A")) "A")
+          (/= (cp-gui-join (list "A" "B")) "A,B"))
+    (princ "\ncp-gui-demo failed")
+  )
+)
+
+(if (vl-catch-all-error-p (vl-catch-all-apply 'cp-gui-demo nil))
+  (princ "\ncp-gui-demo failed")
+)
+
+(defun cp-gui-lay (en / ed)
+  (setq ed (if (and en (= (type en) 'ENAME)) (entget en) nil))
+  (setq ed (if ed (cdr (assoc 8 ed)) nil))
+  (if (and ed (/= ed "")) ed "")
+)
+
+(defun cp-gui-ids (lst / out en h)
+  (setq out nil)
+  (foreach en lst
+    (if (and (= (type en) 'ENAME)
+             (setq h (cdr (assoc 5 (entget en)))))
+      (setq out (cons h out))
+    )
+  )
+  (cp-gui-join (reverse out))
+)
+
+(defun cp-gui-stat (lab)
+  (cond
+    ( (= lab "Tim tuyến") (cp-gui-lay *CPDG-TIM*) )
+    ( (= lab "Đường tự nhiên") (cp-gui-lay *CPDG-GND*) )
+    ( (= lab "Nét chữ U") (cp-gui-ids *CPDG-ULIST*) )
+    ( T "" )
+  )
+)
+
+(defun cp-gui-fill (/ lab)
+  (start_list "lines" 3)
+  (foreach lab (cp-gui-rows)
+    (add_list lab)
+  )
+  (end_list)
+  (start_list "stat" 3)
+  (foreach lab (cp-gui-rows)
+    (add_list (cp-gui-stat lab))
+  )
+  (end_list)
+)
+
+(defun cp-gui-arm (/ raw)
+  (setq raw (get_tile "lines"))
+  (setq *CPDG-PICK* (if (and raw (/= raw "")) (atoi raw) nil))
+)
+
+(defun cp-gui-actions (/ lp rp act0 act2 act3 act4)
+  (setq lp (chr 40))
+  (setq rp (chr 41))
+  (setq act0 (strcat lp "done_dialog 0" rp))
+  (setq act2 (strcat lp "done_dialog 2" rp))
+  (setq act3 (strcat lp "cp-gui-arm" rp lp "done_dialog 3" rp))
+  (setq act4 (strcat lp "done_dialog 4" rp))
+  (action_tile "close" act0)
+  (action_tile "run" act2)
+  (action_tile "tab_pld" act4)
+  (action_tile "lines" act3)
+)
+
+(defun cp-gui-show (/ path id rc)
+  (cp-gui-seed)
+  (setq path (gui-path))
+  (if (null path)
+    (progn
+      (princ "\nKhông thấy hoang_566.dcl. H566 dừng.")
+      0
+    )
+    (progn
+      (setq id (load_dialog path))
+      (if (or (null id) (not (numberp id)) (< id 1))
+        (progn
+          (princ "\nKhông mở được hộp thoại. H566 dừng.")
+          0
+        )
+        (if (not (new_dialog "cpdg_gui" id))
+          (progn
+            (unload_dialog id)
+            (princ "\nKhông mở được hộp thoại. H566 dừng.")
+            0
+          )
+          (progn
+            (cp-gui-fill)
+            (cp-gui-actions)
+            (setq rc (start_dialog))
+            (unload_dialog id)
+            rc
+          )
+        )
+      )
+    )
+  )
+)
+
+;; Double-click to register. U accepts several picks and toggles one already registered.
+(defun cp-gui-bind (/ lab sel en)
+  (setq lab (if (numberp *CPDG-PICK*) (nth *CPDG-PICK* (cp-gui-rows)) nil))
+  (cond
+    ( (null lab)
+      (princ "\nChưa chọn tên. Danh sách giữ nguyên.") )
+    ( (= lab "Nét chữ U")
+      (setq sel (entsel "\nChọn nét chữ U, Enter để xong: "))
+      (while sel
+        (setq en (car sel))
+        (if (cp-u-test en)
+          (if (cp-has-en en *CPDG-ULIST*)
+            (setq *CPDG-ULIST* (vl-remove en *CPDG-ULIST*))
+            (setq *CPDG-ULIST* (append *CPDG-ULIST* (list en)))
+          )
+        )
+        (setq sel (entsel "\nChọn nét chữ U, Enter để xong: "))
+      ) )
+    ( T
+      (setq sel (entsel (strcat "\nChọn nét cho " lab ": ")))
+      (if (null sel)
+        (princ "\nChưa chọn nét. Danh sách giữ nguyên.")
+        (if (= lab "Tim tuyến")
+          (setq *CPDG-TIM* (car sel))
+          (setq *CPDG-GND* (car sel))
+        )
+      ) )
+  )
+)
+
+(defun cp-gui-src (en)
+  (if (and en (= (type en) 'ENAME) (entget en))
+    (list en (list 0.0 0.0 0.0))
+    nil
+  )
+)
+
+(defun cp-gui-pts (/ out en pt)
+  (setq out nil)
+  (foreach en *CPDG-ULIST*
+    (setq pt (if (and en (= (type en) 'ENAME)) (cp-u-test en) nil))
+    (if pt (setq out (cons pt out)))
+  )
+  (reverse out)
+)
+
+(defun cp-gui-run ()
+  (setq *CPDG-FROM* T)
+  (vl-catch-all-apply 'c:CPDG nil)
+  (setq *CPDG-FROM* nil)
+)
+
 (defun c:H566 (/ rc)
   (gui-seed)
+  (cp-gui-seed)
+  (setq *GUI-PAGE* "pld")
   (princ "\nNhấp đúp tên bên trái để đăng ký nét. Thêm quét kẻ các đường đang tick trong vùng vừa chọn.")
   (setq rc 1)
   (while (and rc (/= rc 0))
-    (setq rc (gui-show))
+    (setq rc (if (= *GUI-PAGE* "cpdg") (cp-gui-show) (gui-show)))
     (cond
-      ((= rc 2) (gui-add))
-      ((= rc 3) (gui-bind))
+      ((= rc 2) (if (= *GUI-PAGE* "cpdg") (cp-gui-run) (gui-add)))
+      ((= rc 3) (if (= *GUI-PAGE* "cpdg") (cp-gui-bind) (gui-bind)))
+      ((= rc 4) (setq *GUI-PAGE* (if (= *GUI-PAGE* "cpdg") "pld" "cpdg")))
     )
   )
   (princ)
@@ -4654,32 +4833,40 @@
   )
 )
 
-(defun cp-ask-pts (/ sel ed etyp en out ens box pt)
+;; cp-u-test is the one U validator for the standalone pick loop and the GUI page.
+;; It prints the existing refusal and returns the box center, or nil.
+(defun cp-u-test (en / ed etyp box pt)
+  (setq ed (entget en))
+  (setq etyp (if ed (cdr (assoc 0 ed)) nil))
+  (cond
+    ( (= etyp "INSERT")
+      (princ "\nĐối tượng là BLOCK. Không phá khối. Chọn lại.") nil )
+    ( (not (member etyp (list "LWPOLYLINE" "POLYLINE")))
+      (princ "\nChỉ nhận LWPOLYLINE hoặc POLYLINE đang mở. Chọn lại.") nil )
+    ( (tb-closed-p en)
+      (princ "\nNét đang kín. Chọn nét chữ U đang mở.") nil )
+    ( T
+      (setq box (vl-catch-all-apply 'bc-ent-box (list en)))
+      (setq pt (if (or (vl-catch-all-error-p box) (null box)) nil (cp-u-pt box)))
+      (if (null pt)
+        (princ "\nHộp nét bị dẹp hoặc không đọc được. Chọn lại.")
+      )
+      pt )
+  )
+)
+
+(defun cp-ask-pts (/ sel en out ens pt)
   (setq out nil ens nil)
   (setq sel (tb-pick "\nChọn nét móng chữ U, Enter để xong: "))
   (while sel
     (setq en (car sel))
-    (setq ed (entget en))
-    (setq etyp (if ed (cdr (assoc 0 ed)) nil))
-    (cond
-      ( (= etyp "INSERT")
-        (princ "\nĐối tượng là BLOCK. Không phá khối. Chọn lại.") )
-      ( (not (member etyp (list "LWPOLYLINE" "POLYLINE")))
-        (princ "\nChỉ nhận LWPOLYLINE hoặc POLYLINE đang mở. Chọn lại.") )
-      ( (tb-closed-p en)
-        (princ "\nNét đang kín. Chọn nét chữ U đang mở.") )
-      ( T
-        (setq box (vl-catch-all-apply 'bc-ent-box (list en)))
-        (setq pt (if (or (vl-catch-all-error-p box) (null box)) nil (cp-u-pt box)))
-        (if (null pt)
-          (princ "\nHộp nét bị dẹp hoặc không đọc được. Chọn lại.")
-          (if (cp-has-en en ens)
-            (princ "\nNét này đã chọn.")
-            (progn
-              (setq ens (cons en ens))
-              (setq out (cons pt out))
-            )
-          )
+    (setq pt (cp-u-test en))
+    (if pt
+      (if (cp-has-en en ens)
+        (princ "\nNét này đã chọn.")
+        (progn
+          (setq ens (cons en ens))
+          (setq out (cons pt out))
         )
       )
     )
@@ -4960,7 +5147,7 @@
   (if (or (vl-catch-all-error-p mode) (not (numberp mode))) (setq mode nil))
   (setq uopen nil iso nil hang nil cap nil)
   (defun *error* (msg)
-    (setq *GUI-FROM* nil *GUI-WIN* nil)
+    (setq *GUI-FROM* nil *GUI-WIN* nil *CPDG-FROM* nil)
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
       (princ (strcat "\nCPDG dừng vì lỗi: " msg))
@@ -4994,7 +5181,9 @@
 
   (setq flt (list (cons 0 "LINE,ARC,SPLINE,LWPOLYLINE,POLYLINE")))
   (cond
-    ( (not (setq sel (tb-pick "\nChọn tim tuyến: ")))
+    ( (not (setq sel (if *CPDG-FROM*
+                         (cp-gui-src *CPDG-TIM*)
+                         (tb-pick "\nChọn tim tuyến: "))))
       (princ "\nChưa chọn tim tuyến. CPDG dừng.") )
     ( (progn
         (setq ed (entget (car sel)))
@@ -5014,7 +5203,9 @@
       (alert "Layer tim tuyến đang đóng băng hoặc đang khóa. CPDG dừng.") )
     ( T
       (cond
-        ( (not (setq sel (tb-pick "\nChọn đường tự nhiên: ")))
+        ( (not (setq sel (if *CPDG-FROM*
+                             (cp-gui-src *CPDG-GND*)
+                             (tb-pick "\nChọn đường tự nhiên: "))))
           (princ "\nChưa chọn đường tự nhiên. CPDG dừng.") )
         ( (progn
             (setq ed (entget (car sel)))
@@ -5035,7 +5226,7 @@
         ( (= (strcase tlay) (strcase glay))
           (alert "Layer tim tuyến trùng layer đường tự nhiên. CPDG dừng.") )
         ( T
-      (setq pts (cp-ask-pts))
+      (setq pts (if *CPDG-FROM* (cp-gui-pts) (cp-ask-pts)))
       (if (null pts)
         (princ "\nChưa chọn nét chữ U. CPDG dừng.")
         (progn
@@ -5284,5 +5475,6 @@
     )
   )
   (setq *error* olderr)
+  (setq *CPDG-FROM* nil)
   (princ)
 )
