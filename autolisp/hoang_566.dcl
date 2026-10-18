@@ -115,7 +115,7 @@ cpdg_gui : dialog {
     }
     : button {
       key = "run";
-      label = "Chạy";
+      label = "Quét";
     }
   }
 }

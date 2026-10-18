@@ -277,12 +277,6 @@ def main() -> None:
 
     names = (
         "cp-xy",
-        "cp-circle-cen",
-        "cp-circle-wcs",
-        "cp-shift",
-        "cp-bo-off",
-        "cp-bo-at",
-        "cp-cen-keep",
         "cp-wall-drop",
         "cp-out-here",
         "cp-out-recs",
@@ -291,7 +285,7 @@ def main() -> None:
         "bc-union",
         "bc-area",
         "bc-cover",
-        "cp-gui-trips",
+        "cp-gui-names",
         "cp-gui-seed",
         "cp-gui-rows",
         "cp-undo-ready",
@@ -314,6 +308,7 @@ def main() -> None:
     cpdlg = dcl_text[len(KCS_GUI_BASELINE) :]
     assert cpdlg.startswith("cpdg_gui : dialog {"), "CPDG dialog must follow kcs_gui"
     assert 'label = "Mục";' in cpdlg, "CPDG column label must be Mục"
+    assert 'label = "Quét";' in cpdlg and 'label = "Chạy";' not in cpdlg
     assert 'label = "Line";' not in cpdlg, "CPDG label still names a line layer"
     for key in ('"tab_pld"', '"tab_cpdg"', '"lines"', '"stat"', '"close"', '"run"'):
         assert key in cpdlg, key
@@ -326,13 +321,12 @@ def main() -> None:
     assert "(and nmade (> nmade 0))" in cpdg, "error exit must count made outlines"
     assert cpdg.count('(vl-some \'(lambda (name) (tblsearch "LAYER" name)) newlays)') == 2
 
-    # One curve gather, one output snapshot and one circle selection. A per-seed
-    # drawing-wide scan would make these counts larger.
+    # One curve gather and one output snapshot. U centers come from that gather.
     assert cpdg.count("bc-gather") == 1, "one source gather"
     assert "(bc-gather box nil)" in cpdg
-    assert cpdg.count("ssget") == 1, "one circle selection"
-    assert '(ssget "X" (list (cons 0 "CIRCLE")))' in cpdg
-    assert "(cp-wall-drop (car gather) tim-lay)" in cpdg
+    assert cpdg.count("ssget") == 0, "no circle selection on the active path"
+    assert '(ssget "X"' not in cpdg
+    assert "(cp-wall-drop (car gather) nil)" in cpdg
     assert cpdg.index("(cp-wall-drop ") < cpdg.index("(bc-cells ")
     assert "(bc-cells recs)" in cpdg
     assert "(cp-out-recs " in cpdg, "pre-run output snapshot"
@@ -340,32 +334,34 @@ def main() -> None:
     assert cpdg.index("(cp-out-recs ") < cpdg.index("(foreach role roles")
     assert "(cp-out-here old-out outlay cbox)" in cpdg
     assert cpdg.index("(foreach role roles") < cpdg.index("(cp-out-here ")
-    assert "(cp-bo-at off cen tim-cen)" in cpdg
+    assert "(cp-role-items box lays (cadr gather))" in cpdg
+    assert "(cp-u-pt it)" in cpdg
     assert "(bc-cover seed cells)" in cpdg
-    assert "(cp-cen-keep anchors box)" in cpdg
     assert "(cp-bo-one pick bset outlay)" in cpdg
     assert "(cp-bo-set grp)" in cpdg and "(cp-bo-set grp cbox" not in cpdg
-    assert "(cp-tim-pick " in cpdg and "(cp-bo-pick " in cpdg
-    # Both roles reuse the signed offsets and every anchor.
-    assert "(foreach role roles" in cpdg and "(foreach cen anchors" in cpdg
-    assert "(foreach off offs" in cpdg
+    assert "(cp-ask-lays " in cpdg
+    assert "(foreach job jobs" in cpdg
     assert '(list "566_CPDG_LDXKC" ldx)' in cpdg
     assert '(list "566_CPDG_TC" tc)' in cpdg
-    # The old U-object scan is not on the active path.
+    # Tim and bo stay defined, but this command does not call them.
     for absent in (
+        "cp-tim-pick",
+        "cp-bo-pick",
+        "cp-bo-at",
+        "cp-cen-keep",
         "cp-seeds",
-        "cp-role-items",
-        "cp-ask-lays",
         "bc-records",
         "cp-wall-items",
         "cp-cell-pts",
-        "cp-u-span",
-        "cp-u-pt",
+        "foreach cen anchors",
+        "foreach off offs",
     ):
         assert absent not in cpdg, absent
-    # The undo group opens only after a non-empty anchor test.
-    assert "(null anchors)" in cpdg
-    assert cpdg.index("(null anchors)") < cpdg.index('(list "_.UNDO" "_Begin")')
+    # The undo group opens only after a non-empty U list.
+    assert "vla-EndUndoMark" in cpdg, "a leftover undo mark must be closed"
+    assert cpdg.index("vla-EndUndoMark") < cpdg.index("CPDG cần UNDO All")
+    assert "(null jobs)" in cpdg
+    assert cpdg.index("(null jobs)") < cpdg.index('(list "_.UNDO" "_Begin")')
     # Stage markers name the last reached phase when a manual run stalls.
     assert cpdg.count("(cp-stage ") == 7, "stage markers"
     for absent in (
@@ -391,116 +387,44 @@ def main() -> None:
         assert absent not in cpdg, absent
     assert "Chưa xác nhận hoàn tác" in cpdg and "gõ U để hoàn tác nhóm" not in cpdg
 
-    # One sample picker and one per-role point loop serve the command and the page.
-    pick = body("cp-tim-pick")
-    assert "(entsel msg)" in pick
-    assert '(= (cdr (assoc 0 ed)) "CIRCLE")' in pick, "only a CIRCLE may define the anchor"
-    assert "(cp-circle-cen ed)" in pick, "raw center validation is reused"
-    assert "(cp-circle-wcs (car sel))" in pick, "sample center must be converted to WCS"
-    assert "(cp-lay-bad lay)" in pick
-    assert "(cp-bo-off " not in pick
-    point_loop = body("cp-bo-pick")
-    assert "(trans p 1 0)" in point_loop, "UCS pick must become WCS"
-    assert "(cp-bo-off " in point_loop
-    assert "(car *CPDG-TIM*)" in point_loop
-    assert "(getpoint msg)" in point_loop
-    assert "(rtos (car off) 2 3)" in point_loop
-    assert "(cp-circle-wcs " not in point_loop
+    ask = body("cp-ask-lays")
+    assert "(cp-gui-pick-layer msg)" in ask and "while" not in ask, "one layer pick"
+    h566 = body("c:H566")
+    assert '(member *GUI-PAGE* (list "pld" "cpdg"))' in h566, "reopen the last tab"
+    for gone in (
+        "cp-tim-pick",
+        "cp-bo-pick",
+        "cp-bo-off",
+        "cp-bo-at",
+        "cp-gui-trips",
+        "cp-circle-wcs",
+        "*CPDG-TIM*",
+    ):
+        assert gone not in text, gone
 
     rows = body("cp-gui-rows")
-    assert '(list "Tim" "Bo LDXKC" "Bo TC")' in rows and "U LDXKC" not in rows
+    assert '(list "LDXKC" "TC")' in rows and "Tim" not in rows and "Bo " not in rows
     stat = body("cp-gui-stat")
-    assert '"Tim"' in stat and '"Bo LDXKC"' in stat and '"Bo TC"' in stat
+    assert '"LDXKC"' in stat and '"TC"' in stat and "Tim" not in stat
     seed = body("cp-gui-seed")
     assert "(setq *CPDG-PICK* nil)" in seed
-    assert "(cp-gui-trips *CPDG-LDX*)" in seed and "(cp-gui-trips *CPDG-TC*)" in seed
-    assert "(setq *CPDG-TIM* nil)" in seed
+    assert "(cp-gui-names *CPDG-LDX*)" in seed and "(cp-gui-names *CPDG-TC*)" in seed
+    assert "*CPDG-TIM*" not in seed
     bind = body("cp-gui-bind")
-    assert '(member lab (list "Tim" "Bo LDXKC" "Bo TC"))' in bind
-    assert "(cp-tim-pick " in bind and "(cp-bo-pick " in bind
-    assert "(setq *CPDG-LDX* nil *CPDG-TC* nil)" in bind, "a new sample clears old offsets"
-    assert "U LDXKC" not in bind and "U TC" not in bind
-    trips = body("cp-gui-trips")
-    assert "numberp" in trips and "(cadr off)" in trips and "(caddr off)" in trips
+    assert '(member lab (list "LDXKC" "TC"))' in bind
+    assert "(cp-ask-lays " in bind
+    assert "Enter để xong" not in bind
     pld = body("gui-seed")
     assert "Đường tự nhiên" in pld and "Tự nhiên" in pld
     boset = body("cp-bo-set")
     assert "(defun cp-bo-set (walls /" in boset and "bc-gather" not in boset
-    fix = body("cp-fix-demo")
-    assert "(cp-bo-off " in fix and "(cp-bo-at " in fix
-    assert "(list -2.0 3.0 3.60555127546)" in fix
-    assert "(list 2.0 4.0 4.472135955)" in fix
-    assert "(list 2.0 4.0 99.0)" in fix, "a corrupt distance must still place both points"
     demo = body("cp-gui-demo")
-    assert '(list "Tim" "Bo LDXKC" "Bo TC")' in demo
-    assert "(cp-gui-trips " in demo
+    assert '(list "LDXKC" "TC")' in demo
+    assert "(cp-gui-names " in demo and "cp-gui-trips" not in demo
 
-    # Signed offsets: distance is a record, never a placement.
     env = environment()
-    off_neg = invoke("cp-bo-off", [[0.0, 0.0, 0.0], [2.0, -3.0, 0.0]], env, helpers)
-    assert abs(off_neg[0] + 2.0) < 1e-9 and abs(off_neg[1] - 3.0) < 1e-9
-    assert abs(off_neg[2] - 3.60555127546) < 1e-9
-    off_pos = invoke("cp-bo-off", [[4.0, 1.0, 0.0], [2.0, -3.0, 0.0]], env, helpers)
-    assert abs(off_pos[0] - 2.0) < 1e-9 and abs(off_pos[1] - 4.0) < 1e-9
-    assert abs(off_pos[2] - 4.472135955) < 1e-9
 
-    sref = [2.0, -3.0, 0.0]
-    centers = ([10.0, 10.0, 0.0], [30.0, -5.0, 0.0])
-    assert invoke("cp-bo-at", [off_neg, centers[0], sref], env, helpers) == [8.0, 13.0, 0.0]
-    assert invoke("cp-bo-at", [off_neg, centers[1], sref], env, helpers) == [28.0, -2.0, 0.0]
-    assert invoke("cp-bo-at", [off_pos, centers[0], sref], env, helpers) == [12.0, 14.0, 0.0]
-    assert invoke("cp-bo-at", [off_pos, centers[1], sref], env, helpers) == [32.0, -1.0, 0.0]
-    corrupt = [off_neg[0], off_neg[1], 999.0]
-    assert invoke("cp-bo-at", [corrupt, centers[0], sref], env, helpers) == [8.0, 13.0, 0.0]
-    assert invoke("cp-bo-at", [corrupt, centers[1], sref], env, helpers) == [28.0, -2.0, 0.0]
-    original = [0.0, 0.0, 0.0]
-    for center in centers:
-        assert invoke("cp-bo-at", [off_neg, center, sref], env, helpers) == invoke(
-            "cp-shift", [original, center, sref], env, helpers
-        )
-
-    # Raw center stays raw; the OCS-to-WCS conversion is entity-aware.
-    ed_circle = [(0, "CIRCLE"), (10, [3.0, 4.0, 0.0])]
-    assert invoke("cp-circle-cen", [ed_circle], env, helpers) == [3.0, 4.0]
-    assert invoke("cp-circle-cen", [[(0, "LINE"), (10, [3.0, 4.0, 0.0])]], env, helpers) is None
-    ocs = {
-        "e1": [(0, "CIRCLE"), (8, "TIM"), (10, [3.0, 4.0, 0.0])],
-        "e2": [(0, "CIRCLE"), (8, "TIM"), (10, [7.0, -2.0, 0.0])],
-    }
-
-    def trans(point, source, target):
-        assert target == 0, "circle centers convert to WCS"
-        assert source in ocs, source
-        if source == "e1":
-            return [-point[1], point[0], point[2]]
-        return [point[0] + 100.0, point[1] + 50.0, point[2]]
-
-    env.update({"entget": lambda name: ocs.get(name), "trans": trans})
-    assert invoke("cp-circle-wcs", ["e1"], env, helpers) == [-4.0, 3.0]
-    assert invoke("cp-circle-wcs", ["e2"], env, helpers) == [107.0, 48.0]
-    assert invoke("cp-circle-wcs", ["missing"], env, helpers) is None
-
-    kept = invoke(
-        "cp-cen-keep",
-        [
-            [[2.0, 2.0, 0.0], [2.0000001, 2.0000001, 0.0], [5.0, 5.0, 0.0], [-1.0, 5.0, 0.0]],
-            [[0.0, 0.0], [10.0, 10.0]],
-        ],
-        env,
-        helpers,
-    )
-    assert kept == [[2.0, 2.0], [5.0, 5.0]], "outside and coincident centers"
-    near = invoke(
-        "cp-cen-keep",
-        [[[2.0, 2.0, 0.0], [2.0001, 2.0, 0.0]], [[0.0, 0.0], [10.0, 10.0]]],
-        env,
-        helpers,
-    )
-    assert near == [[2.0, 2.0], [2.0001, 2.0]], "a 1e-4 separation is two stations"
-    negative = invoke("cp-cen-keep", [[[-3.0, -4.0, 0.0]], [[-10, -10], [10, 10]]], env, helpers)
-    assert negative == [[-3.0, -4.0]], "negative coordinates are preserved"
-
-    # Wall records: visible curves only; the tim and old output layers never wall.
+    # Wall records: visible curves only; output layers never wall.
     ents = {
         "sec": [(0, "LINE"), (8, "Sec"), (60, 0)],
         "tim": [(0, "LWPOLYLINE"), (8, "tim-mark")],
@@ -582,8 +506,7 @@ def main() -> None:
     sec_cell = [["sec", 10.0, -5.0, 12.0, -3.0]]
     cells = [sec_cell]
     marker = [11.0, -8.0, 0.0]
-    seed = invoke("cp-bo-at", [[0.0, 4.0, 4.0], marker, [0.0, 0.0, 0.0]], env, helpers)
-    assert seed == [11.0, -4.0, 0.0]
+    seed = [11.0, -4.0, 0.0]
     cell_box = [[10.0, -5.0], [12.0, -3.0]]
     assert not truth(invoke("bc-in", [marker, cell_box], env, helpers))
     assert truth(invoke("bc-in", [seed, cell_box], env, helpers))
@@ -591,29 +514,21 @@ def main() -> None:
     cover = invoke("bc-cover", [seed, cells], env, helpers)
     assert cover and cover[0] is sec_cell, "the bo seed selects the section cell"
 
-    trips = invoke("cp-gui-trips", [["A", "B"]], env, helpers)
-    assert trips is None, "a leftover layer list is not an offset list"
     triples = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
-    assert invoke("cp-gui-trips", [triples], env, helpers) == triples
-    assert invoke("cp-gui-trips", [None], env, helpers) is None
-    assert invoke("cp-gui-rows", [], env, helpers) == ["Tim", "Bo LDXKC", "Bo TC"]
-    # Reopen H566 after selecting a tim. Use native AutoLISP type, not a fake stringp.
-    for tim, expected in (
-        ([[2.0, -3.0], "TIM"], [[2.0, -3.0], "TIM"]),
-        (None, None),
-        ([[2.0, -3.0], 5], None),
-        (["old center", "TIM"], None),
-    ):
-        gui_env = environment()
-        gui_env.update(
-            {"*cpdg-tim*": tim, "*cpdg-ldx*": triples, "*cpdg-tc*": None, "*cpdg-pick*": 2}
-        )
-        for form in helpers["cp-gui-seed"][3:]:
-            evaluate(form, gui_env, helpers)
-        assert gui_env["*cpdg-tim*"] == expected
-        assert gui_env["*cpdg-ldx*"] == triples and gui_env["*cpdg-pick*"] is None
+    names = ["LDX", "TC"]
+    assert invoke("cp-gui-names", [names], env, helpers) == names
+    assert invoke("cp-gui-names", [triples], env, helpers) is None
+    assert invoke("cp-gui-names", [None], env, helpers) is None
+    assert invoke("cp-gui-rows", [], env, helpers) == ["LDXKC", "TC"]
+    # Reopen H566 with layer lists. A leftover offset triple is dropped.
+    gui_env = environment()
+    gui_env.update({"*cpdg-ldx*": names, "*cpdg-tc*": triples, "*cpdg-pick*": 1})
+    for form in helpers["cp-gui-seed"][3:]:
+        evaluate(form, gui_env, helpers)
+    assert gui_env["*cpdg-ldx*"] == names and gui_env["*cpdg-tc*"] is None
+    assert gui_env["*cpdg-pick*"] is None
     for stale in ("old-layer", 7, [1, 2, 3], [[1, 2]], [[1, 2, 3, 4]]):
-        assert invoke("cp-gui-trips", [stale], env, helpers) is None
+        assert invoke("cp-gui-names", [stale], env, helpers) is None
 
     for ctl in range(64):
         assert truth(invoke("cp-undo-ready", [ctl], env, helpers)) == (
@@ -702,8 +617,64 @@ def main() -> None:
         assert not truth(invoke("cp-zoom-box", [[100, 200, 104, 204]], zoom_env, zoom_helpers))
         assert not sent and not converted, "no zoom for missing bounds or a busy command"
 
+    # The UNDO command prints its settings line and waits there.
+    # Begin/End go through undo marks. U stays a direct command, except in *error*.
+    cmd_helpers = {"cp-cmd": read_form(body("cp-cmd"))}
+    assert '(command "_.UNDO"' not in body("cp-cmd"), "UNDO command waits at its settings line"
+    bo_try = body("cp-bo-try")
+    assert '(command "_.-BOUNDARY" (trans pt 0 1) "")' in bo_try, (
+        "boundary uses the point prompt only, same as bc-bo"
+    )
+    assert '"_A"' not in strip_lisp(bo_try), "the Advanced menu does not return"
+    assert "vl-catch-all-apply" not in strip_lisp(bo_try), (
+        "applied command raises bad order function"
+    )
+
+    def run_cp_cmd(tokens, have_s, in_err=False):
+        direct, applied = [], []
+
+        def command(*args):
+            direct.append(list(args))
+
+        def apply(fn, args):
+            applied.append((fn, list(args)))
+            return True
+
+        cmd_env = environment()
+        cmd_env.update(
+            {
+                "*cp-in-err*": in_err,
+                "setvar": lambda *_args: None,
+                "getvar": lambda _name: 0,
+                "strcase": lambda text: text.upper(),
+                "atoms-family": lambda _kind: ["COMMAND-S"] if have_s else [],
+                "command": command,
+                "vl-load-com": lambda: None,
+                "vlax-get-acad-object": lambda: "acad",
+                "vla-get-activedocument": lambda _doc: "doc",
+                "vl-catch-all-apply": apply,
+                "vl-catch-all-error-p": lambda _value: False,
+            }
+        )
+        return invoke("cp-cmd", [tokens], cmd_env, cmd_helpers), direct, applied
+
+    ok, direct, applied = run_cp_cmd(["_.UNDO", "_Begin"], True)
+    assert truth(ok) and not direct and applied == [("vla-startundomark", ["doc"])]
+    ok, direct, applied = run_cp_cmd(["_.UNDO", "_End"], True)
+    assert truth(ok) and not direct and applied == [("vla-endundomark", ["doc"])]
+    ok, direct, applied = run_cp_cmd(["_.U"], True)
+    assert truth(ok) and direct == [["_.U"]] and not applied
+    ok, direct, applied = run_cp_cmd(["_.ZOOM", "_P"], True)
+    assert truth(ok) and applied == [("command-s", ["_.ZOOM", "_P"])] and not direct
+    ok, direct, applied = run_cp_cmd(["_.UNDO", "_Begin"], False)
+    assert truth(ok) and not direct and applied == [("vla-startundomark", ["doc"])]
+    ok, direct, applied = run_cp_cmd(["_.UNDO", "_End"], True, in_err=True)
+    assert truth(ok) and not direct and applied == [("vla-endundomark", ["doc"])]
+    ok, direct, applied = run_cp_cmd(["_.U"], True, in_err=True)
+    assert truth(ok) and not direct and applied == [("command-s", ["_.U"])]
+
     print(
-        "PASS: CIRCLE-anchored CPDG; signed dx/dy offsets copied to every station;"
+        "PASS: CPDG seeds each open U center on its own LDXKC or TC layers;"
         " exact layer filter, one source gather, pre-run output snapshot;"
         " wall exclusions; owned, changed, closed group required for U;"
         " source curves untouched; WCS pick/zoom conversion"
