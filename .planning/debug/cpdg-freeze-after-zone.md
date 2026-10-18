@@ -122,7 +122,9 @@ reproduction: Run H566/CPDG and scan a zone, then observe the reported freeze. E
 
 ## Prior Manual Checkpoint — Answered With Failure
 
-The user now reports it still loads indefinitely and asks to investigate zoom. Do not re-ask the previous checkpoint as if unanswered, auto-approve it, or mark native acceptance passed. The user's actual loaded revision, last log line and Esc behavior are still unknown. This session has performed no host operation. Continue source investigation before proposing a genuinely new, instrumented work-copy test.
+The user now reports it still loads indefinitely and asks to investigate zoom. The prior checkpoint is NOT unanswered; it failed and stays failed. Do not auto-approve it or mark native acceptance passed.
+
+A new, genuinely different checkpoint is now open after the source investigation: the source defect (dead cp-ring preparation plus per-pick wall gather) is fixed, and cp-stage markers were added. The user must load the updated file themselves and report the last `CPDG: ...` line. This session has performed no host operation and will not.
 
 ## Resolution
 
