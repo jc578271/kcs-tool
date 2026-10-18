@@ -330,8 +330,8 @@ def main() -> None:
     walls = invoke("cp-wall-items", [items, box, ["U#1"], cell], env, helpers)
     assert [item[0] for item in walls] == ["u", "cap"], "foreign layer and far box stay out"
     assert not invoke("cp-wall-items", [items, box, None, cell], env, helpers)
-    # An empty role or an empty cell falls back to the cell's own U records,
-    # never to a drawing-wide scan.
+    # A nonempty role with missing or nonintersecting cached records falls back
+    # to the cell's own U records, never to a drawing-wide scan.
     assert invoke("cp-wall-items", [None, box, ["U#1"], cell], env, helpers) is cell
     assert invoke("cp-wall-items", [items, [[9, 9], [10, 10]], ["U#1"], cell], env, helpers) is cell
 
@@ -386,7 +386,7 @@ def main() -> None:
     print(
         "PASS: BO-only CPDG; syntax/BOM/CRLF; native U gate; exact role walls;"
         " owned, changed, closed group required for U;"
-        " one drawing-wide gather per role, none per cell or seed"
+        " source records gathered once per role and reused by cells/seeds"
     )
     print(
         "OFFLINE ONLY: bounded helper evaluation with host stubs; AutoCAD was not run,"
