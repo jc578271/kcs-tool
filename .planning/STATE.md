@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-18T08:05:44.785Z"
+last_updated: "2026-10-18T10:35:23Z"
 last_activity: 2026-10-18
-last_activity_desc: "Quick task 261018-kmf: CPDG chỉ nhận U có ít nhất 3 đoạn; bỏ LINE và polyline 1–2 đoạn; offline đạt, chờ thử AutoCAD."
-state_head: e97b7e0e18def11a1873c4f9c2d8348bb43d10cc
+last_activity_desc: "Quick task 261018-nj5: CPDG chỉ bo LDXKC/TC, bỏ đường tự nhiên và trim; offline đạt, chờ thử AutoCAD."
+state_head: 8a4af287c07ae0f7b69c100b28f5180cb9ebec79
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-18 - Completed quick task 261018-kmf: CPDG chỉ nhận U có ít nhất 3 đoạn; bỏ LINE và polyline 1–2 đoạn; offline đạt, chờ thử AutoCAD.
+Last activity: 2026-10-18 - Completed quick task 261018-nj5: CPDG chỉ bo LDXKC/TC, bỏ đường tự nhiên và trim; offline đạt, chờ thử AutoCAD.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -504,6 +504,7 @@ None yet.
 | 261018-ibd | H566: thêm tab PLD/CPDG, đăng ký nhiều nét chữ U cách nhau bằng dấu phẩy; offline đạt, chờ thử AutoCAD | 2026-10-18 | 7b89665 | [261018-ibd-h566-them-tab-pld-va-cpdg-chon-nhieu-duo](./quick/261018-ibd-h566-them-tab-pld-va-cpdg-chon-nhieu-duo/) |
 | 261018-jm4 | CPDG: đăng ký và tự quét layer U LDXKC/TC, bỏ tim tuyến, tách layer kết quả; offline đạt, chờ thử AutoCAD | 2026-10-18 | f28bb6a | [261018-jm4-cpdg-u-layers-auto-scan-without-centerli](./quick/261018-jm4-cpdg-u-layers-auto-scan-without-centerli/) |
 | 261018-kmf | CPDG chỉ nhận U có ít nhất 3 đoạn; bỏ LINE và polyline 1–2 đoạn; offline đạt, chờ thử AutoCAD | 2026-10-18 | e97b7e0 | [261018-kmf-cpdg-require-at-least-three-u-segments](./quick/261018-kmf-cpdg-require-at-least-three-u-segments/) |
+| 261018-nj5 | CPDG chỉ bo LDXKC/TC, bỏ đường tự nhiên và trim; offline đạt, chờ thử AutoCAD | 2026-10-18 | 8a4af28 | [261018-nj5-cpdg-boundary-only-without-natural-groun](./quick/261018-nj5-cpdg-boundary-only-without-natural-groun/) |
 
 ## Deferred Items
 
