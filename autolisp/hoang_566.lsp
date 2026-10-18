@@ -5176,13 +5176,20 @@
   (princ "\ncp-fix-demo failed")
 )
 
+;; cp-wall-items keeps every curve on the role's own source layers, so a short
+;; cap that closes the U is not lost to the three-segment U eligibility gate.
+(defun cp-wall-items (cbox lays cell / out)
+  (setq out (if lays (cadr (bc-gather cbox lays)) nil))
+  (if out out cell)
+)
+
 (defun c:CPDG ( / olderr osmd cmdch mode uopen iso hang cap
                   sel ed etyp glay ltab f70
                   lay i p1 p2 box cell keep caught
                   badmode cbox lays segs sa it g
                   pt pick pkt wide far grp ring cut stash clay oldgap bset
                   ldx tc ldx-items tc-items jobs job outlay src-lays
-                  pts bad ntrim nmiss nleft nmade nnew seeds zoomed)
+                  pts bad ntrim nmiss nleft nmade nnew seeds zoomed rolled chg)
 
   (setq olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") clay (getvar "CLAYER"))
@@ -5352,6 +5359,11 @@
                     )
                     (progn
                       (setq ntrim 0 nmiss 0 nleft 0 nmade 0)
+                      ;; ponytail: U on an empty undo group can undo the user's previous edit. Track provable changes.
+                      (setq chg (if (and (tblsearch "LAYER" "566_CPDG_LDXKC")
+                                         (tblsearch "LAYER" "566_CPDG_TC")
+                                         (tblsearch "LAYER" "566_CPDG_OFF"))
+                                   nil T))
                       (command "_.UNDO" "_Begin")
                       (setq uopen T)
                       (if (not (and (cp-lay "566_CPDG_LDXKC")
@@ -5389,10 +5401,8 @@
                                         (if (not hang)
                                           (progn
                                             (setq pick pt)
-                                            (setq wide nil)
-                                            (foreach it (if (= outlay "566_CPDG_LDXKC") ldx-items tc-items)
-                                              (if (bc-meet it cbox) (setq wide (cons it wide))))
-                                            (if (null wide) (setq wide cell))
+                                            ;; ponytail: walls are every curve on this role's own layers, not only the U-shaped picks.
+                                            (setq wide (cp-wall-items cbox src-lays cell))
                                             (setq pkt (cp-pocket wide pick))
                                             (setq grp (if pkt (car pkt) nil))
                                             (setq far (if pkt (cadr pkt) nil))
@@ -5408,6 +5418,7 @@
                                                 (setq zoomed (cp-zoom-pt pick far cbox grp))
                                                 (setq cut (cp-cut-grounds cbox glay ring pick far grp box))
                                                 (setq ntrim (+ ntrim (car cut)))
+                                                (if (> (car cut) 0) (setq chg T))
                                                 (if (cadr cut) (setq hang T))
                                                 (if (not hang)
                                                   (progn
@@ -5481,17 +5492,41 @@
                               (setq iso nil)
                             )
                           )
+                          (if iso (setq chg T))
+                          ;; ponytail: trim without any outline is not a result. Undo only a provable change in this run's group.
+                          (setq rolled nil)
                           (if (and uopen (= (getvar "CMDACTIVE") 0))
                             (progn
                               (command "_.UNDO" "_End")
                               (setq uopen nil)
+                              (if (and (= nmade 0) chg)
+                                (setq rolled (cp-cmd (list "_.U")))
+                              )
                             )
                           )
-                          (princ (strcat "\nCPDG đã trim " (itoa ntrim)
-                                         " bo " (itoa nmade)
-                                         " đường trên 566_CPDG_LDXKC và 566_CPDG_TC, bỏ qua " (itoa nmiss)
-                                         ", để nguyên " (itoa nleft) "."))
-                          (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa.")
+                          (if (= nmade 0)
+                            (progn
+                              (cond
+                                ( rolled
+                                  (princ (strcat "\nCPDG không tạo được đường bo nào. Đã gửi lệnh hoàn tác nhóm của lần chạy này"
+                                                 " (trước đó trim " (itoa ntrim) ", bỏ qua " (itoa nmiss) ").")) )
+                                ( (not chg)
+                                  (princ "\nCPDG không tạo được đường bo nào và không thay đổi bản vẽ.") )
+                                ( uopen
+                                  (princ "\nCPDG không tạo được đường bo nào. Nhóm thao tác của lần chạy này vẫn đang mở; chưa hoàn tác được.") )
+                                ( T
+                                  (princ "\nCPDG không tạo được đường bo nào. Chưa gửi được lệnh hoàn tác; gõ U để hoàn tác nhóm.") )
+                              )
+                              (princ "\nKiểm tra lại bản vẽ trước khi dùng số liệu.")
+                            )
+                            (progn
+                              (princ (strcat "\nCPDG đã trim " (itoa ntrim)
+                                             " bo " (itoa nmade)
+                                             " đường trên 566_CPDG_LDXKC và 566_CPDG_TC, bỏ qua " (itoa nmiss)
+                                             ", để nguyên " (itoa nleft) "."))
+                              (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa.")
+                            )
+                          )
                           (if cap (princ "\nĐã dừng ở 2000 mặt cắt."))
                           (if hang (princ "\nLệnh bo còn treo. CPDG dừng phần còn lại."))
                         )
