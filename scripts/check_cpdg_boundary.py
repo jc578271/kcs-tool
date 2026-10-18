@@ -240,9 +240,21 @@ def main() -> None:
     assert "(if (and (numberp nmade) (> nmade 0)) (setq chg T))" in cpdg
     assert "(and nmade (> nmade 0))" in cpdg, "error exit must count made outlines"
     assert cpdg.count('(vl-some \'(lambda (name) (tblsearch "LAYER" name)) newlays)') == 2
-    assert "(setq wide (cp-wall-items cbox src-lays cell))" in cpdg
+    # One drawing-wide pass per role; cells and seeds reuse those records.
+    assert cpdg.count("(bc-records ldx)") == 1 and cpdg.count("(bc-records tc)") == 1
+    assert "(cp-role-items box ldx ldx-rec)" in cpdg
+    assert "(cp-role-items box tc tc-rec)" in cpdg
+    assert cpdg.count("(bc-records ") == 2, "roles must not be gathered per cell"
+    assert cpdg.count("(bc-gather ") == 1, "only the per-job output-layer check may gather"
+    assert '(list "566_CPDG_LDXKC" ldx cell ldx-rec)' in cpdg
+    assert '(list "566_CPDG_TC" tc cell tc-rec)' in cpdg
+    assert "(setq wide (cp-wall-items recs cbox src-lays cell))" in cpdg
     assert "(cp-cell-pts cell src-lays)" in cpdg
     assert "(cp-bo-set grp)" in cpdg and "(cp-bo-set grp cbox" not in cpdg
+    records = body("bc-records")
+    assert records.count('(ssget "X"') == 1 and "bc-meet" not in records
+    assert "bc-gather" not in body("cp-role-items"), "role scan must reuse records"
+    assert "bc-gather" not in body("cp-wall-items"), "cell scan must reuse records"
     for absent in (
         "(cp-cut-grounds",
         "(cp-trim-near",
@@ -289,21 +301,39 @@ def main() -> None:
             bool(ctl & 1) and not ctl & 10
         )
 
-    # Evaluate the actual wall helper with a deliberately over-broad fake gather.
-    items = [["u", 0, 0, 2, 2], ["cap", 0, 2, 2, 2], ["foreign", 0, 0, 2, 2]]
-    layers = {"u": "U#1", "cap": "u#1", "foreign": "U21"}
-    gathers = []
+    # Evaluate the actual wall helper over one pre-gathered record list.
+    # A per-cell host gather would raise here, so the old repeated-scan path fails.
+    items = [
+        ["u", 0, 0, 2, 2],
+        ["cap", 0, 2, 2, 2],
+        ["foreign", 0, 0, 2, 2],
+        ["far", 100, 100, 102, 102],
+    ]
+    layers = {"u": "U#1", "cap": "u#1", "foreign": "U21", "far": "U#1"}
+
+    def no_gather(*_args):
+        raise AssertionError("per-cell drawing-wide gather")
+
+    def meet(record, box):
+        (x0, y0), (x1, y1) = box
+        return not (record[3] < x0 or record[1] > x1 or record[4] < y0 or record[2] > y1)
+
     env.update(
         {
-            "bc-gather": lambda box, lays: gathers.append((box, lays)) or [[], items],
+            "bc-gather": no_gather,
+            "bc-meet": meet,
             "entget": lambda name: [(8, layers[name])],
         }
     )
-    walls = invoke("cp-wall-items", ["box", ["U#1"], items[:1]], env, helpers)
-    assert [item[0] for item in walls] == ["u", "cap"], "foreign role must stay out"
-    gathers.clear()
-    assert not invoke("cp-wall-items", ["box", None, items[:1]], env, helpers)
-    assert not gathers, "empty role must not gather every layer"
+    cell = items[:1]
+    box = [[0, 0], [2, 2]]
+    walls = invoke("cp-wall-items", [items, box, ["U#1"], cell], env, helpers)
+    assert [item[0] for item in walls] == ["u", "cap"], "foreign layer and far box stay out"
+    assert not invoke("cp-wall-items", [items, box, None, cell], env, helpers)
+    # An empty role or an empty cell falls back to the cell's own U records,
+    # never to a drawing-wide scan.
+    assert invoke("cp-wall-items", [None, box, ["U#1"], cell], env, helpers) is cell
+    assert invoke("cp-wall-items", [items, [[9, 9], [10, 10]], ["U#1"], cell], env, helpers) is cell
 
     # Exercise the actual two-layer initialization, including failed/partial creation.
     tree = read_form(cpdg)
@@ -355,7 +385,8 @@ def main() -> None:
 
     print(
         "PASS: BO-only CPDG; syntax/BOM/CRLF; native U gate; exact role walls;"
-        " owned, changed, closed group required for U"
+        " owned, changed, closed group required for U;"
+        " one drawing-wide gather per role, none per cell or seed"
     )
     print(
         "OFFLINE ONLY: bounded helper evaluation with host stubs; AutoCAD was not run,"

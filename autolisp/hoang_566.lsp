@@ -2271,6 +2271,31 @@
   (list items all)
 )
 
+;; bc-records is one drawing-wide pass for the given layers, without a window test.
+;; CPDG filters these records per cell instead of repeating ssget "X" and a
+;; bounding box for every seed. A nil layer list returns nil, never every layer.
+(defun bc-records (lays / flt ss i e it out)
+  (if lays
+    (progn
+      (setq flt (append (list (cons 0 "LINE,LWPOLYLINE,POLYLINE,ARC,CIRCLE,ELLIPSE,SPLINE"))
+                        (list (cons 8 (bc-lay-str lays)))))
+      (setq ss (ssget "X" flt))
+      (setq out nil i 0)
+      (if ss
+        (while (< i (sslength ss))
+          (setq e (ssname ss i))
+          (setq it (vl-catch-all-apply 'bc-ent-box (list e)))
+          (if (not (vl-catch-all-error-p it))
+            (setq out (cons it out))
+          )
+          (setq i (1+ i))
+        )
+      )
+      out
+    )
+  )
+)
+
 ;; bc-loop-box is the tight box of a new boundary that contains the picked point.
 (defun bc-loop-box (from pt / e it box best area a)
   (setq e (if from (entnext from) (entnext)) best nil area nil)
@@ -4467,12 +4492,19 @@
 )
 
 ;; cp-role-items keeps open U polylines on exactly one role's layers, centered inside box.
-;; A nil layer list must not reach bc-gather, where nil means every layer.
-(defun cp-role-items (box lays / items it ed etyp lay pt out)
+;; recs is bc-records for one role; a nil layer list must never reach a gather.
+(defun cp-role-items (box lays recs / items it ed etyp lay pt out)
   (setq out nil)
   (if lays
     (progn
-      (setq items (cadr (bc-gather box lays)))
+      (setq items nil)
+      (foreach it recs
+        (if (and it (bc-meet it box))
+          (setq items (cons it items))
+        )
+      )
+      ;; restore the reverse-scan order the old gather returned
+      (setq items (reverse items))
       (foreach it items
         (setq ed (entget (car it)))
         (setq etyp (if ed (cdr (assoc 0 ed)) nil))
@@ -4796,14 +4828,19 @@
 
 ;; cp-wall-items keeps every curve on the role's own source layers, so a short
 ;; cap that closes the U is not lost to the three-segment U eligibility gate.
-(defun cp-wall-items (cbox lays cell / out it ed)
+;; recs is bc-records for the role: filtering is Lisp-only, never a per-cell gather.
+(defun cp-wall-items (recs cbox lays cell / out it ed)
   (setq out nil)
   (if lays
     (progn
-      (foreach it (cadr (bc-gather cbox lays))
-        (setq ed (entget (car it)))
-        (if (and ed (bc-lay-has (cdr (assoc 8 ed)) lays))
-          (setq out (cons it out)))
+      (foreach it recs
+        (if (and it (bc-meet it cbox))
+          (progn
+            (setq ed (entget (car it)))
+            (if (and ed (bc-lay-has (cdr (assoc 8 ed)) lays))
+              (setq out (cons it out)))
+          )
+        )
       )
       (if out (reverse out) cell)
     )
@@ -4838,7 +4875,7 @@
                   lay i p1 p2 box cell keep caught
                   cbox segs sa it
                   pt pick pkt wide far grp ring clay oldgap bset
-                  ldx tc ldx-items tc-items jobs job outlay src-lays
+                  ldx tc ldx-rec tc-rec ldx-items tc-items jobs job outlay src-lays recs
                   pts bad nmiss nleft nmade nnew seeds zoomed rolled chg newlays ustate)
 
   (setq olderr *error*)
@@ -4936,17 +4973,20 @@
           )
           (if box
             (progn
-              (setq ldx-items (cp-role-items box ldx))
-              (setq tc-items (cp-role-items box tc))
+              ;; ponytail: one drawing-wide pass per role; every cell reuses these records.
+              (setq ldx-rec (bc-records ldx))
+              (setq tc-rec (bc-records tc))
+              (setq ldx-items (cp-role-items box ldx ldx-rec))
+              (setq tc-items (cp-role-items box tc tc-rec))
               (if (and ldx (null ldx-items))
                 (princ "\nKhông thấy nét U LDXKC trong cửa sổ."))
               (if (and tc (null tc-items))
                 (princ "\nKhông thấy nét U TC trong cửa sổ."))
               (setq jobs nil)
               (foreach cell (bc-cells ldx-items)
-                (setq jobs (cons (list "566_CPDG_LDXKC" ldx cell) jobs)))
+                (setq jobs (cons (list "566_CPDG_LDXKC" ldx cell ldx-rec) jobs)))
               (foreach cell (bc-cells tc-items)
-                (setq jobs (cons (list "566_CPDG_TC" tc cell) jobs)))
+                (setq jobs (cons (list "566_CPDG_TC" tc cell tc-rec) jobs)))
               (setq jobs (reverse jobs))
               ;; ponytail: 0.05 drawing units collapses two hits. Cap 2000 cells across both roles.
               (if (> (length jobs) 2000)
@@ -4998,7 +5038,7 @@
                       (foreach job jobs
                         (if (not hang)
                           (progn
-                            (setq outlay (car job) src-lays (cadr job) cell (caddr job))
+                            (setq outlay (car job) src-lays (cadr job) cell (caddr job) recs (cadddr job))
                             (setq cbox (bc-union cell))
                             (if (car (bc-gather cbox (list outlay)))
                               (setq nleft (1+ nleft))
@@ -5017,7 +5057,7 @@
                                       (progn
                                         (setq pick pt)
                                         ;; ponytail: walls are every curve on this role's own layers, not only the U-shaped picks.
-                                        (setq wide (cp-wall-items cbox src-lays cell))
+                                        (setq wide (cp-wall-items recs cbox src-lays cell))
                                         (setq pkt (cp-pocket wide pick))
                                         (setq grp (if pkt (car pkt) nil))
                                         (setq far (if pkt (cadr pkt) nil))
