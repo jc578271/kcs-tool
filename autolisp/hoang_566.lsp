@@ -4345,9 +4345,10 @@
       (setq x0 (car box) y0 (cadr box) x1 (caddr box) y1 (cadddr box))
       (setq m (max 0.5 (* 0.05 (max (abs (- x1 x0)) (abs (- y1 y0))))))
       (setvar "OSMODE" 0)
+      ;; Bounding boxes are WCS; command points use the current UCS.
       (command "_.ZOOM" "_W"
-               (list (- x0 m) (- y0 m) 0.0)
-               (list (+ x1 m) (+ y1 m) 0.0))
+               (trans (list (- x0 m) (- y0 m) 0.0) 0 1)
+               (trans (list (+ x1 m) (+ y1 m) 0.0) 0 1))
       (if (/= (getvar "CMDACTIVE") 0) (cp-esc))
       (= (getvar "CMDACTIVE") 0)
     )

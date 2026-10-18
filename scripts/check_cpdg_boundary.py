@@ -73,7 +73,10 @@ def read_form(text: str):
         try:
             return int(token)
         except ValueError:
-            return token.lower()
+            try:
+                return float(token)
+            except ValueError:
+                return token.lower()
 
     result = read(next(tokens))
     assert next(tokens, None) is None, "more than one form"
@@ -391,10 +394,53 @@ def main() -> None:
         if not owned or active:
             assert not state["commands"], state
 
+    # Bounding boxes are WCS; command input must use the host's current UCS.
+    # These stubs verify the handoff, not native zoom behavior or timing.
+    zoom_helpers = {"cp-zoom-box": read_form(body("cp-zoom-box"))}
+    corners = [[99.5, 199.5, 0.0], [104.5, 204.5, 0.0]]
+    for rotated in (False, True):
+        sent, converted = [], []
+
+        def transform(point, source, target):
+            assert (source, target) == (0, 1), "zoom needs WCS-to-UCS conversion"
+            converted.append(point)
+            if rotated:
+                return [point[1] - 200, -(point[0] - 100), point[2]]
+            return point
+
+        zoom_env = environment()
+        zoom_env.update(
+            {
+                "numberp": lambda value: isinstance(value, (int, float)),
+                "caddr": lambda items: items[2],
+                "cadddr": lambda items: items[3],
+                "/=": lambda a, b: a != b,
+                "+": lambda a, b: a + b,
+                "-": lambda a, b: a - b,
+                "*": lambda a, b: a * b,
+                "abs": abs,
+                "max": max,
+                "getvar": lambda name: 0,
+                "setvar": lambda *_args: None,
+                "trans": transform,
+                "command": lambda *args: sent.append(list(args)),
+            }
+        )
+        assert truth(invoke("cp-zoom-box", [[100, 200, 104, 204]], zoom_env, zoom_helpers))
+        assert converted == corners, "zoom corners must be converted from WCS to UCS"
+        expected = [[-0.5, 0.5, 0.0], [4.5, -4.5, 0.0]] if rotated else corners
+        assert sent == [["_.ZOOM", "_W", *expected]], "zoom must use converted corners"
+        sent.clear()
+        converted.clear()
+        assert not truth(invoke("cp-zoom-box", [None], zoom_env, zoom_helpers))
+        zoom_env["getvar"] = lambda name: 1
+        assert not truth(invoke("cp-zoom-box", [[100, 200, 104, 204]], zoom_env, zoom_helpers))
+        assert not sent and not converted, "no zoom for missing bounds or a busy command"
+
     print(
         "PASS: BO-only CPDG; syntax/BOM/CRLF; native U gate; exact role walls;"
         " owned, changed, closed group required for U;"
-        " source records gathered once per role and reused by cells/seeds"
+        " source records reused; WCS-to-UCS zoom command points"
     )
     print(
         "OFFLINE ONLY: bounded helper evaluation with host stubs; AutoCAD was not run,"
