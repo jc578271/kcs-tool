@@ -4815,6 +4815,12 @@
   )
 )
 
+;; cp-u-span is T only for four or more native vertex records, that is three or more
+;; segments on an open polyline. A LINE and a shorter open polyline are not a U.
+(defun cp-u-span (vs)
+  (>= (length vs) 4)
+)
+
 (defun cp-gui-demo (/ recs)
   (setq recs (list (list "LDX" 0.0 0.0 4.0 3.0)
                    (list "LDX" 100.0 0.0 104.0 3.0)
@@ -4829,7 +4835,11 @@
           (not (equal (cp-role-pts recs "ldx")
                       (list (list 2.0 1.5 0.0) (list 102.0 1.5 0.0))))
           (not (equal (cp-role-pts recs "TC") (list (list 2.0 11.5 0.0))))
-          (not (equal (cp-role-pts recs "other") nil)))
+          (not (equal (cp-role-pts recs "other") nil))
+          (null (cp-u-span (list 1 2)))
+          (null (cp-u-span (list 1 2 3)))
+          (not (cp-u-span (list 1 2 3 4)))
+          (not (cp-u-span (list 1 2 3 4 5))))
     (princ "\ncp-gui-demo failed")
   )
 )
@@ -4851,7 +4861,10 @@
         (setq lay (if ed (cdr (assoc 8 ed)) nil))
         (setq pt (if (and lay (bc-lay-has lay lays)
                           (member etyp (list "LWPOLYLINE" "POLYLINE"))
-                          (not (tb-closed-p (car it))))
+                          (not (tb-closed-p (car it)))
+                          (cp-u-span (if (= etyp "LWPOLYLINE")
+                                       (tb-lwverts (car it))
+                                       (tb-heavyverts (car it)))))
                       (cp-u-pt it)
                     nil))
         (if (and pt (bc-in pt box))
