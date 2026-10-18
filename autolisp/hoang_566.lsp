@@ -3445,11 +3445,13 @@
 )
 
 ;; ---------------------------------------------------------------------------
-;; c:CPDG trims natural ground that lies inside the TC and LDXKC regions, then runs the command-line boundary command once per region.
+;; c:CPDG breaks the natural ground inside each separate TC piece and each separate LDXKC piece, then runs the boundary command once per piece.
 ;; APPLOAD this file in a drawing you opened yourself, then run CPDG.
 ;; The command never opens a drawing and never writes a drawing to disk.
 ;; One U reverts the trims and the new outlines. Curves already on layer 566_CPDG stay.
 ;; Trim the selected natural-ground curves in place, not a copy, because a copy would leave the original crossing the interior and the boundary command would still see it.
+;; Picks name the two regions even when they share a layer. Other sections on that layer follow the sample by position inside the section.
+;; Two pockets on one layer stay two outlines when their curve ends do not meet.
 ;; ---------------------------------------------------------------------------
 
 (defun cp-inside (pt segs / px py hit n sa a b x1 y1 x2 y2 dx dy ln2 u qx qy d cross)
@@ -3517,7 +3519,10 @@
 )
 
 (defun cp-curve-segs (ent / segs a b i p0 p1 pts miss)
-  (setq segs (kg-segs ent))
+  (if (and (listp ent) (listp (car ent)) (listp (caar ent)))
+    (setq segs ent)
+    (setq segs (kg-segs ent))
+  )
   (if segs
     segs
     (progn
@@ -3556,7 +3561,43 @@
   )
 )
 
-(defun cp-seed (segs / x0 y0 x1 y1 sa p a b cx cy diag off dx dy ln mx my hit q)
+(defun cp-hit (pt segs gap / px py sa a b x1 y1 x2 y2 dx dy ln2 u qx qy d hit)
+  (if (or (null pt) (null segs))
+    nil
+    (progn
+      (setq px (car pt) py (cadr pt) hit nil)
+      (foreach sa segs
+        (if (not hit)
+          (progn
+            (setq a (car sa) b (cadr sa))
+            (setq x1 (car a) y1 (cadr a) x2 (car b) y2 (cadr b))
+            (setq dx (- x2 x1) dy (- y2 y1) ln2 (+ (* dx dx) (* dy dy)))
+            (if (< ln2 1e-18)
+              (setq d (distance (list px py) (list x1 y1)))
+              (progn
+                (setq u (/ (+ (* (- px x1) dx) (* (- py y1) dy)) ln2))
+                (if (< u 0.0) (setq u 0.0))
+                (if (> u 1.0) (setq u 1.0))
+                (setq qx (+ x1 (* u dx)) qy (+ y1 (* u dy)))
+                (setq d (distance (list px py) (list qx qy)))
+              )
+            )
+            (if (<= d gap) (setq hit T))
+          )
+        )
+      )
+      hit
+    )
+  )
+)
+
+(defun cp-ok (p segs avoid gap)
+  (and (cp-inside p segs)
+       (not (cp-hit p segs gap))
+       (not (cp-hit p avoid gap)))
+)
+
+(defun cp-seed (segs avoid / x0 y0 x1 y1 sa p a b cx cy diag off dx dy ln mx my hit q ix iy gap)
   (if (null segs)
     nil
     (progn
@@ -3571,12 +3612,13 @@
         )
       )
       (setq cx (/ (+ x0 x1) 2.0) cy (/ (+ y0 y1) 2.0))
+      (setq diag (distance (list x0 y0) (list x1 y1)))
+      (setq gap (max 0.01 (* 0.001 diag)))
+      (setq off (max 0.01 (* 0.01 diag)))
       (setq hit (list cx cy 0.0))
-      (if (cp-inside hit segs)
+      (if (cp-ok hit segs avoid gap)
         hit
         (progn
-          (setq diag (distance (list x0 y0) (list x1 y1)))
-          (setq off (max 0.01 (* 0.01 diag)))
           (setq hit nil)
           (foreach sa segs
             (if (null hit)
@@ -3591,17 +3633,33 @@
                     (setq q (list (+ mx (* off (/ (- dy) ln)))
                                   (+ my (* off (/ dx ln)))
                                   0.0))
-                    (if (cp-inside q segs)
+                    (if (cp-ok q segs avoid gap)
                       (setq hit q)
                       (progn
                         (setq q (list (- mx (* off (/ (- dy) ln)))
                                       (- my (* off (/ dx ln)))
                                       0.0))
-                        (if (cp-inside q segs) (setq hit q))
+                        (if (cp-ok q segs avoid gap) (setq hit q))
                       )
                     )
                   )
                 )
+              )
+            )
+          )
+          (if (null hit)
+            (progn
+              (setq ix 1)
+              (while (and (null hit) (<= ix 6))
+                (setq iy 1)
+                (while (and (null hit) (<= iy 6))
+                  (setq q (list (+ x0 (* (/ (float ix) 7.0) (- x1 x0)))
+                                (+ y0 (* (/ (float iy) 7.0) (- y1 y0)))
+                                0.0))
+                  (if (cp-ok q segs avoid gap) (setq hit q))
+                  (setq iy (1+ iy))
+                )
+                (setq ix (1+ ix))
               )
             )
           )
@@ -3625,16 +3683,1240 @@
   "566_CPDG"
 )
 
+(defun cp-ss-ents (ss / i out)
+  (setq out nil i 0)
+  (while (and ss (< i (sslength ss)))
+    (setq out (cons (ssname ss i) out))
+    (setq i (1+ i))
+  )
+  out
+)
+
+(defun cp-has-en (en lst / a hit)
+  (setq hit nil)
+  (foreach a lst
+    (if (eq en a) (setq hit T))
+  )
+  hit
+)
+
+(defun cp-cen (it)
+  (list (/ (+ (nth 1 it) (nth 3 it)) 2.0)
+        (/ (+ (nth 2 it) (nth 4 it)) 2.0)
+        0.0)
+)
+
+(defun cp-near (pt marks / best d a)
+  (setq best nil)
+  (foreach a marks
+    (setq d (distance (list (car pt) (cadr pt))
+                      (list (car (cdr a)) (cadr (cdr a)))))
+    (if (or (null best) (< d (car best)))
+      (setq best (list d (car a)))
+    )
+  )
+  (if best (cadr best) nil)
+)
+
+(defun cp-both (marks / a z o)
+  (setq z nil o nil)
+  (foreach a marks
+    (if (= (car a) 0) (setq z T))
+    (if (= (car a) 1) (setq o T))
+  )
+  (and z o)
+)
+
+(defun cp-local-marks (cell tcpick ldxp / it en m)
+  (setq m nil)
+  (foreach it cell
+    (setq en (car it))
+    (cond
+      ((cp-has-en en tcpick) (setq m (cons (cons 0 (cp-cen it)) m)))
+      ((cp-has-en en ldxp) (setq m (cons (cons 1 (cp-cen it)) m)))
+    )
+  )
+  m
+)
+
+(defun cp-map-marks (marks src dst / a out)
+  (setq out nil)
+  (foreach a marks
+    (setq out (cons (cons (car a) (bc-map (cdr a) src dst)) out))
+  )
+  out
+)
+
+(defun cp-role (it tcpick ldxp marks / en)
+  (setq en (car it))
+  (cond
+    ((cp-has-en en tcpick) 0)
+    ((cp-has-en en ldxp) 1)
+    (T (cp-near (cp-cen it) marks))
+  )
+)
+
+(defun cp-ent-lays (edges / it ed lay out)
+  (setq out nil)
+  (foreach it edges
+    (setq ed (entget (car it)))
+    (setq lay (if ed (cdr (assoc 8 ed)) nil))
+    (if (and lay (/= lay "") (not (bc-lay-has lay out)))
+      (setq out (cons lay out))
+    )
+  )
+  out
+)
+
+(defun cp-off-lay ()
+  (if (null (tblsearch "LAYER" "566_CPDG_OFF"))
+    (entmake (list (cons 0 "LAYER")
+                   (cons 100 "AcDbSymbolTableRecord")
+                   (cons 100 "AcDbLayerTableRecord")
+                   (cons 2 "566_CPDG_OFF")
+                   (cons 70 0)
+                   (cons 62 8)
+                   (cons 6 "Continuous")))
+  )
+  "566_CPDG_OFF"
+)
+
+(defun cp-xy (p)
+  (if (and (listp p) (numberp (car p)) (numberp (cadr p)))
+    (list (car p) (cadr p))
+    nil
+  )
+)
+
+(defun cp-ends (segs / ends sa)
+  (setq ends nil)
+  (foreach sa segs
+    (setq ends (cons (car sa) (cons (cadr sa) ends)))
+  )
+  ends
+)
+
+(defun cp-near-n (p ends tol / o n)
+  (setq n 0)
+  (foreach o ends
+    (if (<= (distance (cp-xy p) (cp-xy o)) tol) (setq n (1+ n)))
+  )
+  n
+)
+
+(defun cp-free (ends tol / e free)
+  (setq free nil)
+  (foreach e ends
+    (if (= (cp-near-n e ends tol) 1) (setq free (cons e free)))
+  )
+  free
+)
+
+(defun cp-drop (p lst / a out)
+  (setq out nil)
+  (foreach a lst
+    (if (not (equal a p 1e-9)) (setq out (cons a out)))
+  )
+  (reverse out)
+)
+
+;; A gap up to the given length is closed so the inside test does not leak.
+(defun cp-ring (segs gap / free a b best bd d segs2 guard n0)
+  (setq segs2 segs)
+  (setq free (cp-free (cp-ends segs) 1e-4))
+  (setq guard 0)
+  (while (and (>= (length free) 2) (< guard 40))
+    (setq guard (1+ guard) n0 (length free))
+    (setq a (car free) best nil bd nil)
+    (foreach b (cdr free)
+      (setq d (distance (cp-xy a) (cp-xy b)))
+      (if (and (<= d gap) (or (null bd) (< d bd)))
+        (setq bd d best b)
+      )
+    )
+    (if (null best)
+      (setq free (cdr free))
+      (progn
+        (if (>= bd 1e-6) (setq segs2 (cons (list a best) segs2)))
+        (setq free (cp-drop a (cp-drop best free)))
+        (if (>= (length free) n0) (setq free (cdr free)))
+      )
+    )
+  )
+  segs2
+)
+
+(defun cp-end-near (a b pad / pa pb qa qb hit)
+  (setq hit nil)
+  (foreach pa a
+    (foreach pb b
+      (setq qa (cp-xy pa) qb (cp-xy pb))
+      (if (and qa qb (<= (distance qa qb) pad)) (setq hit T))
+    )
+  )
+  hit
+)
+
+(defun cp-endpts (it)
+  (list (cadr it) (caddr it))
+)
+
+(defun cp-part-touch (g it pad / e hit)
+  (setq hit nil)
+  (foreach e g
+    (if (cp-end-near (cp-endpts e) (cp-endpts it) pad) (setq hit T))
+  )
+  hit
+)
+
+;; Curves in one piece meet end to end. A gap above half a unit starts another piece.
+(defun cp-join (parts pad / groups g it hit rest)
+  (setq groups nil)
+  (foreach it parts
+    (setq hit nil rest nil)
+    (foreach g groups
+      (if (cp-part-touch g it pad)
+        (setq hit (append hit g))
+        (setq rest (cons g rest))
+      )
+    )
+    (setq groups (cons (cons it hit) rest))
+  )
+  groups
+)
+
+(defun cp-ent-ends (it / segs tail)
+  (setq segs (cp-curve-segs (car it)))
+  (if segs
+    (progn
+      (setq tail (nth (1- (length segs)) segs))
+      (list (car (car segs)) (cadr tail))
+    )
+    (list nil nil)
+  )
+)
+
+(defun cp-group-items (groups / g p one out)
+  (setq out nil)
+  (foreach g groups
+    (setq one nil)
+    (foreach p g
+      (setq one (cons (car p) one))
+    )
+    (setq out (cons one out))
+  )
+  out
+)
+
+(defun cp-groups (items pad / parts it)
+  (setq parts nil)
+  (foreach it items
+    (setq parts (cons (cons it (cp-ent-ends it)) parts))
+  )
+  (cp-group-items (cp-join parts pad))
+)
+
+(defun cp-box-of (segs / x0 y0 x1 y1 sa p)
+  (setq p (car (car segs)))
+  (setq x0 (car p) y0 (cadr p) x1 x0 y1 y0)
+  (foreach sa segs
+    (foreach p sa
+      (if (< (car p) x0) (setq x0 (car p)))
+      (if (> (car p) x1) (setq x1 (car p)))
+      (if (< (cadr p) y0) (setq y0 (cadr p)))
+      (if (> (cadr p) y1) (setq y1 (cadr p)))
+    )
+  )
+  (list x0 y0 x1 y1)
+)
+
+(defun cp-diag (segs / b)
+  (if (null segs)
+    0.0
+    (progn
+      (setq b (cp-box-of segs))
+      (max 0.01 (distance (list (car b) (cadr b)) (list (caddr b) (cadddr b))))
+    )
+  )
+)
+
+(defun cp-center (segs / b)
+  (setq b (cp-box-of segs))
+  (list (/ (+ (car b) (caddr b)) 2.0) (/ (+ (cadr b) (cadddr b)) 2.0) 0.0)
+)
+
+(defun cp-curve-len (g / b L)
+  (setq b (vl-catch-all-apply 'vlax-curve-getEndParam (list g)))
+  (if (or (vl-catch-all-error-p b) (not (numberp b)))
+    nil
+    (progn
+      (setq L (vl-catch-all-apply 'vlax-curve-getDistAtParam (list g b)))
+      (if (or (vl-catch-all-error-p L) (not (numberp L))) nil L)
+    )
+  )
+)
+
+(defun cp-at-dist (g d / p)
+  (setq p (vl-catch-all-apply 'vlax-curve-getPointAtDist (list g d)))
+  (if (or (vl-catch-all-error-p p) (not (listp p))) nil p)
+)
+
+(defun cp-side (g lo hi ring mode / mid p i)
+  (setq i 0)
+  (while (and (< i 8) (> (- hi lo) 0.02))
+    (setq mid (/ (+ lo hi) 2.0))
+    (setq p (cp-at-dist g mid))
+    (cond
+      ((= mode 0)
+        (if (and p (cp-inside p ring)) (setq hi mid) (setq lo mid)))
+      (T
+        (if (and p (cp-inside p ring)) (setq lo mid) (setq hi mid)))
+    )
+    (setq i (1+ i))
+  )
+  (if (= mode 0) lo hi)
+)
+
+(defun cp-spans (g ring pick far / L diag cen snap dmid win0 win1 step i d p on s0 s1 spans qa nudge)
+  (setq L (cp-curve-len g))
+  (if (or (null L) (null ring) (<= L 1e-8))
+    nil
+    (progn
+      (setq diag (cp-diag ring))
+      (setq cen (cp-center ring))
+      (setq snap (vl-catch-all-apply 'vlax-curve-getClosestPointTo (list g cen)))
+      (setq dmid nil)
+      (if (and (not (vl-catch-all-error-p snap)) (listp snap))
+        (progn
+          (setq dmid (vl-catch-all-apply 'vlax-curve-getDistAtPoint (list g snap)))
+          (if (or (vl-catch-all-error-p dmid) (not (numberp dmid))) (setq dmid nil))
+        )
+      )
+      (if dmid
+        (setq win0 (max 0.0 (- dmid (* 3.0 diag))) win1 (min L (+ dmid (* 3.0 diag))))
+        (setq win0 0.0 win1 L)
+      )
+      (setq step (max 0.05 (/ (max 0.05 (- win1 win0)) 80.0)))
+      (setq d win0 on nil spans nil i 0)
+      (while (and (<= d win1) (< i 200))
+        (setq p (cp-at-dist g d))
+        (setq qa (if (and p pick) (distance (cp-xy p) (cp-xy pick)) 0.0))
+        (setq nudge (if (and p pick)
+                      (list (+ (car p) (* 0.05 (/ (- (car pick) (car p)) (max 0.05 qa))))
+                            (+ (cadr p) (* 0.05 (/ (- (cadr pick) (cadr p)) (max 0.05 qa))))
+                            0.0)
+                      nil))
+        (if (and p
+                 (or (cp-inside p ring)
+                     (and nudge (cp-hit p ring 0.05) (cp-inside nudge ring)))
+                 (or (null pick) (not (numberp far))
+                     (<= (distance (list (car p) (cadr p))
+                                   (list (car pick) (cadr pick)))
+                         (max (* 2.0 far) diag))))
+          (progn
+            (if (not on) (setq on T s0 d))
+            (setq s1 d)
+          )
+          (if on
+            (progn
+              (setq spans (cons (list s0 s1) spans))
+              (setq on nil)
+            )
+          )
+        )
+        (setq d (+ d step) i (1+ i))
+      )
+      (if on
+        (setq spans (cons (list s0 s1) spans))
+      )
+      spans
+    )
+  )
+)
+
+(defun cp-holder (cbox glay pt / live sa g snap dist best bestd qa qb)
+  (setq live (cadr (bc-gather cbox (list glay))) best nil bestd nil)
+  (foreach sa live
+    (setq g (car sa))
+    (if (and g (not (tb-closed-p g)))
+      (progn
+        (setq snap (vl-catch-all-apply 'vlax-curve-getClosestPointTo (list g pt)))
+        (setq qa (cp-xy pt) qb (if (and (not (vl-catch-all-error-p snap)) (listp snap)) (cp-xy snap) nil))
+        (if (and qa qb)
+          (progn
+            (setq dist (distance qa qb))
+            (if (or (null bestd) (< dist bestd))
+              (setq bestd dist best g)
+            )
+          )
+        )
+      )
+    )
+  )
+  (if (and best bestd (<= bestd 0.25)) best nil)
+)
+
+(defun cp-bracket (dists dp / d lo hi on)
+  (setq lo nil hi nil on nil)
+  (foreach d dists
+    (if (<= (abs (- d dp)) 1e-6) (setq on T))
+    (if (and (< d (- dp 1e-6)) (or (null lo) (> d lo))) (setq lo d))
+    (if (and (> d (+ dp 1e-6)) (or (null hi) (< d hi))) (setq hi d))
+  )
+  (if (and (not on) lo hi (> (- hi lo) 0.02)) (list lo hi) nil)
+)
+
+(defun cp-push-dist (g pt tol out / snap d qa qb)
+  (setq snap (vl-catch-all-apply 'vlax-curve-getClosestPointTo (list g pt)))
+  (setq qa (cp-xy pt))
+  (setq qb (if (and (not (vl-catch-all-error-p snap)) (listp snap)) (cp-xy snap) nil))
+  (if (and qa qb (<= (distance qa qb) tol))
+    (progn
+      (setq d (vl-catch-all-apply 'vlax-curve-getDistAtPoint (list g snap)))
+      (if (and (not (vl-catch-all-error-p d)) (numberp d)) (cons d out) out)
+    )
+    out
+  )
+)
+
+(defun cp-ix-span (g walls pick far ring / go obj hit lst p d out tol dp near it ends
+                            sorted nums prev lo hi mid qa best bestd lim nudge inn)
+  (setq tol (min 2.0 (max 0.5 (* 0.25 (if (numberp far) far 1.0)))))
+  (setq lim (max (* 2.0 (if (numberp far) far 1.0))
+                 (if ring (cp-diag ring) 0.0)))
+  (setq go (vlax-ename->vla-object g))
+  (setq out nil)
+  (foreach it walls
+    (setq obj (vlax-ename->vla-object (car it)))
+    (setq hit (vl-catch-all-apply 'vlax-invoke (list go 'IntersectWith obj 0)))
+    (if (and (not (vl-catch-all-error-p hit)) (listp hit))
+      (progn
+        (setq lst hit)
+        (while (>= (length lst) 3)
+          (setq p (list (car lst) (cadr lst) (caddr lst)))
+          (setq d (vl-catch-all-apply 'vlax-curve-getDistAtPoint (list g p)))
+          (if (and (not (vl-catch-all-error-p d)) (numberp d))
+            (setq out (cons d out))
+          )
+          (setq lst (cdddr lst))
+        )
+      )
+    )
+    (setq ends (cp-ent-ends it))
+    (if ends
+      (progn
+        (setq out (cp-push-dist g (car ends) tol out))
+        (setq out (cp-push-dist g (cadr ends) tol out))
+      )
+    )
+  )
+  (setq sorted (if out (vl-sort out '(lambda (aa bb) (< aa bb))) nil))
+  (setq nums nil prev nil)
+  (foreach d sorted
+    (if (or (null prev) (> (- d prev) 0.05))
+      (setq nums (append nums (list d)) prev d)
+    )
+  )
+  (setq best nil bestd nil lo (car nums))
+  (foreach hi (cdr nums)
+    (setq mid (cp-at-dist g (/ (+ lo hi) 2.0)))
+    (if (and mid ring pick (> (- hi lo) 0.02))
+      (progn
+        (setq qa (distance (cp-xy mid) (cp-xy pick)))
+        (setq nudge (list (+ (car mid) (* 0.05 (/ (- (car pick) (car mid)) (max 0.05 qa))))
+                          (+ (cadr mid) (* 0.05 (/ (- (cadr pick) (cadr mid)) (max 0.05 qa))))
+                          0.0))
+        (setq inn (or (cp-inside mid ring)
+                      (and (cp-hit mid ring 0.05) (cp-inside nudge ring))))
+        (if (and inn (or (null bestd) (< qa bestd)))
+          (setq bestd qa best (list lo hi))
+        )
+      )
+    )
+    (setq lo hi)
+  )
+  (if best
+    best
+    (progn
+      (setq dp (cp-push-dist g pick lim nil))
+      (setq dp (if dp (car dp) nil))
+      (setq near (if dp (cp-at-dist g dp) nil))
+      (if (and dp near pick (<= (distance (cp-xy near) (cp-xy pick)) lim))
+        (cp-bracket out dp)
+        nil
+      )
+    )
+  )
+)
+
+(defun cp-pad-box (box pad)
+  (list (list (- (car (car box)) pad) (- (cadr (car box)) pad))
+        (list (+ (car (cadr box)) pad) (+ (cadr (cadr box)) pad)))
+)
+
+(defun cp-on-curve (g p / s)
+  (setq s (vl-catch-all-apply 'vlax-curve-getClosestPointTo (list g p)))
+  (if (and (not (vl-catch-all-error-p s)) (listp s) (cp-xy s))
+    s
+    p
+  )
+)
+
+;; ponytail: expand a true distance circle over cached closest points, not a screen selection.
+(defun cp-circle-nearest (records pt radius / r rec d best bestd)
+  (setq best nil bestd nil)
+  (if (and (cp-xy pt) (numberp radius) (> radius 0.0))
+    (progn
+      (setq r (min 0.25 radius))
+      (while (and (null best) (<= r radius))
+        (foreach rec records
+          (if (and (car rec) (cp-xy (cadr rec)))
+            (progn
+              (setq d (distance (cp-xy pt) (cp-xy (cadr rec))))
+              (if (and (<= d r) (or (null bestd) (< d bestd)))
+                (setq best rec bestd d)
+              )
+            )
+          )
+        )
+        (if (null best)
+          (setq r (if (>= r radius) (+ radius 1.0) (min radius (* 2.0 r))))
+        )
+      )
+    )
+  )
+  (if best (list (car best) (cadr best) bestd r) nil)
+)
+
+(defun cp-near-ground (cbox glay pick radius zone / win box records it g ed snap)
+  (setq records nil)
+  (if (and (bc-in pick (bc-grow cbox 1.0)) (> radius 0.0))
+    (progn
+      (setq win (cp-clip
+                  (list (- (car pick) radius) (- (cadr pick) radius)
+                        (+ (car pick) radius) (+ (cadr pick) radius))
+                  (cp-flat zone)))
+      (if win
+        (progn
+          (setq box (list (list (car win) (cadr win)) (list (caddr win) (cadddr win))))
+          (foreach it (cadr (bc-gather box (list glay)))
+            (setq g (car it) ed (entget g))
+            (if (and ed (bc-lay-has (cdr (assoc 8 ed)) (list glay))
+                     (member (cdr (assoc 0 ed)) (list "LINE" "ARC" "SPLINE" "LWPOLYLINE" "POLYLINE"))
+                     (not (tb-closed-p g)))
+              (progn
+                (setq snap (vl-catch-all-apply 'vlax-curve-getClosestPointTo (list g pick)))
+                (if (and (not (vl-catch-all-error-p snap)) (cp-xy snap)
+                         (bc-in snap box) (bc-in snap (bc-grow cbox 1.0)))
+                  (setq records (cons (list g snap) records))
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  (cp-circle-nearest records pick radius)
+)
+
+;; Curve ends may bound an end trim. A crossing at the pick is ambiguous and stays untouched.
+(defun cp-trim-limits (g walls snap / obj it hit nums lst p dp L)
+  (setq L (cp-curve-len g) nums nil)
+  (setq obj (vlax-ename->vla-object g))
+  (foreach it walls
+    (setq hit (vl-catch-all-apply 'vlax-invoke
+                (list obj 'IntersectWith (vlax-ename->vla-object (car it)) 0)))
+    (if (and (not (vl-catch-all-error-p hit)) (listp hit))
+      (progn
+        (setq lst hit)
+        (while (>= (length lst) 3)
+          (setq p (list (car lst) (cadr lst) (caddr lst)))
+          (setq nums (cp-push-dist g p 0.05 nums))
+          (setq lst (cdddr lst))
+        )
+      )
+    )
+  )
+  (setq dp (cp-push-dist g snap 1e-4 nil))
+  (if (and nums dp (numberp L))
+    (cp-bracket (append (list 0.0 L) nums) (car dp))
+    nil
+  )
+)
+
+(defun cp-trim-near (cbox glay pick far walls zone / radius near g snap span p0 p1 cuts it before after cnt hung msg)
+  (setq cnt 0 hung nil radius (max 0.5 (if (numberp far) far 1.0)))
+  (setq near (cp-near-ground cbox glay pick radius zone))
+  (setq msg "không thấy đường tự nhiên trong bán kính")
+  (if near
+    (progn
+      (setq g (car near) snap (cadr near) radius (cadddr near))
+      (setq span (cp-trim-limits g walls snap))
+      (setq msg "không có đoạn cắt rõ ràng tại điểm gần nhất")
+      (if span
+        (progn
+          (setq p0 (cp-at-dist g (car span)) p1 (cp-at-dist g (cadr span)))
+          (setq msg "đoạn cắt vượt vùng quét hoặc mặt cắt")
+          (if (and p0 p1 (bc-in p0 zone) (bc-in p1 zone)
+                   (bc-in p0 (bc-grow cbox 1.0)) (bc-in p1 (bc-grow cbox 1.0)))
+            (progn
+              (setq cuts (ssadd))
+              (foreach it walls
+                (if (entget (car it)) (ssadd (car it) cuts))
+              )
+              (if (> (sslength cuts) 0)
+                (progn
+                  (setq before (cp-curve-len g))
+                  (cp-cmd (list "_.TRIM" cuts "" (list g (trans snap 0 1)) ""))
+                  (if (/= (getvar "CMDACTIVE") 0) (cp-esc))
+                  (if (/= (getvar "CMDACTIVE") 0)
+                    (setq hung T msg "lệnh trim còn treo")
+                    (progn
+                      (setq after (if (entget g) (cp-curve-len g) nil))
+                      (if (or (null (entget g))
+                              (and (numberp before) (numberp after) (< after (- before 1e-6))))
+                        (setq cnt 1 msg "đã trim đường tự nhiên gần nhất")
+                        (setq msg "TRIM không làm thay đổi đường tự nhiên")
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  (if (bc-in pick (bc-grow cbox 1.0))
+    (princ (strcat "\nCPDG dò tròn X=" (rtos (car pick) 2 3) " Y=" (rtos (cadr pick) 2 3)
+                   ", R=" (rtos radius 2 3) ": " msg "."))
+  )
+  (list cnt hung)
+)
+
+(defun cp-cut-grounds (cbox glay ring pick far walls zone / grounds it g spans sp cnt hung L d0 d1 p0 p1 mid gent pts one box before after result)
+  (setq cnt 0 hung nil)
+  (setq box (cp-pad-box cbox (max 2.0 (if (numberp far) far 2.0))))
+  (setq grounds (cadr (bc-gather box (list glay))))
+  (foreach it grounds
+    (if (and (not hung) (car it) (not (tb-closed-p (car it))))
+      (progn
+        (setq g (car it))
+        (setq L (cp-curve-len g))
+        (setq one (if walls (cp-ix-span g walls pick far ring) nil))
+        (setq spans (if one (list one) (if L (cp-spans g ring pick far) nil)))
+        (setq pts nil)
+        (foreach sp spans
+          (setq d0 (car sp) d1 (cadr sp))
+          (if (< d0 0.01) (setq d0 0.01))
+          (if (and L (> d1 (- L 0.01))) (setq d1 (- L 0.01)))
+          (if (> (- d1 d0) 0.02)
+            (progn
+              (setq p0 (cp-at-dist g d0))
+              (setq p1 (cp-at-dist g d1))
+              (setq mid (cp-at-dist g (/ (+ d0 d1) 2.0)))
+              (if (and p0 p1 mid) (setq pts (cons (list p0 p1 mid) pts)))
+            )
+          )
+        )
+        (foreach sp pts
+          (if (not hung)
+            (progn
+              (setq gent (cp-holder box glay (caddr sp)))
+              (if gent
+                (progn
+                  (setq p0 (cp-on-curve gent (car sp)))
+                  (setq p1 (cp-on-curve gent (cadr sp)))
+                  (setq before (cp-curve-len gent))
+                  (if (and p0 p1 (bc-in p0 zone) (bc-in p1 zone)
+                           (cp-cmd (list "_.BREAK" gent "_F" "_non" (trans p0 0 1) "_non" (trans p1 0 1))))
+                    (progn
+                      (if (/= (getvar "CMDACTIVE") 0) (cp-esc))
+                      (if (/= (getvar "CMDACTIVE") 0)
+                        (setq hung T)
+                        (progn
+                          (setq after (cp-curve-len gent))
+                          (if (and (numberp before) (numberp after) (< after (- before 1e-6)))
+                            (setq cnt (1+ cnt))
+                          )
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  (if (and (= cnt 0) (not hung) (= (getvar "CMDACTIVE") 0))
+    (progn
+      (setq result (cp-trim-near cbox glay pick far walls zone))
+      (setq cnt (car result) hung (cadr result))
+    )
+  )
+  (list cnt hung)
+)
+
+(defun cp-in-grp (en grp / it hit)
+  (setq hit nil)
+  (foreach it grp
+    (if (eq en (car it)) (setq hit T))
+  )
+  hit
+)
+
+(defun cp-stash (cell grp / it ed lay stash)
+  (setq stash nil)
+  (foreach it cell
+    (if (not (cp-in-grp (car it) grp))
+      (progn
+        (setq ed (entget (car it)))
+        (setq lay (if ed (cdr (assoc 8 ed)) nil))
+        (if (and lay (assoc 8 ed))
+          (progn
+            (setq stash (cons (cons (car it) lay) stash))
+            (entmod (subst (cons 8 "566_CPDG_OFF") (assoc 8 ed) ed))
+          )
+        )
+      )
+    )
+  )
+  stash
+)
+
+(defun cp-unstash (stash / a ed)
+  (foreach a stash
+    (setq ed (entget (car a)))
+    (if (and ed (assoc 8 ed))
+      (entmod (subst (cons 8 (cdr a)) (assoc 8 ed) ed))
+    )
+  )
+)
+
+(defun cp-seeds (segs avoid / x0 y0 x1 y1 sa p cx cy diag gap q ix iy out)
+  (if (null segs)
+    nil
+    (progn
+      (setq p (car (car segs)))
+      (setq x0 (car p) y0 (cadr p) x1 x0 y1 y0)
+      (foreach sa segs
+        (foreach p sa
+          (if (< (car p) x0) (setq x0 (car p)))
+          (if (> (car p) x1) (setq x1 (car p)))
+          (if (< (cadr p) y0) (setq y0 (cadr p)))
+          (if (> (cadr p) y1) (setq y1 (cadr p)))
+        )
+      )
+      (setq cx (/ (+ x0 x1) 2.0) cy (/ (+ y0 y1) 2.0))
+      (setq diag (distance (list x0 y0) (list x1 y1)))
+      (setq gap (max 0.01 (* 0.001 diag)))
+      (setq out nil)
+      (setq q (list cx cy 0.0))
+      (if (cp-ok q segs avoid gap) (setq out (cons q out)))
+      (setq ix 1)
+      (while (<= ix 6)
+        (setq iy 1)
+        (while (<= iy 6)
+          (if (< (length out) 16)
+            (progn
+              (setq q (list (+ x0 (* (/ (float ix) 7.0) (- x1 x0)))
+                            (+ y0 (* (/ (float iy) 7.0) (- y1 y0)))
+                            0.0))
+              (if (cp-ok q segs avoid gap) (setq out (cons q out)))
+            )
+          )
+          (setq iy (1+ iy))
+        )
+        (setq ix (1+ ix))
+      )
+      out
+    )
+  )
+)
+
+;; ponytail: test the exact pick against the boundary objects, not a tiny screen window.
+(defun cp-free-pt (pt tol bset / i en snap free)
+  (setq tol (max 1e-6 tol) i 0 free (if (and (cp-xy pt) bset (> (sslength bset) 0)) T nil))
+  (while (and free (< i (sslength bset)))
+    (setq en (ssname bset i))
+    (setq snap (vl-catch-all-apply 'vlax-curve-getClosestPointTo (list en pt)))
+    (if (or (vl-catch-all-error-p snap) (not (cp-xy snap))
+            (<= (distance (cp-xy pt) (cp-xy snap)) tol))
+      (setq free nil)
+    )
+    (setq i (1+ i))
+  )
+  free
+)
+
+(defun cp-bo-set (walls cbox glay / bset it)
+  (setq bset (ssadd))
+  (foreach it (append walls (cadr (bc-gather cbox (list glay))))
+    (if (entget (car it)) (ssadd (car it) bset))
+  )
+  bset
+)
+
+;; Only the tim-translated user pick is a seed. A guessed ring cannot replace it.
+(defun cp-bo-seeds (pt cbox zone)
+  (if (and (cp-xy pt) (bc-in pt cbox) (bc-in pt zone)) (list pt) nil)
+)
+
+(defun cp-esc ()
+  (vl-load-com)
+  (if (/= (getvar "CMDACTIVE") 0)
+    (vl-catch-all-apply 'vla-SendCommand
+      (list (vla-get-ActiveDocument (vlax-get-acad-object)) (chr 3)))
+  )
+)
+
+(defun cp-bo-try (pt bset / last n nxt ed2)
+  (setvar "OSMODE" 0)
+  (setq last (entlast))
+  (if (member "COMMAND-S" (atoms-family 1))
+    (vl-catch-all-apply 'command-s (list "_.-BOUNDARY" "_A" "_B" "_N" bset "" "" "_non" (trans pt 0 1) ""))
+    (vl-catch-all-apply 'command (list "_.-BOUNDARY" "_A" "_B" "_N" bset "" "" "_non" (trans pt 0 1) ""))
+  )
+  (if (/= (getvar "CMDACTIVE") 0)
+    (progn
+      (cp-esc)
+      (if (/= (getvar "CMDACTIVE") 0) nil 0)
+    )
+    (progn
+      (setq n (bc-count last))
+      (if (> n 0)
+        (progn
+          (setq nxt (if last (entnext last) (entnext)))
+          (while nxt
+            (setq ed2 (entget nxt))
+            (if ed2
+              (progn
+                (setq ed2 (tb-drop (tb-drop ed2 420) 62))
+                (if (assoc 8 ed2)
+                  (setq ed2 (subst (cons 8 "566_CPDG") (assoc 8 ed2) ed2))
+                  (setq ed2 (append ed2 (list (cons 8 "566_CPDG"))))
+                )
+                (entmod (append ed2 (list (cons 62 7))))
+              )
+            )
+            (setq nxt (entnext nxt))
+          )
+        )
+      )
+      n
+    )
+  )
+)
+
+(defun cp-bo-one (pt bset / n)
+  (setq n 0)
+  (if (and (cp-xy pt) bset (> (sslength bset) 0) (= (getvar "CMDACTIVE") 0))
+    (if (cp-free-pt pt 1e-6 bset)
+      (setq n (cp-bo-try pt bset))
+      (princ "\nĐiểm bo nằm trên nét hoặc không kiểm tra được. Giữ nguyên điểm, không dò vùng khác.")
+    )
+  )
+  n
+)
+
+(defun cp-cmd (args / r)
+  (setvar "OSMODE" 0)
+  (setq r
+    (if (member "COMMAND-S" (atoms-family 1))
+      (vl-catch-all-apply 'command-s args)
+      (vl-catch-all-apply 'command args)
+    )
+  )
+  (not (vl-catch-all-error-p r))
+)
+
+(defun cp-zoom-box (box / x0 y0 x1 y1 m)
+  (if (and box (numberp (car box)) (= (getvar "CMDACTIVE") 0))
+    (progn
+      (setq x0 (car box) y0 (cadr box) x1 (caddr box) y1 (cadddr box))
+      (setq m (max 0.5 (* 0.05 (max (abs (- x1 x0)) (abs (- y1 y0))))))
+      (setvar "OSMODE" 0)
+      (command "_.ZOOM" "_W"
+               (list (- x0 m) (- y0 m) 0.0)
+               (list (+ x1 m) (+ y1 m) 0.0))
+      (if (/= (getvar "CMDACTIVE") 0) (cp-esc))
+      (= (getvar "CMDACTIVE") 0)
+    )
+  )
+)
+
+(defun cp-flat (win)
+  (if (and win (listp (car win)))
+    (list (car (car win)) (cadr (car win)) (car (cadr win)) (cadr (cadr win)))
+    win
+  )
+)
+
+(defun cp-in-win (pts win / out p)
+  (setq out nil)
+  (foreach p pts
+    (if (and p (bc-in p win)) (setq out (cons p out)))
+  )
+  (reverse out)
+)
+
+(defun cp-clip (flat win / x0 y0 x1 y1 wx0 wy0 wx1 wy1)
+  (if (or (null flat) (null win) (not (numberp (car flat))) (not (numberp (car win))))
+    flat
+    (progn
+      (setq wx0 (min (car win) (caddr win)) wy0 (min (cadr win) (cadddr win)))
+      (setq wx1 (max (car win) (caddr win)) wy1 (max (cadr win) (cadddr win)))
+      (setq x0 (max (min (car flat) (caddr flat)) wx0))
+      (setq y0 (max (min (cadr flat) (cadddr flat)) wy0))
+      (setq x1 (min (max (car flat) (caddr flat)) wx1))
+      (setq y1 (min (max (cadr flat) (cadddr flat)) wy1))
+      (if (or (>= x0 x1) (>= y0 y1)) nil (list x0 y0 x1 y1))
+    )
+  )
+)
+
+(defun cp-item-box (items / it x0 y0 x1 y1)
+  (setq x0 nil)
+  (foreach it items
+    (if (and it (numberp (nth 1 it)) (numberp (nth 2 it)) (numberp (nth 3 it)) (numberp (nth 4 it)))
+      (if (null x0)
+        (setq x0 (nth 1 it) y0 (nth 2 it) x1 (nth 3 it) y1 (nth 4 it))
+        (progn
+          (if (< (nth 1 it) x0) (setq x0 (nth 1 it)))
+          (if (< (nth 2 it) y0) (setq y0 (nth 2 it)))
+          (if (> (nth 3 it) x1) (setq x1 (nth 3 it)))
+          (if (> (nth 4 it) y1) (setq y1 (nth 4 it)))
+        )
+      )
+    )
+  )
+  (if x0 (list x0 y0 x1 y1) nil)
+)
+
+(defun cp-union-flat (a b)
+  (if (null a)
+    b
+    (if (null b)
+      a
+      (list (min (car a) (car b))
+            (min (cadr a) (cadr b))
+            (max (caddr a) (caddr b))
+            (max (cadddr a) (cadddr b)))
+    )
+  )
+)
+
+;; ponytail: zoom the picked walls, not a disk of the nearest hit. Corners sit past that disk.
+(defun cp-zoom-pt (pt far cell grp / b px py r)
+  (setq b (cp-item-box grp))
+  (if (and pt (cp-xy pt))
+    (progn
+      (setq px (car (cp-xy pt)) py (cadr (cp-xy pt)))
+      (setq r (max 0.5 (if (numberp far) far 0.5)))
+      (setq b (cp-union-flat b (list (- px r) (- py r) (+ px r) (+ py r))))
+    )
+  )
+  (if b
+    (cp-zoom-box (cp-clip b (cp-flat (bc-grow cell 1.0))))
+  )
+)
+
+(defun cp-at-pick (seeds pt far / out s lim)
+  (setq lim (* 1.05 (if (numberp far) far 1.0)) out nil)
+  (foreach s seeds
+    (if (and s (cp-xy s) (cp-xy pt) (<= (distance (cp-xy s) (cp-xy pt)) lim))
+      (setq out (cons s out))
+    )
+  )
+  (reverse out)
+)
+
+(defun cp-zoom-back ()
+  (if (= (getvar "CMDACTIVE") 0)
+    (cp-cmd (list "_.ZOOM" "_P"))
+  )
+)
+
+(defun cp-ask-pts (/ p out)
+  (setq out nil)
+  (setq p (getpoint "\nĐiểm trong vùng bo, Enter để xong: "))
+  (while p
+    (setq out (cons p out))
+    (setq p (getpoint "\nĐiểm trong vùng bo, Enter để xong: "))
+  )
+  (reverse out)
+)
+
+(defun cp-seg-pairs (items / it sa s out)
+  (setq out nil)
+  (foreach it items
+    (setq sa (cp-curve-segs (car it)))
+    (if sa
+      (foreach s sa (setq out (cons (cons it s) out)))
+    )
+  )
+  out
+)
+
+(defun cp-ray-at (pt ang pairs min-d / dx dy best bd px py rec s a b x1 y1 x2 y2 sx sy den tt uu)
+  (if (not (numberp min-d)) (setq min-d 1e-4))
+  (setq dx (cos ang) dy (sin ang))
+  (setq px (car pt) py (cadr pt) best nil bd nil)
+  (foreach rec pairs
+    (setq s (cdr rec) a (car s) b (cadr s))
+    (setq x1 (car a) y1 (cadr a) x2 (car b) y2 (cadr b))
+    (setq sx (- x2 x1) sy (- y2 y1))
+    (setq den (- (* dx sy) (* dy sx)))
+    (if (> (abs den) 1e-12)
+      (progn
+        (setq tt (/ (- (* (- x1 px) sy) (* (- y1 py) sx)) den))
+        (setq uu (/ (- (* (- x1 px) dy) (* (- y1 py) dx)) den))
+        (if (and (> tt min-d) (>= uu -1e-6) (<= uu 1.000001)
+                 (or (null bd) (< tt bd)))
+          (setq bd tt best (car rec))
+        )
+      )
+    )
+  )
+  (if best (list best bd) nil)
+)
+
+(defun cp-item-dist (it pt / s)
+  (setq s (vl-catch-all-apply 'vlax-curve-getClosestPointTo (list (car it) pt)))
+  (if (and (not (vl-catch-all-error-p s)) (listp s) (cp-xy s) (cp-xy pt))
+    (distance (cp-xy pt) (cp-xy s))
+    nil
+  )
+)
+
+;; ponytail: nearest hit only. A farther curve stays out unless the first boundary fails.
+(defun cp-pocket (items pt / pairs k ang hit walls far)
+  (if (or (null items) (null pt))
+    nil
+    (progn
+      (setq pairs (cp-seg-pairs items))
+      (setq walls nil far 0.0 k 0)
+      (while (< k 24)
+        (setq ang (* k (/ pi 12.0)))
+        (setq hit (cp-ray-at pt ang pairs nil))
+        (if hit
+          (progn
+            (if (> (cadr hit) far) (setq far (cadr hit)))
+            (if (not (cp-in-grp (car (car hit)) walls))
+              (setq walls (cons (car hit) walls))
+            )
+          )
+        )
+        (setq k (1+ k))
+      )
+      (if walls (list walls far) nil)
+    )
+  )
+)
+
+(defun cp-grp-at (items pt / pkt)
+  (setq pkt (cp-pocket items pt))
+  (if pkt (car pkt) nil)
+)
+
+;; ponytail: use every candidate in the scanned zone before choosing the nearest walls.
+(defun cp-hit-lays (pt glay tlay live / it ed lay ltab flags color items grp)
+  (setq items nil)
+  (foreach it live
+    (setq ed (entget (car it)))
+    (setq lay (if ed (cdr (assoc 8 ed)) nil))
+    (setq ltab (if lay (tblsearch "LAYER" lay) nil))
+    (setq flags (if ltab (cdr (assoc 70 ltab)) nil))
+    (setq color (if ltab (cdr (assoc 62 ltab)) nil))
+    (if (and lay (/= lay "") (numberp flags) (= 0 (logand 5 flags))
+             (or (null color) (> color 0))
+             (or (null (assoc 60 ed)) (= 0 (cdr (assoc 60 ed))))
+             (member (cdr (assoc 0 ed)) (list "LINE" "ARC" "SPLINE" "LWPOLYLINE" "POLYLINE"))
+             (not (bc-lay-has lay (list glay tlay "566_CPDG" "566_CPDG_OFF"))))
+      (setq items (cons it items))
+    )
+  )
+  (setq grp (cp-grp-at items pt))
+  (if grp (cp-ent-lays grp) nil)
+)
+
+(defun cp-box-cen (box)
+  (list (/ (+ (car (car box)) (car (cadr box))) 2.0)
+        (/ (+ (cadr (car box)) (cadr (cadr box))) 2.0)
+        0.0))
+
+(defun cp-shift (pt ref sref)
+  (list (+ (car ref) (- (car pt) (car sref)))
+        (+ (cadr ref) (- (cadr pt) (cadr sref)))
+        0.0))
+
+(defun cp-circle-cen (ed / ctr)
+  (setq ctr (if ed (cdr (assoc 10 ed)) nil))
+  (if (and ed (= (cdr (assoc 0 ed)) "CIRCLE") (cp-xy ctr))
+    (cp-xy ctr)
+    nil
+  )
+)
+
+;; ponytail: a circle tim is its center. A curve tim is the closest point.
+(defun cp-tim-pt (it cen / ed snap)
+  (setq ed (entget (car it)))
+  (setq snap (cp-circle-cen ed))
+  (if snap
+    snap
+    (progn
+      (setq snap (vl-catch-all-apply 'vlax-curve-getClosestPointTo (list (car it) cen)))
+      (if (and (not (vl-catch-all-error-p snap)) (listp snap))
+        (cp-xy snap)
+        nil
+      )
+    )
+  )
+)
+
+;; ponytail: a tim that meets the cell wins, else the nearest within three cell sizes.
+(defun cp-tim-in (cbox tims / cen it best bd snap p lim rank)
+  (setq cen (cp-box-cen cbox))
+  (setq lim (* 3.0 (max (abs (- (car (cadr cbox)) (car (car cbox))))
+                        (abs (- (cadr (cadr cbox)) (cadr (car cbox)))))))
+  (setq best nil bd nil)
+  (foreach it tims
+    (setq snap (cp-tim-pt it cen))
+    (if snap
+      (progn
+        (setq p (distance (cp-xy cen) snap))
+        (setq rank (if (bc-meet it cbox) p (+ p lim 1.0)))
+        (if (and (<= p lim) (or (null bd) (< rank bd)))
+          (setq bd rank best snap)
+        )
+      )
+    )
+  )
+  best
+)
+
+;; ponytail: a local search sees only top and bottom. The scanned zone must keep the right wall.
+(defun cp-source-demo (/ top bot left right outer all near it pt small local full)
+  (setq top (list (list (list 10.0 1.0) (list 14.0 1.0))))
+  (setq bot (list (list (list 10.0 0.0) (list 14.0 0.0))))
+  (setq left (list (list (list 10.0 0.0) (list 10.0 1.0))))
+  (setq right (list (list (list 14.0 0.0) (list 14.0 1.0))))
+  (setq outer (list (list (list 14.2 0.0) (list 14.2 1.0))))
+  (setq all (list (list top 10.0 1.0 14.0 1.0)
+                  (list bot 10.0 0.0 14.0 0.0)
+                  (list left 10.0 0.0 10.0 1.0)
+                  (list right 14.0 0.0 14.0 1.0)
+                  (list outer 14.2 0.0 14.2 1.0)))
+  (setq pt (list 12.0 0.5) small (list (list 11.0 -0.5) (list 13.0 1.5)) near nil)
+  (foreach it all
+    (if (bc-meet it small) (setq near (cons it near)))
+  )
+  (setq local (cp-pocket near pt) full (cp-pocket all pt))
+  (and local full
+       (= (length (car local)) 2)
+       (not (cp-in-grp right (car local)))
+       (= (length (car full)) 4)
+       (cp-in-grp right (car full))
+       (cp-in-grp left (car full))
+       (not (cp-in-grp outer (car full))))
+)
+
+(defun cp-fix-demo (/ a b c gs wide segs ring seeds pairs hitL hitR up low left right bot pkt
+                      inner top2 left2 right2 bot2 pkt2)
+  (setq a (list "a" (list 0.0 0.0) (list 1.0 0.0)))
+  (setq b (list "b" (list 1.0 0.0) (list 1.0 1.0)))
+  (setq c (list "c" (list 10.0 0.0) (list 11.0 0.0)))
+  (setq gs (cp-join (list a b c) 0.5))
+  (setq wide (cp-join (list
+                        (list "L" (list 0.0 0.0) (list 0.0 4.0))
+                        (list "B" (list 0.0 0.0) (list 4.0 0.0))
+                        (list "R" (list 4.0 0.0) (list 4.0 4.0))
+                        (list "U" (list 4.0 4.0) (list 0.0 4.0))
+                        (list "F" (list 20.0 0.0) (list 21.0 0.0))) 0.5))
+  (setq segs (list
+               (list (list 0.0 0.0) (list 1.0 0.0))
+               (list (list 1.0 0.0) (list 1.0 1.0))
+               (list (list 1.0 1.0) (list 0.0 1.0))))
+  (setq ring (cp-ring segs 1.5))
+  (if (and (= (length gs) 2) (= (length wide) 2) (= (length ring) 4)
+           (cp-source-demo)
+           (equal (cp-bo-seeds (list 0.2 0.3 0.0)
+                               (list (list 0.0 0.0) (list 1.0 1.0))
+                               (list (list 0.0 0.0) (list 2.0 2.0)))
+                  (list (list 0.2 0.3 0.0)))
+           (null (cp-bo-seeds (list 1.5 0.3 0.0)
+                              (list (list 0.0 0.0) (list 2.0 2.0))
+                              (list (list 0.0 0.0) (list 1.0 1.0))))
+           (cp-inside (list 0.5 0.5) ring)
+           (cp-hit (list 0.5 0.0) ring 0.01)
+           (not (cp-hit (list 0.5 0.5) ring 0.01))
+           (cp-ok (list 0.5 0.5) ring nil 0.01)
+           (setq seeds (cp-seeds ring nil))
+           (> (length seeds) 0)
+           (cp-ok (car seeds) ring nil 0.01)
+           (setq pairs (list
+                         (cons "L" (list (list 0.0 0.0) (list 0.0 1.0)))
+                         (cons "R" (list (list 2.0 0.0) (list 2.0 1.0)))))
+           (setq hitL (cp-ray-at (list 1.0 0.5) pi pairs nil))
+           (setq hitR (cp-ray-at (list 1.0 0.5) 0.0 pairs nil))
+           (equal (car hitL) "L")
+           (equal (car hitR) "R")
+           (equal (cp-bracket (list 0.0 10.0 5.0) 4.0) (list 0.0 5.0))
+           (null (cp-bracket (list 0.0) 4.0))
+           (null (cp-bracket (list 0.0 5.0 10.0) 5.0))
+           (equal (cp-circle-nearest
+                    (list (list "far" (list 0.8 0.0)) (list "near" (list 0.3 0.0)))
+                    (list 0.0 0.0) 1.0)
+                  (list "near" (list 0.3 0.0) 0.3 0.5) 1e-9)
+           (null (cp-circle-nearest (list (list "corner" (list 0.8 0.8))) (list 0.0 0.0) 1.0))
+           (null (cp-circle-nearest (list (list "zero" (list 0.0 0.0))) (list 0.0 0.0) 0.0))
+           (setq up (list (list (list 0.0 1.2) (list 4.0 1.2))))
+           (setq low (list (list (list 0.0 1.0) (list 4.0 1.0))))
+           (setq left (list (list (list 0.0 0.0) (list 0.0 1.0))))
+           (setq right (list (list (list 4.0 0.0) (list 4.0 1.0))))
+           (setq bot (list (list (list 0.0 0.0) (list 4.0 0.0))))
+           (setq pkt (cp-pocket (list (list up) (list low) (list left) (list right) (list bot)) (list 2.0 0.5)))
+           (and pkt (cp-in-grp low (car pkt)) (not (cp-in-grp up (car pkt))))
+           (setq inner (list (list (list 0.2 1.0) (list 3.8 1.0))))
+           (setq top2 (list (list (list 0.0 2.0) (list 4.0 2.0))))
+           (setq left2 (list (list (list 0.0 0.0) (list 0.0 2.0))))
+           (setq right2 (list (list (list 4.0 0.0) (list 4.0 2.0))))
+           (setq bot2 (list (list (list 0.0 0.0) (list 4.0 0.0))))
+           (setq pkt2 (cp-pocket (list (list inner) (list top2) (list left2) (list right2) (list bot2)) (list 2.0 0.5)))
+           (and pkt2 (cp-in-grp inner (car pkt2)) (not (cp-in-grp top2 (car pkt2))))
+           (equal (cp-shift (list 5.0 2.0) (list 10.0 8.0) (list 1.0 1.0)) (list 14.0 9.0 0.0))
+           (equal (cp-item-box (list (list "e" 0.0 1.0 2.0 3.0) (list "f" -1.0 0.0 1.0 4.0)))
+                  (list -1.0 0.0 2.0 4.0))
+           (equal (cp-union-flat (list 0.0 0.0 1.0 1.0) (list 2.0 -1.0 3.0 0.5))
+                  (list 0.0 -1.0 3.0 1.0))
+           (equal (cp-circle-cen (list (cons 0 "CIRCLE") (cons 10 (list 3.0 4.0 0.0)))) (list 3.0 4.0))
+           (null (cp-circle-cen (list (cons 0 "LINE") (cons 10 (list 3.0 4.0 0.0))))))
+    T
+    (progn (princ "\ncp-fix-demo failed") nil)
+  )
+)
+
+(if (vl-catch-all-error-p (vl-catch-all-apply 'cp-fix-demo nil))
+  (princ "\ncp-fix-demo failed")
+)
+
 (defun c:CPDG ( / olderr osmd cmdch mode uopen iso hang cap
                   sel ed etyp glay ltab f70 flt sst ssl tclays ldxlays
-                  lay i en share p1 p2 box items cells cell keep caught
+                  lay i en p1 p2 box items cells cell keep caught
                   badmode cbox lays edges segs sa it g objg obje var flat
                   k x y z pt d dists coll L bparam d0 d1 midp picks pick
                   grounds snap bestd bestcp seed last nxt ed2 nnew
-                  ntrim nmiss nleft nmade live )
+                  ntrim nmiss nleft nmade live gsegs seeds zoomed pts far pkt wide
+                  tcpick ldxp ulays srcmarks srcbox role marks grp groups ring cut stash clay
+                  tlay sref ref tims oldgap near bset )
 
   (setq olderr *error*)
-  (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO"))
+  (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") clay (getvar "CLAYER"))
   (setq mode (vl-catch-all-apply 'getvar (list "TRIMEXTENDMODE")))
   (if (or (vl-catch-all-error-p mode) (not (numberp mode))) (setq mode nil))
   (setq uopen nil iso nil hang nil cap nil)
@@ -3644,115 +4926,120 @@
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
       (princ (strcat "\nCPDG dừng vì lỗi: " msg))
     )
-    (if (and uopen (/= (getvar "CMDACTIVE") 0))
-      (vl-catch-all-apply 'command (list nil))
+    (if (/= (getvar "CMDACTIVE") 0)
+      (cp-esc)
     )
-    (if iso
+    (if stash (cp-unstash stash))
+    (if (numberp oldgap)
+      (vl-catch-all-apply 'setvar (list "HPGAPTOL" oldgap))
+    )
+    (if (and iso (= (getvar "CMDACTIVE") 0))
       (progn
-        (vl-catch-all-apply 'command (list "_.LAYERP"))
+        (command "_.LAYERP")
         (setq iso nil)
       )
     )
-    (if uopen
+    (if (and uopen (= (getvar "CMDACTIVE") 0))
       (progn
         (setq uopen nil)
-        (vl-catch-all-apply 'command (list "_.UNDO" "_End"))
-        (vl-catch-all-apply 'command (list "_.U"))
+        (command "_.UNDO" "_End")
+        (command "_.U")
       )
     )
     (if (numberp osmd) (setvar "OSMODE" osmd))
     (if (numberp cmdch) (setvar "CMDECHO" cmdch))
     (if (numberp mode) (setvar "TRIMEXTENDMODE" mode))
+    (if (and clay (= (type clay) 'STR)) (setvar "CLAYER" clay))
     (princ)
   )
 
   (setq flt (list (cons 0 "LINE,ARC,SPLINE,LWPOLYLINE,POLYLINE")))
   (cond
-    ( (not (setq sel (tb-pick "\nChọn đường tự nhiên: ")))
-      (princ "\nChưa chọn đường tự nhiên. CPDG dừng.") )
+    ( (not (setq sel (tb-pick "\nChọn tim tuyến: ")))
+      (princ "\nChưa chọn tim tuyến. CPDG dừng.") )
     ( (progn
         (setq ed (entget (car sel)))
         (setq etyp (if ed (cdr (assoc 0 ed)) nil))
-        (setq glay (if ed (cdr (assoc 8 ed)) nil))
+        (setq tlay (if ed (cdr (assoc 8 ed)) nil))
         (= etyp "INSERT"))
       (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. CPDG dừng.") )
-    ( (not (member etyp (list "LINE" "ARC" "SPLINE" "LWPOLYLINE" "POLYLINE")))
-      (alert "Chỉ nhận LINE ARC SPLINE LWPOLYLINE hoặc POLYLINE. CPDG dừng.") )
+    ( (not (member etyp (list "LINE" "ARC" "CIRCLE" "SPLINE" "LWPOLYLINE" "POLYLINE")))
+      (alert "Chỉ nhận LINE ARC CIRCLE SPLINE LWPOLYLINE hoặc POLYLINE. CPDG dừng.") )
     ( (progn
-        (setq ltab (if glay (tblsearch "LAYER" glay) nil))
+        (setq ltab (if tlay (tblsearch "LAYER" tlay) nil))
         (setq f70 (if ltab (cdr (assoc 70 ltab)) nil))
         (or (null ltab)
             (not (numberp f70))
             (/= 0 (logand 1 f70))
             (/= 0 (logand 4 f70))))
-      (alert "Layer đường tự nhiên đang đóng băng hoặc đang khóa. CPDG dừng.") )
+      (alert "Layer tim tuyến đang đóng băng hoặc đang khóa. CPDG dừng.") )
     ( T
-      (princ "\nChọn nét bao tuyến chính TC: ")
-      (setq sst (ssget flt))
-      (if (null sst)
-        (princ "\nChưa chọn nét bao TC. CPDG dừng.")
+      (cond
+        ( (not (setq sel (tb-pick "\nChọn đường tự nhiên: ")))
+          (princ "\nChưa chọn đường tự nhiên. CPDG dừng.") )
+        ( (progn
+            (setq ed (entget (car sel)))
+            (setq etyp (if ed (cdr (assoc 0 ed)) nil))
+            (setq glay (if ed (cdr (assoc 8 ed)) nil))
+            (= etyp "INSERT"))
+          (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. CPDG dừng.") )
+        ( (not (member etyp (list "LINE" "ARC" "SPLINE" "LWPOLYLINE" "POLYLINE")))
+          (alert "Chỉ nhận LINE ARC SPLINE LWPOLYLINE hoặc POLYLINE. CPDG dừng.") )
+        ( (progn
+            (setq ltab (if glay (tblsearch "LAYER" glay) nil))
+            (setq f70 (if ltab (cdr (assoc 70 ltab)) nil))
+            (or (null ltab)
+                (not (numberp f70))
+                (/= 0 (logand 1 f70))
+                (/= 0 (logand 4 f70))))
+          (alert "Layer đường tự nhiên đang đóng băng hoặc đang khóa. CPDG dừng.") )
+        ( (= (strcase tlay) (strcase glay))
+          (alert "Layer tim tuyến trùng layer đường tự nhiên. CPDG dừng.") )
+        ( T
+      (setq pts (cp-ask-pts))
+      (if (null pts)
+        (princ "\nChưa chọn điểm trong. CPDG dừng.")
         (progn
-          (princ "\nChọn nét bao làn dừng LDXKC: ")
-          (setq ssl (ssget flt))
-          (if (null ssl)
-            (princ "\nChưa chọn nét bao LDXKC. CPDG dừng.")
+          (setq p1 (getpoint "\nGóc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
+          (setq box nil)
+          (if (null p1)
             (progn
-              (setq tclays nil i 0)
-              (while (< i (sslength sst))
-                (setq en (ssname sst i))
-                (setq ed (entget en))
-                (setq lay (if ed (cdr (assoc 8 ed)) nil))
-                (if (and lay (/= lay "") (not (bc-lay-has lay tclays)))
-                  (setq tclays (cons lay tclays))
-                )
-                (setq i (1+ i))
+              (setq p1 (getvar "EXTMIN") p2 (getvar "EXTMAX"))
+              (setq box (list
+                          (list (min (car p1) (car p2)) (min (cadr p1) (cadr p2)))
+                          (list (max (car p1) (car p2)) (max (cadr p1) (cadr p2)))))
+            )
+            (progn
+              (setq p2 (getcorner p1 "\nGóc còn lại: "))
+              (if (null p2)
+                (princ "\nChưa chọn góc thứ hai. CPDG dừng.")
+                (setq box (list
+                            (list (min (car p1) (car p2)) (min (cadr p1) (cadr p2)))
+                            (list (max (car p1) (car p2)) (max (cadr p1) (cadr p2)))))
               )
-              (setq tclays (reverse tclays))
-              (setq ldxlays nil i 0)
-              (while (< i (sslength ssl))
-                (setq en (ssname ssl i))
-                (setq ed (entget en))
-                (setq lay (if ed (cdr (assoc 8 ed)) nil))
-                (if (and lay (/= lay "") (not (bc-lay-has lay ldxlays)))
-                  (setq ldxlays (cons lay ldxlays))
+            )
+          )
+          (if box
+            (progn
+              (setq live (cadr (bc-gather box nil)) ulays nil)
+              (foreach pt pts
+                (foreach lay (cp-hit-lays pt glay tlay live)
+                  (if (and lay (not (bc-lay-has lay ulays)))
+                    (setq ulays (cons lay ulays))
+                  )
                 )
-                (setq i (1+ i))
-              )
-              (setq ldxlays (reverse ldxlays))
-              (setq share nil)
-              (foreach lay tclays
-                (if (bc-lay-has lay ldxlays) (setq share T))
               )
               (cond
-                ( share
-                  (alert "TC và LDXKC dùng chung một layer. CPDG dừng.") )
-                ( (or (bc-lay-has glay tclays) (bc-lay-has glay ldxlays))
+                ( (null ulays)
+                  (princ "\nKhông thấy layer quanh điểm. CPDG dừng.") )
+                ( (bc-lay-has glay ulays)
                   (alert "Layer đường tự nhiên trùng layer nét bao. CPDG dừng.") )
                 ( T
-                  (setq p1 (getpoint "\nGóc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
-                  (setq box nil)
-                  (if (null p1)
-                    (progn
-                      (setq p1 (getvar "EXTMIN") p2 (getvar "EXTMAX"))
-                      (setq box (list
-                                  (list (min (car p1) (car p2)) (min (cadr p1) (cadr p2)))
-                                  (list (max (car p1) (car p2)) (max (cadr p1) (cadr p2)))))
-                    )
-                    (progn
-                      (setq p2 (getcorner p1 "\nGóc còn lại: "))
-                      (if (null p2)
-                        (princ "\nChưa chọn góc thứ hai. CPDG dừng.")
-                        (setq box (list
-                                    (list (min (car p1) (car p2)) (min (cadr p1) (cadr p2)))
-                                    (list (max (car p1) (car p2)) (max (cadr p1) (cadr p2)))))
-                      )
-                    )
-                  )
-                  (if box
-                    (progn
                       (cp-lay)
-                      (setq items (append (car (bc-gather box tclays))
-                                          (car (bc-gather box ldxlays))))
+                      (cp-off-lay)
+                      (setq live (bc-gather box ulays))
+                      (setq items (car live))
+                      (setq live (cadr live))
                       (setq cells (bc-cells items))
                       ;; ponytail: 0.05 drawing units collapses two hits. Cap 2000 cells.
                       (if (> (length cells) 2000)
@@ -3769,8 +5056,29 @@
                           (setq cells (reverse keep))
                         )
                       )
+                      (setq tims (cadr (bc-gather box (list tlay))))
+                      (setq srcbox nil)
+                      (foreach pt pts
+                        (if (null srcbox)
+                          (progn
+                            (setq pick (bc-cover pt cells))
+                            (if pick (setq srcbox (cdr pick)))
+                          )
+                        )
+                      )
+                      (setq sref (if srcbox (cp-tim-in srcbox tims) nil))
+                      (if (or (null srcbox) (null sref))
+                        (progn
+                          (if (null srcbox)
+                            (princ "\nCửa sổ không chứa điểm đã chọn. CPDG dừng.")
+                            (princ "\nKhông thấy tim trong mặt cắt đã chọn. CPDG dừng.")
+                          )
+                          (setq cells nil)
+                        )
+                      )
                       (setvar "OSMODE" 0)
                       (setvar "CMDECHO" 0)
+                      (vl-catch-all-apply 'setvar (list "CLAYER" "0"))
                       (setq badmode nil)
                       (if (numberp mode)
                         (progn
@@ -3784,6 +5092,7 @@
                         (progn
                           (setvar "OSMODE" osmd)
                           (setvar "CMDECHO" cmdch)
+                          (if (and clay (= (type clay) 'STR)) (setvar "CLAYER" clay))
                           (princ "\nKhông đặt được chế độ trim. CPDG dừng.")
                         )
                         (progn
@@ -3800,177 +5109,92 @@
                                 (setq cbox (bc-union cell))
                                 (if (car (bc-gather cbox (list "566_CPDG")))
                                   (setq nleft (1+ nleft))
-                                  (foreach lays (list tclays ldxlays)
-                                    (if (not hang)
-                                      (progn
-                                        (setq edges (car (bc-gather cbox lays)))
-                                        (setq segs nil)
-                                        (foreach it edges
-                                          (setq sa (cp-curve-segs (car it)))
-                                          (if sa (setq segs (append segs sa)))
-                                        )
-                                        (setq grounds (car (bc-gather cbox (list glay))))
-                                        (foreach it grounds
-                                          (if (not hang)
+                                  (progn
+                                    (foreach pt pts
+                                      (if (not hang)
+                                        (progn
+                                          (setq ref (cp-tim-in cbox tims))
+                                          (if (null ref)
+                                            (setq nmiss (1+ nmiss))
                                             (progn
-                                              (setq g (car it))
-                                              (if (not (tb-closed-p g))
+                                          (setq pick (cp-shift pt ref sref))
+                                          (setq wide nil)
+                                          (foreach it live
+                                            (if (bc-meet it cbox) (setq wide (cons it wide)))
+                                          )
+                                          (if (null wide) (setq wide cell))
+                                          (setq pkt (cp-pocket wide pick))
+                                          (setq grp (if pkt (car pkt) nil))
+                                          (setq far (if pkt (cadr pkt) nil))
+                                          (if (null grp)
+                                            (setq nmiss (1+ nmiss))
+                                            (progn
+                                              (setq lays (cp-ent-lays grp))
+                                              (setq segs nil)
+                                              (foreach it grp
+                                                (setq sa (cp-curve-segs (car it)))
+                                                (if sa (setq segs (append segs sa)))
+                                              )
+                                              (setq ring (cp-ring segs (max 0.5 (* 2.0 (if (numberp far) far 0.5)))))
+                                              (setq zoomed (cp-zoom-pt pick far cbox grp))
+                                              (setq cut (cp-cut-grounds cbox glay ring pick far grp box))
+                                              (setq ntrim (+ ntrim (car cut)))
+                                              (if (cadr cut) (setq hang T))
+                                              (if (not hang)
                                                 (progn
-                                                  (setq dists nil)
-                                                  (setq objg (vl-catch-all-apply 'vlax-ename->vla-object (list g)))
-                                                  (if (not (vl-catch-all-error-p objg))
-                                                    (foreach sa edges
-                                                      (setq obje (vl-catch-all-apply 'vlax-ename->vla-object (list (car sa))))
-                                                      (if (not (vl-catch-all-error-p obje))
+                                                  (setq seeds (cp-bo-seeds pick (bc-grow cbox 1.0) box))
+                                                  (setq nnew 0 stash nil oldgap nil)
+                                                  (if seeds
+                                                    (progn
+                                                      (setq bset (cp-bo-set grp cbox glay))
+                                                      (setq stash (cp-stash wide grp))
+                                                      (setq iso (bc-lay-only (append lays (list glay))))
+                                                      (setq zoomed (or (cp-zoom-pt pick far cbox grp) zoomed))
+                                                      (setq oldgap (vl-catch-all-apply 'getvar (list "HPGAPTOL")))
+                                                      (if (numberp oldgap)
                                                         (progn
-                                                          (setq var (vl-catch-all-apply 'vla-intersectwith (list objg obje 0)))
-                                                          (if (not (vl-catch-all-error-p var))
-                                                            (progn
-                                                              (setq flat (vl-catch-all-apply 'vlax-variant-value (list var)))
-                                                              (if (not (vl-catch-all-error-p flat))
-                                                                (progn
-                                                                  (setq flat (vl-catch-all-apply 'vlax-safearray->list (list flat)))
-                                                                  (if (vl-catch-all-error-p flat) (setq flat nil))
-                                                                )
-                                                                (setq flat nil)
-                                                              )
-                                                              (setq k 0)
-                                                              (while (and flat (>= (length flat) (+ k 3)))
-                                                                (setq pt (list (nth k flat) (nth (+ k 1) flat) (nth (+ k 2) flat)))
-                                                                (setq d (vl-catch-all-apply 'vlax-curve-getDistAtPoint (list g pt)))
-                                                                (if (and (not (vl-catch-all-error-p d)) (numberp d))
-                                                                  (setq dists (cons d dists))
-                                                                )
-                                                                (setq k (+ k 3))
-                                                              )
-                                                            )
+                                                          (setq caught (vl-catch-all-apply 'setvar (list "HPGAPTOL" 0.0)))
+                                                          (if (vl-catch-all-error-p caught)
+                                                            (princ "\nKhông đặt được dung sai bo. Không tự nối khe.")
+                                                            (setq nnew (cp-bo-one (car seeds) bset))
                                                           )
                                                         )
+                                                        (setq nnew (cp-bo-one (car seeds) bset))
                                                       )
-                                                    )
-                                                  )
-                                                  (setq bparam (vl-catch-all-apply 'vlax-curve-getEndParam (list g)))
-                                                  (setq L nil)
-                                                  (if (and (not (vl-catch-all-error-p bparam)) (numberp bparam))
-                                                    (progn
-                                                      (setq L (vl-catch-all-apply 'vlax-curve-getDistAtParam (list g bparam)))
-                                                      (if (or (vl-catch-all-error-p L) (not (numberp L)))
-                                                        (setq L nil)
+                                                      (if (/= (getvar "CMDACTIVE") 0) (cp-esc))
+                                                      (if (numberp oldgap)
+                                                        (vl-catch-all-apply 'setvar (list "HPGAPTOL" oldgap))
                                                       )
-                                                    )
-                                                  )
-                                                  (setq picks nil)
-                                                  (if L
-                                                    (progn
-                                                      (setq dists (cons 0.0 (cons L dists)))
-                                                      (setq coll (vl-sort (mapcar (function (lambda (a) a)) dists)
-                                                                          (function (lambda (a b) (< a b)))))
-                                                      (setq keep nil)
-                                                      (foreach d coll
-                                                        (if (or (null keep) (> (- d (car keep)) 0.05))
-                                                          (setq keep (cons d keep))
+                                                      (setq oldgap nil)
+                                                      (cp-unstash stash)
+                                                      (setq stash nil)
+                                                      (if (and iso (= (getvar "CMDACTIVE") 0))
+                                                        (progn
+                                                          (command "_.LAYERP")
+                                                          (setq iso nil)
                                                         )
                                                       )
-                                                      (setq coll (reverse keep) i 0)
-                                                      (while (< (1+ i) (length coll))
-                                                        (setq d0 (nth i coll) d1 (nth (1+ i) coll))
-                                                        (if (> (- d1 d0) 0.05)
-                                                          (progn
-                                                            (setq midp (vl-catch-all-apply 'vlax-curve-getPointAtDist
-                                                                        (list g (/ (+ d0 d1) 2.0))))
-                                                            (if (and (not (vl-catch-all-error-p midp))
-                                                                     (listp midp)
-                                                                     (cp-inside midp segs))
-                                                              (setq picks (cons midp picks))
-                                                            )
-                                                          )
-                                                        )
-                                                        (setq i (1+ i))
-                                                      )
                                                     )
                                                   )
-                                                  (foreach pick picks
-                                                    (if (not hang)
+                                                  (if (/= (getvar "CMDACTIVE") 0)
+                                                    (setq hang T)
+                                                    (if (and (numberp nnew) (> nnew 0))
+                                                      (setq nmade (+ nmade nnew))
                                                       (progn
-                                                        (setq live (car (bc-gather cbox (list glay))))
-                                                        (setq bestcp nil bestd nil)
-                                                        (foreach sa live
-                                                          (setq g (car sa))
-                                                          (if (and g (not (tb-closed-p g)))
-                                                            (progn
-                                                              (setq snap (vl-catch-all-apply 'vlax-curve-getClosestPointTo (list g pick)))
-                                                              (if (and (not (vl-catch-all-error-p snap)) (listp snap))
-                                                                (progn
-                                                                  (setq d (distance (list (car pick) (cadr pick))
-                                                                                    (list (car snap) (cadr snap))))
-                                                                  (if (or (null bestd) (< d bestd))
-                                                                    (setq bestd d bestcp snap)
-                                                                  )
-                                                                )
-                                                              )
-                                                            )
-                                                          )
-                                                        )
-                                                        (if (and bestcp bestd (<= bestd 0.05) edges)
-                                                          (progn
-                                                            (command "_.TRIM")
-                                                            (foreach sa edges
-                                                              (command (car sa))
-                                                            )
-                                                            (command "" bestcp "")
-                                                            (if (/= (getvar "CMDACTIVE") 0) (command ""))
-                                                            (if (/= (getvar "CMDACTIVE") 0) (setq hang T))
-                                                            (setq ntrim (1+ ntrim))
-                                                          )
-                                                        )
+                                                        (setq nmiss (1+ nmiss))
+                                                        (princ (strcat "\nCPDG chưa bo vùng X=" (rtos (car pick) 2 3)
+                                                                       " Y=" (rtos (cadr pick) 2 3)
+                                                                       ", nét=" (itoa (length grp))
+                                                                       ", điểm bo=" (itoa (length seeds))
+                                                                       ", trim=" (itoa (car cut)) "."))
                                                       )
                                                     )
                                                   )
                                                 )
                                               )
+                                              (if zoomed (cp-zoom-back))
                                             )
                                           )
-                                        )
-                                        (if (not hang)
-                                          (progn
-                                            (setq seed (cp-seed segs))
-                                            (if (null seed)
-                                              (setq nmiss (1+ nmiss))
-                                              (progn
-                                                (setq last (entlast))
-                                                (setq iso (bc-lay-only (append lays (list glay))))
-                                                (command "_.-BOUNDARY" seed "")
-                                                (if (/= (getvar "CMDACTIVE") 0) (command ""))
-                                                (if (/= (getvar "CMDACTIVE") 0)
-                                                  (setq hang T)
-                                                  (progn
-                                                    (setq nxt (if last (entnext last) (entnext)))
-                                                    (while nxt
-                                                      (setq ed2 (entget nxt))
-                                                      (if ed2
-                                                        (progn
-                                                          (setq ed2 (tb-drop (tb-drop ed2 420) 62))
-                                                          (if (assoc 8 ed2)
-                                                            (setq ed2 (subst (cons 8 "566_CPDG") (assoc 8 ed2) ed2))
-                                                            (setq ed2 (append ed2 (list (cons 8 "566_CPDG"))))
-                                                          )
-                                                          (entmod (append ed2 (list (cons 62 7))))
-                                                        )
-                                                      )
-                                                      (setq nxt (entnext nxt))
-                                                    )
-                                                    (setq nnew (bc-count last))
-                                                    (setq nmade (+ nmade nnew))
-                                                    (if (< nnew 1) (setq nmiss (1+ nmiss)))
-                                                  )
-                                                )
-                                                (if (and iso (= (getvar "CMDACTIVE") 0))
-                                                  (progn
-                                                    (command "_.LAYERP")
-                                                    (setq iso nil)
-                                                  )
-                                                )
-                                              )
                                             )
                                           )
                                         )
@@ -3982,7 +5206,7 @@
                             )
                           )
                           (if (and uopen (/= (getvar "CMDACTIVE") 0))
-                            (command nil)
+                            (cp-esc)
                           )
                           (if (and iso (= (getvar "CMDACTIVE") 0))
                             (progn
@@ -3999,6 +5223,7 @@
                           (if (numberp osmd) (setvar "OSMODE" osmd))
                           (if (numberp cmdch) (setvar "CMDECHO" cmdch))
                           (if (numberp mode) (setvar "TRIMEXTENDMODE" mode))
+                          (if (and clay (= (type clay) 'STR)) (setvar "CLAYER" clay))
                           (setq *error* olderr)
                           (princ (strcat "\nCPDG đã trim " (itoa ntrim)
                                          " bo " (itoa nmade)
