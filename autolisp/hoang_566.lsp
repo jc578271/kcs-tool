@@ -5182,3 +5182,509 @@
   (setq *CPDG-FROM* nil)
   (princ)
 )
+
+;; ---- CPDGX: read-only CSV export of 566_CPDG_LDXKC and 566_CPDG_TC with stations. ----
+
+;; cpg-ati is the 1-based index of the first ch in s, or nil.
+(defun cpg-ati (s ch i)
+  (if (> i (strlen s))
+    nil
+    (if (= (substr s i 1) ch) i (cpg-ati s ch (1+ i)))
+  )
+)
+
+(defun cpg-at (s ch)
+  (cpg-ati s ch 1)
+)
+
+;; cpg-flat-l keeps only K, k, M, m, digits, plus, dot, and comma.
+(defun cpg-flat-l (cs out)
+  (if cs
+    (cpg-flat-l (cdr cs)
+      (if (or (and (>= (car cs) 48) (<= (car cs) 57))
+              (member (car cs) (list 43 44 46 75 77 107 109)))
+        (strcat out (vl-list->string (list (car cs))))
+        out
+      )
+    )
+    out
+  )
+)
+
+;; cpg-cut-k drops a font prefix so the station starts at its K.
+(defun cpg-cut-k (s / i)
+  (setq i (cpg-at s "K"))
+  (if (null i) (setq i (cpg-at s "k")))
+  (if i (substr s i) s)
+)
+
+(defun cpg-flat (s)
+  (if (= (type s) 'STR)
+    (cpg-cut-k (cpg-flat-l (vl-string->list s) ""))
+    ""
+  )
+)
+
+;; cpg-oknum walks flattened digits with at most one dot or comma.
+(defun cpg-oknum (cs nd)
+  (cond
+    ( (null cs) T )
+    ( (and (>= (car cs) 48) (<= (car cs) 57)) (cpg-oknum (cdr cs) nd) )
+    ( (and (or (= (car cs) 46) (= (car cs) 44)) (= nd 0) (cdr cs))
+      (cpg-oknum (cdr cs) 1) )
+    ( T nil )
+  )
+)
+
+;; cpg-allnum accepts a non-empty decimal that starts with a digit.
+(defun cpg-allnum (s / cs)
+  (setq cs (vl-string->list s))
+  (and cs
+       (>= (car cs) 48)
+       (<= (car cs) 57)
+       (cpg-oknum cs 0))
+)
+
+;; cpg-intlen is the count of leading digits before any dot or comma.
+(defun cpg-intlen (s / i)
+  (setq i (cpg-at s "."))
+  (if (null i) (setq i (cpg-at s ",")))
+  (if i (1- i) (strlen s))
+)
+
+;; cpg-num reads a flattened decimal without atof.
+(defun cpg-num (s / i ip fp fl)
+  (setq i (cpg-at s "."))
+  (if (null i) (setq i (cpg-at s ",")))
+  (if i
+    (progn
+      (setq ip (substr s 1 (1- i)))
+      (setq fp (substr s (1+ i)))
+      (setq fl (strlen fp))
+      (if (> (strlen ip) 0)
+        (+ (atoi ip) (/ (atoi fp) (expt 10.0 fl)))
+        nil
+      )
+    )
+    (if (> (strlen s) 0) (atoi s) nil)
+  )
+)
+
+;; cpg-station-m accepts only Km-plus, Km-compact, and bare-compact.
+;; Km30+763,93 is kilometres times 1000 plus the plus-part, same as parse_station.
+(defun cpg-station-m (s / f plus km part d)
+  (setq f (strcase (cpg-flat s)))
+  (cond
+    ( (and (>= (strlen f) 3) (= (substr f 1 2) "KM"))
+      (if (setq plus (cpg-at f "+"))
+        (progn
+          (setq km (substr f 3 (- plus 3)))
+          (setq part (substr f (1+ plus)))
+          (if (and (> (strlen km) 0)
+                   (= (strlen km) (cpg-intlen km))
+                   (cpg-allnum km)
+                   (cpg-allnum part))
+            (+ (* (atoi km) 1000.0) (cpg-num part))
+            nil
+          )
+        )
+        (progn
+          (setq part (substr f 3))
+          (setq d (cpg-intlen part))
+          (if (and (or (= d 5) (= d 6)) (cpg-allnum part))
+            (cpg-num part)
+            nil
+          )
+        )
+      )
+    )
+    ( T
+      (setq d (cpg-intlen f))
+      (if (and (or (= d 5) (= d 6)) (cpg-allnum f))
+        (cpg-num f)
+        nil
+      )
+    )
+  )
+)
+
+;; cpg-near returns the nearest value in an ascending list; an equal gap keeps the earlier.
+(defun cpg-near (x xs / best bp gap)
+  (foreach v xs
+    (setq gap (abs (- x v)))
+    (if (or (null bp) (< gap bp))
+      (setq best v bp gap)
+    )
+  )
+  best
+)
+
+;; cpg-dup-x is T when two adjacent dong X values are the same within 1e-6.
+(defun cpg-dup-x (xs / prev hit)
+  (foreach v xs
+    (if (and prev (<= (abs (- v prev)) 1e-6)) (setq hit T))
+    (setq prev v)
+  )
+  hit
+)
+
+;; cpg-aea matches src/kcs_core/calc.py: L * (A1 + A2) / 2 at full precision.
+(defun cpg-aea (a1 a2 L)
+  (* L (/ (+ a1 a2) 2.0))
+)
+
+;; cpg-fixed rounds half up without a 32-bit fix of the scaled value.
+;; ponytail: the scale-relative epsilon absorbs float error at large magnitudes (1e9 at 3 places).
+(defun cpg-fixed (v n dec / sign ip scale frac s)
+  (if (not (numberp v))
+    ""
+    (progn
+      (setq sign (if (< v 0.0) "-" ""))
+      (setq v (abs v))
+      (setq ip (fix v))
+      (setq scale (expt 10.0 n))
+      (setq frac (fix (+ (* (- v ip) scale) 0.5 (* scale 1e-6))))
+      (if (>= frac scale)
+        (setq ip (1+ ip) frac 0)
+      )
+      (setq s (itoa frac))
+      (strcat sign (itoa ip) dec
+              (substr "000000000000" 1 (- n (strlen s)))
+              s)
+    )
+  )
+)
+
+;; cpg-cell writes a blank for a missing number, never a zero.
+(defun cpg-cell (v n dec)
+  (if (numberp v) (cpg-fixed v n dec) "")
+)
+
+;; cpg-intervals returns (metres A-LDXKC A-TC L V-LDXKC V-TC) per row.
+;; The first L and both volumes are nil; a nil area never becomes a zero volume.
+(defun cpg-intervals (rows / out prev m a1 a2 L v1 v2)
+  (setq out nil prev nil)
+  (foreach r rows
+    (setq m (car r) a1 (cadr r) a2 (caddr r))
+    (if prev
+      (progn
+        (setq L (- m (car prev)))
+        (setq v1 (if (and (numberp (cadr prev)) (numberp a1))
+                   (cpg-aea (cadr prev) a1 L)
+                   nil))
+        (setq v2 (if (and (numberp (caddr prev)) (numberp a2))
+                   (cpg-aea (caddr prev) a2 L)
+                   nil))
+      )
+      (setq L nil v1 nil v2 nil)
+    )
+    (setq out (cons (list m a1 a2 L v1 v2) out))
+    (setq prev r)
+  )
+  (reverse out)
+)
+
+;; cpg-to-m2 scales a drawing-unit area to m2 and labels the unit honestly.
+(defun cpg-to-m2 (a u)
+  (cond
+    ( (= u 4) (list (/ a 1e6) "m2" nil) )
+    ( (= u 5) (list (/ a 1e4) "m2" nil) )
+    ( (= u 6) (list a "m2" nil) )
+    ( (= u 0) (list a "m2" T) )
+    ( T (list a "raw" T) )
+  )
+)
+
+;; cpg-dq-l doubles every quote in a field.
+(defun cpg-dq-l (cs)
+  (if cs
+    (strcat (if (= (car cs) 34)
+              (strcat (vl-list->string (list 34)) (vl-list->string (list 34)))
+              (vl-list->string (list (car cs))))
+            (cpg-dq-l (cdr cs)))
+    ""
+  )
+)
+
+;; cpg-csv-f quotes one field only when it contains the separator or a quote.
+(defun cpg-csv-f (f sep / q)
+  (if (/= (type f) 'STR) (setq f ""))
+  (setq q (vl-list->string (list 34)))
+  (if (or (cpg-at f sep) (cpg-at f q))
+    (strcat q (cpg-dq-l (vl-string->list f)) q)
+    f
+  )
+)
+
+;; cpg-csv joins fields with the separator Excel will use.
+(defun cpg-csv (fields sep / out first)
+  (setq out "" first T)
+  (foreach f fields
+    (setq out (if first (cpg-csv-f f sep) (strcat out sep (cpg-csv-f f sep))))
+    (setq first nil)
+  )
+  out
+)
+
+;; c:CPDGX writes one CSV of station, both areas, real L, and both volumes.
+;; Read-only: it never edits or saves the drawing and never opens a template.
+(defun c:CPDGX ( / tlay dlay stop sel i en ed tx it txts txs drecs drows
+                  lay-ldx lay-tc recs obj a role lay areas notes texts
+                  dx m t best bgap ndrop nbad nskip nreg n1 n2 a1 a2 note
+                  rows keep prevr drops ins unit ulab warn seps decs sep dec
+                  path fp nrow head)
+
+  (vl-load-com)
+  (setq lay-ldx "566_CPDG_LDXKC" lay-tc "566_CPDG_TC")
+  (setq nbad 0 nskip 0 ndrop 0 nreg 0 nrow 0 stop nil)
+
+  (setq tlay (cp-ask-lays "\nChọn một layer chữ lý trình: "))
+  (if tlay (setq dlay (cp-ask-lays "\nChọn một layer dóng: ")))
+  (cond
+    ( (null tlay) (setq stop "\nChưa chọn layer chữ lý trình. CPDGX dừng, không ghi file.") )
+    ( (null dlay) (setq stop "\nChưa chọn layer dóng. CPDGX dừng, không ghi file.") )
+  )
+
+  ;; Station text: TEXT and MTEXT only. An ATTRIB lives inside a block.
+  (if (null stop)
+    (progn
+      (setq sel (ssget "X" (list (cons 0 "TEXT,MTEXT") (cons 8 (bc-lay-str tlay)))))
+      (setq i 0 txts nil)
+      (if sel
+        (while (< i (sslength sel))
+          (setq en (ssname sel i))
+          (setq ed (entget en))
+          (setq tx (cdr (assoc 1 ed)))
+          (setq it (vl-catch-all-apply 'bc-ent-box (list en)))
+          (if (not (vl-catch-all-error-p it))
+            (setq txts (cons (list en (bc-mid it 0) tx) txts))
+          )
+          (setq i (1+ i))
+        )
+      )
+      (if (null txts)
+        (setq stop (strcat "\nKhông thấy chữ lý trình trên layer đã chọn."
+                           " Nếu lý trình nằm trong ATTRIB của block thì phải phá khối"
+                           " hoặc chọn layer chữ thật. CPDGX dừng, không ghi file."))
+      )
+    )
+  )
+
+  ;; The dong passes through the centerline, so its box center is the section anchor.
+  (if (null stop)
+    (progn
+      (setq drecs (bc-records dlay))
+      (setq sel (ssget "X" (list (cons 0 "XLINE,RAY") (cons 8 (bc-lay-str dlay)))))
+      (cond
+        ( (and sel (> (sslength sel) 0))
+          (setq stop (strcat "\nLayer dóng có " (itoa (sslength sel))
+                             " XLINE/RAY, không có bao hữu hạn. CPDGX dừng, không ghi file.")) )
+        ( T
+          (setq drows nil)
+          (foreach it drecs
+            (setq dx (vl-catch-all-apply 'bc-mid (list it 0)))
+            (if (not (vl-catch-all-error-p dx))
+              (if (numberp dx) (setq drows (cons dx drows)))
+            )
+          )
+          (setq drows (vl-sort drows '<))
+          (cond
+            ( (null drows)
+              (setq stop "\nKhông thấy dóng hữu hạn trên layer đã chọn. CPDGX dừng, không ghi file.") )
+            ( (cpg-dup-x drows)
+              (setq stop "\nHai dóng trùng X. Không gán được mặt cắt. CPDGX dừng, không ghi file.") )
+          )
+        )
+      )
+    )
+  )
+
+  ;; Sum every closed outline of one role that binds to the same dong.
+  (if (null stop)
+    (progn
+      (setq recs (bc-records (list lay-ldx lay-tc)))
+      (setq areas nil)
+      (foreach it recs
+        (setq en (car it))
+        (setq lay (cdr (assoc 8 (entget en))))
+        (setq obj (vl-catch-all-apply 'vlax-ename->vla-object (list en)))
+        (setq a (if (vl-catch-all-error-p obj)
+                  nil
+                  (vl-catch-all-apply 'vlax-curve-getArea (list obj))))
+        (if (vl-catch-all-error-p a) (setq a nil))
+        (if (and (tb-closed-p en) (numberp a) (> a 0.0))
+          (progn
+            (setq dx (cpg-near (bc-mid it 0) drows))
+            (setq role (cond
+                         ( (bc-lay-has lay (list lay-ldx)) "LDXKC" )
+                         ( (bc-lay-has lay (list lay-tc)) "TC" )
+                         ( T nil )))
+            (if role (setq areas (cons (list dx role a) areas)))
+          )
+        )
+      )
+      ;; REGION entities are not polylines; name them instead of summing them.
+      (setq sel (ssget "X" (list (cons 0 "REGION")
+                                 (cons 8 (bc-lay-str (list lay-ldx lay-tc))))))
+      (setq nreg (if sel (sslength sel) 0))
+      (if (> nreg 0)
+        (princ (strcat "\nBỏ qua " (itoa nreg)
+                       " REGION trên hai layer kết quả; không cộng vào diện tích."))
+      )
+    )
+  )
+
+  (if (null stop)
+    (progn
+      (setq txs nil)
+      (foreach t txts
+        (setq m (cpg-station-m (caddr t)))
+        (if m
+          (setq txs (cons (list (cpg-near (cadr t) drows)
+                         (cpg-flat (caddr t)) (cadr t) m) txs))
+          (setq nbad (1+ nbad))
+        )
+      )
+      (setq rows nil)
+      (foreach dx drows
+        (setq best nil bgap nil n1 0 n2 0 a1 nil a2 nil drops nil)
+        (foreach t txs
+          (if (= (car t) dx)
+            (progn
+              (setq m (abs (- (caddr t) dx)))
+              (cond
+                ( (null bgap) (setq best t bgap m) )
+                ( (< m bgap)
+                  (setq drops (cons (cadr best) drops)
+                        ndrop (1+ ndrop) best t bgap m) )
+                ( (and (= m bgap) (< (caddr t) (caddr best)))
+                  (setq drops (cons (cadr best) drops)
+                        ndrop (1+ ndrop) best t bgap m) )
+                ( T (setq drops (cons (cadr t) drops) ndrop (1+ ndrop)) )
+              )
+            )
+          )
+        )
+        (foreach d drops
+          (princ (strcat "\nBỏ chữ lý trình thừa trên dóng: " d)))
+        (foreach it areas
+          (if (equal (car it) dx 1e-9)
+            (if (= (cadr it) "LDXKC")
+              (setq a1 (if a1 (+ a1 (caddr it)) (caddr it)) n1 (1+ n1))
+              (setq a2 (if a2 (+ a2 (caddr it)) (caddr it)) n2 (1+ n2))
+            )
+          )
+        )
+        (cond
+          ( (null best) (setq nskip (1+ nskip)) )
+          ( T
+            (setq note "")
+            (cond
+              ( (null a1) (setq note "no LDXKC") )
+              ( (> n1 1) (setq note (strcat "LDXKC " (itoa n1))) )
+            )
+            (cond
+              ( (null a2)
+                (setq note (if (= note "") "no TC" (strcat note "; no TC"))) )
+              ( (> n2 1)
+                (setq note (if (= note "")
+                             (strcat "TC " (itoa n2))
+                             (strcat note "; TC " (itoa n2)))) )
+            )
+            (setq rows (cons (list (cadddr best) a1 a2 note dx (cadr best)) rows))
+          )
+        )
+      )
+      (setq rows (vl-sort rows
+                    '(lambda (a b)
+                       (if (= (car a) (car b))
+                         (< (nth 4 a) (nth 4 b))
+                         (< (car a) (car b))))))
+      (setq keep nil prevr nil)
+      (foreach r rows
+        (if (and prevr (= (car r) (car prevr)))
+          (princ (strcat "\nHai dóng cùng lý trình " (cpg-fixed (car r) 3 ".")
+                         " (X " (cpg-fixed (nth 4 prevr) 3 ".")
+                         " và X " (cpg-fixed (nth 4 r) 3 ".")
+                         "); giữ dóng X nhỏ hơn, bỏ dòng kia."))
+          (setq keep (cons r keep))
+        )
+        (setq prevr r)
+      )
+      (setq rows (reverse keep))
+
+      (setq ins (getvar "INSUNITS"))
+      (setq unit (cpg-to-m2 1.0 ins))
+      (setq ulab (cadr unit) warn (caddr unit))
+      (setq notes nil texts nil)
+      (foreach r rows
+        (setq notes (cons (cadddr r) notes))
+        (setq texts (cons (nth 5 r) texts))
+      )
+      (setq notes (reverse notes) texts (reverse texts))
+      (setq keep nil)
+      (foreach r rows
+        (setq a1 (if (cadr r) (car (cpg-to-m2 (cadr r) ins)) nil))
+        (setq a2 (if (caddr r) (car (cpg-to-m2 (caddr r) ins)) nil))
+        (setq keep (cons (list (car r) a1 a2) keep))
+      )
+      (setq rows (cpg-intervals (reverse keep)))
+      (setq keep nil)
+      (foreach r rows
+        (setq keep (cons (append r (list (car notes) (car texts))) keep))
+        (setq notes (cdr notes) texts (cdr texts))
+      )
+      (setq rows (reverse keep))
+
+      (if (and warn (= ins 0)) (princ "\nINSUNITS = 0, giả định mét."))
+      (if (= ulab "raw")
+        (progn
+          (princ (strcat "\nINSUNITS không phải mm, cm, hay mét."
+                         " Diện tích và khối lượng ghi theo đơn vị bản vẽ."))
+          (setq head (list "Ly trinh" "Ly trinh (m)" "DT LDXKC" "DT TC"
+                           "L (m)" "KL LDXKC" "KL TC" "Ghi chu"))
+        )
+        (setq head (list "Ly trinh" "Ly trinh (m)" "DT LDXKC (m2)" "DT TC (m2)"
+                         "L (m)" "KL LDXKC (m3)" "KL TC (m3)" "Ghi chu"))
+      )
+
+      (setq decs (vl-registry-read "HKEY_CURRENT_USER\\Control Panel\\International" "sDecimal"))
+      (setq seps (vl-registry-read "HKEY_CURRENT_USER\\Control Panel\\International" "sList"))
+      (setq dec (if (and (= (type decs) 'STR) (/= decs "")) decs "."))
+      (setq sep (if (and (= (type seps) 'STR) (/= seps "") (/= seps dec)) seps ","))
+
+      (setq path (getfiled "Xuất CSV CPDG" "" "csv" 1))
+      (setq fp (if path (open path "w") nil))
+      (cond
+        ( (null fp)
+          (princ "\nChưa chọn đường dẫn hoặc không mở được file. CPDGX dừng, không ghi file.") )
+        ( T
+          (write-line (strcat "sep=" sep) fp)
+          (write-line (cpg-csv head sep) fp)
+          (foreach r rows
+            (write-line
+              (cpg-csv
+                (list
+                  (nth 7 r)
+                  (cpg-cell (car r) 3 dec)
+                  (cpg-cell (cadr r) 3 dec)
+                  (cpg-cell (caddr r) 3 dec)
+                  (cpg-cell (cadddr r) 3 dec)
+                  (cpg-cell (nth 4 r) 6 dec)
+                  (cpg-cell (nth 5 r) 6 dec)
+                  (nth 6 r))
+                sep)
+              fp)
+            (setq nrow (1+ nrow))
+          )
+          (close fp)
+          (princ (strcat "\nCPDGX đã ghi " (itoa nrow) " mặt cắt vào " path
+                         ", bỏ " (itoa nskip) " dóng không có chữ, "
+                         (itoa nbad) " chữ không đọc được lý trình, "
+                         (itoa ndrop) " chữ thừa trên một dóng."))
+        )
+      )
+    )
+  )
+  (princ)
+)

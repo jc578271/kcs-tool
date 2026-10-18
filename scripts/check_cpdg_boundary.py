@@ -240,6 +240,7 @@ def environment():
         "*": _times,
         "/": _divide,
         "1+": lambda a: a + 1,
+        "1-": lambda a: a - 1,
         "strcat": lambda *texts: "".join(texts),
         "substr": _substr,
         "strlen": len,
