@@ -3,7 +3,7 @@ status: awaiting_human_verify
 trigger: "tôi có test và sau khi quét zone  nó đang bị freeze, con trỏ chuột xoay vô cực (bị lag)"
 created: "2026-10-18"
 updated: "2026-10-18"
-source_commit: 5353956d0d21613c7570bcb113c48802d3f1f8bb
+source_commit: 6f398f5
 scope: source-and-offline-only
 native_acceptance: not-passed
 latest_human_test: still-freezing-zoom-suspected
@@ -12,10 +12,10 @@ latest_source_baseline: c6c6359
 
 ## Current Focus
 
-hypothesis: "The confirmed source defect is removed: no dead cp-ring/cp-free preparation remains and cell walls are collected once per job. Whether the user's host still stalls, and at which phase (prep, zoom, -BOUNDARY, view restore), is not established. The new cp-stage lines make the next manual run name the last reached phase."
-test: "User must run the new copy on their drawing and report the last 'CPDG: ...' line printed when it stalls, plus whether Esc returns control."
-expecting: "Either the run completes (dead work was the dominant cost) or the last stage line localizes the stall: 'zoom' before the hang means native ZOOM, 'bo' means native -BOUNDARY, 'trả khung nhìn' means ZOOM _P, and no stage after the window means the source gather/zone split is the long phase."
-next_action: "Await manual user report. Do not run or inspect the host from this session."
+hypothesis: "Confirmed source defects now corrected: unused quadratic ring preparation, repeated per-pick wall filtering, and missing WCS-to-UCS conversion at the command-based zoom handoff. The user's UCS and actual freeze stage remain unknown; none of these findings alone proves the native root cause."
+test: "Offline zoom handoff test failed before the coordinate fix and passed afterwards, with identity/translated-rotated UCS stubs and three rejected in-memory mutations. Ask the user for a new work-copy run of the final instrumented file and its last CPDG stage line."
+expecting: "A completed run or the last reached phase helps narrow the remaining stall. 'zoom', 'bo' and 'trả khung nhìn' identify phase intervals, not proof that a particular native call blocked: bounding-box preparation, HPGAPTOL access, point checks, cleanup and display buffering are not separately timed."
+next_action: "Await a genuinely new manual report from the final file after 6f398f5. No native test has been performed by this session, and no user acceptance of this revision has been received."
 
 reasoning_checkpoint:
   hypothesis: "c:CPDG computes cp-curve-segs plus cp-ring/cp-free for every U pick and discards the result; this dead preparation is quadratic in segment count and runs once per pick between the zone window and native -BOUNDARY."
@@ -25,7 +25,7 @@ reasoning_checkpoint:
     - "cp-ring calls cp-free, which calls cp-near-n once per segment end over all segment ends (Theta(S^2)), plus up to 40 merge rounds with cp-drop rebuilding the free list (Theta(S) each)."
     - "cp-bo-seeds uses only the exact U center and the zone/cbox test; the ring seed path was already replaced by the box-center comment at 4269."
   falsification_test: "If any read of ring or segs exists in c:CPDG after the block, or if removing the block changes wall/seed selection in the offline helper checks, the hypothesis fails."
-  fix_rationale: "The block has no consumer, so deleting it is behavior-preserving by construction while removing the dominant per-pick Lisp cost. Hoisting cp-wall-items is likewise identical inputs per job, so selection is unchanged. Stage markers do not interrupt native calls; they only print the phase reached."
+  fix_rationale: "The block has no consumer, so deleting it removes unconsumed per-pick geometry work. Its dominance in the user's runtime was not measured. Hoisting cp-wall-items is likewise identical inputs per job, so selection is unchanged. Stage markers do not interrupt native calls; they only print the phase reached."
   blind_spots: "No native timing, no drawing/entity counts, no observation of whether the host stalls in prep, zoom, -BOUNDARY or view restore. The freeze could still be a blocked native call or the drawing-wide bc-records bounding-box pass. The source cannot establish the native stage."
   candidate_causes:
     - "code: dead per-pick cp-ring/cp-free preparation (confirmed by source)"
@@ -97,7 +97,7 @@ reproduction: Run H566/CPDG and scan a zone, then observe the reported freeze. E
 - timestamp: "2026-10-18"
   checked: Zoom path arguments and restoration (cp-zoom-box 4342, cp-zoom-pt 4419, cp-zoom-back 4443).
   found: Zoom box is clipped to cbox grown by 1.0, zoom uses window corners with a proportional margin, and ZOOM _P is sent only when the window zoom reported success. cp-zoom-box does not use the guarded cp-cmd wrapper and has no stage output; a blocked native zoom or BO leaves no distinguishing log line.
-  implication: Source does not show a zoom argument or restoration defect, but source cannot time or cancel native ZOOM/-BOUNDARY. Zoom remains a hypothesis; it must be instrumented, not removed.
+  implication: This initial inspection did not validate the coordinate-system handoff. Parent subsequently found the missing WCS-to-UCS conversion described below. Source still cannot time or cancel native ZOOM/-BOUNDARY; instrumentation is retained.
 - timestamp: "2026-10-18"
   checked: Per-job output-layer check (bc-gather) and one-time source record pass (bc-records).
   found: bc-gather runs once per job with a single output layer; bc-records runs twice (once per role) and uses a drawing-wide ssget with a VLA bounding box for every entity on the selected layers before any filtering.
@@ -111,6 +111,24 @@ reproduction: Run H566/CPDG and scan a zone, then observe the reported freeze. E
   found: scripts/check_cpdg_boundary.py passes; ruff check and format pass; LSP keeps one BOM and CRLF-only; parenthesis depth returns to zero; the bounded helper evaluation still selects the same role walls (foreign layer and far box rejected, cell fallback intact) and the same undo-gate results. An in-memory mutation that reinserts the dead block sets cp-ring back in c:CPDG, and a mutation that moves cp-wall-items back inside foreach pt breaks the ordering guard, so both new checks bite.
   implication: Offline regression evidence only. Native performance, ZOOM/-BOUNDARY behavior and the user's actual stall are still unverified; the prior human checkpoint remains failed and is not superseded.
 
+- timestamp: "2026-10-18"
+  checked: Parent inspection of bc-ent-box -> cp-item-box -> cp-zoom-pt -> cp-zoom-box, and Autodesk's GetBoundingBox/trans contracts.
+  found: GetBoundingBox returns WCS corners. cp-zoom-box fed those padded coordinates directly into command-based ZOOM _W, whose point input is in current UCS. Unlike cp-bo-try, the old zoom did not call trans. This is a coordinate-contract defect when current UCS differs from WCS; the user's actual UCS remains unknown.
+  implication: Correct both command-point handoffs with trans 0 1, without changing source geometry, computed bounds, zoom frequency, seed selection or undo. Do not claim this alone proves the user's freeze cause or end-to-end rotated-UCS/view support.
+- timestamp: "2026-10-18"
+  checked: Actual zoom-helper expressions evaluated with host stubs by the parent.
+  found: New test failed on the old helper with 'zoom corners must be converted from WCS to UCS'. After 6f398f5 it passes with identity and translated/90-degree-rotated UCS stubs, nil-box and busy-command guards. Three in-memory mutations (missing first conversion, missing second conversion, wrong destination coordinate system) are rejected. Parser support for real numeric literals was added only to the bounded checker. No native transformation, view, geometry or timing was executed.
+  implication: Source command-handoff regression evidence, not a native performance or UAT pass. All prior BO-only/role/undo checks and Ruff/BOM/CRLF checks also pass.
+- timestamp: "2026-10-18"
+  checked: Parent protected-function comparison for the instrumented fix before the coordinate follow-up.
+  found: Only c:CPDG changed and cp-stage was added relative to c6c6359; PLD/H566/DCL, U/wall/undo/boundary and zoom helpers matched. The coordinate follow-up deliberately changes cp-zoom-box only in the LSP.
+  implication: No shared PLD or quantity behavior is changed. Zoom restoration is still attempted after a reported successful window zoom, whether BO created an outline or failed; it is NOT conditional on BO success.
+
+## Public API References
+
+- https://help.autodesk.com/cloudhelp/2024/ENU/AutoCAD-ActiveX-Reference/files/GUID-A20C361C-BBF0-4EAB-8BE7-709154CEEE09.htm — GetBoundingBox: corners returned in WCS.
+- https://help.autodesk.com/cloudhelp/2022/ENU/AutoCAD-AutoLISP-Reference/files/GUID-1A316343-0B68-4DBE-8F49-B4D601CB8FCC.htm — trans coordinate codes 0=WCS and 1=current UCS, and point handoff to commands.
+
 ## Hypotheses and Limitations
 
 - Loop inspection did not identify a nonprogressing Lisp counter loop. Finite-looking loops and call-graph enumeration do NOT prove that native calls return or that all source work is acceptably bounded. Do not claim all nontermination or the user's host freeze has been ruled out.
@@ -118,7 +136,7 @@ reproduction: Run H566/CPDG and scan a zone, then observe the reported freeze. E
 - The per-job output-layer bc-gather remains, and cp-wall-items still scans the cached role records once per job. Both scale with job count. The one-time drawing-wide bc-records pass also calls a VLA bounding box for every entity on the selected layers.
 - Native -BOUNDARY/ZOOM/UNDO may independently stall. No timing, native cancellation or result geometry was observed here.
 - cp-stage now prints the phase before source gather, zone split, each job, wall filter, pocket, zoom, BO and view restore. The last printed line localizes a repeated stall. The markers do not interrupt a blocked native call and are not a timeout.
-- Zoom is retained because native -BOUNDARY may need visible geometry. Source shows bounds clipped to cbox+1.0 and ZOOM _P only after a successful window zoom, but source cannot establish native zoom cost or availability.
+- Zoom is retained because native -BOUNDARY may need visible geometry. The computed box is clipped to cbox+1.0 before cp-zoom-box adds its margin; command corners now use trans 0 1. ZOOM _P is guarded by the window-zoom helper's idle return, which is not proof that a view was restored. Native zoom cost, rotated views, cancellation and actual restoration remain unverified.
 
 ## Prior Manual Checkpoint — Answered With Failure
 
@@ -128,10 +146,13 @@ A new, genuinely different checkpoint is now open after the source investigation
 
 ## Resolution
 
-root_cause: "Confirmed source defect in the post-window job loop: every U pick built segs with cp-curve-segs and then ring with cp-ring/cp-free (Theta(S^2) in wall segment count, plus up to 40 merge rounds), and the ring result was never read. cp-bo-seeds uses only the exact U center. The same cp-wall-items scan was also rerun for each U center in a job although its inputs are identical. These are proven wasted per-pick costs; they do not by themselves prove that the host stall occurs in Lisp rather than in native ZOOM/-BOUNDARY."
-fix: "Deleted the dead segs/ring preparation from c:CPDG. Hoisted cp-wall-items to once per job, before the per-U-center loop. Added cp-stage markers (source gather, zone split, per-job index, wall filter, pocket, zoom, BO, view restore) so the next manual run names the last reached phase. Zoom is kept (native -BOUNDARY may need visible geometry) and is now instrumented, not removed. No layer hiding, seed shift, output-layer change or undo-guard change."
-verification: "Offline only. scripts/check_cpdg_boundary.py passes with new guards: c:CPDG must not contain cp-ring/cp-curve-segs, cp-wall-items must precede the foreach pt, and exactly 8 cp-stage markers must exist. Mutation check confirms both guards fail if the dead block or the per-pick gather is reintroduced. Existing helper/undo checks, BOM/CRLF, parenthesis balance, ruff check/format pass. No AutoCAD, DWG, native LISP, ZOOM or -BOUNDARY was run; no native timing or acceptance is claimed."
-commits: []
+root_cause: "Confirmed source defects: unused quadratic ring preparation per U pick; identical cached-wall filtering repeated per pick; WCS bounding-box corners sent to command-based ZOOM without conversion to current UCS. The source defects are established, but the user's actual freeze stage, UCS and native root cause are still unknown."
+fix: "a85f17a removes dead ring preparation, hoists cell-wall filtering and prints eight phase markers. 6f398f5 converts both zoom command corners with trans 0 1. Zoom is retained, not disabled; exact seeds, role/output layers, PLD/DCL and undo guards remain unchanged. No layer hiding, native timeout or host operation was added."
+verification: "Offline only. The checker, Ruff check/format, syntax/BOM/CRLF and scoped diff checks pass. Parent observed the zoom-handoff regression fail before the fix and pass afterwards with identity/rotated-translated UCS stubs, busy/nil guards and three rejected in-memory mutations. Child reported dead-work/wall-hoist mutation rejections; parent reran their committed guards but not those child mutations. No AutoCAD, DWG, native LISP, zoom timing/restoration or BO/undo acceptance was executed by this session. The previous human test failed; this final revision has not yet been tested by the user."
+commits:
+  - 5353956
+  - a85f17a
+  - 6f398f5
 files_changed:
   - autolisp/hoang_566.lsp
   - scripts/check_cpdg_boundary.py
