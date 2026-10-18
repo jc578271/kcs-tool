@@ -3311,15 +3311,17 @@
           (princ "\nKhông mở được hộp thoại. H566 dừng.")
           0
         )
-        (if (not (new_dialog "kcs_gui" id))
+        (if (not (new_dialog (if (= *GUI-PAGE* "cpdg") "cpdg_gui" "kcs_gui") id))
           (progn
             (unload_dialog id)
             (princ "\nKhông mở được hộp thoại. H566 dừng.")
             0
           )
           (progn
-            (gui-fill)
-            (gui-actions)
+            (if (= *GUI-PAGE* "cpdg")
+              (progn (cp-gui-fill) (cp-gui-actions))
+              (progn (gui-fill) (gui-actions))
+            )
             (setq rc (start_dialog))
             (unload_dialog id)
             rc
@@ -3520,40 +3522,6 @@
   (action_tile "lines" act3)
 )
 
-(defun cp-gui-show (/ path id rc)
-  (cp-gui-seed)
-  (setq path (gui-path))
-  (if (null path)
-    (progn
-      (princ "\nKhông thấy hoang_566.dcl. H566 dừng.")
-      0
-    )
-    (progn
-      (setq id (load_dialog path))
-      (if (or (null id) (not (numberp id)) (< id 1))
-        (progn
-          (princ "\nKhông mở được hộp thoại. H566 dừng.")
-          0
-        )
-        (if (not (new_dialog "cpdg_gui" id))
-          (progn
-            (unload_dialog id)
-            (princ "\nKhông mở được hộp thoại. H566 dừng.")
-            0
-          )
-          (progn
-            (cp-gui-fill)
-            (cp-gui-actions)
-            (setq rc (start_dialog))
-            (unload_dialog id)
-            rc
-          )
-        )
-      )
-    )
-  )
-)
-
 ;; Double-click to register. U accepts several picks and toggles one already registered.
 (defun cp-gui-bind (/ lab sel en)
   (setq lab (if (numberp *CPDG-PICK*) (nth *CPDG-PICK* (cp-gui-rows)) nil))
@@ -3564,9 +3532,12 @@
       (setq sel (entsel "\nChọn nét chữ U, Enter để xong: "))
       (while sel
         (setq en (car sel))
-        (if (cp-u-test en)
-          (if (cp-has-en en *CPDG-ULIST*)
+        (if (cp-has-en en *CPDG-ULIST*)
+          (progn
             (setq *CPDG-ULIST* (vl-remove en *CPDG-ULIST*))
+            (princ "\nĐã bỏ nét này.")
+          )
+          (if (cp-u-test en)
             (setq *CPDG-ULIST* (append *CPDG-ULIST* (list en)))
           )
         )
@@ -3602,7 +3573,8 @@
 
 (defun cp-gui-run ()
   (setq *CPDG-FROM* T)
-  (vl-catch-all-apply 'c:CPDG nil)
+  ;; Let CPDG's error handler restore undo, layers and system variables.
+  (c:CPDG)
   (setq *CPDG-FROM* nil)
 )
 
@@ -3613,7 +3585,7 @@
   (princ "\nNhấp đúp tên bên trái để đăng ký nét. Thêm quét kẻ các đường đang tick trong vùng vừa chọn.")
   (setq rc 1)
   (while (and rc (/= rc 0))
-    (setq rc (if (= *GUI-PAGE* "cpdg") (cp-gui-show) (gui-show)))
+    (setq rc (gui-show))
     (cond
       ((= rc 2) (if (= *GUI-PAGE* "cpdg") (cp-gui-run) (gui-add)))
       ((= rc 3) (if (= *GUI-PAGE* "cpdg") (cp-gui-bind) (gui-bind)))
