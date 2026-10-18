@@ -4446,6 +4446,13 @@
   )
 )
 
+;; cp-stage prints the phase so a stalled manual run names the last reached stage.
+;; It never interrupts a native call; it only writes one line to the command log.
+(defun cp-stage (lab)
+  (princ (strcat "\nCPDG: " lab))
+  (princ)
+)
+
 ;; ponytail: box center from cp-cen. A flat or thin box is not a U. Not the mean of the vertices.
 (defun cp-u-pt (it / mnx mny mxx mxy)
   (if (and (listp it)
@@ -4873,10 +4880,10 @@
 (defun c:CPDG ( / olderr osmd cmdch uopen hang cap
                   ltab f70
                   lay i p1 p2 box cell keep caught
-                  cbox segs sa it
-                  pt pick pkt wide far grp ring clay oldgap bset
+                  cbox
+                  pt pick pkt wide far grp clay oldgap bset
                   ldx tc ldx-rec tc-rec ldx-items tc-items jobs job outlay src-lays recs
-                  pts bad nmiss nleft nmade nnew seeds zoomed rolled chg newlays ustate)
+                  njob njobs pts bad nmiss nleft nmade nnew seeds zoomed rolled chg newlays ustate)
 
   (setq olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") clay (getvar "CLAYER"))
@@ -4973,6 +4980,7 @@
           )
           (if box
             (progn
+              (cp-stage "đọc layer nguồn")
               ;; ponytail: one drawing-wide pass per role; every cell reuses these records.
               (setq ldx-rec (bc-records ldx))
               (setq tc-rec (bc-records tc))
@@ -4982,6 +4990,7 @@
                 (princ "\nKhông thấy nét U LDXKC trong cửa sổ."))
               (if (and tc (null tc-items))
                 (princ "\nKhông thấy nét U TC trong cửa sổ."))
+              (cp-stage "chia vùng")
               (setq jobs nil)
               (foreach cell (bc-cells ldx-items)
                 (setq jobs (cons (list "566_CPDG_LDXKC" ldx cell ldx-rec) jobs)))
@@ -5035,10 +5044,13 @@
                           (princ "\nChưa xác nhận hoàn tác nhóm CPDG; kiểm tra lại bản sao.")))
                     )
                     (progn
+                      (setq njob 0 njobs (length jobs))
                       (foreach job jobs
                         (if (not hang)
                           (progn
                             (setq outlay (car job) src-lays (cadr job) cell (caddr job) recs (cadddr job))
+                            (setq njob (1+ njob))
+                            (cp-stage (strcat "vùng " (itoa njob) "/" (itoa njobs)))
                             (setq cbox (bc-union cell))
                             (if (car (bc-gather cbox (list outlay)))
                               (setq nleft (1+ nleft))
@@ -5052,61 +5064,69 @@
                                                    " Y=" (rtos (cadr (cp-box-cen cbox)) 2 3)
                                                    ", không có nét U."))
                                   )
-                                  (foreach pt pts
-                                    (if (not hang)
-                                      (progn
-                                        (setq pick pt)
-                                        ;; ponytail: walls are every curve on this role's own layers, not only the U-shaped picks.
-                                        (setq wide (cp-wall-items recs cbox src-lays cell))
-                                        (setq pkt (cp-pocket wide pick))
-                                        (setq grp (if pkt (car pkt) nil))
-                                        (setq far (if pkt (cadr pkt) nil))
-                                        (if (null grp)
-                                          (setq nmiss (1+ nmiss))
-                                          (progn
-                                            (setq segs nil)
-                                            (foreach it grp
-                                              (setq sa (cp-curve-segs (car it)))
-                                              (if sa (setq segs (append segs sa))))
-                                            (setq ring (cp-ring segs (max 0.5 (* 2.0 (if (numberp far) far 0.5)))))
-                                            (setq zoomed nil)
-                                            (setq seeds (cp-bo-seeds pick (bc-grow cbox 1.0) box))
-                                            (setq nnew 0 oldgap nil)
-                                            (if seeds
-                                              (progn
-                                                (setq bset (cp-bo-set grp))
-                                                (setq zoomed (cp-zoom-pt pick far cbox grp))
-                                                (setq oldgap (vl-catch-all-apply 'getvar (list "HPGAPTOL")))
-                                                (if (numberp oldgap)
-                                                  (progn
-                                                    (setq caught (vl-catch-all-apply 'setvar (list "HPGAPTOL" 0.0)))
-                                                    (if (vl-catch-all-error-p caught)
-                                                      (princ "\nKhông đặt được dung sai bo. Không tự nối khe.")
-                                                      (setq nnew (cp-bo-one (car seeds) bset outlay))
-                                                    )
-                                                  )
-                                                  (setq nnew (cp-bo-one (car seeds) bset outlay))
-                                                )
-                                                (if (/= (getvar "CMDACTIVE") 0) (cp-esc))
-                                                (if (numberp oldgap)
-                                                  (vl-catch-all-apply 'setvar (list "HPGAPTOL" oldgap)))
-                                                (setq oldgap nil)
-                                              )
-                                            )
-                                            (if (/= (getvar "CMDACTIVE") 0)
-                                              (setq hang T)
-                                              (if (and (numberp nnew) (> nnew 0))
-                                                (setq nmade (+ nmade nnew))
+                                  (progn
+                                    (cp-stage "lọc tường")
+                                    ;; ponytail: walls are every curve on this role's own layers, not only the U-shaped picks.
+                                    ;; Every U center in this job shares the same cell, so collect the walls once.
+                                    (setq wide (cp-wall-items recs cbox src-lays cell))
+                                    (foreach pt pts
+                                      (if (not hang)
+                                        (progn
+                                          (setq pick pt)
+                                          (cp-stage "tìm bao")
+                                          (setq pkt (cp-pocket wide pick))
+                                          (setq grp (if pkt (car pkt) nil))
+                                          (setq far (if pkt (cadr pkt) nil))
+                                          (if (null grp)
+                                            (setq nmiss (1+ nmiss))
+                                            (progn
+                                              ;; Only the exact U center seeds the boundary; no ring is prepared.
+                                              (setq zoomed nil)
+                                              (setq seeds (cp-bo-seeds pick (bc-grow cbox 1.0) box))
+                                              (setq nnew 0 oldgap nil)
+                                              (if seeds
                                                 (progn
-                                                  (setq nmiss (1+ nmiss))
-                                                  (princ (strcat "\nCPDG chưa bo vùng X=" (rtos (car pick) 2 3)
-                                                                 " Y=" (rtos (cadr pick) 2 3)
-                                                                 ", nét=" (itoa (length grp))
-                                                                 ", điểm bo=" (itoa (length seeds)) "."))
+                                                  (setq bset (cp-bo-set grp))
+                                                  (cp-stage "zoom")
+                                                  (setq zoomed (cp-zoom-pt pick far cbox grp))
+                                                  (setq oldgap (vl-catch-all-apply 'getvar (list "HPGAPTOL")))
+                                                  (cp-stage "bo")
+                                                  (if (numberp oldgap)
+                                                    (progn
+                                                      (setq caught (vl-catch-all-apply 'setvar (list "HPGAPTOL" 0.0)))
+                                                      (if (vl-catch-all-error-p caught)
+                                                        (princ "\nKhông đặt được dung sai bo. Không tự nối khe.")
+                                                        (setq nnew (cp-bo-one (car seeds) bset outlay))
+                                                      )
+                                                    )
+                                                    (setq nnew (cp-bo-one (car seeds) bset outlay))
+                                                  )
+                                                  (if (/= (getvar "CMDACTIVE") 0) (cp-esc))
+                                                  (if (numberp oldgap)
+                                                    (vl-catch-all-apply 'setvar (list "HPGAPTOL" oldgap)))
+                                                  (setq oldgap nil)
+                                                )
+                                              )
+                                              (if (/= (getvar "CMDACTIVE") 0)
+                                                (setq hang T)
+                                                (if (and (numberp nnew) (> nnew 0))
+                                                  (setq nmade (+ nmade nnew))
+                                                  (progn
+                                                    (setq nmiss (1+ nmiss))
+                                                    (princ (strcat "\nCPDG chưa bo vùng X=" (rtos (car pick) 2 3)
+                                                                   " Y=" (rtos (cadr pick) 2 3)
+                                                                   ", nét=" (itoa (length grp))
+                                                                   ", điểm bo=" (itoa (length seeds)) "."))
+                                                  )
+                                                )
+                                              )
+                                              (if zoomed
+                                                (progn
+                                                  (cp-stage "trả khung nhìn")
+                                                  (cp-zoom-back)
                                                 )
                                               )
                                             )
-                                            (if zoomed (cp-zoom-back))
                                           )
                                         )
                                       )

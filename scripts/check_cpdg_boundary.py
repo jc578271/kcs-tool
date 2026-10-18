@@ -251,6 +251,14 @@ def main() -> None:
     assert "(setq wide (cp-wall-items recs cbox src-lays cell))" in cpdg
     assert "(cp-cell-pts cell src-lays)" in cpdg
     assert "(cp-bo-set grp)" in cpdg and "(cp-bo-set grp cbox" not in cpdg
+    # The per-pick loop must not prepare a ring it never consumes.
+    assert "cp-ring" not in cpdg and "cp-curve-segs" not in cpdg, "unused ring preparation"
+    # Walls belong to the job's cell, so one collection per job, before the U-center loop.
+    assert cpdg.index("(cp-wall-items recs cbox src-lays cell)") < cpdg.index("(foreach pt pts"), (
+        "cell walls recomputed per U center"
+    )
+    # Stage markers name the last reached phase when a manual run stalls.
+    assert cpdg.count("(cp-stage ") == 8, "stage markers"
     records = body("bc-records")
     assert records.count('(ssget "X"') == 1 and "bc-meet" not in records
     assert "bc-gather" not in body("cp-role-items"), "role scan must reuse records"

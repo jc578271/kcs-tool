@@ -5,15 +5,35 @@ created: "2026-10-18"
 updated: "2026-10-18"
 source_commit: 5353956d0d21613c7570bcb113c48802d3f1f8bb
 scope: source-and-offline-only
-native_acceptance: unperformed
+native_acceptance: not-passed
+latest_human_test: still-freezing-zoom-suspected
+latest_source_baseline: c6c6359
 ---
 
 ## Current Focus
 
-hypothesis: Confirmed source performance defect: CPDG repeatedly scanned all role-layer curves and fetched their host bounding boxes inside the cell/seed loops. This is compatible with the reported post-window freeze, but the user's actual stall location and elapsed time are unknown. Native BOUNDARY/UNDO and other expensive finite geometry work remain possible causes.
-test: Source/call-site inspection, bounded evaluation of actual decision helpers with host stubs, comparison of old/new role selection and order, and the existing offline regression checker. No AutoLISP or host execution.
-expecting: Role-layer records are gathered once per populated role and reused for cell filtering; this reduces repeated host work without changing U eligibility, role walls, result layers or undo decisions. Native responsiveness still requires human evidence.
-next_action: Ask the user to test on a new work-copy DWG, reload exactly D:/cty566/kcs-tool/autolisp/hoang_566.lsp, manually LAYOFF natural ground, and run H566/CPDG on the same registrations/window. Request elapsed post-window time, final command log, output presence, and whether Esc recovers the host if it still stalls. Do not run a host tool here.
+hypothesis: "The confirmed source defect is removed: no dead cp-ring/cp-free preparation remains and cell walls are collected once per job. Whether the user's host still stalls, and at which phase (prep, zoom, -BOUNDARY, view restore), is not established. The new cp-stage lines make the next manual run name the last reached phase."
+test: "User must run the new copy on their drawing and report the last 'CPDG: ...' line printed when it stalls, plus whether Esc returns control."
+expecting: "Either the run completes (dead work was the dominant cost) or the last stage line localizes the stall: 'zoom' before the hang means native ZOOM, 'bo' means native -BOUNDARY, 'trả khung nhìn' means ZOOM _P, and no stage after the window means the source gather/zone split is the long phase."
+next_action: "Await manual user report. Do not run or inspect the host from this session."
+
+reasoning_checkpoint:
+  hypothesis: "c:CPDG computes cp-curve-segs plus cp-ring/cp-free for every U pick and discards the result; this dead preparation is quadratic in segment count and runs once per pick between the zone window and native -BOUNDARY."
+  confirming_evidence:
+    - "autolisp/hoang_566.lsp:5067-5071 writes segs then ring inside the per-pick progn; grep over c:CPDG (4873-5171) finds ring only in the local declaration (4877) and the setq (5071), never as an input."
+    - "segs is written only at 5067/5070 and read only by cp-ring at 5071; no other consumer exists in c:CPDG."
+    - "cp-ring calls cp-free, which calls cp-near-n once per segment end over all segment ends (Theta(S^2)), plus up to 40 merge rounds with cp-drop rebuilding the free list (Theta(S) each)."
+    - "cp-bo-seeds uses only the exact U center and the zone/cbox test; the ring seed path was already replaced by the box-center comment at 4269."
+  falsification_test: "If any read of ring or segs exists in c:CPDG after the block, or if removing the block changes wall/seed selection in the offline helper checks, the hypothesis fails."
+  fix_rationale: "The block has no consumer, so deleting it is behavior-preserving by construction while removing the dominant per-pick Lisp cost. Hoisting cp-wall-items is likewise identical inputs per job, so selection is unchanged. Stage markers do not interrupt native calls; they only print the phase reached."
+  blind_spots: "No native timing, no drawing/entity counts, no observation of whether the host stalls in prep, zoom, -BOUNDARY or view restore. The freeze could still be a blocked native call or the drawing-wide bc-records bounding-box pass. The source cannot establish the native stage."
+  candidate_causes:
+    - "code: dead per-pick cp-ring/cp-free preparation (confirmed by source)"
+    - "code: cp-wall-items rescanned for every U center in the same job (confirmed redundant)"
+    - "config/environment: host drawing size makes the one drawing-wide bc-records bounding-box pass very slow"
+    - "environment: native -BOUNDARY or ZOOM blocking/regenerating on the user's drawing"
+  and_gate: "no for the dead-work defect (it wastes time unconditionally whenever a pick is processed); possibly yes for the full freeze, since a long prep plus native regen costs could jointly exceed the user's patience. Not claimed as proven."
+  guardrail_note: "Offline signals only: syntax/BOM/CRLF, existing helper checks, new dead-work guards. Native acceptance is not asserted and the prior human checkpoint stays failed."
 
 ## Symptoms
 
@@ -66,29 +86,51 @@ reproduction: Run H566/CPDG and scan a zone, then observe the reported freeze. E
   found: The existing checker, Ruff check, Ruff format check and scoped git diff --check passed. The debugger also reported three in-memory mutation rejections; the orchestrator did not independently rerun those mutations. LSP syntax/BOM/CRLF checks passed.
   implication: Source/check regressions covered by those checks pass. Human host verification remains open.
 
+- timestamp: "2026-10-18"
+  checked: New actual human retest response after the cached-source patch.
+  found: 'vẫn bị load mãi mãi, kiểm tra xem có phải do zoom ko?'
+  implication: The previous performance patch has NOT established a fix for the reported freeze. Zoom is now a user-supplied hypothesis, not an established cause. Exact loaded revision, elapsed time, last native prompt and Esc behavior are still unspecified. This is a failed human retest, NOT approval for this session to open or operate the host.
+- timestamp: "2026-10-18"
+  checked: Full post-window path in c:CPDG (autolisp/hoang_566.lsp 4975-5160), all callers of cp-zoom-pt/cp-zoom-box/cp-zoom-back, cp-ring/cp-free/cp-curve-segs, cp-wall-items and cp-pocket.
+  found: For every U pick the loop builds segs with cp-curve-segs for each wall, then ring with cp-ring, and never reads ring. cp-bo-seeds uses only the exact pick center. The same cp-wall-items call is repeated for every pick in one job with identical arguments (recs, cbox, src-lays, cell).
+  implication: Confirmed source defect: dead quadratic preparation per pick plus a redundant per-pick scan of all cached role records. Both are behavior-preserving to remove/hoist. They are source-level cost findings only; they do not prove the host stall stage.
+- timestamp: "2026-10-18"
+  checked: Zoom path arguments and restoration (cp-zoom-box 4342, cp-zoom-pt 4419, cp-zoom-back 4443).
+  found: Zoom box is clipped to cbox grown by 1.0, zoom uses window corners with a proportional margin, and ZOOM _P is sent only when the window zoom reported success. cp-zoom-box does not use the guarded cp-cmd wrapper and has no stage output; a blocked native zoom or BO leaves no distinguishing log line.
+  implication: Source does not show a zoom argument or restoration defect, but source cannot time or cancel native ZOOM/-BOUNDARY. Zoom remains a hypothesis; it must be instrumented, not removed.
+- timestamp: "2026-10-18"
+  checked: Per-job output-layer check (bc-gather) and one-time source record pass (bc-records).
+  found: bc-gather runs once per job with a single output layer; bc-records runs twice (once per role) and uses a drawing-wide ssget with a VLA bounding box for every entity on the selected layers before any filtering.
+  implication: The fixed drawing-wide bounding-box pass is a plausible long finite cost on a large drawing and is not removed by the cached-source patch. No entity counts are available offline, so this is not claimed as the freeze cause.
+- timestamp: "2026-10-18"
+  checked: Applied fix in autolisp/hoang_566.lsp and new guards in scripts/check_cpdg_boundary.py.
+  found: Dead segs/ring block deleted (segs/ring/sa/it locals removed). cp-wall-items now runs once per job inside a progn before foreach pt. Eight cp-stage markers added (source gather, zone split, per-job index, wall filter, pocket, zoom, BO, view restore). Checker gains three assertions: no cp-ring/cp-curve-segs in c:CPDG, cp-wall-items before foreach pt, exactly 8 cp-stage calls.
+  implication: The dead per-pick work is gone and the remaining native phases are observable from the command log. No geometry, layer, seed, undo or zoom behavior changed.
+- timestamp: "2026-10-18"
+  checked: Offline verification of the fix.
+  found: scripts/check_cpdg_boundary.py passes; ruff check and format pass; LSP keeps one BOM and CRLF-only; parenthesis depth returns to zero; the bounded helper evaluation still selects the same role walls (foreign layer and far box rejected, cell fallback intact) and the same undo-gate results. An in-memory mutation that reinserts the dead block sets cp-ring back in c:CPDG, and a mutation that moves cp-wall-items back inside foreach pt breaks the ordering guard, so both new checks bite.
+  implication: Offline regression evidence only. Native performance, ZOOM/-BOUNDARY behavior and the user's actual stall are still unverified; the prior human checkpoint remains failed and is not superseded.
+
 ## Hypotheses and Limitations
 
 - Loop inspection did not identify a nonprogressing Lisp counter loop. Finite-looking loops and call-graph enumeration do NOT prove that native calls return or that all source work is acceptably bounded. Do not claim all nontermination or the user's host freeze has been ruled out.
-- cp-ring/cp-free can still do substantial finite geometry work on many segments; this fix does not measure or change that path.
-- The per-job output-layer bc-gather remains. Prior results may be present; the current freeze report supplies no outline count. The older zero-outline log is not evidence about this new run.
-- Native -BOUNDARY/UNDO may independently stall. No timing, native cancellation or result geometry was observed here.
-- No progress messages were added. A repeated freeze may therefore still require the last command log and Esc behavior to narrow down the stage.
+- cp-ring/cp-free is no longer called from c:CPDG. It remains defined for cp-fix-demo only. This fixes wasted work, not a proven host stall.
+- The per-job output-layer bc-gather remains, and cp-wall-items still scans the cached role records once per job. Both scale with job count. The one-time drawing-wide bc-records pass also calls a VLA bounding box for every entity on the selected layers.
+- Native -BOUNDARY/ZOOM/UNDO may independently stall. No timing, native cancellation or result geometry was observed here.
+- cp-stage now prints the phase before source gather, zone split, each job, wall filter, pocket, zoom, BO and view restore. The last printed line localizes a repeated stall. The markers do not interrupt a blocked native call and are not a timeout.
+- Zoom is retained because native -BOUNDARY may need visible geometry. Source shows bounds clipped to cbox+1.0 and ZOOM _P only after a successful window zoom, but source cannot establish native zoom cost or availability.
 
-## Manual Checkpoint — Pending
+## Prior Manual Checkpoint — Answered With Failure
 
-1. Use a NEW work-copy DWG, never save over the source. Reload exactly D:/cty566/kcs-tool/autolisp/hoang_566.lsp manually; DCL is unchanged. This workflow performed no APPLOAD or DWG action.
-2. Manually LAYOFF natural ground, then run H566 -> CPDG with the same U LDXKC/TC registrations and window.
-3. Report whether it finishes, approximate elapsed time after window selection, the final command log, and whether the two output layers contain the intended outlines.
-4. If still busy, try Esc if the host accepts input and report whether it recovers. Do not assume Esc success proves which stage stalled; do not blindly send an additional U or force-close unsaved work.
-5. No human has answered this checkpoint. Status remains awaiting_human_verify.
+The user now reports it still loads indefinitely and asks to investigate zoom. Do not re-ask the previous checkpoint as if unanswered, auto-approve it, or mark native acceptance passed. The user's actual loaded revision, last log line and Esc behavior are still unknown. This session has performed no host operation. Continue source investigation before proposing a genuinely new, instrumented work-copy test.
 
 ## Resolution
 
-root_cause: "Confirmed source performance defect: repeated drawing-wide role-layer gathering and bounding-box calls inside cell/seed processing. Compatibility with the reported freeze is established, but the user's actual native root cause is not confirmed."
-fix: "5353956 caches source-layer records once per populated role and reuses them for seed/cell wall filtering. Output-layer checks remain per job; no native performance guarantee is claimed. BO-only behavior, role outputs, U gate, original seed centers and undo safety are preserved."
-verification: "Offline checks pass. Parent compared protected source and bounded old/new role filtering/order. AutoCAD, DWG access, native BO/undo/cancellation/timing and UAT remain unperformed. Checkpoint unanswered."
-commits:
-  - 5353956
+root_cause: "Confirmed source defect in the post-window job loop: every U pick built segs with cp-curve-segs and then ring with cp-ring/cp-free (Theta(S^2) in wall segment count, plus up to 40 merge rounds), and the ring result was never read. cp-bo-seeds uses only the exact U center. The same cp-wall-items scan was also rerun for each U center in a job although its inputs are identical. These are proven wasted per-pick costs; they do not by themselves prove that the host stall occurs in Lisp rather than in native ZOOM/-BOUNDARY."
+fix: "Deleted the dead segs/ring preparation from c:CPDG. Hoisted cp-wall-items to once per job, before the per-U-center loop. Added cp-stage markers (source gather, zone split, per-job index, wall filter, pocket, zoom, BO, view restore) so the next manual run names the last reached phase. Zoom is kept (native -BOUNDARY may need visible geometry) and is now instrumented, not removed. No layer hiding, seed shift, output-layer change or undo-guard change."
+verification: "Offline only. scripts/check_cpdg_boundary.py passes with new guards: c:CPDG must not contain cp-ring/cp-curve-segs, cp-wall-items must precede the foreach pt, and exactly 8 cp-stage markers must exist. Mutation check confirms both guards fail if the dead block or the per-pick gather is reintroduced. Existing helper/undo checks, BOM/CRLF, parenthesis balance, ruff check/format pass. No AutoCAD, DWG, native LISP, ZOOM or -BOUNDARY was run; no native timing or acceptance is claimed."
+commits: []
 files_changed:
   - autolisp/hoang_566.lsp
   - scripts/check_cpdg_boundary.py
+  - .planning/debug/cpdg-freeze-after-zone.md
