@@ -100,7 +100,7 @@ cpdg_gui : dialog {
       }
       : list_box {
         key = "stat";
-        width = 22;
+        width = 36;
         height = 10;
       }
     }
