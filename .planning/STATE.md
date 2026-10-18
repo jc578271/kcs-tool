@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-17T11:41:03.137Z"
-last_activity: 2026-10-17
-last_activity_desc: Phase 13 complete
-state_head: bb04fcee502c8735dd8836588da7518b3f375c53
+last_updated: "2026-10-18T04:50:46.486Z"
+last_activity: 2026-10-18
+last_activity_desc: "Quick task 261018-ft2: CPDG lấy tâm hộp nét chữ U; chưa commit, chờ thử AutoCAD."
+state_head: b094a535dde05902c613a58a9a93c538b85ffbe9
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-17 - Completed quick task 261017-nlx: Lisp CPDG trim đường tự nhiên rồi bo layer 566_CPDG, tách TC và LDXKC
+Last activity: 2026-10-18 - Quick task 261018-ft2: CPDG lấy tâm hộp nét chữ U; chưa commit, chờ thử AutoCAD.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -500,6 +500,7 @@ None yet.
 | 261006-1pa | Cham OCR: bỏ Det trên dải cắt, truyền NumPy trong RAM, suy luận theo lô GPU | 2026-10-05 | e2db9ba | [261006-1pa-cham-ocr-b-det-tr-n-d-i-c-t-truy-n-numpy](./quick/261006-1pa-cham-ocr-b-det-tr-n-d-i-c-t-truy-n-numpy/) |
 | 261006-2da | Cham OCR: cls trước text_rec; det chỉ khi ảnh chưa ra giờ | 2026-10-05 | 3fb91a2 | [261006-2da-cham-ocr-cls-tr-c-text-rec-det-ch-khi-nh](./quick/261006-2da-cham-ocr-cls-tr-c-text-rec-det-ch-khi-nh/) |
 | 261017-nlx | Lisp CPDG: trim đường tự nhiên trong vùng, bo 566_CPDG tách TC và LDXKC | 2026-10-17 | bb04fce | [261017-nlx-autolisp-select-natural-ground-select-cp](./quick/261017-nlx-autolisp-select-natural-ground-select-cp/) |
+| 261018-ft2 | CPDG chọn polyline chữ U, lấy tâm hộp thay điểm bo; chưa commit, chờ thử CAD | 2026-10-18 | — | [261018-ft2-cpdg-select-u-shaped-foundation-curves-a](./quick/261018-ft2-cpdg-select-u-shaped-foundation-curves-a/) |
 
 ## Deferred Items
 

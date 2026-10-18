@@ -4642,12 +4642,48 @@
   )
 )
 
-(defun cp-ask-pts (/ p out)
-  (setq out nil)
-  (setq p (getpoint "\nĐiểm trong vùng bo, Enter để xong: "))
-  (while p
-    (setq out (cons p out))
-    (setq p (getpoint "\nĐiểm trong vùng bo, Enter để xong: "))
+;; ponytail: box center from cp-cen. A flat or thin box is not a U. Not the mean of the vertices.
+(defun cp-u-pt (it / mnx mny mxx mxy)
+  (if (and (listp it)
+           (setq mnx (nth 1 it) mny (nth 2 it) mxx (nth 3 it) mxy (nth 4 it))
+           (numberp mnx) (numberp mny) (numberp mxx) (numberp mxy)
+           (> (abs (- mxx mnx)) 1e-6)
+           (> (abs (- mxy mny)) 1e-6))
+    (cp-cen it)
+    nil
+  )
+)
+
+(defun cp-ask-pts (/ sel ed etyp en out ens box pt)
+  (setq out nil ens nil)
+  (setq sel (tb-pick "\nChọn nét móng chữ U, Enter để xong: "))
+  (while sel
+    (setq en (car sel))
+    (setq ed (entget en))
+    (setq etyp (if ed (cdr (assoc 0 ed)) nil))
+    (cond
+      ( (= etyp "INSERT")
+        (princ "\nĐối tượng là BLOCK. Không phá khối. Chọn lại.") )
+      ( (not (member etyp (list "LWPOLYLINE" "POLYLINE")))
+        (princ "\nChỉ nhận LWPOLYLINE hoặc POLYLINE đang mở. Chọn lại.") )
+      ( (tb-closed-p en)
+        (princ "\nNét đang kín. Chọn nét chữ U đang mở.") )
+      ( T
+        (setq box (vl-catch-all-apply 'bc-ent-box (list en)))
+        (setq pt (if (or (vl-catch-all-error-p box) (null box)) nil (cp-u-pt box)))
+        (if (null pt)
+          (princ "\nHộp nét bị dẹp hoặc không đọc được. Chọn lại.")
+          (if (cp-has-en en ens)
+            (princ "\nNét này đã chọn.")
+            (progn
+              (setq ens (cons en ens))
+              (setq out (cons pt out))
+            )
+          )
+        )
+      )
+    )
+    (setq sel (tb-pick "\nChọn nét móng chữ U, Enter để xong: "))
   )
   (reverse out)
 )
@@ -4895,7 +4931,10 @@
            (equal (cp-union-flat (list 0.0 0.0 1.0 1.0) (list 2.0 -1.0 3.0 0.5))
                   (list 0.0 -1.0 3.0 1.0))
            (equal (cp-circle-cen (list (cons 0 "CIRCLE") (cons 10 (list 3.0 4.0 0.0)))) (list 3.0 4.0))
-           (null (cp-circle-cen (list (cons 0 "LINE") (cons 10 (list 3.0 4.0 0.0))))))
+           (null (cp-circle-cen (list (cons 0 "LINE") (cons 10 (list 3.0 4.0 0.0)))))
+           (equal (cp-u-pt (list "u" 0.0 0.0 4.0 3.0)) (list 2.0 1.5 0.0))
+           (null (cp-u-pt (list "flat" 0.0 1.0 4.0 1.0)))
+           (null (cp-u-pt (list "thin" 2.0 0.0 2.0 3.0))))
     T
     (progn (princ "\ncp-fix-demo failed") nil)
   )
@@ -4998,7 +5037,7 @@
         ( T
       (setq pts (cp-ask-pts))
       (if (null pts)
-        (princ "\nChưa chọn điểm trong. CPDG dừng.")
+        (princ "\nChưa chọn nét chữ U. CPDG dừng.")
         (progn
           (setq p1 (getpoint "\nGóc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
           (setq box nil)
