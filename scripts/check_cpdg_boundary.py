@@ -132,7 +132,9 @@ def evaluate(form, env, helpers):
         return value
     if op in ("progn", "foreach"):
         value = None
-        sequence = [None] if op == "progn" else (ev(args[1]) or [])
+        sequence = [None] if op == "progn" else ev(args[1])
+        assert sequence is None or isinstance(sequence, list), "foreach requires a list"
+        sequence = sequence or []
         body = args if op == "progn" else args[2:]
         for item in sequence:
             if op == "foreach":
@@ -192,8 +194,8 @@ def environment():
         "distance": lambda a, b: math.dist(a[:2], b[:2]),
         "logand": lambda a, b: a & b,
         "numberp": is_number,
-        "stringp": lambda value: isinstance(value, str) and not isinstance(value, Text),
-        "listp": lambda value: isinstance(value, list),
+        "type": lambda value: "str" if isinstance(value, str) else type(value).__name__,
+        "listp": lambda value: value is None or isinstance(value, list),
         "length": lambda items: len(items or []),
         "not": lambda value: not truth(value),
         "null": lambda value: not truth(value),
@@ -290,6 +292,7 @@ def main() -> None:
         "bc-area",
         "bc-cover",
         "cp-gui-trips",
+        "cp-gui-seed",
         "cp-gui-rows",
         "cp-undo-ready",
         "cp-undo-close",
@@ -332,7 +335,7 @@ def main() -> None:
     assert "(cp-wall-drop (car gather) tim-lay)" in cpdg
     assert cpdg.index("(cp-wall-drop ") < cpdg.index("(bc-cells ")
     assert "(bc-cells recs)" in cpdg
-    assert "(cp-out-recs (car gather))" in cpdg, "pre-run output snapshot"
+    assert "(cp-out-recs " in cpdg, "pre-run output snapshot"
     assert cpdg.count("(cp-out-recs ") == 1
     assert cpdg.index("(cp-out-recs ") < cpdg.index("(foreach role roles")
     assert "(cp-out-here old-out outlay cbox)" in cpdg
@@ -565,6 +568,16 @@ def main() -> None:
         assert not truth(invoke("cp-out-here", [empty_snapshot, "566_CPDG_TC", box], env, helpers))
     outs = invoke("cp-out-recs", [records], env, helpers)
     assert [item[0] for item in outs] == ["out1", "out2"]
+    # bc-gather's first list omits frame-sized curves; its second list keeps all hits.
+    # An existing outline spanning most of the window must still suppress a rerun.
+    snapshot_call = next(
+        node for node in walk(read_form(cpdg)) if node and node[0] == "cp-out-recs"
+    )
+    large_old = [["out1", 0, 0, 2, 2]]
+    gathered = [[records[0]], [records[0], *large_old]]
+    captured = evaluate(snapshot_call, dict(env, gather=gathered), helpers)
+    assert captured == large_old, "output snapshot lost a window-spanning prior outline"
+    assert truth(invoke("cp-out-here", [captured, "566_CPDG_LDXKC", box], env, helpers))
 
     sec_cell = [["sec", 10.0, -5.0, 12.0, -3.0]]
     cells = [sec_cell]
@@ -584,6 +597,23 @@ def main() -> None:
     assert invoke("cp-gui-trips", [triples], env, helpers) == triples
     assert invoke("cp-gui-trips", [None], env, helpers) is None
     assert invoke("cp-gui-rows", [], env, helpers) == ["Tim", "Bo LDXKC", "Bo TC"]
+    # Reopen H566 after selecting a tim. Use native AutoLISP type, not a fake stringp.
+    for tim, expected in (
+        ([[2.0, -3.0], "TIM"], [[2.0, -3.0], "TIM"]),
+        (None, None),
+        ([[2.0, -3.0], 5], None),
+        (["old center", "TIM"], None),
+    ):
+        gui_env = environment()
+        gui_env.update(
+            {"*cpdg-tim*": tim, "*cpdg-ldx*": triples, "*cpdg-tc*": None, "*cpdg-pick*": 2}
+        )
+        for form in helpers["cp-gui-seed"][3:]:
+            evaluate(form, gui_env, helpers)
+        assert gui_env["*cpdg-tim*"] == expected
+        assert gui_env["*cpdg-ldx*"] == triples and gui_env["*cpdg-pick*"] is None
+    for stale in ("old-layer", 7, [1, 2, 3], [[1, 2]], [[1, 2, 3, 4]]):
+        assert invoke("cp-gui-trips", [stale], env, helpers) is None
 
     for ctl in range(64):
         assert truth(invoke("cp-undo-ready", [ctl], env, helpers)) == (

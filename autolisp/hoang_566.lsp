@@ -3462,21 +3462,25 @@
 ;; The CPDG page keeps its own registrations. It never touches *GUI-ROWS* or *GUI-LAY*.
 ;; Tim is one sample CIRCLE; the two roles are lists of signed offset triples.
 (defun cp-gui-trips (lst / ok off)
-  (setq ok (listp lst))
-  (foreach off lst
-    (if (not (and (listp off) (numberp (car off))
-                  (numberp (cadr off)) (numberp (caddr off))))
-      (setq ok nil)
+  (if (listp lst)
+    (progn
+      (setq ok T)
+      (foreach off lst
+        (if (not (and (listp off) (= (length off) 3) (numberp (car off))
+                      (numberp (cadr off)) (numberp (caddr off))))
+          (setq ok nil)
+        )
+      )
+      (if ok lst nil)
     )
   )
-  (if ok lst nil)
 )
 
 (defun cp-gui-seed ()
   (setq *CPDG-LDX* (cp-gui-trips *CPDG-LDX*))
   (setq *CPDG-TC* (cp-gui-trips *CPDG-TC*))
   (if (not (and (listp *CPDG-TIM*) (= (length *CPDG-TIM*) 2)
-                (cp-xy (car *CPDG-TIM*)) (stringp (cadr *CPDG-TIM*))))
+                (cp-xy (car *CPDG-TIM*)) (= (type (cadr *CPDG-TIM*)) 'STR)))
     (setq *CPDG-TIM* nil)
   )
   (setq *CPDG-PICK* nil)
@@ -5193,7 +5197,7 @@
               (setq gather (bc-gather box nil))
               (setq recs (cp-wall-drop (car gather) tim-lay))
               (setq cells (bc-cells recs))
-              (setq old-out (cp-out-recs (car gather)))
+              (setq old-out (cp-out-recs (cadr gather)))
               (cp-stage "đọc tim tuyến")
               (setq ss (ssget "X" (list (cons 0 "CIRCLE"))))
               (setq anchors nil i 0)
