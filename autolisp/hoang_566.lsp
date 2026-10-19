@@ -5899,26 +5899,16 @@
     )
   )
 
-  ;; INSUNITS labels the areas; one interval call per KL layer.
+  ;; INSUNITS labels the areas. The CSV is stations and m2 only.
   (if (null stop)
     (progn
       (setq ins (getvar "INSUNITS"))
       (setq unit (cpg-to-m2 1.0 ins))
       (setq ulab (cadr unit) warn (caddr unit))
-      (setq ivs nil j 0)
-      (foreach lay kl
-        (setq cells nil)
-        (foreach r rows
-          (setq a (car (nth j (nth 3 r))))
-          (setq cells (cons (list (car r) (if a (car (cpg-to-m2 a ins)) nil)) cells))
-        )
-        (setq ivs (append ivs (list (cpg-intervals (reverse cells)))))
-        (setq j (1+ j))
-      )
     )
   )
 
-  ;; Header is stations, one m2 column per KL layer, L, and notes. No m3.
+  ;; Header is stations and one m2 column per KL layer.
   (if (null stop)
     (progn
       (cond
@@ -5930,7 +5920,6 @@
             (foreach lay kl
               (setq head (append head (list (strcat "DT " lay))))
             )
-            (setq head (append head (list "L (m)" "Ghi chu")))
           )
         )
         ( T
@@ -5938,7 +5927,6 @@
           (foreach lay kl
             (setq head (append head (list (strcat "DT " lay " (m2)"))))
           )
-          (setq head (append head (list "L (m)" "Ghi chu")))
         )
       )
       (if (and warn (= ins 0)) (princ "\nINSUNITS = 0, giả định mét."))
@@ -5973,7 +5961,6 @@
             ( T
               (write-line (strcat "sep=" sep) fp)
               (write-line (cpg-csv head sep) fp)
-              (setq i 0)
               (foreach r rows
                 (setq cells (nth 3 r))
                 (setq fields (list (nth 1 r) (cpg-cell (car r) 3 dec)))
@@ -5986,30 +5973,8 @@
                                          3 dec))))
                   (setq j (1+ j))
                 )
-                (setq iv0 (nth i (nth 0 ivs)))
-                (setq fields (append fields
-                               (list (cpg-cell (nth 3 iv0) 3 dec))))
-                (setq notes "")
-                (setq j 0)
-                (foreach lay kl
-                  (setq a (car (nth j cells)))
-                  (setq n1 (cadr (nth j cells)))
-                  (cond
-                    ( (null a)
-                      (setq notes (if (= notes "")
-                                    (strcat "no " lay)
-                                    (strcat notes ";no " lay))) )
-                    ( (> n1 1)
-                      (setq notes (if (= notes "")
-                                    (strcat lay " " (itoa n1))
-                                    (strcat notes ";" lay " " (itoa n1)))) )
-                  )
-                  (setq j (1+ j))
-                )
-                (setq fields (append fields (list notes)))
                 (write-line (cpg-csv fields sep) fp)
                 (setq nrow (1+ nrow))
-                (setq i (1+ i))
               )
               (close fp)
               (princ (strcat "\nTính đã ghi " (itoa nrow) " mặt cắt vào " path

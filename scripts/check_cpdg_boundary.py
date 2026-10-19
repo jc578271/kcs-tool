@@ -938,8 +938,9 @@ def main() -> None:
     assert "bc-meet" in export, "a scan window keeps only what it meets"
     assert "(if stop (princ stop))" in export, "a refused export must say why"
     assert "(foreach t " not in export and " m t " not in export, "T cannot be a local"
-    assert "vl-sort" in export and "cpg-intervals" in export, "sorted rows feed the intervals"
-    assert export.index("vl-sort") < export.index("cpg-intervals"), "sort before intervals"
+    assert "vl-sort" in export, "rows are sorted before the CSV"
+    assert "cpg-intervals" not in export, "the CSV writes areas, not length or volume"
+    assert '"L (m)"' not in export and '"Ghi chu"' not in export
     assert export.index("cpg-safe-lay") < export.index("getfiled"), "safe names precede the file"
     for absent in (
         "entmod",
