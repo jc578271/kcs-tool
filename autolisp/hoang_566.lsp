@@ -3552,7 +3552,7 @@
               (setq box
                 (list (list (min (car p1) (car p2)) (min (cadr p1) (cadr p2)))
                       (list (max (car p1) (car p2)) (max (cadr p1) (cadr p2)))))
-              (cpg-export *LT-TEXT* *LT-DONG* *LT-KL* box)
+              (cpg-export *LT-TEXT* *LT-DONG* *LT-KL* box *LT-RAD*)
             )
           ) )
       ) )
@@ -5685,6 +5685,18 @@
   )
 )
 
+;; cpg-x-hit is T when the outline's X range meets [x-rad, x+rad].
+;; This is the horizontal reach around one dóng, ignoring Y.
+(defun cpg-x-hit (it x rad / x0 x1)
+  (if (and it (numberp x) (numberp rad) (> rad 0.0)
+           (numberp (nth 1 it)) (numberp (nth 3 it)))
+    (progn
+      (setq x0 (min (nth 1 it) (nth 3 it)) x1 (max (nth 1 it) (nth 3 it)))
+      (not (or (< x1 (- x rad)) (> x0 (+ x rad))))
+    )
+  )
+)
+
 ;; cpg-at-tim is T when the outline meets this lý trình's own tim circle.
 ;; No circle, or no radius, means the zone still counts the outline.
 (defun cpg-at-tim (it dx pts rad / p)
@@ -5706,7 +5718,10 @@
           (cpg-at-tim (list "a" 11.0 0.0 12.0 1.0) 0.0 (list (list 0.0 0.0)) 10.0)
           (not (cpg-at-tim (list "a" 11.0 0.0 12.0 1.0) 0.0 nil nil))
           (not (equal (car (cpg-tim-near (list 1.0 0.0)
-                          (list (list 0.0 0.0) (list 20.0 0.0)))) 0.0 1e-6)))
+                          (list (list 0.0 0.0) (list 20.0 0.0)))) 0.0 1e-6))
+          (not (cpg-x-hit (list "a" 8.0 0.0 14.0 1.0) 0.0 12.0))
+          (cpg-x-hit (list "a" 11.0 0.0 12.0 1.0) 0.0 10.0)
+          (cpg-x-hit (list "a" 8.0 0.0 14.0 1.0) 0.0 nil))
     (princ "\ncpg-disk-demo failed")
   )
 )
@@ -5844,7 +5859,7 @@
 ;; cpg-export writes one CSV for one station layer, one dong layer, and a KL
 ;; layer list. Read-only: it never edits or saves the drawing, never opens a
 ;; template, and never writes a workbook.
-(defun cpg-export (tlay dlay klays box / kl recs en ed lay obj a a1 dx m tx best
+(defun cpg-export (tlay dlay klays box rad / kl recs en ed lay obj a a1 dx m tx best
                    bgap nbad nskip ndrop nreg n1 r rows keep prevr drops ins
                    unit ulab warn seps decs sep dec path fp nrow head notes it
                    sel i j txts txs drecs drows areas cells iv0 ivs safe stop
@@ -5965,7 +5980,7 @@
       (setq areas nil)
       (setq sects (cpg-sects box tlay))
       (foreach it recs
-        (if (or (null box) (bc-meet it box))
+        (if (or (null box) (bc-meet it box) (cpg-x-hit it (cpg-near (bc-mid it 0) drows) rad))
           (progn
             (setq en (car it))
             (setq lay (cdr (assoc 8 (entget en))))
@@ -6191,7 +6206,7 @@
     ( (null dlay) (setq stop "\nChưa chọn layer dóng. CPDGX dừng, không ghi file.") )
   )
   (if (null stop)
-    (cpg-export tlay dlay (list "566_CPDG_LDXKC" "566_CPDG_TC") nil)
+    (cpg-export tlay dlay (list "566_CPDG_LDXKC" "566_CPDG_TC") nil nil)
   )
   (princ)
 )
