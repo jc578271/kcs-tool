@@ -3018,7 +3018,7 @@
 (defun tb-noi-lab () "Nối nét thấp")
 
 (defun gui-seed (/ seeds s keep row lab val old)
-  (setq seeds (list "Đường tự nhiên" (tb-noi-lab) "K98" "Dóng TK" "Lý trình"))
+  (setq seeds (list "Đường tự nhiên" (tb-noi-lab) "K98" "K98 TC" "K98 LDXKC" "Dóng TK" "Lý trình"))
   (setq keep nil)
   (foreach row *GUI-ROWS*
     (setq lab (car row))
@@ -3069,7 +3069,7 @@
   )
   (setq keep nil)
   (foreach row *GUI-TICK*
-    (if (and (member (car row) (list "danhcap" "giuak98" "bienk98"))
+    (if (and (member (car row) (list "danhcap" "giuak98" "bienk98" "cpdg"))
              (null (assoc (car row) keep)))
       (setq keep (cons row keep))
     )
@@ -3083,8 +3083,12 @@
         (cons "giuak98" "0")
         (cons "bienk98" "0")
         (cons "danhcap" "0")
+        (cons "cpdg" "0")
       )
     )
+  )
+  (if (null (assoc "cpdg" *GUI-TICK*))
+    (setq *GUI-TICK* (append *GUI-TICK* (list (cons "cpdg" "0"))))
   )
 )
 
@@ -3204,23 +3208,21 @@
   (princ "\ngui-stat-demo failed")
 )
 
-(defun gui-actions (/ lp rp pair save act0 act2 act3 act4 act5)
+(defun gui-actions (/ lp rp pair save act0 act2 act3 act4)
   (setq lp (chr 40))
   (setq rp (chr 41))
   (setq save (strcat lp "gui-save" rp))
   (setq act0 (strcat save lp "done_dialog 0" rp))
   (setq act2 (strcat save lp "done_dialog 2" rp))
   (setq act3 (strcat lp "gui-arm" rp lp "done_dialog 3" rp))
-  (setq act4 (strcat save lp "setq *GUI-PAGE* \"cpdg\"" rp lp "done_dialog 4" rp))
-  (setq act5 (strcat save lp "setq *GUI-PAGE* \"lt\"" rp lp "done_dialog 4" rp))
+  (setq act4 (strcat save lp "setq *GUI-PAGE* \"lt\"" rp lp "done_dialog 4" rp))
   (foreach pair *GUI-TICK*
     (action_tile (car pair) save)
   )
   (action_tile "close" act0)
   (action_tile "scan" act2)
   (action_tile "lines" act3)
-  (action_tile "tab_cpdg" act4)
-  (action_tile "tab_lt" act5)
+  (action_tile "tab_lt" act4)
 )
 
 (defun gui-fill (/ row pair)
@@ -3255,11 +3257,7 @@
           0
         )
         (progn
-          (setq dlg (cond
-                      ( (= *GUI-PAGE* "cpdg") "cpdg_gui" )
-                      ( (= *GUI-PAGE* "lt") "lt_gui" )
-                      ( T "kcs_gui" )
-                    ))
+          (setq dlg (if (= *GUI-PAGE* "lt") "lt_gui" "kcs_gui"))
           (if (not (new_dialog dlg id))
             (progn
               (unload_dialog id)
@@ -3267,10 +3265,9 @@
               0
             )
             (progn
-              (cond
-                ( (= *GUI-PAGE* "cpdg") (cp-gui-fill) (cp-gui-actions) )
-                ( (= *GUI-PAGE* "lt") (lt-gui-fill) (lt-gui-actions) )
-                ( T (gui-fill) (gui-actions) )
+              (if (= *GUI-PAGE* "lt")
+                (progn (lt-gui-fill) (lt-gui-actions))
+                (progn (gui-fill) (gui-actions))
               )
               (setq rc (start_dialog))
               (unload_dialog id)
@@ -3306,6 +3303,7 @@
   (if (gui-on "giuak98") (c:GIUAK98))
   (if (gui-on "bienk98") (c:BIENK98))
   (if (gui-on "danhcap") (c:DANHCAP))
+  (if (gui-on "cpdg") (c:CPDG))
 )
 
 (defun gui-add (/ p1 p2 on pair err)
@@ -3368,8 +3366,6 @@
   )
 )
 
-;; The CPDG page keeps its own registrations. It never touches *GUI-ROWS* or *GUI-LAY*.
-;; Active rows are one source layer each. The page never stores a tim or a bo point.
 (defun cp-gui-names (lst / ok s)
   (if (listp lst)
     (progn
@@ -3382,16 +3378,6 @@
       (if ok lst nil)
     )
   )
-)
-
-(defun cp-gui-seed ()
-  (setq *CPDG-LDX* (cp-gui-names *CPDG-LDX*))
-  (setq *CPDG-TC* (cp-gui-names *CPDG-TC*))
-  (setq *CPDG-PICK* nil)
-)
-
-(defun cp-gui-rows ()
-  (list "LDXKC" "TC")
 )
 
 ;; cp-gui-join is the comma format for the layer lists shown on the dialog.
@@ -3413,47 +3399,6 @@
     )
   )
   (reverse out)
-)
-
-(defun cp-gui-stat (lab)
-  (cond
-    ( (= lab "LDXKC") (cp-gui-join *CPDG-LDX*) )
-    ( (= lab "TC") (cp-gui-join *CPDG-TC*) )
-    ( T "" )
-  )
-)
-
-(defun cp-gui-fill (/ lab)
-  (start_list "lines" 3)
-  (foreach lab (cp-gui-rows)
-    (add_list lab)
-  )
-  (end_list)
-  (start_list "stat" 3)
-  (foreach lab (cp-gui-rows)
-    (add_list (cp-gui-stat lab))
-  )
-  (end_list)
-)
-
-(defun cp-gui-arm (/ raw)
-  (setq raw (get_tile "lines"))
-  (setq *CPDG-PICK* (if (and raw (/= raw "")) (atoi raw) nil))
-)
-
-(defun cp-gui-actions (/ lp rp act0 act2 act3 act4 act5)
-  (setq lp (chr 40))
-  (setq rp (chr 41))
-  (setq act0 (strcat lp "done_dialog 0" rp))
-  (setq act2 (strcat lp "done_dialog 2" rp))
-  (setq act3 (strcat lp "cp-gui-arm" rp lp "done_dialog 3" rp))
-  (setq act4 (strcat lp "setq *GUI-PAGE* \"pld\"" rp lp "done_dialog 4" rp))
-  (setq act5 (strcat lp "setq *GUI-PAGE* \"lt\"" rp lp "done_dialog 4" rp))
-  (action_tile "close" act0)
-  (action_tile "run" act2)
-  (action_tile "tab_pld" act4)
-  (action_tile "tab_lt" act5)
-  (action_tile "lines" act3)
 )
 
 ;; cp-gui-lay-of accepts or refuses one existing selection and returns its layer.
@@ -3479,21 +3424,6 @@
 (defun cp-gui-pick-layer (msg / sel)
   (setq sel (entsel msg))
   (cp-gui-lay-of sel)
-)
-
-;; Double-click to register one source layer for that row.
-(defun cp-gui-bind (/ lab got)
-  (setq lab (if (numberp *CPDG-PICK*) (nth *CPDG-PICK* (cp-gui-rows)) nil))
-  (cond
-    ( (not (member lab (list "LDXKC" "TC")))
-      (princ "\nChưa chọn tên. Danh sách giữ nguyên.") )
-    ( T
-      (setq got (cp-ask-lays (strcat "\nChọn một layer " lab ": ")))
-      (if (= lab "LDXKC")
-        (setq *CPDG-LDX* got)
-        (setq *CPDG-TC* got)
-      ) )
-  )
 )
 
 ;; The Ly Trinh page keeps its own registrations. It never touches *GUI-ROWS*
@@ -3538,18 +3468,16 @@
   (setq *LT-PICK* (if (and raw (/= raw "")) (atoi raw) nil))
 )
 
-(defun lt-gui-actions (/ lp rp act0 act2 act3 act4 act5)
+(defun lt-gui-actions (/ lp rp act0 act2 act3 act4)
   (setq lp (chr 40))
   (setq rp (chr 41))
   (setq act0 (strcat lp "done_dialog 0" rp))
   (setq act2 (strcat lp "done_dialog 2" rp))
   (setq act3 (strcat lp "lt-gui-arm" rp lp "done_dialog 3" rp))
   (setq act4 (strcat lp "setq *GUI-PAGE* \"pld\"" rp lp "done_dialog 4" rp))
-  (setq act5 (strcat lp "setq *GUI-PAGE* \"cpdg\"" rp lp "done_dialog 4" rp))
   (action_tile "close" act0)
   (action_tile "run" act2)
   (action_tile "tab_pld" act4)
-  (action_tile "tab_cpdg" act5)
   (action_tile "lines" act3)
 )
 
@@ -3607,18 +3535,10 @@
   (princ)
 )
 
-(defun cp-gui-run ()
-  (setq *CPDG-FROM* T)
-  ;; Let CPDG's error handler restore undo, layers and system variables.
-  (c:CPDG)
-  (setq *CPDG-FROM* nil)
-)
-
 (defun c:H566 (/ rc)
   (gui-seed)
-  (cp-gui-seed)
   (lt-gui-seed)
-  (if (not (member *GUI-PAGE* (list "pld" "cpdg" "lt")))
+  (if (not (member *GUI-PAGE* (list "pld" "lt")))
     (setq *GUI-PAGE* "pld")
   )
   (princ "\nNhấp đúp tên bên trái để đăng ký nét. Thêm quét kẻ các đường đang tick trong vùng vừa chọn.")
@@ -3626,14 +3546,8 @@
   (while (and rc (/= rc 0))
     (setq rc (gui-show))
     (cond
-      ((= rc 2) (cond
-                  ((= *GUI-PAGE* "cpdg") (cp-gui-run))
-                  ((= *GUI-PAGE* "lt") (lt-gui-run))
-                  (T (gui-add))))
-      ((= rc 3) (cond
-                  ((= *GUI-PAGE* "cpdg") (cp-gui-bind))
-                  ((= *GUI-PAGE* "lt") (lt-gui-bind))
-                  (T (gui-bind))))
+      ((= rc 2) (if (= *GUI-PAGE* "lt") (lt-gui-run) (gui-add)))
+      ((= rc 3) (if (= *GUI-PAGE* "lt") (lt-gui-bind) (gui-bind)))
     )
   )
   (princ)
@@ -4538,7 +4452,6 @@
           (not (null (cp-u-span (list 1 2 3))))
           (not (cp-u-span (list 1 2 3 4)))
           (not (cp-u-span (list 1 2 3 4 5)))
-          (not (equal (cp-gui-rows) (list "LDXKC" "TC")))
           (not (null (cp-gui-names (list "LDX" 1.0))))
           (not (equal (cp-gui-names (list "LDX" "TC")) (list "LDX" "TC"))))
     (princ "\ncp-gui-demo failed")
@@ -4608,6 +4521,269 @@
 (defun cp-ask-lays (msg / lay)
   (setq lay (cp-gui-pick-layer msg))
   (if lay (list lay) nil)
+)
+
+;; cp-tim-gap is |center X - tim X|. Overlap is not zero: the side that
+;; crosses the tim would all become TC and the far side all LDXKC.
+(defun cp-tim-gap (it timx)
+  (if (and (numberp timx) (numberp (nth 1 it)) (numberp (nth 3 it)))
+    (abs (- (bc-mid it 0) timx))
+  )
+)
+
+;; cp-near-tim is the tim X closest to the U center.
+(defun cp-near-tim (it xs / x best bd d a)
+  (setq x (bc-mid it 0) best nil bd nil)
+  (foreach a xs
+    (if (numberp a)
+      (progn
+        (setq d (abs (- x a)))
+        (if (or (null bd) (< d bd))
+          (setq bd d best a)
+        )
+      )
+    )
+  )
+  best
+)
+
+;; cp-tim-keep drops a short dóng. The tim is at least half the tallest one.
+;; ponytail: a side stroke on the Dóng TK layer is not a second tim. Lower the
+;; ratio if a real tim is shorter than half the tallest.
+(defun cp-tim-keep (pairs / hmax kept it)
+  (setq hmax 0.0 kept nil)
+  (foreach it pairs
+    (if (and (numberp (cdr it)) (> (cdr it) hmax))
+      (setq hmax (cdr it))
+    )
+  )
+  (foreach it pairs
+    (if (and (numberp (car it)) (numberp (cdr it))
+             (>= (cdr it) (* 0.5 hmax))
+             (not (vl-some '(lambda (a) (<= (abs (- a (car it))) 1e-4)) kept)))
+      (setq kept (cons (car it) kept))
+    )
+  )
+  kept
+)
+
+;; cp-tim-xs keeps one X per dóng whose box meets the window.
+(defun cp-tim-xs (box lays / xs it dx h)
+  (setq xs nil)
+  (if lays
+    (foreach it (bc-records lays)
+      (if (and it (or (null box) (bc-meet it box)))
+        (progn
+          (setq dx (bc-mid it 0))
+          (setq h (abs (- (nth 4 it) (nth 2 it))))
+          ;; ponytail: a dóng is a tall thin stroke. A flat line on the same layer is not a tim.
+          (if (and (numberp dx)
+                   (> h (* 4.0 (max 1e-9 (abs (- (nth 3 it) (nth 1 it)))))))
+            (setq xs (cons (cons dx h) xs))
+          )
+        )
+      )
+    )
+  )
+  (cp-tim-keep xs)
+)
+
+;; cp-tim-on is T when the tim X lies inside the U. That is horizontal distance 0.
+(defun cp-tim-on (it timx / x0 x1)
+  (and (numberp timx) (numberp (nth 1 it)) (numberp (nth 3 it))
+       (setq x0 (min (nth 1 it) (nth 3 it)) x1 (max (nth 1 it) (nth 3 it)))
+       (>= timx (- x0 1e-4))
+       (<= timx (+ x1 1e-4)))
+)
+
+;; cp-k98-class splits one section when only one K98 layer was given.
+;; A center gap of 1e-4 or less is on the tim, so that U is TC.
+;; Two U that both cross the tim are both TC. Two offset U are both LDXKC.
+;; Three or more offset: the outer two centers are LDXKC, the rest are TC.
+;; A single offset U is LDXKC. ponytail: ends are leftmost and rightmost centers, not draw order.
+(defun cp-k98-class (items timx / on off it g n i out)
+  (if (and (= (length items) 2)
+           (cp-tim-on (car items) timx)
+           (cp-tim-on (cadr items) timx))
+    (list (cons "566_CPDG_TC" (car items))
+          (cons "566_CPDG_TC" (cadr items)))
+    (progn
+  (setq on nil off nil)
+  (foreach it items
+    (setq g (cp-tim-gap it timx))
+    (if (and g (<= g 1e-4))
+      (setq on (cons it on))
+      (if g (setq off (cons it off)))
+    )
+  )
+  (setq on (reverse on))
+  (setq off (vl-sort off '(lambda (a b) (< (bc-mid a 0) (bc-mid b 0)))))
+  (setq n (length off) out nil i 0)
+  (foreach it on
+    (setq out (cons (cons "566_CPDG_TC" it) out))
+  )
+  (foreach it off
+    (setq out (cons
+                (cons (if (or (< n 3) (= i 0) (= i (1- n)))
+                        "566_CPDG_LDXKC"
+                        "566_CPDG_TC")
+                      it)
+                out))
+    (setq i (1+ i))
+  )
+  (reverse out)
+    )
+  )
+)
+
+;; cp-u-cell is the section that holds this U. Nil when cells is nil.
+(defun cp-u-cell (it cells / pt hit ub best a)
+  (setq pt (cp-u-pt it))
+  (setq hit (if (and pt cells) (bc-cover pt cells) nil))
+  (if hit
+    (car hit)
+    (progn
+      (setq best nil a nil)
+      (foreach hit cells
+        (setq ub (bc-union hit))
+        (if (bc-meet it ub)
+          (progn
+            (setq ub (bc-area ub))
+            (if (or (null a) (< ub a))
+              (setq a ub best hit)
+            )
+          )
+        )
+      )
+      best
+    )
+  )
+)
+
+;; cp-cell-tim is one dóng X for the whole section: the vertical inside the
+;; cell closest to its mid-X, else the nearest dóng.
+(defun cp-cell-tim (cell xs / ub x0 x1 mid best bd d a)
+  (if cell
+    (progn
+      (setq ub (bc-union cell))
+      (setq x0 (car (car ub)) x1 (car (cadr ub)) mid (/ (+ x0 x1) 2.0))
+      (setq best nil bd nil)
+      (foreach a xs
+        (if (and (numberp a) (>= a (- x0 1e-6)) (<= a (+ x1 1e-6)))
+          (progn
+            (setq d (abs (- a mid)))
+            (if (or (null bd) (< d bd))
+              (setq bd d best a)
+            )
+          )
+        )
+      )
+      (if best best (cp-near-tim (list nil mid 0.0 mid 0.0) xs))
+    )
+  )
+)
+
+;; cp-k98-jobs groups every U of one section under that section's tim.
+;; Without cells, each U keeps the nearest tim. ponytail: bucket key is the cell box.
+(defun cp-k98-jobs (items xs cells / buckets it cell tx key hit b out seed jobs pair)
+  (setq buckets nil)
+  (foreach it items
+    (setq cell (cp-u-cell it cells))
+    (setq tx (if cell (cp-cell-tim cell xs) (cp-near-tim it xs)))
+    (setq key (if cell (bc-union cell) tx))
+    (if (numberp tx)
+      (progn
+        (setq hit nil out nil)
+        (foreach b buckets
+          (if (equal (car b) key 1e-4)
+            (progn
+              (setq hit T)
+              (setq out (cons (cons key (cons tx (cons it (cddr b)))) out))
+            )
+            (setq out (cons b out))
+          )
+        )
+        (setq buckets (if hit out (cons (list key tx it) buckets)))
+      )
+    )
+  )
+  (setq jobs nil)
+  (foreach b buckets
+    (foreach pair (cp-k98-class (cddr b) (cadr b))
+      (if (setq seed (cp-u-pt (cdr pair)))
+        (setq jobs (cons (list (car pair) seed (cdr pair)) jobs))
+      )
+    )
+  )
+  (reverse jobs)
+)
+
+(defun cp-k98-demo (/ a b c d e z a2 m2 r2 L1 L2 R1 R2 p q pairs jobs jobs2 ntc nldx ntc2 nldx2)
+  (setq a (list "a" -5.0 0.0 -3.0 1.0))
+  (setq b (list "b" 3.0 0.0 5.0 1.0))
+  (setq c (list "c" 10.0 0.0 12.0 1.0))
+  (setq d (list "d" 20.0 0.0 22.0 1.0))
+  (setq e (list "e" -1.0 0.0 1.0 1.0))
+  (setq z (list "z" 98.0 0.0 102.0 1.0))
+  (setq a2 (list "a2" -4.0 0.0 -2.0 1.0))
+  (setq m2 (list "m2" -1.0 0.0 1.0 1.0))
+  (setq r2 (list "r2" 2.0 0.0 4.0 1.0))
+  (setq L1 (list "L1" -12.0 0.0 1.0 1.0))
+  (setq L2 (list "L2" -6.0 0.0 0.5 1.0))
+  (setq R1 (list "R1" 0.5 0.0 4.0 1.0))
+  (setq R2 (list "R2" 4.0 0.0 8.0 1.0))
+  (setq p (list "p" -2.0 0.0 0.5 1.0))
+  (setq q (list "q" -0.5 0.0 2.0 1.0))
+  (setq pairs (cp-k98-class (list d b c a) 50.0))
+  (setq jobs (cp-k98-jobs (list a b z) (list 0.0 100.0) nil))
+  (setq jobs2 (cp-k98-jobs (list a2 m2 r2) (list -3.0 0.0 3.0)
+                           (list (list (list "w" -6.0 0.0 6.0 2.0)))))
+  (setq ntc 0 nldx 0 ntc2 0 nldx2 0)
+  (foreach pair jobs
+    (if (= (car pair) "566_CPDG_TC") (setq ntc (1+ ntc)))
+    (if (= (car pair) "566_CPDG_LDXKC") (setq nldx (1+ nldx)))
+  )
+  (foreach pair jobs2
+    (if (= (car pair) "566_CPDG_TC") (setq ntc2 (1+ ntc2)))
+    (if (= (car pair) "566_CPDG_LDXKC") (setq nldx2 (1+ nldx2)))
+  )
+  (if (or (/= (cp-tim-gap (list "w" 0.0 0.0 2.0 1.0) 1.0) 0.0)
+          (/= (cp-tim-gap (list "w" 0.0 0.0 2.0 1.0) 10.0) 9.0)
+          (<= (cp-tim-gap (list "wide" 0.0 0.0 10.0 1.0) 0.2) 1e-4)
+          (not (equal (mapcar 'car (cp-k98-class (list L1 L2 R1 R2) 0.0))
+                      (list "566_CPDG_LDXKC" "566_CPDG_TC" "566_CPDG_TC" "566_CPDG_LDXKC")))
+          (not (equal (cp-near-tim z (list 0.0 100.0)) 100.0 1e-6))
+          (not (equal (mapcar 'car pairs)
+                      (list "566_CPDG_LDXKC" "566_CPDG_TC" "566_CPDG_TC" "566_CPDG_LDXKC")))
+          (not (equal (mapcar 'car (cp-k98-class (list a b) 50.0))
+                      (list "566_CPDG_LDXKC" "566_CPDG_LDXKC")))
+          (not (equal (mapcar 'car (cp-k98-class (list p q) 0.0))
+                      (list "566_CPDG_TC" "566_CPDG_TC")))
+          (not (cp-out-here (list (list "e" -1.0 -1.0 1.0 1.0)) (list 0.0 0.0 0.0)))
+          (cp-out-here (list (list "e" 5.0 5.0 6.0 6.0)) (list 0.0 0.0 0.0))
+          (not (equal (mapcar 'car (cp-k98-class (list a) 50.0))
+                      (list "566_CPDG_LDXKC")))
+          (/= (length (cp-k98-class (list e a b) 0.0)) 3)
+          (not (vl-some '(lambda (p) (and (equal (cdr p) e) (= (car p) "566_CPDG_TC")))
+                        (cp-k98-class (list e a b) 0.0)))
+          (/= (length jobs) 3)
+          (/= ntc 1)
+          (/= nldx 2)
+          (/= (length jobs2) 3)
+          (/= ntc2 1)
+          (/= nldx2 2)
+          (not (equal (vl-sort (cp-tim-keep (list (cons 0.0 10.0) (cons -3.0 1.0)
+                                                  (cons 3.0 1.0) (cons 100.0 9.0)))
+                               '<)
+                      (list 0.0 100.0)))
+          (not (vl-some '(lambda (p) (and (equal (caddr p) m2) (= (car p) "566_CPDG_TC")))
+                        jobs2)))
+    (princ "\ncp-k98-demo failed")
+  )
+)
+
+(if (vl-catch-all-error-p (vl-catch-all-apply 'cp-k98-demo nil))
+  (princ "\ncp-k98-demo failed")
 )
 
 (defun cp-seg-pairs (items / it sa s out)
@@ -4764,14 +4940,17 @@
   (reverse out)
 )
 
-;; cp-out-here tests one pre-run snapshot. A fresh outline is never in that
-;; snapshot, so the first result cannot hide a later point of the same role.
-(defun cp-out-here (recs outlay cbox / hit it ed)
+;; cp-out-here is T when this U center already sits in a CPDG outline.
+;; Either result layer counts. A fresh outline is not in the pre-run snapshot.
+(defun cp-out-here (recs pt / hit it)
   (setq hit nil)
-  (foreach it recs
-    (setq ed (if it (entget (car it)) nil))
-    (if (and ed outlay (bc-lay-has (cdr (assoc 8 ed)) (list outlay)) (bc-meet it cbox))
-      (setq hit T)
+  (if (and pt (numberp (car pt)) (numberp (cadr pt)))
+    (foreach it recs
+      (if (and it (numberp (nth 1 it)) (numberp (nth 3 it))
+               (bc-in pt (list (list (nth 1 it) (nth 2 it))
+                               (list (nth 3 it) (nth 4 it)))))
+        (setq hit T)
+      )
     )
   )
   hit
@@ -4901,7 +5080,7 @@
 )
 
 (defun c:CPDG ( / olderr osmd cmdch uopen hang cap
-                  ldx tc roles role outlay lays
+                  ldx tc roles role outlay lays one timlay xs notim
                   p1 p2 box i lay
                   gather recs cells old-out jobs job it
                   nmiss nleft nmade njob njobs
@@ -4962,13 +5141,14 @@
     ( (not (cp-undo-ready (getvar "UNDOCTL")))
       (princ "\nCPDG cần UNDO All và không có nhóm UNDO đang mở. CPDG dừng, chưa sửa hình học.") )
     ( T
-      (if *CPDG-FROM*
-        (setq ldx *CPDG-LDX* tc *CPDG-TC*)
+      (if *GUI-FROM*
+        (setq tc (tb-lay-list (gui-lay-get "K98 TC"))
+              ldx (tb-lay-list (gui-lay-get "K98 LDXKC")))
         (progn
-          (setq ldx (cp-ask-lays "\nChọn một layer LDXKC: "))
-          (setq *CPDG-LDX* ldx)
-          (setq tc (cp-ask-lays "\nChọn một layer TC: "))
+          (setq tc (cp-ask-lays "\nChọn một layer K98 TC: "))
           (setq *CPDG-TC* tc)
+          (setq ldx (cp-ask-lays "\nChọn một layer K98 LDXKC: "))
+          (setq *CPDG-LDX* ldx)
         )
       )
       (setq roles nil)
@@ -4990,7 +5170,15 @@
             bad)
           (alert "Layer kết quả đang đóng băng hoặc đang khóa. CPDG dừng.") )
         ( T
-          (setq p1 (getpoint "\nGóc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
+          (setq one (or (and ldx (null tc)) (and tc (null ldx))))
+          (setq timlay (if one (tb-lay-list (gui-lay-get "Dóng TK")) nil))
+          (if (and one (null timlay))
+            (princ "\nChưa chọn Dóng TK. CPDG dừng.")
+            (progn
+          (if *GUI-FROM*
+            (setq p1 (car *GUI-WIN*) p2 (cadr *GUI-WIN*))
+            (setq p1 (getpoint "\nGóc thứ nhất, hoặc Enter để lấy cả bản vẽ: ") p2 nil)
+          )
           (setq box nil)
           (if (null p1)
             (progn
@@ -5000,7 +5188,9 @@
                           (list (max (car p1) (car p2)) (max (cadr p1) (cadr p2)))))
             )
             (progn
-              (setq p2 (getcorner p1 "\nGóc còn lại: "))
+              (if (null p2)
+                (setq p2 (getcorner p1 "\nGóc còn lại: "))
+              )
               (if (null p2)
                 (princ "\nChưa chọn góc thứ hai. CPDG dừng.")
                 (progn
@@ -5022,16 +5212,29 @@
               (setq cells (bc-cells recs))
               (setq old-out (cp-out-recs (cadr gather)))
               (cp-stage "đọc U")
-              (setq jobs nil)
-              (foreach role roles
-                (setq outlay (car role) lays (cadr role))
-                (foreach it (cp-role-items box lays (cadr gather))
-                  (if (setq seed (cp-u-pt it))
-                    (setq jobs (cons (list outlay seed it) jobs))
+              (setq jobs nil notim nil)
+              (if one
+                (progn
+                  (setq xs (cp-tim-xs box timlay))
+                  (if xs
+                    (setq jobs (cp-k98-jobs
+                                 (cp-role-items box (if tc tc ldx) (cadr gather))
+                                 xs cells))
+                    (setq notim T)
                   )
                 )
+                (progn
+                  (foreach role roles
+                    (setq outlay (car role) lays (cadr role))
+                    (foreach it (cp-role-items box lays (cadr gather))
+                      (if (setq seed (cp-u-pt it))
+                        (setq jobs (cons (list outlay seed it) jobs))
+                      )
+                    )
+                  )
+                  (setq jobs (reverse jobs))
+                )
               )
-              (setq jobs (reverse jobs))
               (if (> (length jobs) 2000)
                 (progn
                   (setq cap T keep nil i 0)
@@ -5047,6 +5250,8 @@
                 )
               )
               (cond
+                ( notim
+                  (princ "\nKhông thấy dóng tim trong cửa sổ. CPDG dừng.") )
                 ( (null cells)
                   (princ "\nKhông thấy nét mặt cắt trong cửa sổ. CPDG dừng.") )
                 ( (null jobs)
@@ -5113,7 +5318,7 @@
                                           (princ (strcat "\nBỏ qua tâm U X=" (rtos (car seed) 2 3)
                                                          " Y=" (rtos (cadr seed) 2 3)
                                                          ", ngoài vùng mặt cắt.")) )
-                                        ( (cp-out-here old-out outlay cbox)
+                                        ( (cp-out-here old-out seed)
                                           (setq nleft (1+ nleft)) )
                                         ( T
                                           (setq pick seed)
@@ -5209,6 +5414,8 @@
                   )
                 )
               )
+            )
+          )
             )
           )
         )
