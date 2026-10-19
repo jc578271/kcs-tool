@@ -3288,14 +3288,15 @@
   (princ "\ngui-stat-demo failed")
 )
 
-(defun gui-actions (/ lp rp pair save act0 act2 act3 act4)
+(defun gui-actions (/ lp rp pair save act0 act2 act3 act4 act5)
   (setq lp (chr 40))
   (setq rp (chr 41))
   (setq save (strcat lp "gui-save" rp))
   (setq act0 (strcat save lp "done_dialog 0" rp))
   (setq act2 (strcat save lp "done_dialog 2" rp))
   (setq act3 (strcat lp "gui-arm" rp lp "done_dialog 3" rp))
-  (setq act4 (strcat save lp "done_dialog 4" rp))
+  (setq act4 (strcat save lp "setq *GUI-PAGE* \"cpdg\"" rp lp "done_dialog 4" rp))
+  (setq act5 (strcat save lp "setq *GUI-PAGE* \"lt\"" rp lp "done_dialog 4" rp))
   (foreach pair *GUI-TICK*
     (action_tile (car pair) save)
   )
@@ -3303,6 +3304,7 @@
   (action_tile "scan" act2)
   (action_tile "lines" act3)
   (action_tile "tab_cpdg" act4)
+  (action_tile "tab_lt" act5)
 )
 
 (defun gui-fill (/ row pair)
@@ -3321,7 +3323,7 @@
   )
 )
 
-(defun gui-show (/ path id rc)
+(defun gui-show (/ path id rc dlg)
   (gui-seed)
   (setq path (gui-path))
   (if (null path)
@@ -3336,20 +3338,28 @@
           (princ "\nKhông mở được hộp thoại. H566 dừng.")
           0
         )
-        (if (not (new_dialog (if (= *GUI-PAGE* "cpdg") "cpdg_gui" "kcs_gui") id))
-          (progn
-            (unload_dialog id)
-            (princ "\nKhông mở được hộp thoại. H566 dừng.")
-            0
-          )
-          (progn
-            (if (= *GUI-PAGE* "cpdg")
-              (progn (cp-gui-fill) (cp-gui-actions))
-              (progn (gui-fill) (gui-actions))
+        (progn
+          (setq dlg (cond
+                      ( (= *GUI-PAGE* "cpdg") "cpdg_gui" )
+                      ( (= *GUI-PAGE* "lt") "lt_gui" )
+                      ( T "kcs_gui" )
+                    ))
+          (if (not (new_dialog dlg id))
+            (progn
+              (unload_dialog id)
+              (princ "\nKhông mở được hộp thoại. H566 dừng.")
+              0
             )
-            (setq rc (start_dialog))
-            (unload_dialog id)
-            rc
+            (progn
+              (cond
+                ( (= *GUI-PAGE* "cpdg") (cp-gui-fill) (cp-gui-actions) )
+                ( (= *GUI-PAGE* "lt") (lt-gui-fill) (lt-gui-actions) )
+                ( T (gui-fill) (gui-actions) )
+              )
+              (setq rc (start_dialog))
+              (unload_dialog id)
+              rc
+            )
           )
         )
       )
@@ -3532,22 +3542,23 @@
   (setq *CPDG-PICK* (if (and raw (/= raw "")) (atoi raw) nil))
 )
 
-(defun cp-gui-actions (/ lp rp act0 act2 act3 act4)
+(defun cp-gui-actions (/ lp rp act0 act2 act3 act4 act5)
   (setq lp (chr 40))
   (setq rp (chr 41))
   (setq act0 (strcat lp "done_dialog 0" rp))
   (setq act2 (strcat lp "done_dialog 2" rp))
   (setq act3 (strcat lp "cp-gui-arm" rp lp "done_dialog 3" rp))
-  (setq act4 (strcat lp "done_dialog 4" rp))
+  (setq act4 (strcat lp "setq *GUI-PAGE* \"pld\"" rp lp "done_dialog 4" rp))
+  (setq act5 (strcat lp "setq *GUI-PAGE* \"lt\"" rp lp "done_dialog 4" rp))
   (action_tile "close" act0)
   (action_tile "run" act2)
   (action_tile "tab_pld" act4)
+  (action_tile "tab_lt" act5)
   (action_tile "lines" act3)
 )
 
-;; cp-gui-pick-layer reads one sample and returns its layer, or nil after refusing it.
-(defun cp-gui-pick-layer (msg / sel ed lay)
-  (setq sel (entsel msg))
+;; cp-gui-lay-of accepts or refuses one existing selection and returns its layer.
+(defun cp-gui-lay-of (sel / ed lay)
   (if sel
     (progn
       (setq ed (entget (car sel)))
@@ -3565,6 +3576,12 @@
   )
 )
 
+;; cp-gui-pick-layer reads one sample and returns its layer, or nil after refusing it.
+(defun cp-gui-pick-layer (msg / sel)
+  (setq sel (entsel msg))
+  (cp-gui-lay-of sel)
+)
+
 ;; Double-click to register one source layer for that row.
 (defun cp-gui-bind (/ lab got)
   (setq lab (if (numberp *CPDG-PICK*) (nth *CPDG-PICK* (cp-gui-rows)) nil))
@@ -3580,6 +3597,92 @@
   )
 )
 
+;; The Ly Trinh page keeps its own registrations. It never touches *GUI-ROWS*
+;; or the CPDG stores. A text or dong value is exactly one layer.
+(defun lt-gui-seed ()
+  (setq *LT-TEXT* (cp-gui-names *LT-TEXT*))
+  (setq *LT-DONG* (cp-gui-names *LT-DONG*))
+  (if (and *LT-TEXT* (/= (length *LT-TEXT*) 1)) (setq *LT-TEXT* nil))
+  (if (and *LT-DONG* (/= (length *LT-DONG*) 1)) (setq *LT-DONG* nil))
+  (setq *LT-KL* (cp-gui-names *LT-KL*))
+  (setq *LT-PICK* nil)
+)
+
+(defun lt-gui-rows ()
+  (list "Lý trình" "Dóng TK" "KL")
+)
+
+(defun lt-gui-stat (lab)
+  (cond
+    ( (= lab "Lý trình") (cp-gui-join *LT-TEXT*) )
+    ( (= lab "Dóng TK") (cp-gui-join *LT-DONG*) )
+    ( (= lab "KL") (cp-gui-join *LT-KL*) )
+    ( T "" )
+  )
+)
+
+(defun lt-gui-fill (/ lab)
+  (start_list "lines" 3)
+  (foreach lab (lt-gui-rows)
+    (add_list lab)
+  )
+  (end_list)
+  (start_list "stat" 3)
+  (foreach lab (lt-gui-rows)
+    (add_list (lt-gui-stat lab))
+  )
+  (end_list)
+)
+
+(defun lt-gui-arm (/ raw)
+  (setq raw (get_tile "lines"))
+  (setq *LT-PICK* (if (and raw (/= raw "")) (atoi raw) nil))
+)
+
+(defun lt-gui-actions (/ lp rp act0 act2 act3 act4 act5)
+  (setq lp (chr 40))
+  (setq rp (chr 41))
+  (setq act0 (strcat lp "done_dialog 0" rp))
+  (setq act2 (strcat lp "done_dialog 2" rp))
+  (setq act3 (strcat lp "lt-gui-arm" rp lp "done_dialog 3" rp))
+  (setq act4 (strcat lp "setq *GUI-PAGE* \"pld\"" rp lp "done_dialog 4" rp))
+  (setq act5 (strcat lp "setq *GUI-PAGE* \"cpdg\"" rp lp "done_dialog 4" rp))
+  (action_tile "close" act0)
+  (action_tile "run" act2)
+  (action_tile "tab_pld" act4)
+  (action_tile "tab_cpdg" act5)
+  (action_tile "lines" act3)
+)
+
+;; Double-click registers one row. KL loops until Enter; a refused pick keeps
+;; looping, and a repeated layer name is not appended.
+(defun lt-gui-bind (/ lab got lay sel)
+  (setq lab (if (numberp *LT-PICK*) (nth *LT-PICK* (lt-gui-rows)) nil))
+  (cond
+    ( (not (member lab (list "Lý trình" "Dóng TK" "KL")))
+      (princ "\nChưa chọn tên. Danh sách giữ nguyên.") )
+    ( (= lab "Lý trình")
+      (setq *LT-TEXT* (cp-ask-lays "\nChọn một layer chữ lý trình: ")) )
+    ( (= lab "Dóng TK")
+      (setq *LT-DONG* (cp-ask-lays "\nChọn một layer dóng: ")) )
+    ( T
+      (setq got nil)
+      (while (setq sel (tb-pick "\nChọn một layer KL (Enter để xong): "))
+        (setq lay (cp-gui-lay-of sel))
+        (if (and lay (not (member lay got)))
+          (setq got (append got (list lay)))
+        )
+      )
+      (if got (setq *LT-KL* got)) )
+  )
+)
+
+;; The tab never scans and never prompts: it hands the three stores to the writer.
+(defun lt-gui-run ()
+  (cpg-export *LT-TEXT* *LT-DONG* *LT-KL*)
+  (princ)
+)
+
 (defun cp-gui-run ()
   (setq *CPDG-FROM* T)
   ;; Let CPDG's error handler restore undo, layers and system variables.
@@ -3590,7 +3693,8 @@
 (defun c:H566 (/ rc)
   (gui-seed)
   (cp-gui-seed)
-  (if (not (member *GUI-PAGE* (list "pld" "cpdg")))
+  (lt-gui-seed)
+  (if (not (member *GUI-PAGE* (list "pld" "cpdg" "lt")))
     (setq *GUI-PAGE* "pld")
   )
   (princ "\nNhấp đúp tên bên trái để đăng ký nét. Thêm quét kẻ các đường đang tick trong vùng vừa chọn.")
@@ -3598,9 +3702,14 @@
   (while (and rc (/= rc 0))
     (setq rc (gui-show))
     (cond
-      ((= rc 2) (if (= *GUI-PAGE* "cpdg") (cp-gui-run) (gui-add)))
-      ((= rc 3) (if (= *GUI-PAGE* "cpdg") (cp-gui-bind) (gui-bind)))
-      ((= rc 4) (setq *GUI-PAGE* (if (= *GUI-PAGE* "cpdg") "pld" "cpdg")))
+      ((= rc 2) (cond
+                  ((= *GUI-PAGE* "cpdg") (cp-gui-run))
+                  ((= *GUI-PAGE* "lt") (lt-gui-run))
+                  (T (gui-add))))
+      ((= rc 3) (cond
+                  ((= *GUI-PAGE* "cpdg") (cp-gui-bind))
+                  ((= *GUI-PAGE* "lt") (lt-gui-bind))
+                  (T (gui-bind))))
     )
   )
   (princ)
@@ -5426,23 +5535,30 @@
   out
 )
 
-;; c:CPDGX writes one CSV of station, both areas, real L, and both volumes.
-;; Read-only: it never edits or saves the drawing and never opens a template.
-(defun c:CPDGX ( / tlay dlay stop sel i en ed tx it txts txs drecs drows
-                  lay-ldx lay-tc recs obj a role lay areas notes texts
-                  dx m t best bgap ndrop nbad nskip nreg n1 n2 a1 a2 note
-                  rows keep prevr drops ins unit ulab warn seps decs sep dec
-                  path fp nrow head)
-
+;; cpg-export writes one CSV for one station layer, one dong layer, and a KL
+;; layer list. Read-only: it never edits or saves the drawing, never opens a
+;; template, and never writes a workbook.
+(defun cpg-export (tlay dlay klays / kl recs en ed lay obj a a1 dx m t best
+                   bgap nbad nskip ndrop nreg n1 r rows keep prevr drops ins
+                   unit ulab warn seps decs sep dec path fp nrow head notes it
+                   sel i j txts txs drecs drows areas cells iv0 ivs safe stop
+                   fields)
   (vl-load-com)
-  (setq lay-ldx "566_CPDG_LDXKC" lay-tc "566_CPDG_TC")
   (setq nbad 0 nskip 0 ndrop 0 nreg 0 nrow 0 stop nil)
-
-  (setq tlay (cp-ask-lays "\nChọn một layer chữ lý trình: "))
-  (if tlay (setq dlay (cp-ask-lays "\nChọn một layer dóng: ")))
+  ;; One entry per accepted KL layer, in pick order.
+  (setq kl nil)
+  (foreach lay klays
+    (if (and (= (type lay) 'STR) (/= lay "") (not (member lay kl)))
+      (setq kl (append kl (list lay)))
+    )
+  )
   (cond
-    ( (null tlay) (setq stop "\nChưa chọn layer chữ lý trình. CPDGX dừng, không ghi file.") )
-    ( (null dlay) (setq stop "\nChưa chọn layer dóng. CPDGX dừng, không ghi file.") )
+    ( (null tlay)
+      (setq stop "\nChưa chọn layer chữ lý trình. Tính dừng, không ghi file.") )
+    ( (null dlay)
+      (setq stop "\nChưa chọn layer dóng. Tính dừng, không ghi file.") )
+    ( (null kl)
+      (setq stop "\nChưa chọn layer KL. Tính dừng, không ghi file.") )
   )
 
   ;; Station text: TEXT and MTEXT only. An ATTRIB lives inside a block.
@@ -5454,10 +5570,9 @@
         (while (< i (sslength sel))
           (setq en (ssname sel i))
           (setq ed (entget en))
-          (setq tx (cdr (assoc 1 ed)))
           (setq it (vl-catch-all-apply 'bc-ent-box (list en)))
           (if (not (vl-catch-all-error-p it))
-            (setq txts (cons (list en (bc-mid it 0) tx) txts))
+            (setq txts (cons (list en (bc-mid it 0) (cdr (assoc 1 ed))) txts))
           )
           (setq i (1+ i))
         )
@@ -5465,7 +5580,7 @@
       (if (null txts)
         (setq stop (strcat "\nKhông thấy chữ lý trình trên layer đã chọn."
                            " Nếu lý trình nằm trong ATTRIB của block thì phải phá khối"
-                           " hoặc chọn layer chữ thật. CPDGX dừng, không ghi file."))
+                           " hoặc chọn layer chữ thật. Tính dừng, không ghi file."))
       )
     )
   )
@@ -5478,7 +5593,7 @@
       (cond
         ( (and sel (> (sslength sel) 0))
           (setq stop (strcat "\nLayer dóng có " (itoa (sslength sel))
-                             " XLINE/RAY, không có bao hữu hạn. CPDGX dừng, không ghi file.")) )
+                             " XLINE/RAY, không có bao hữu hạn. Tính dừng, không ghi file.")) )
         ( T
           (setq drows nil)
           (foreach it drecs
@@ -5490,19 +5605,19 @@
           (setq drows (vl-sort drows '<))
           (cond
             ( (null drows)
-              (setq stop "\nKhông thấy dóng hữu hạn trên layer đã chọn. CPDGX dừng, không ghi file.") )
+              (setq stop "\nKhông thấy dóng hữu hạn trên layer đã chọn. Tính dừng, không ghi file.") )
             ( (cpg-dup-x drows)
-              (setq stop "\nHai dóng trùng X. Không gán được mặt cắt. CPDGX dừng, không ghi file.") )
+              (setq stop "\nHai dóng trùng X. Không gán được mặt cắt. Tính dừng, không ghi file.") )
           )
         )
       )
     )
   )
 
-  ;; Sum every closed outline of one role that binds to the same dong.
+  ;; Sum every closed outline of each KL layer that binds to the same dong.
   (if (null stop)
     (progn
-      (setq recs (bc-records (list lay-ldx lay-tc)))
+      (setq recs (bc-records kl))
       (setq areas nil)
       (foreach it recs
         (setq en (car it))
@@ -5515,25 +5630,23 @@
         (if (and (tb-closed-p en) (numberp a) (> a 0.0))
           (progn
             (setq dx (cpg-near (bc-mid it 0) drows))
-            (setq role (cond
-                         ( (bc-lay-has lay (list lay-ldx)) "LDXKC" )
-                         ( (bc-lay-has lay (list lay-tc)) "TC" )
-                         ( T nil )))
-            (if role (setq areas (cons (list dx role a) areas)))
+            (if (bc-lay-has lay kl)
+              (setq areas (cons (list dx lay a) areas))
+            )
           )
         )
       )
       ;; REGION entities are not polylines; name them instead of summing them.
-      (setq sel (ssget "X" (list (cons 0 "REGION")
-                                 (cons 8 (bc-lay-str (list lay-ldx lay-tc))))))
+      (setq sel (ssget "X" (list (cons 0 "REGION") (cons 8 (bc-lay-str kl)))))
       (setq nreg (if sel (sslength sel) 0))
       (if (> nreg 0)
         (princ (strcat "\nBỏ qua " (itoa nreg)
-                       " REGION trên hai layer kết quả; không cộng vào diện tích."))
+                       " REGION trên các layer KL; không cộng vào diện tích."))
       )
     )
   )
 
+  ;; One row per dong: the nearest station text, then each layer's (area count).
   (if (null stop)
     (progn
       (setq txs nil)
@@ -5541,13 +5654,13 @@
         (setq m (cpg-station-m (caddr t)))
         (if m
           (setq txs (cons (list (cpg-near (cadr t) drows)
-                         (cpg-flat (caddr t)) (cadr t) m) txs))
+                                (cpg-flat (caddr t)) (cadr t) m) txs))
           (setq nbad (1+ nbad))
         )
       )
       (setq rows nil)
       (foreach dx drows
-        (setq best nil bgap nil n1 0 n2 0 a1 nil a2 nil drops nil)
+        (setq best nil bgap nil drops nil)
         (foreach t txs
           (if (= (car t) dx)
             (progn
@@ -5567,124 +5680,217 @@
         )
         (foreach d drops
           (princ (strcat "\nBỏ chữ lý trình thừa trên dóng: " d)))
-        (foreach it areas
-          (if (equal (car it) dx 1e-9)
-            (if (= (cadr it) "LDXKC")
-              (setq a1 (if a1 (+ a1 (caddr it)) (caddr it)) n1 (1+ n1))
-              (setq a2 (if a2 (+ a2 (caddr it)) (caddr it)) n2 (1+ n2))
-            )
-          )
-        )
         (cond
           ( (null best) (setq nskip (1+ nskip)) )
           ( T
-            (setq note "")
-            (cond
-              ( (null a1) (setq note "no LDXKC") )
-              ( (> n1 1) (setq note (strcat "LDXKC " (itoa n1))) )
+            (setq cells nil)
+            (foreach lay kl
+              (setq a1 nil n1 0)
+              (foreach it areas
+                (if (and (equal (car it) dx 1e-9) (bc-lay-has (cadr it) (list lay)))
+                  (setq a1 (if a1 (+ a1 (caddr it)) (caddr it)) n1 (1+ n1))
+                )
+              )
+              (setq cells (append cells (list (list a1 n1))))
             )
-            (cond
-              ( (null a2)
-                (setq note (if (= note "") "no TC" (strcat note "; no TC"))) )
-              ( (> n2 1)
-                (setq note (if (= note "")
-                             (strcat "TC " (itoa n2))
-                             (strcat note "; TC " (itoa n2)))) )
-            )
-            (setq rows (cons (list (cadddr best) a1 a2 note dx (cadr best)) rows))
+            (setq rows (cons (list (cadddr best) (cadr best) dx cells) rows))
           )
         )
       )
+      ;; Row order is fixed before any interval call.
       (setq rows (vl-sort rows
                     '(lambda (a b)
                        (if (= (car a) (car b))
-                         (< (nth 4 a) (nth 4 b))
+                         (< (nth 2 a) (nth 2 b))
                          (< (car a) (car b))))))
       (setq keep nil prevr nil)
       (foreach r rows
         (if (and prevr (= (car r) (car prevr)))
           (princ (strcat "\nHai dóng cùng lý trình " (cpg-fixed (car r) 3 ".")
-                         " (X " (cpg-fixed (nth 4 prevr) 3 ".")
-                         " và X " (cpg-fixed (nth 4 r) 3 ".")
+                         " (X " (cpg-fixed (nth 2 prevr) 3 ".")
+                         " và X " (cpg-fixed (nth 2 r) 3 ".")
                          "); giữ dóng X nhỏ hơn, bỏ dòng kia."))
           (setq keep (cons r keep))
         )
         (setq prevr r)
       )
       (setq rows (reverse keep))
+    )
+  )
 
+  ;; INSUNITS labels the areas; one interval call per KL layer.
+  (if (null stop)
+    (progn
       (setq ins (getvar "INSUNITS"))
       (setq unit (cpg-to-m2 1.0 ins))
       (setq ulab (cadr unit) warn (caddr unit))
-      (setq notes nil texts nil)
-      (foreach r rows
-        (setq notes (cons (cadddr r) notes))
-        (setq texts (cons (nth 5 r) texts))
-      )
-      (setq notes (reverse notes) texts (reverse texts))
-      (setq keep nil)
-      (foreach r rows
-        (setq a1 (if (cadr r) (car (cpg-to-m2 (cadr r) ins)) nil))
-        (setq a2 (if (caddr r) (car (cpg-to-m2 (caddr r) ins)) nil))
-        (setq keep (cons (list (car r) a1 a2) keep))
-      )
-      (setq rows (cpg-intervals (reverse keep)))
-      (setq keep nil)
-      (foreach r rows
-        (setq keep (cons (append r (list (car notes) (car texts))) keep))
-        (setq notes (cdr notes) texts (cdr texts))
-      )
-      (setq rows (reverse keep))
-
-      (if (and warn (= ins 0)) (princ "\nINSUNITS = 0, giả định mét."))
-      (if (= ulab "raw")
-        (progn
-          (princ (strcat "\nINSUNITS không phải mm, cm, hay mét."
-                         " Diện tích và khối lượng ghi theo đơn vị bản vẽ."))
-          (setq head (list "Ly trinh" "Ly trinh (m)" "DT LDXKC" "DT TC"
-                           "L (m)" "KL LDXKC" "KL TC" "Ghi chu"))
+      (setq ivs nil j 0)
+      (foreach lay kl
+        (setq cells nil)
+        (foreach r rows
+          (setq a (car (nth j (nth 3 r))))
+          (setq cells (cons (list (car r) (if a (car (cpg-to-m2 a ins)) nil)) cells))
         )
-        (setq head (list "Ly trinh" "Ly trinh (m)" "DT LDXKC (m2)" "DT TC (m2)"
-                         "L (m)" "KL LDXKC (m3)" "KL TC (m3)" "Ghi chu"))
+        (setq ivs (append ivs (list (cpg-intervals (reverse cells)))))
+        (setq j (1+ j))
       )
+    )
+  )
 
+  ;; The header follows INSUNITS; the raw case omits squared and cubed units.
+  (if (null stop)
+    (progn
+      (cond
+        ( (= ulab "raw")
+          (progn
+            (princ (strcat "\nINSUNITS không phải mm, cm, hay mét."
+                           " Diện tích và khối lượng ghi theo đơn vị bản vẽ."))
+            (setq head (list "Ly trinh" "Ly trinh (m)"))
+            (foreach lay kl
+              (setq head (append head (list (strcat "DT " lay))))
+            )
+            (setq head (append head (list "L (m)")))
+            (foreach lay kl
+              (setq head (append head (list (strcat "KL " lay))))
+            )
+            (setq head (append head (list "Ghi chu")))
+          )
+        )
+        ( T
+          (setq head (list "Ly trinh" "Ly trinh (m)"))
+          (foreach lay kl
+            (setq head (append head (list (strcat "DT " lay " (m2)"))))
+          )
+          (setq head (append head (list "L (m)")))
+          (foreach lay kl
+            (setq head (append head (list (strcat "KL " lay " (m3)"))))
+          )
+          (setq head (append head (list "Ghi chu")))
+        )
+      )
+      (if (and warn (= ins 0)) (princ "\nINSUNITS = 0, giả định mét."))
+    )
+  )
+
+  ;; A layer name crosses into the file: refuse the separator, a quote, a
+  ;; newline, or a leading formula character before the file dialog opens.
+  (if (null stop)
+    (progn
       (setq decs (vl-registry-read "HKEY_CURRENT_USER\\Control Panel\\International" "sDecimal"))
       (setq seps (vl-registry-read "HKEY_CURRENT_USER\\Control Panel\\International" "sList"))
       (setq dec (if (and (= (type decs) 'STR) (/= decs "")) decs "."))
       (setq sep (if (and (= (type seps) 'STR) (/= seps "") (/= seps dec)) seps ","))
-
-      (setq path (getfiled "Xuất CSV CPDG" "" "csv" 1))
-      (setq fp (if path (open path "w") nil))
-      (cond
-        ( (null fp)
-          (princ "\nChưa chọn đường dẫn hoặc không mở được file. CPDGX dừng, không ghi file.") )
-        ( T
-          (write-line (strcat "sep=" sep) fp)
-          (write-line (cpg-csv head sep) fp)
-          (foreach r rows
-            (write-line
-              (cpg-csv
-                (list
-                  (nth 7 r)
-                  (cpg-cell (car r) 3 dec)
-                  (cpg-cell (cadr r) 3 dec)
-                  (cpg-cell (caddr r) 3 dec)
-                  (cpg-cell (cadddr r) 3 dec)
-                  (cpg-cell (nth 4 r) 6 dec)
-                  (cpg-cell (nth 5 r) 6 dec)
-                  (nth 6 r))
-                sep)
-              fp)
-            (setq nrow (1+ nrow))
+      (setq safe T)
+      (foreach lay kl
+        (if (null (cpg-safe-lay lay sep))
+          (progn
+            (princ (strcat "\nLayer " lay " có dấu phân cách, dấu nháy, xuống dòng,"
+                           " hoặc ký tự công thức ở đầu. Tính dừng, không ghi file."))
+            (setq safe nil)
           )
-          (close fp)
-          (princ (strcat "\nCPDGX đã ghi " (itoa nrow) " mặt cắt vào " path
-                         ", bỏ " (itoa nskip) " dóng không có chữ, "
-                         (itoa nbad) " chữ không đọc được lý trình, "
-                         (itoa ndrop) " chữ thừa trên một dóng."))
+        )
+      )
+      (if safe
+        (progn
+          (setq path (getfiled "Xuất CSV Ly Trinh" "" "csv" 1))
+          (setq fp (if path (open path "w") nil))
+          (cond
+            ( (null fp)
+              (princ "\nChưa chọn đường dẫn hoặc không mở được file. Tính dừng, không ghi file.") )
+            ( T
+              (write-line (strcat "sep=" sep) fp)
+              (write-line (cpg-csv head sep) fp)
+              (setq i 0)
+              (foreach r rows
+                (setq cells (nth 3 r))
+                (setq fields (list (nth 1 r) (cpg-cell (car r) 3 dec)))
+                (setq j 0)
+                (foreach lay kl
+                  (setq a (car (nth j cells)))
+                  (setq fields (append fields
+                                 (list (cpg-cell
+                                         (if a (car (cpg-to-m2 a ins)) nil)
+                                         3 dec))))
+                  (setq j (1+ j))
+                )
+                (setq iv0 (nth i (nth 0 ivs)))
+                (setq fields (append fields
+                               (list (cpg-cell (nth 3 iv0) 3 dec))))
+                (setq j 0)
+                (foreach lay kl
+                  (setq fields (append fields
+                                 (list (cpg-cell (nth 4 (nth i (nth j ivs))) 6 dec))))
+                  (setq j (1+ j))
+                )
+                (setq notes "")
+                (setq j 0)
+                (foreach lay kl
+                  (setq a (car (nth j cells)))
+                  (setq n1 (cadr (nth j cells)))
+                  (cond
+                    ( (null a)
+                      (setq notes (if (= notes "")
+                                    (strcat "no " lay)
+                                    (strcat notes ";no " lay))) )
+                    ( (> n1 1)
+                      (setq notes (if (= notes "")
+                                    (strcat lay " " (itoa n1))
+                                    (strcat notes ";" lay " " (itoa n1)))) )
+                  )
+                  (setq j (1+ j))
+                )
+                (setq fields (append fields (list notes)))
+                (write-line (cpg-csv fields sep) fp)
+                (setq nrow (1+ nrow))
+                (setq i (1+ i))
+              )
+              (close fp)
+              (princ (strcat "\nTính đã ghi " (itoa nrow) " mặt cắt vào " path
+                             ", bỏ " (itoa nskip) " dóng không có chữ, "
+                             (itoa nbad) " chữ không đọc được lý trình, "
+                             (itoa ndrop) " chữ thừa trên một dóng, "
+                             (itoa nreg) " REGION."))
+            )
+          )
         )
       )
     )
+  )
+  (princ)
+)
+
+;; cpg-safe-lay refuses a layer name that would break the CSV header or the
+;; command line: the separator, a quote, a newline, or a leading formula char.
+(defun cpg-safe-lay (lay sep / cs)
+  (if (= (type lay) 'STR)
+    (progn
+      (setq cs (vl-string->list lay))
+      (cond
+        ( (or (null cs)
+              (= (car cs) 61) (= (car cs) 43)
+              (= (car cs) 45) (= (car cs) 64))
+          nil )
+        ( (or (cpg-at lay sep) (cpg-at lay (vl-list->string (list 34))))
+          nil )
+        ( (member 10 cs) nil )
+        ( (member 13 cs) nil )
+        ( T lay )
+      )
+    )
+  )
+)
+
+;; c:CPDGX prompts for the station text layer and the dong layer, then exports
+;; the two CPDG result layers. The tab passes its own KL list to cpg-export.
+(defun c:CPDGX ( / tlay dlay stop)
+  (setq tlay (cp-ask-lays "\nChọn một layer chữ lý trình: "))
+  (if tlay (setq dlay (cp-ask-lays "\nChọn một layer dóng: ")))
+  (cond
+    ( (null tlay) (setq stop "\nChưa chọn layer chữ lý trình. CPDGX dừng, không ghi file.") )
+    ( (null dlay) (setq stop "\nChưa chọn layer dóng. CPDGX dừng, không ghi file.") )
+  )
+  (if (null stop)
+    (cpg-export tlay dlay (list "566_CPDG_LDXKC" "566_CPDG_TC"))
   )
   (princ)
 )
