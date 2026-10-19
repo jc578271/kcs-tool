@@ -894,21 +894,22 @@ def main() -> None:
     assert 'key = "tab_lt"' in KCS_GUI_BASELINE, "the baseline carries the new button"
 
     lt_rows = body("lt-gui-rows")
-    for lab in ("Lý trình", "Dóng TK", "KL"):
+    for lab in ("Lý trình", "Dóng TK", "KL", "Tim tuyến", "Bán kính"):
         assert f'"{lab}"' in lt_rows, lab
     assert lt_rows.index('"Lý trình"') < lt_rows.index('"Dóng TK"') < lt_rows.index('"KL"')
+    assert lt_rows.index('"KL"') < lt_rows.index('"Tim tuyến"') < lt_rows.index('"Bán kính"')
 
     lt_bind = body("lt-gui-bind")
     assert lt_bind.count("(cp-ask-lays ") == 2, "one pick each for Lý trình and Dóng TK"
     assert "(tb-pick " in lt_bind and "while" in lt_bind, "KL loops until Enter"
+    assert "(entsel " in lt_bind and '"CIRCLE"' in lt_bind and "(getpoint " in lt_bind, (
+        "the list picks the circle, then a point measured from its center"
+    )
     assert "while" not in ask, "one layer pick"
 
     lt_run = body("lt-gui-run")
-    assert "(cpg-export " in lt_run
-    assert "(entsel " in lt_run and '"CIRCLE"' in lt_run and "(getdist " in lt_run, (
-        "Tính scans around a centerline circle"
-    )
-    for absent in ("c:CPDG", "cp-ask-lays"):
+    assert "(cpg-export " in lt_run and "*LT-CEN*" in lt_run and "*LT-RAD*" in lt_run
+    for absent in ("c:CPDG", "cp-ask-lays", "(entsel ", "(getdist ", "(getpoint "):
         assert absent not in lt_run, absent
 
     gui_act = body("gui-actions")

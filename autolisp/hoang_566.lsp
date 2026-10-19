@@ -3438,7 +3438,7 @@
 )
 
 (defun lt-gui-rows ()
-  (list "Lý trình" "Dóng TK" "KL")
+  (list "Lý trình" "Dóng TK" "KL" "Tim tuyến" "Bán kính")
 )
 
 (defun lt-gui-stat (lab)
@@ -3446,6 +3446,8 @@
     ( (= lab "Lý trình") (cp-gui-join *LT-TEXT*) )
     ( (= lab "Dóng TK") (cp-gui-join *LT-DONG*) )
     ( (= lab "KL") (cp-gui-join *LT-KL*) )
+    ( (= lab "Tim tuyến") (if *LT-CEN* "đã chọn" "") )
+    ( (= lab "Bán kính") (if (numberp *LT-RAD*) (rtos *LT-RAD* 2 3) "") )
     ( T "" )
   )
 )
@@ -3483,15 +3485,38 @@
 
 ;; Double-click registers one row. KL loops until Enter; a refused pick keeps
 ;; looping, and a repeated layer name is not appended.
-(defun lt-gui-bind (/ lab got lay sel)
+(defun lt-gui-bind (/ lab got lay sel ed pt)
   (setq lab (if (numberp *LT-PICK*) (nth *LT-PICK* (lt-gui-rows)) nil))
   (cond
-    ( (not (member lab (list "Lý trình" "Dóng TK" "KL")))
+    ( (not (member lab (list "Lý trình" "Dóng TK" "KL" "Tim tuyến" "Bán kính")))
       (princ "\nChưa chọn tên. Danh sách giữ nguyên.") )
     ( (= lab "Lý trình")
       (setq *LT-TEXT* (cp-ask-lays "\nChọn một layer chữ lý trình: ")) )
     ( (= lab "Dóng TK")
       (setq *LT-DONG* (cp-ask-lays "\nChọn một layer dóng: ")) )
+    ( (= lab "Tim tuyến")
+      (setq sel (entsel "\nChọn tim tuyến (hình tròn): "))
+      (cond
+        ( (null sel) (princ "\nChưa chọn tim tuyến.") )
+        ( T
+          (setq ed (entget (car sel)))
+          (if (/= (cdr (assoc 0 ed)) "CIRCLE")
+            (princ "\nKhông phải hình tròn.")
+            (setq *LT-CEN* (trans (cdr (assoc 10 ed)) (car sel) 0))
+          )
+        )
+      ) )
+    ( (= lab "Bán kính")
+      (if (null *LT-CEN*)
+        (princ "\nChưa chọn tim tuyến.")
+        (progn
+          (setq pt (getpoint (trans *LT-CEN* 0 1) "\nBấm một điểm để lấy bán kính: "))
+          (if pt
+            (setq *LT-RAD* (distance *LT-CEN* (trans pt 1 0)))
+            (princ "\nChưa bấm điểm.")
+          )
+        )
+      ) )
     ( T
       (setq got nil)
       (while (setq sel (tb-pick "\nChọn một layer KL (Enter để xong): "))
@@ -3504,9 +3529,9 @@
   )
 )
 
-;; Tính asks for the centerline circle and a radius, then writes the CSV
-;; for objects inside that disk.
-(defun lt-gui-run (/ sel ed cen own rad box)
+;; Tính uses the circle and radius already picked on the Ly Trinh page.
+(defun lt-gui-run (/ cen rad box)
+  (setq cen *LT-CEN* rad *LT-RAD*)
   (cond
     ( (null *LT-TEXT*)
       (princ "\nChưa chọn layer chữ lý trình. Tính dừng, không ghi file.") )
@@ -3514,34 +3539,12 @@
       (princ "\nChưa chọn layer dóng. Tính dừng, không ghi file.") )
     ( (null *LT-KL*)
       (princ "\nChưa chọn layer KL. Tính dừng, không ghi file.") )
+    ( (or (null cen) (not (numberp rad)) (<= rad 0.0))
+      (princ "\nChưa chọn tim tuyến và bán kính. Tính dừng, không ghi file.") )
     ( T
-      (setq sel (entsel "\nChọn tim tuyến (hình tròn): "))
-      (cond
-        ( (null sel)
-          (princ "\nChưa chọn tim tuyến. Tính dừng, không ghi file.") )
-        ( T
-          (setq ed (entget (car sel)))
-          (if (/= (cdr (assoc 0 ed)) "CIRCLE")
-            (princ "\nKhông phải hình tròn. Tính dừng, không ghi file.")
-            (progn
-              (setq cen (trans (cdr (assoc 10 ed)) (car sel) 0))
-              (setq own (cdr (assoc 40 ed)))
-              (setq rad (getdist (trans cen 0 1)
-                          (strcat "\nBán kính quét <"
-                                  (if (numberp own) (rtos own 2 3) "")
-                                  ">: ")))
-              (if (null rad) (setq rad own))
-              (if (or (null rad) (<= rad 0.0))
-                (princ "\nChưa có bán kính. Tính dừng, không ghi file.")
-                (progn
-                  (setq box (list (list (- (car cen) rad) (- (cadr cen) rad))
-                                  (list (+ (car cen) rad) (+ (cadr cen) rad))))
-                  (cpg-export *LT-TEXT* *LT-DONG* *LT-KL* box cen rad)
-                )
-              )
-            )
-          ) )
-      ) )
+      (setq box (list (list (- (car cen) rad) (- (cadr cen) rad))
+                      (list (+ (car cen) rad) (+ (cadr cen) rad))))
+      (cpg-export *LT-TEXT* *LT-DONG* *LT-KL* box cen rad) )
   )
   (princ)
 )
