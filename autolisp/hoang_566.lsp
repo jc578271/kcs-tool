@@ -5918,23 +5918,19 @@
     )
   )
 
-  ;; The header follows INSUNITS; the raw case omits squared and cubed units.
+  ;; Header is stations, one m2 column per KL layer, L, and notes. No m3.
   (if (null stop)
     (progn
       (cond
         ( (= ulab "raw")
           (progn
             (princ (strcat "\nINSUNITS không phải mm, cm, hay mét."
-                           " Diện tích và khối lượng ghi theo đơn vị bản vẽ."))
+                           " Diện tích ghi theo đơn vị bản vẽ."))
             (setq head (list "Ly trinh" "Ly trinh (m)"))
             (foreach lay kl
               (setq head (append head (list (strcat "DT " lay))))
             )
-            (setq head (append head (list "L (m)")))
-            (foreach lay kl
-              (setq head (append head (list (strcat "KL " lay))))
-            )
-            (setq head (append head (list "Ghi chu")))
+            (setq head (append head (list "L (m)" "Ghi chu")))
           )
         )
         ( T
@@ -5942,11 +5938,7 @@
           (foreach lay kl
             (setq head (append head (list (strcat "DT " lay " (m2)"))))
           )
-          (setq head (append head (list "L (m)")))
-          (foreach lay kl
-            (setq head (append head (list (strcat "KL " lay " (m3)"))))
-          )
-          (setq head (append head (list "Ghi chu")))
+          (setq head (append head (list "L (m)" "Ghi chu")))
         )
       )
       (if (and warn (= ins 0)) (princ "\nINSUNITS = 0, giả định mét."))
@@ -5997,12 +5989,6 @@
                 (setq iv0 (nth i (nth 0 ivs)))
                 (setq fields (append fields
                                (list (cpg-cell (nth 3 iv0) 3 dec))))
-                (setq j 0)
-                (foreach lay kl
-                  (setq fields (append fields
-                                 (list (cpg-cell (nth 4 (nth i (nth j ivs))) 6 dec))))
-                  (setq j (1+ j))
-                )
                 (setq notes "")
                 (setq j 0)
                 (foreach lay kl
