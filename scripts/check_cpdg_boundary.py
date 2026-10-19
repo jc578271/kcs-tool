@@ -829,10 +829,10 @@ def main() -> None:
     assert call("cpg-disk", ["a", 11.0, 0.0, 12.0, 1.0], [0.0, 0.0], 10.0) is False
     assert call("cpg-disk", ["a", 9.0, 0.0, 12.0, 1.0], [0.0, 0.0], 10.0) is True
     assert call("cpg-disk", ["a", 11.0, 0.0, 12.0, 1.0], [0.0, 0.0], None) is True
-    cens = call("cpg-cens", [0.5, 20.5], [[0.0, 5.0], [20.0, 8.0]])
+    cens = call("cpg-cens", [[0.5, 9.0], [20.5, 3.0]], [0.0, 20.0])
     hit = call("cpg-tim-near", [1.0, 0.0], cens)
-    assert abs(hit[0] - 0.5) < 1e-6 and abs(hit[1] - 5.0) < 1e-6, hit
-    assert call("cpg-cens", None, [[0.0, 5.0]]) is None
+    assert abs(hit[0] - 0.0) < 1e-6 and abs(hit[1] - 9.0) < 1e-6, hit
+    assert call("cpg-cens", None, [0.0]) is None
     assert call("cpg-tim-near", [1.0, 0.0], [[0.0, 0.0], [20.0, 0.0]])[0] == 0.0
     assert call("cpg-x-hit", ["a", 8.0, 0.0, 14.0, 1.0], 0.0, 12.0) is True
     assert call("cpg-x-hit", ["a", 11.0, 0.0, 12.0, 1.0], 0.0, 10.0) is False
@@ -913,7 +913,7 @@ def main() -> None:
     assert "(tb-pick " in lt_bind and "while" in lt_bind, "KL loops until Enter"
     assert "*LT-TIM*" not in lt_bind and "cpg-cens" in lt_bind
     assert "(entsel " not in lt_bind and "(getpoint " in lt_bind, (
-        "the radius is a click measured from (text X, dóng Y)"
+        "the radius is a click measured from (dóng X, text Y)"
     )
     assert "while" not in ask, "one layer pick"
 

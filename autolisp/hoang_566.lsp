@@ -3484,7 +3484,7 @@
 
 ;; Double-click registers one row. KL loops until Enter; a refused pick keeps
 ;; looping, and a repeated layer name is not appended.
-(defun lt-gui-bind (/ lab got lay sel pt xs it dx dy dpts pts best i)
+(defun lt-gui-bind (/ lab got lay sel pt xs it dx dxs pts best i)
   (setq lab (if (numberp *LT-PICK*) (nth *LT-PICK* (lt-gui-rows)) nil))
   (cond
     ( (not (member lab (list "Lý trình" "Dóng TK" "KL" "Bán kính")))
@@ -3498,26 +3498,24 @@
         ( (null *LT-TEXT*) (princ "\nChưa chọn layer chữ lý trình.") )
         ( (null *LT-DONG*) (princ "\nChưa chọn layer dóng.") )
         ( T
-          (setq xs nil dpts nil i 0)
+          (setq xs nil dxs nil i 0)
           (setq sel (ssget "X" (list (cons 0 "TEXT,MTEXT") (cons 8 (bc-lay-str *LT-TEXT*)))))
           (if sel
             (while (< i (sslength sel))
               (setq it (vl-catch-all-apply 'bc-ent-box (list (ssname sel i))))
               (if (not (vl-catch-all-error-p it))
-                (setq xs (cons (bc-mid it 0) xs))
+                (setq xs (cons (list (bc-mid it 0) (bc-mid it 1)) xs))
               )
               (setq i (1+ i))
             )
           )
           (foreach it (bc-records *LT-DONG*)
             (setq dx (vl-catch-all-apply 'bc-mid (list it 0)))
-            (setq dy (vl-catch-all-apply 'bc-mid (list it 1)))
-            (if (and (not (vl-catch-all-error-p dx)) (not (vl-catch-all-error-p dy))
-                     (numberp dx) (numberp dy))
-              (setq dpts (cons (list dx dy) dpts))
+            (if (and (not (vl-catch-all-error-p dx)) (numberp dx))
+              (setq dxs (cons dx dxs))
             )
           )
-          (setq pts (cpg-cens xs dpts))
+          (setq pts (cpg-cens xs dxs))
           (setq pt (if pts (getpoint "\nBấm một điểm để lấy bán kính: ") nil))
           (setq best (if pt (cpg-tim-near (trans pt 1 0) pts) nil))
           (if best
@@ -5636,25 +5634,14 @@
   )
 )
 
-;; cpg-cens is one point per station text: X of the text, Y of the nearest dóng.
-(defun cpg-cens (txs dpts / out x dxs dx dy v)
-  (setq dxs nil)
-  (foreach v dpts
-    (if (and v (numberp (car v)))
-      (setq dxs (cons (car v) dxs))
-    )
-  )
-  (foreach x txs
-    (if (numberp x)
+;; cpg-cens is one point per station text: X of the nearest dóng, Y of the text.
+(defun cpg-cens (txs dxs / out tx dx)
+  (foreach tx txs
+    (if (and tx (numberp (car tx)) (numberp (cadr tx)))
       (progn
-        (setq dx (cpg-near x dxs) dy nil)
-        (foreach v dpts
-          (if (and (numberp dx) (numberp (car v)) (<= (abs (- (car v) dx)) 1e-6))
-            (setq dy (cadr v))
-          )
-        )
-        (if (numberp dy)
-          (setq out (cons (list x dy) out))
+        (setq dx (cpg-near (car tx) dxs))
+        (if (numberp dx)
+          (setq out (cons (list dx (cadr tx)) out))
         )
       )
     )
@@ -5686,16 +5673,16 @@
 )
 
 (defun cpg-disk-demo (/ pts hit)
-  (setq pts (cpg-cens (list 0.5 20.5) (list (list 0.0 5.0) (list 20.0 8.0))))
+  (setq pts (cpg-cens (list (list 0.5 9.0) (list 20.5 3.0)) (list 0.0 20.0)))
   (setq hit (cpg-tim-near (list 1.0 0.0) pts))
   (if (or (not (cpg-disk (list "a" -1.0 -1.0 1.0 1.0) (list 0.0 0.0) 10.0))
           (cpg-disk (list "a" 11.0 0.0 12.0 1.0) (list 0.0 0.0) 10.0)
           (not (cpg-disk (list "a" 11.0 0.0 12.0 1.0) (list 0.0 0.0) nil))
           (not (cpg-disk (list "a" 9.0 0.0 12.0 1.0) (list 0.0 0.0) 10.0))
-          (cpg-cens nil (list (list 0.0 5.0)))
+          (cpg-cens nil (list 0.0))
           (null hit)
-          (not (equal (car hit) 0.5 1e-6))
-          (not (equal (cadr hit) 5.0 1e-6))
+          (not (equal (car hit) 0.0 1e-6))
+          (not (equal (cadr hit) 9.0 1e-6))
           (not (cpg-x-hit (list "a" 8.0 0.0 14.0 1.0) 0.0 12.0))
           (cpg-x-hit (list "a" 11.0 0.0 12.0 1.0) 0.0 10.0)
           (cpg-x-hit (list "a" 8.0 0.0 14.0 1.0) 0.0 nil))
