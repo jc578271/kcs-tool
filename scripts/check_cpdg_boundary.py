@@ -785,6 +785,7 @@ def main() -> None:
         "cpg-flat",
         "cpg-station-m",
         "cpg-near",
+        "cpg-bind",
         "cpg-dup-x",
         "cpg-aea",
         "cpg-fixed",
@@ -816,6 +817,13 @@ def main() -> None:
 
     assert call("cpg-near", 10, [0, 12]) == 12
     assert call("cpg-near", 5, [0, 10]) == 0
+    for name in ("bc-mid", "cp-cen", "cp-u-pt", "cp-u-cell", "cp-cell-tim"):
+        helpers[name] = read_form(body(name))
+    side = ["o", 8.0, 1.0, 14.0, 3.0]
+    section = [[["w", -8.0, 0.0, 12.0, 5.0]]]
+    assert call("cpg-near", 11.0, [0.0, 20.0]) == 20.0
+    assert call("cpg-bind", side, [0.0, 20.0], section) == 0.0, "a side outline stays on its section"
+    assert call("cpg-bind", side, [0.0, 20.0], None) == 20.0
     assert truth(call("cpg-dup-x", [0.0, 1e-6]))
     assert not truth(call("cpg-dup-x", [0.0, 1e-4]))
 

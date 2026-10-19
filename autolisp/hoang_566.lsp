@@ -5567,6 +5567,47 @@
   best
 )
 
+;; cpg-bind keeps every outline of one section on that section's dóng.
+;; The center of a side LDXKC can sit closer to the next dóng than to its own.
+(defun cpg-bind (it drows cells / cell tx)
+  (setq cell (if (and cells drows) (cp-u-cell it cells) nil))
+  (setq tx (if cell (cp-cell-tim cell drows) nil))
+  (if (numberp tx) tx (if drows (cpg-near (bc-mid it 0) drows) nil))
+)
+
+(defun cpg-bind-demo (/ it cells)
+  (setq it (list "o" 8.0 1.0 14.0 3.0))
+  (setq cells (list (list (list "w" -8.0 0.0 12.0 5.0))))
+  (if (or (not (equal (cpg-near 11.0 (list 0.0 20.0)) 20.0 1e-6))
+          (not (equal (cpg-bind it (list 0.0 20.0) cells) 0.0 1e-6))
+          (not (equal (cpg-bind it (list 0.0 20.0) nil) 20.0 1e-6)))
+    (princ "\ncpg-bind-demo failed")
+  )
+)
+
+(if (vl-catch-all-error-p (vl-catch-all-apply 'cpg-bind-demo nil))
+  (princ "\ncpg-bind-demo failed")
+)
+
+;; cpg-sects is the section cells in the scan window, without result outlines.
+;; tlay may be one layer name or a one-item list. A failed gather binds by center.
+(defun cpg-sects (box tlay / gbox got one)
+  (setq gbox box)
+  (if (null gbox)
+    (setq gbox (list (list (car (getvar "EXTMIN")) (cadr (getvar "EXTMIN")))
+                     (list (car (getvar "EXTMAX")) (cadr (getvar "EXTMAX"))))))
+  )
+  (setq one (if (= (type tlay) 'STR) tlay (if (and tlay (= (type (car tlay)) 'STR)) (car tlay) nil)))
+  (setq got (vl-catch-all-apply 'bc-gather (list gbox nil)))
+  (if (vl-catch-all-error-p got)
+    nil
+    (progn
+      (setq got (vl-catch-all-apply 'cp-wall-drop (list (cadr got) one)))
+      (if (vl-catch-all-error-p got) nil (bc-cells got))
+    )
+  )
+)
+
 ;; cpg-dup-x is T when two adjacent dong X values are the same within 1e-6.
 (defun cpg-dup-x (xs / prev hit)
   (foreach v xs
@@ -5681,7 +5722,7 @@
                    bgap nbad nskip ndrop nreg n1 r rows keep prevr drops ins
                    unit ulab warn seps decs sep dec path fp nrow head notes it
                    sel i j txts txs drecs drows areas cells iv0 ivs safe stop
-                   fields)
+                   fields sects)
   (vl-load-com)
   (setq nbad 0 nskip 0 ndrop 0 nreg 0 nrow 0 stop nil)
   ;; One entry per accepted KL layer, in pick order.
@@ -5796,6 +5837,7 @@
     (progn
       (setq recs (bc-records kl))
       (setq areas nil)
+      (setq sects (cpg-sects box tlay))
       (foreach it recs
         (if (or (null box) (bc-meet it box))
           (progn
@@ -5808,7 +5850,7 @@
             (if (vl-catch-all-error-p a) (setq a nil))
             (if (and (tb-closed-p en) (numberp a) (> a 0.0))
               (progn
-                (setq dx (cpg-near (bc-mid it 0) drows))
+                (setq dx (cpg-bind it drows sects))
                 (if (bc-lay-has lay kl)
                   (setq areas (cons (list dx lay a) areas))
                 )
