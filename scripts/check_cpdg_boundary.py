@@ -453,7 +453,7 @@ def main() -> None:
     ask = body("cp-ask-lays")
     assert "(cp-gui-pick-layer msg)" in ask and "while" not in ask, "one layer pick"
     h566 = body("c:H566")
-    assert '(member *GUI-PAGE* (list "pld" "cpdg"))' in h566, "reopen the last tab"
+    assert '(member *GUI-PAGE* (list "pld" "cpdg" "lt"))' in h566, "member page lt"
     for gone in (
         "cp-tim-pick",
         "cp-bo-pick",
@@ -736,37 +736,13 @@ def main() -> None:
     ok, direct, applied = run_cp_cmd(["_.U"], True, in_err=True)
     assert truth(ok) and not direct and applied == [("command-s", ["_.U"])]
 
-    # ---- CPDGX: read-only CSV export of the two outlines with stations. ----
+    # ---- CPDGX: two prompts, then the shared read-only CSV export. ----
     cpdgx = body("c:CPDGX")
     raw_x = cpdgx
     code_x = strip_lisp(cpdgx)
     assert raw_x.count("(cp-ask-lays ") == 2, "CPDGX asks for two layers"
-    for token in (
-        "bc-lay-str",
-        "bc-records",
-        '"566_CPDG_LDXKC"',
-        '"566_CPDG_TC"',
-        "tb-closed-p",
-        "vlax-curve-getArea",
-        "vl-load-com",
-        "bc-ent-box",
-        "bc-mid",
-        '(getvar "INSUNITS")',
-        '(vl-registry-read "HKEY_CURRENT_USER\\\\Control Panel\\\\International" "sList")',
-        '(vl-registry-read "HKEY_CURRENT_USER\\\\Control Panel\\\\International" "sDecimal")',
-        "getfiled",
-        "(open ",
-        "(write-line ",
-        "(close ",
-        '"sep="',
-        "XLINE",
-        "RAY",
-        "trùng X",
-    ):
-        assert token in raw_x, token
-    # Row order is fixed before the interval step that applies the AEA formula.
-    assert "vl-sort" in raw_x and "cpg-intervals" in raw_x, "sorted rows feed the intervals"
-    assert raw_x.index("vl-sort") < raw_x.index("cpg-intervals"), "sort before intervals"
+    assert '"566_CPDG_LDXKC"' in raw_x and '"566_CPDG_TC"' in raw_x
+    assert "(cpg-export " in raw_x, "CPDGX passes its default result layers"
     assert "cpg-aea" in code, "the AEA volume step stays defined"
     for absent in (
         "entmod",
@@ -779,6 +755,9 @@ def main() -> None:
         "UNDO",
         "SAVE",
         "QSAVE",
+        "xlsx",
+        "xlsm",
+        "python",
     ):
         assert absent not in code_x, absent
 
@@ -794,6 +773,7 @@ def main() -> None:
         "cpg-to-m2",
         "cpg-cell",
         "cpg-csv",
+        "cpg-safe-lay",
     ):
         assert name in cpg_names, f"missing defun: {name}"
     for name in cpg_names:
@@ -834,6 +814,17 @@ def main() -> None:
     near(rows[1][4], 143)
     assert rows[1][5] is None, "a missing TC area must stay nil, not zero"
 
+    # A single KL slice: the pair interval still applies, and the unused volume stays nil.
+    rows = call("cpg-intervals", [[30087, 10, None], [30100, 12, None]])
+    assert len(rows) == 2
+    near(rows[1][3], 13)
+    near(rows[1][4], 143)
+    assert rows[1][5] is None, "the unused KL volume must stay nil"
+
+    assert call("cpg-safe-lay", "566_CPDG_TC", ",") == "566_CPDG_TC"
+    for bad in ("TC,K", 'a"b', "a\nb", "=x", "+x", "-x", "@x", ""):
+        assert call("cpg-safe-lay", bad, ",") is None, bad
+
     area, unit, warn = call("cpg-to-m2", 2e6, 4)
     near(area, 2)
     assert unit == "m2" and warn is None
@@ -853,13 +844,106 @@ def main() -> None:
     assert call("cpg-csv", ["Km30+763,93", "1.5"], ",") == '"Km30+763,93",1.5'
     assert call("cpg-csv", ['a"b'], ",") == '"a""b"'
 
+    # ---- Ly Trinh tab: third page token, dialog, and the KL-list export. ----
+    assert '(setq *GUI-PAGE* (if (= *GUI-PAGE* "cpdg") "pld" "cpdg"))' not in h566, (
+        "the tile stores the page; no two-way flip"
+    )
+    assert "lt-gui-seed" in h566
+
+    assert 'key = "tab_lt"' in dcl_text and "lt_gui : dialog {" in dcl_text
+    gui_part, lt_part = dcl_text.split("lt_gui : dialog {", 1)
+    cpdlg_part = gui_part[len(KCS_GUI_BASELINE) :]
+    assert cpdlg_part.count('label = "Quét";') == 1, "CPDG keeps one Quét label"
+    assert 'label = "Tính";' in lt_part, "the Ly Trinh run button says Tính"
+    assert 'key = "tab_lt";' in lt_part, "the Ly Trinh dialog keeps its own tab"
+    lt_tab = lt_part[lt_part.index('key = "tab_lt";') :][:120]
+    assert "is_enabled = false;" in lt_tab, "the current tab is disabled"
+    assert dcl_text.count("is_enabled = false;") == 3, "one disabled tab per dialog"
+    assert 'key = "tab_lt"' in KCS_GUI_BASELINE, "the baseline carries the new button"
+
+    lt_rows = body("lt-gui-rows")
+    for lab in ("Lý trình", "Dóng TK", "KL"):
+        assert f'"{lab}"' in lt_rows, lab
+    assert lt_rows.index('"Lý trình"') < lt_rows.index('"Dóng TK"') < lt_rows.index('"KL"')
+
+    lt_bind = body("lt-gui-bind")
+    assert lt_bind.count("(cp-ask-lays ") == 2, "one pick each for Lý trình and Dóng TK"
+    assert "(tb-pick " in lt_bind and "while" in lt_bind, "KL loops until Enter"
+    assert "while" not in ask, "one layer pick"
+
+    lt_run = body("lt-gui-run")
+    assert "(cpg-export " in lt_run
+    for absent in ("c:CPDG", "cp-ask-lays", "getpoint"):
+        assert absent not in lt_run, absent
+
+    gui_act = body("gui-actions")
+    cp_act = body("cp-gui-actions")
+    lt_act = body("lt-gui-actions")
+    for act in (gui_act, cp_act, lt_act):
+        assert "(setq *GUI-PAGE*" in act, "each tab stores its page"
+    assert '\\"cpdg\\"' in gui_act and '\\"lt\\"' in gui_act
+    assert '\\"pld\\"' in cp_act and '\\"lt\\"' in cp_act
+    assert '\\"pld\\"' in lt_act and '\\"cpdg\\"' in lt_act
+    assert "lt_gui" in body("gui-show")
+
+    export = body("cpg-export")
+    code_e = strip_lisp(export)
+    assert export.count("(cp-ask-lays ") == 0, "the export never asks again"
+    for token in (
+        "bc-lay-str",
+        "bc-records",
+        "(bc-lay-str kl",
+        "(bc-records kl",
+        "tb-closed-p",
+        "vlax-curve-getArea",
+        "vl-load-com",
+        "bc-ent-box",
+        "bc-mid",
+        "cpg-near",
+        '(getvar "INSUNITS")',
+        '(vl-registry-read "HKEY_CURRENT_USER\\\\Control Panel\\\\International" "sList")',
+        '(vl-registry-read "HKEY_CURRENT_USER\\\\Control Panel\\\\International" "sDecimal")',
+        "getfiled",
+        "(open ",
+        "(write-line ",
+        "(close ",
+        '"sep="',
+        "XLINE",
+        "RAY",
+        "trùng X",
+        "cpg-safe-lay",
+    ):
+        assert token in export, token
+    # Row order is fixed before the interval step that applies the AEA formula.
+    assert "vl-sort" in export and "cpg-intervals" in export, "sorted rows feed the intervals"
+    assert export.index("vl-sort") < export.index("cpg-intervals"), "sort before intervals"
+    assert export.index("cpg-safe-lay") < export.index("getfiled"), "safe names precede the file"
+    for absent in (
+        "entmod",
+        "entdel",
+        "entmake",
+        "(command ",
+        "vla-delete",
+        "vla-put-",
+        "distance",
+        "UNDO",
+        "SAVE",
+        "QSAVE",
+        "xlsx",
+        "xlsm",
+        "python",
+    ):
+        assert absent not in code_e, absent
+
     print(
         "PASS: CPDG seeds each open U center on its own LDXKC or TC layers;"
         " exact layer filter, one source gather, pre-run output snapshot;"
         " wall exclusions; owned, changed, closed group required for U;"
         " source curves untouched; WCS pick/zoom conversion;"
         " CPDGX reads dóng X and closed outlines and writes a read-only CSV;"
-        " station grammar, X binding, AEA intervals, units, locale separators"
+        " station grammar, X binding, AEA intervals, units, locale separators;"
+        " the Ly Trinh tab writes one CSV for a picked KL list, and every KL"
+        " layer keeps its own blank-or-area and interval volume"
     )
     print(
         "OFFLINE ONLY: bounded helper evaluation with host stubs; AutoCAD was not run,"
