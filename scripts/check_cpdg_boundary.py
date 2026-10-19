@@ -786,6 +786,7 @@ def main() -> None:
         "cpg-station-m",
         "cpg-near",
         "cpg-bind",
+        "cpg-disk",
         "cpg-dup-x",
         "cpg-aea",
         "cpg-fixed",
@@ -824,6 +825,10 @@ def main() -> None:
     assert call("cpg-near", 11.0, [0.0, 20.0]) == 20.0
     assert call("cpg-bind", side, [0.0, 20.0], section) == 0.0, "a side outline stays on its section"
     assert call("cpg-bind", side, [0.0, 20.0], None) == 20.0
+    assert call("cpg-disk", ["a", -1.0, -1.0, 1.0, 1.0], [0.0, 0.0], 10.0) is True
+    assert call("cpg-disk", ["a", 11.0, 0.0, 12.0, 1.0], [0.0, 0.0], 10.0) is False
+    assert call("cpg-disk", ["a", 9.0, 0.0, 12.0, 1.0], [0.0, 0.0], 10.0) is True
+    assert call("cpg-disk", ["a", 11.0, 0.0, 12.0, 1.0], [0.0, 0.0], None) is True
     assert truth(call("cpg-dup-x", [0.0, 1e-6]))
     assert not truth(call("cpg-dup-x", [0.0, 1e-4]))
 
@@ -900,7 +905,9 @@ def main() -> None:
 
     lt_run = body("lt-gui-run")
     assert "(cpg-export " in lt_run
-    assert "(getpoint " in lt_run and "(getcorner " in lt_run, "Tính asks for a scan window"
+    assert "(entsel " in lt_run and '"CIRCLE"' in lt_run and "(getdist " in lt_run, (
+        "Tính scans around a centerline circle"
+    )
     for absent in ("c:CPDG", "cp-ask-lays"):
         assert absent not in lt_run, absent
 
