@@ -829,6 +829,9 @@ def main() -> None:
     assert call("cpg-disk", ["a", 11.0, 0.0, 12.0, 1.0], [0.0, 0.0], 10.0) is False
     assert call("cpg-disk", ["a", 9.0, 0.0, 12.0, 1.0], [0.0, 0.0], 10.0) is True
     assert call("cpg-disk", ["a", 11.0, 0.0, 12.0, 1.0], [0.0, 0.0], None) is True
+    assert call("cpg-at-tim", ["a", 8.0, 0.0, 14.0, 1.0], 0.0, [5.0, 0.0], 12.0) is True
+    assert call("cpg-at-tim", ["a", 11.0, 0.0, 12.0, 1.0], 0.0, [5.0, 0.0], 10.0) is False
+    assert call("cpg-at-tim", ["a", 11.0, 0.0, 12.0, 1.0], 0.0, [5.0, 0.0], None) is True
     assert truth(call("cpg-dup-x", [0.0, 1e-6]))
     assert not truth(call("cpg-dup-x", [0.0, 1e-4]))
 
@@ -909,7 +912,8 @@ def main() -> None:
 
     lt_run = body("lt-gui-run")
     assert "(cpg-export " in lt_run and "*LT-CEN*" in lt_run and "*LT-RAD*" in lt_run
-    for absent in ("c:CPDG", "cp-ask-lays", "(entsel ", "(getdist ", "(getpoint "):
+    assert "(getpoint " in lt_run and "(getcorner " in lt_run, "Tính still scans a zone"
+    for absent in ("c:CPDG", "cp-ask-lays", "(entsel ", "(getdist "):
         assert absent not in lt_run, absent
 
     gui_act = body("gui-actions")

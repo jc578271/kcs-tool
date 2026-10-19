@@ -3529,9 +3529,9 @@
   )
 )
 
-;; Tính uses the circle and radius already picked on the Ly Trinh page.
-(defun lt-gui-run (/ cen rad box)
-  (setq cen *LT-CEN* rad *LT-RAD*)
+;; Tính asks for one zone window. The circle radius only decides which
+;; objects belong to each lý trình; it is not the KL scan.
+(defun lt-gui-run (/ p1 p2 box)
   (cond
     ( (null *LT-TEXT*)
       (princ "\nChưa chọn layer chữ lý trình. Tính dừng, không ghi file.") )
@@ -3539,12 +3539,24 @@
       (princ "\nChưa chọn layer dóng. Tính dừng, không ghi file.") )
     ( (null *LT-KL*)
       (princ "\nChưa chọn layer KL. Tính dừng, không ghi file.") )
-    ( (or (null cen) (not (numberp rad)) (<= rad 0.0))
-      (princ "\nChưa chọn tim tuyến và bán kính. Tính dừng, không ghi file.") )
     ( T
-      (setq box (list (list (- (car cen) rad) (- (cadr cen) rad))
-                      (list (+ (car cen) rad) (+ (cadr cen) rad))))
-      (cpg-export *LT-TEXT* *LT-DONG* *LT-KL* box cen rad) )
+      (setq p1 (getpoint "\nGóc thứ nhất của vùng quét: "))
+      (cond
+        ( (null p1)
+          (princ "\nChưa chọn vùng. Tính dừng, không ghi file.") )
+        ( T
+          (setq p2 (getcorner p1 "\nGóc còn lại: "))
+          (if (null p2)
+            (princ "\nChưa chọn góc thứ hai. Tính dừng, không ghi file.")
+            (progn
+              (setq p1 (trans p1 1 0) p2 (trans p2 1 0))
+              (setq box
+                (list (list (min (car p1) (car p2)) (min (cadr p1) (cadr p2)))
+                      (list (max (car p1) (car p2)) (max (cadr p1) (cadr p2)))))
+              (cpg-export *LT-TEXT* *LT-DONG* *LT-KL* box *LT-CEN* *LT-RAD*)
+            )
+          ) )
+      ) )
   )
   (princ)
 )
@@ -5618,15 +5630,23 @@
   )
 )
 
-(defun cpg-hit (it box cen rad)
-  (and (or (null box) (bc-meet it box)) (cpg-disk it cen rad))
+;; cpg-at-tim is T when the outline meets this lý trình's tim disk.
+;; No radius means every outline in the zone still counts.
+(defun cpg-at-tim (it dx cen rad)
+  (if (or (null cen) (not (numberp rad)) (<= rad 0.0) (not (numberp dx)))
+    T
+    (cpg-disk it (list dx (cadr cen)) rad)
+  )
 )
 
 (defun cpg-disk-demo ()
   (if (or (not (cpg-disk (list "a" -1.0 -1.0 1.0 1.0) (list 0.0 0.0) 10.0))
           (cpg-disk (list "a" 11.0 0.0 12.0 1.0) (list 0.0 0.0) 10.0)
           (not (cpg-disk (list "a" 11.0 0.0 12.0 1.0) (list 0.0 0.0) nil))
-          (not (cpg-disk (list "a" 9.0 0.0 12.0 1.0) (list 0.0 0.0) 10.0)))
+          (not (cpg-disk (list "a" 9.0 0.0 12.0 1.0) (list 0.0 0.0) 10.0))
+          (not (cpg-at-tim (list "a" 8.0 0.0 14.0 1.0) 0.0 (list 5.0 0.0) 12.0))
+          (cpg-at-tim (list "a" 11.0 0.0 12.0 1.0) 0.0 (list 5.0 0.0) 10.0)
+          (not (cpg-at-tim (list "a" 11.0 0.0 12.0 1.0) 0.0 (list 5.0 0.0) nil)))
     (princ "\ncpg-disk-demo failed")
   )
 )
@@ -5637,7 +5657,7 @@
 
 ;; cpg-sects is the section cells in the scan window, without result outlines.
 ;; tlay may be one layer name or a one-item list. A failed gather binds by center.
-(defun cpg-sects (box tlay cen rad / gbox got one keep it)
+(defun cpg-sects (box tlay / gbox got one)
   (setq gbox box)
   (if (null gbox)
     (setq gbox (list (list (car (getvar "EXTMIN")) (cadr (getvar "EXTMIN")))
@@ -5649,14 +5669,7 @@
     nil
     (progn
       (setq got (vl-catch-all-apply 'cp-wall-drop (list (cadr got) one)))
-      (if (vl-catch-all-error-p got)
-        nil
-        (progn
-          (setq keep nil)
-          (foreach it got
-            (if (cpg-disk it cen rad) (setq keep (cons it keep))))
-          (bc-cells (reverse keep))
-        ))
+      (if (vl-catch-all-error-p got) nil (bc-cells got))
     )
   )
 )
@@ -5807,7 +5820,7 @@
           (if (not (vl-catch-all-error-p it))
             (progn
               (setq n1 (1+ n1))
-              (if (cpg-hit it box cen rad)
+              (if (or (null box) (bc-meet it box))
                 (setq txts (cons (list en (bc-mid it 0) (cdr (assoc 1 ed))) txts))
               )
             )
@@ -5837,7 +5850,7 @@
           (setq i 0 j 0)
           (while (< i (sslength sel))
             (setq it (vl-catch-all-apply 'bc-ent-box (list (ssname sel i))))
-            (if (and (not (vl-catch-all-error-p it)) (cpg-hit it box cen rad))
+            (if (and (not (vl-catch-all-error-p it)) (bc-meet it box))
               (setq j (1+ j))
             )
             (setq i (1+ i))
@@ -5852,7 +5865,7 @@
         ( T
           (setq drows nil)
           (foreach it drecs
-            (if (cpg-hit it box cen rad)
+            (if (or (null box) (bc-meet it box))
               (progn
                 (setq dx (vl-catch-all-apply 'bc-mid (list it 0)))
                 (if (not (vl-catch-all-error-p dx))
@@ -5890,9 +5903,9 @@
     (progn
       (setq recs (bc-records kl))
       (setq areas nil)
-      (setq sects (cpg-sects box tlay cen rad))
+      (setq sects (cpg-sects box tlay))
       (foreach it recs
-        (if (cpg-hit it box cen rad)
+        (if (or (null box) (bc-meet it box))
           (progn
             (setq en (car it))
             (setq lay (cdr (assoc 8 (entget en))))
@@ -5904,7 +5917,7 @@
             (if (and (tb-closed-p en) (numberp a) (> a 0.0))
               (progn
                 (setq dx (cpg-bind it drows sects))
-                (if (bc-lay-has lay kl)
+                (if (and (bc-lay-has lay kl) (cpg-at-tim it dx cen rad))
                   (setq areas (cons (list dx lay a) areas))
                 )
               )
