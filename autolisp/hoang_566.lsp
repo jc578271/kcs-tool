@@ -5597,6 +5597,19 @@
   best
 )
 
+;; cpg-own is the nearest dóng when x sits between the first and last scanned dóng.
+;; A KL box below the window still counts; one outside the station row does not.
+(defun cpg-own (x xs / lo hi)
+  (if (and (numberp x) xs (numberp (car xs)))
+    (progn
+      (setq lo (car xs) hi (car (reverse xs)))
+      (if (and (<= lo x) (<= x hi))
+        (cpg-near x xs)
+      )
+    )
+  )
+)
+
 ;; cpg-bind keeps every outline of one section on that section's dóng.
 ;; The center of a side LDXKC can sit closer to the next dóng than to its own.
 (defun cpg-bind (it drows cells / cell tx)
@@ -5683,6 +5696,10 @@
           (null hit)
           (not (equal (car hit) 0.0 1e-6))
           (not (equal (cadr hit) 9.0 1e-6))
+          (not (equal (cpg-own 11.0 (list 0.0 20.0)) 20.0 1e-6))
+          (not (equal (cpg-own 5.0 (list 0.0 20.0)) 0.0 1e-6))
+          (cpg-own -1.0 (list 0.0 20.0))
+          (cpg-own 21.0 (list 0.0 20.0))
           (not (cpg-x-hit (list "a" 8.0 0.0 14.0 1.0) 0.0 12.0))
           (cpg-x-hit (list "a" 11.0 0.0 12.0 1.0) 0.0 10.0)
           (cpg-x-hit (list "a" 8.0 0.0 14.0 1.0) 0.0 nil))
@@ -5937,14 +5954,14 @@
     )
   )
 
-  ;; Sum every closed outline of each KL layer that binds to the same dong.
+  ;; Sum closed KL outlines on a scanned dóng. The box may miss the window.
   (if (null stop)
     (progn
       (setq recs (bc-records kl))
       (setq areas nil)
       (setq sects (cpg-sects box tlay))
       (foreach it recs
-        (if (or (null box) (bc-meet it box) (cpg-x-hit it (cpg-near (bc-mid it 0) drows) rad))
+        (if (or (null box) (bc-meet it box) (cpg-own (bc-mid it 0) drows))
           (progn
             (setq en (car it))
             (setq lay (cdr (assoc 8 (entget en))))

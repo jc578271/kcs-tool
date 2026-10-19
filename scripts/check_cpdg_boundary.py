@@ -834,6 +834,10 @@ def main() -> None:
     assert abs(hit[0] - 0.0) < 1e-6 and abs(hit[1] - 9.0) < 1e-6, hit
     assert call("cpg-cens", None, [0.0]) is None
     assert call("cpg-tim-near", [1.0, 0.0], [[0.0, 0.0], [20.0, 0.0]])[0] == 0.0
+    assert call("cpg-own", 11.0, [0.0, 20.0]) == 20.0
+    assert call("cpg-own", 5.0, [0.0, 20.0]) == 0.0
+    assert call("cpg-own", -1.0, [0.0, 20.0]) is None
+    assert call("cpg-own", 21.0, [0.0, 20.0]) is None
     assert call("cpg-x-hit", ["a", 8.0, 0.0, 14.0, 1.0], 0.0, 12.0) is True
     assert call("cpg-x-hit", ["a", 11.0, 0.0, 12.0, 1.0], 0.0, 10.0) is False
     assert call("cpg-x-hit", ["a", 8.0, 0.0, 14.0, 1.0], 0.0, None) is None
