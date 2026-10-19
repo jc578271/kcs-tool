@@ -22,7 +22,7 @@
       }
       : list_box {
         key = "lines";
-        width = 54;
+        width = 18;
         height = 10;
       }
     }
@@ -32,7 +32,7 @@
       }
       : list_box {
         key = "stat";
-        width = 36;
+        width = 22;
         height = 10;
       }
     }
@@ -45,11 +45,6 @@
       : toggle {
         key = "bienk98";
         label = "biên k98";
-        value = "0";
-      }
-      : toggle {
-        key = "duongcu";
-        label = "đường cũ";
         value = "0";
       }
       : toggle {
