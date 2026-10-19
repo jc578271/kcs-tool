@@ -3529,8 +3529,7 @@
   )
 )
 
-;; Tính asks for one zone window. The circle radius only decides which
-;; objects belong to each lý trình; it is not the KL scan.
+;; Tính asks for one zone window. Tim and radius never filter the KL areas.
 (defun lt-gui-run (/ p1 p2 box)
   (cond
     ( (null *LT-TEXT*)
@@ -3553,7 +3552,7 @@
               (setq box
                 (list (list (min (car p1) (car p2)) (min (cadr p1) (cadr p2)))
                       (list (max (car p1) (car p2)) (max (cadr p1) (cadr p2)))))
-              (cpg-export *LT-TEXT* *LT-DONG* *LT-KL* box *LT-TIM* *LT-RAD*)
+              (cpg-export *LT-TEXT* *LT-DONG* *LT-KL* box)
             )
           ) )
       ) )
@@ -5845,11 +5844,11 @@
 ;; cpg-export writes one CSV for one station layer, one dong layer, and a KL
 ;; layer list. Read-only: it never edits or saves the drawing, never opens a
 ;; template, and never writes a workbook.
-(defun cpg-export (tlay dlay klays box tim rad / kl recs en ed lay obj a a1 dx m tx best
+(defun cpg-export (tlay dlay klays box / kl recs en ed lay obj a a1 dx m tx best
                    bgap nbad nskip ndrop nreg n1 r rows keep prevr drops ins
                    unit ulab warn seps decs sep dec path fp nrow head notes it
                    sel i j txts txs drecs drows areas cells iv0 ivs safe stop
-                   fields sects pts)
+                   fields sects)
   (vl-load-com)
   (setq nbad 0 nskip 0 ndrop 0 nreg 0 nrow 0 stop nil)
   ;; One entry per accepted KL layer, in pick order.
@@ -5965,10 +5964,6 @@
       (setq recs (bc-records kl))
       (setq areas nil)
       (setq sects (cpg-sects box tlay))
-      (setq pts (cpg-tims tim drows))
-      (if (and tim (numberp rad) (> rad 0.0) (null pts))
-        (princ "\nKhông thấy hình tròn nào có X trùng dóng TK. Bán kính không lọc.")
-      )
       (foreach it recs
         (if (or (null box) (bc-meet it box))
           (progn
@@ -5982,7 +5977,7 @@
             (if (and (tb-closed-p en) (numberp a) (> a 0.0))
               (progn
                 (setq dx (cpg-bind it drows sects))
-                (if (and (bc-lay-has lay kl) (cpg-at-tim it dx pts rad))
+                (if (bc-lay-has lay kl)
                   (setq areas (cons (list dx lay a) areas))
                 )
               )
@@ -6196,7 +6191,7 @@
     ( (null dlay) (setq stop "\nChưa chọn layer dóng. CPDGX dừng, không ghi file.") )
   )
   (if (null stop)
-    (cpg-export tlay dlay (list "566_CPDG_LDXKC" "566_CPDG_TC") nil nil nil)
+    (cpg-export tlay dlay (list "566_CPDG_LDXKC" "566_CPDG_TC") nil)
   )
   (princ)
 )

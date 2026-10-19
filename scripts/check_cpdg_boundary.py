@@ -914,8 +914,8 @@ def main() -> None:
     assert "while" not in ask, "one layer pick"
 
     lt_run = body("lt-gui-run")
-    assert "(cpg-export " in lt_run and "*LT-TIM*" in lt_run and "*LT-RAD*" in lt_run
-    assert "*LT-CEN*" not in lt_run
+    assert "(cpg-export " in lt_run
+    assert "*LT-TIM*" not in lt_run and "*LT-RAD*" not in lt_run and "*LT-CEN*" not in lt_run
     assert "(getpoint " in lt_run and "(getcorner " in lt_run, "Tính still scans a zone"
     for absent in ("c:CPDG", "cp-ask-lays", "(entsel ", "(getdist "):
         assert absent not in lt_run, absent
