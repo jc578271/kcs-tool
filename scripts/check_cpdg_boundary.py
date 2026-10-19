@@ -348,6 +348,9 @@ def main() -> None:
         "bc-union",
         "bc-area",
         "bc-cover",
+        "bc-grow",
+        "bc-meet",
+        "cp-u-near",
         "cp-gui-names",
         "cp-gui-seed",
         "cp-gui-rows",
@@ -389,7 +392,10 @@ def main() -> None:
     assert "(bc-gather box nil)" in cpdg
     assert cpdg.count("ssget") == 0, "no circle selection on the active path"
     assert '(ssget "X"' not in cpdg
-    assert "(cp-wall-drop (car gather) nil)" in cpdg
+    # car drops anything wider than 85% of the window, including the section
+    # itself when the window is drawn around it. Cells must see those curves.
+    assert "(cp-wall-drop (cadr gather) nil)" in cpdg
+    assert "(cp-wall-drop (car gather)" not in cpdg
     assert cpdg.index("(cp-wall-drop ") < cpdg.index("(bc-cells ")
     assert "(bc-cells recs)" in cpdg
     assert "(cp-out-recs " in cpdg, "pre-run output snapshot"
@@ -399,7 +405,9 @@ def main() -> None:
     assert cpdg.index("(foreach role roles") < cpdg.index("(cp-out-here ")
     assert "(cp-role-items box lays (cadr gather))" in cpdg
     assert "(cp-u-pt it)" in cpdg
+    assert "(list outlay seed it)" in cpdg
     assert "(bc-cover seed cells)" in cpdg
+    assert "(cp-u-near it recs)" in cpdg
     assert "(cp-bo-one pick bset outlay)" in cpdg
     assert "(cp-bo-set grp)" in cpdg and "(cp-bo-set grp cbox" not in cpdg
     assert "(cp-ask-lays " in cpdg
@@ -576,6 +584,17 @@ def main() -> None:
     assert not truth(invoke("bc-cover", [marker, cells], env, helpers))
     cover = invoke("bc-cover", [seed, cells], env, helpers)
     assert cover and cover[0] is sec_cell, "the bo seed selects the section cell"
+    # A U wider than the median stroke is dropped from the cells, so its center
+    # lies in the gap. The U box must still collect the walls it touches.
+    wide = ["U", 0.0, 0.0, 20.0, 4.0]
+    left = ["L", 0.0, 0.0, 2.0, 4.0]
+    right = ["R", 18.0, 0.0, 20.0, 4.0]
+    far = ["F", 100.0, 0.0, 101.0, 1.0]
+    gap = [10.0, 2.0, 0.0]
+    assert not truth(invoke("bc-cover", [gap, [[left], [right]]], env, helpers))
+    near = invoke("cp-u-near", [wide, [left, right, far]], env, helpers)
+    assert left in near and right in near and far not in near, near
+    assert truth(invoke("bc-in", [gap, invoke("bc-union", [near], env, helpers)], env, helpers))
 
     triples = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
     names = ["LDX", "TC"]
@@ -873,7 +892,8 @@ def main() -> None:
 
     lt_run = body("lt-gui-run")
     assert "(cpg-export " in lt_run
-    for absent in ("c:CPDG", "cp-ask-lays", "getpoint"):
+    assert "(getpoint " in lt_run and "(getcorner " in lt_run, "Tính asks for a scan window"
+    for absent in ("c:CPDG", "cp-ask-lays"):
         assert absent not in lt_run, absent
 
     gui_act = body("gui-actions")
@@ -915,6 +935,9 @@ def main() -> None:
     ):
         assert token in export, token
     # Row order is fixed before the interval step that applies the AEA formula.
+    assert "bc-meet" in export, "a scan window keeps only what it meets"
+    assert "(if stop (princ stop))" in export, "a refused export must say why"
+    assert "(foreach t " not in export and " m t " not in export, "T cannot be a local"
     assert "vl-sort" in export and "cpg-intervals" in export, "sorted rows feed the intervals"
     assert export.index("vl-sort") < export.index("cpg-intervals"), "sort before intervals"
     assert export.index("cpg-safe-lay") < export.index("getfiled"), "safe names precede the file"

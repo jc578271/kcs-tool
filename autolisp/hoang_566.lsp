@@ -2132,6 +2132,24 @@
   (if hit (cons hit src) nil)
 )
 
+;; cp-u-near is the U's own box plus every wall that touches it.
+;; bc-cells drops a U wider than the median stroke, then the center sits in
+;; the gap and bc-cover misses. The U box is that section.
+(defun cp-u-near (it recs / ub cell w)
+  (if (and (listp it) (numberp (nth 1 it)) (numberp (nth 2 it))
+           (numberp (nth 3 it)) (numberp (nth 4 it)))
+    (progn
+      (setq ub (bc-grow (list (list (nth 1 it) (nth 2 it))
+                              (list (nth 3 it) (nth 4 it))) 1.0))
+      (setq cell (list it))
+      (foreach w recs
+        (if (and w (bc-meet w ub)) (setq cell (cons w cell)))
+      )
+      cell
+    )
+  )
+)
+
 ;; bc-map puts pt at the same fraction inside dst as it has inside src.
 (defun bc-map (pt src dst / sx sy dx dy rx ry)
   (setq sx (- (car (cadr src)) (car (car src))))
@@ -3677,9 +3695,34 @@
   )
 )
 
-;; The tab never scans and never prompts: it hands the three stores to the writer.
-(defun lt-gui-run ()
-  (cpg-export *LT-TEXT* *LT-DONG* *LT-KL*)
+;; Tính asks for one window, then writes the CSV for objects inside it.
+(defun lt-gui-run (/ p1 p2 box)
+  (cond
+    ( (null *LT-TEXT*)
+      (princ "\nChưa chọn layer chữ lý trình. Tính dừng, không ghi file.") )
+    ( (null *LT-DONG*)
+      (princ "\nChưa chọn layer dóng. Tính dừng, không ghi file.") )
+    ( (null *LT-KL*)
+      (princ "\nChưa chọn layer KL. Tính dừng, không ghi file.") )
+    ( T
+      (setq p1 (getpoint "\nGóc thứ nhất của vùng quét: "))
+      (cond
+        ( (null p1)
+          (princ "\nChưa chọn vùng. Tính dừng, không ghi file.") )
+        ( T
+          (setq p2 (getcorner p1 "\nGóc còn lại: "))
+          (if (null p2)
+            (princ "\nChưa chọn góc thứ hai. Tính dừng, không ghi file.")
+            (progn
+              (setq p1 (trans p1 1 0) p2 (trans p2 1 0))
+              (setq box
+                (list (list (min (car p1) (car p2)) (min (cadr p1) (cadr p2)))
+                      (list (max (car p1) (car p2)) (max (cadr p1) (cadr p2)))))
+              (cpg-export *LT-TEXT* *LT-DONG* *LT-KL* box)
+            )
+          ) )
+      ) )
+  )
   (princ)
 )
 
@@ -5092,7 +5135,9 @@
             (progn
               (cp-stage "đọc nét mặt cắt")
               (setq gather (bc-gather box nil))
-              (setq recs (cp-wall-drop (car gather) nil))
+              ;; cadr keeps a line as wide as the window. car drops it as a frame,
+              ;; then no cell covers the U and every seed is skipped.
+              (setq recs (cp-wall-drop (cadr gather) nil))
               (setq cells (bc-cells recs))
               (setq old-out (cp-out-recs (cadr gather)))
               (cp-stage "đọc U")
@@ -5101,7 +5146,7 @@
                 (setq outlay (car role) lays (cadr role))
                 (foreach it (cp-role-items box lays (cadr gather))
                   (if (setq seed (cp-u-pt it))
-                    (setq jobs (cons (list outlay seed) jobs))
+                    (setq jobs (cons (list outlay seed it) jobs))
                   )
                 )
               )
@@ -5162,8 +5207,14 @@
                             (progn
                               (setq njob (1+ njob))
                               (cp-stage (strcat "điểm " (itoa njob) "/" (itoa njobs)))
-                              (setq outlay (car job) seed (cadr job))
+                              (setq outlay (car job) seed (cadr job) it (caddr job))
                                   (setq cov (if seed (bc-cover seed cells) nil))
+                                  (if (and (null cov) it)
+                                    (progn
+                                      (setq cell (cp-u-near it recs))
+                                      (if cell (setq cov (cons cell (bc-union cell))))
+                                    )
+                                  )
                                   (cond
                                     ( (null seed)
                                       (setq nmiss (1+ nmiss)) )
@@ -5538,7 +5589,7 @@
 ;; cpg-export writes one CSV for one station layer, one dong layer, and a KL
 ;; layer list. Read-only: it never edits or saves the drawing, never opens a
 ;; template, and never writes a workbook.
-(defun cpg-export (tlay dlay klays / kl recs en ed lay obj a a1 dx m t best
+(defun cpg-export (tlay dlay klays box / kl recs en ed lay obj a a1 dx m tx best
                    bgap nbad nskip ndrop nreg n1 r rows keep prevr drops ins
                    unit ulab warn seps decs sep dec path fp nrow head notes it
                    sel i j txts txs drecs drows areas cells iv0 ivs safe stop
@@ -5565,22 +5616,31 @@
   (if (null stop)
     (progn
       (setq sel (ssget "X" (list (cons 0 "TEXT,MTEXT") (cons 8 (bc-lay-str tlay)))))
-      (setq i 0 txts nil)
+      (setq i 0 txts nil n1 0)
       (if sel
         (while (< i (sslength sel))
           (setq en (ssname sel i))
           (setq ed (entget en))
           (setq it (vl-catch-all-apply 'bc-ent-box (list en)))
           (if (not (vl-catch-all-error-p it))
-            (setq txts (cons (list en (bc-mid it 0) (cdr (assoc 1 ed))) txts))
+            (progn
+              (setq n1 (1+ n1))
+              (if (or (null box) (bc-meet it box))
+                (setq txts (cons (list en (bc-mid it 0) (cdr (assoc 1 ed))) txts))
+              )
+            )
           )
           (setq i (1+ i))
         )
       )
       (if (null txts)
-        (setq stop (strcat "\nKhông thấy chữ lý trình trên layer đã chọn."
-                           " Nếu lý trình nằm trong ATTRIB của block thì phải phá khối"
-                           " hoặc chọn layer chữ thật. Tính dừng, không ghi file."))
+        (setq stop (if (> n1 0)
+                     (strcat "\nCó " (itoa n1)
+                             " chữ trên layer, không chữ nào trong vùng quét."
+                             " Tính dừng, không ghi file.")
+                     (strcat "\nKhông thấy chữ lý trình trên layer đã chọn."
+                             " Nếu lý trình nằm trong ATTRIB của block thì phải phá khối"
+                             " hoặc chọn layer chữ thật. Tính dừng, không ghi file.")))
       )
     )
   )
@@ -5590,6 +5650,19 @@
     (progn
       (setq drecs (bc-records dlay))
       (setq sel (ssget "X" (list (cons 0 "XLINE,RAY") (cons 8 (bc-lay-str dlay)))))
+      (if (and box sel)
+        (progn
+          (setq i 0 j 0)
+          (while (< i (sslength sel))
+            (setq it (vl-catch-all-apply 'bc-ent-box (list (ssname sel i))))
+            (if (and (not (vl-catch-all-error-p it)) (bc-meet it box))
+              (setq j (1+ j))
+            )
+            (setq i (1+ i))
+          )
+          (if (= j 0) (setq sel nil))
+        )
+      )
       (cond
         ( (and sel (> (sslength sel) 0))
           (setq stop (strcat "\nLayer dóng có " (itoa (sslength sel))
@@ -5597,17 +5670,33 @@
         ( T
           (setq drows nil)
           (foreach it drecs
-            (setq dx (vl-catch-all-apply 'bc-mid (list it 0)))
-            (if (not (vl-catch-all-error-p dx))
-              (if (numberp dx) (setq drows (cons dx drows)))
+            (if (or (null box) (bc-meet it box))
+              (progn
+                (setq dx (vl-catch-all-apply 'bc-mid (list it 0)))
+                (if (not (vl-catch-all-error-p dx))
+                  (if (numberp dx) (setq drows (cons dx drows)))
+                )
+              )
             )
           )
           (setq drows (vl-sort drows '<))
           (cond
             ( (null drows)
-              (setq stop "\nKhông thấy dóng hữu hạn trên layer đã chọn. Tính dừng, không ghi file.") )
+              (setq stop (if (> (length drecs) 0)
+                           (strcat "\nCó " (itoa (length drecs))
+                                   " dóng trên layer, không dóng nào trong vùng quét."
+                                   " Tính dừng, không ghi file.")
+                           "\nKhông thấy dóng hữu hạn trên layer đã chọn. Tính dừng, không ghi file.")) )
             ( (cpg-dup-x drows)
-              (setq stop "\nHai dóng trùng X. Không gán được mặt cắt. Tính dừng, không ghi file.") )
+              (setq keep nil prevr nil j 0)
+              (foreach dx drows
+                (if (and prevr (<= (abs (- dx prevr)) 1e-6))
+                  (setq j (1+ j))
+                  (setq keep (cons dx keep) prevr dx)
+                )
+              )
+              (setq drows (reverse keep))
+              (princ (strcat "\nGộp " (itoa j) " dóng trùng X thành một mặt cắt.")) )
           )
         )
       )
@@ -5620,18 +5709,22 @@
       (setq recs (bc-records kl))
       (setq areas nil)
       (foreach it recs
-        (setq en (car it))
-        (setq lay (cdr (assoc 8 (entget en))))
-        (setq obj (vl-catch-all-apply 'vlax-ename->vla-object (list en)))
-        (setq a (if (vl-catch-all-error-p obj)
-                  nil
-                  (vl-catch-all-apply 'vlax-curve-getArea (list obj))))
-        (if (vl-catch-all-error-p a) (setq a nil))
-        (if (and (tb-closed-p en) (numberp a) (> a 0.0))
+        (if (or (null box) (bc-meet it box))
           (progn
-            (setq dx (cpg-near (bc-mid it 0) drows))
-            (if (bc-lay-has lay kl)
-              (setq areas (cons (list dx lay a) areas))
+            (setq en (car it))
+            (setq lay (cdr (assoc 8 (entget en))))
+            (setq obj (vl-catch-all-apply 'vlax-ename->vla-object (list en)))
+            (setq a (if (vl-catch-all-error-p obj)
+                      nil
+                      (vl-catch-all-apply 'vlax-curve-getArea (list obj))))
+            (if (vl-catch-all-error-p a) (setq a nil))
+            (if (and (tb-closed-p en) (numberp a) (> a 0.0))
+              (progn
+                (setq dx (cpg-near (bc-mid it 0) drows))
+                (if (bc-lay-has lay kl)
+                  (setq areas (cons (list dx lay a) areas))
+                )
+              )
             )
           )
         )
@@ -5650,30 +5743,30 @@
   (if (null stop)
     (progn
       (setq txs nil)
-      (foreach t txts
-        (setq m (cpg-station-m (caddr t)))
+      (foreach tx txts
+        (setq m (cpg-station-m (caddr tx)))
         (if m
-          (setq txs (cons (list (cpg-near (cadr t) drows)
-                                (cpg-flat (caddr t)) (cadr t) m) txs))
+          (setq txs (cons (list (cpg-near (cadr tx) drows)
+                                (cpg-flat (caddr tx)) (cadr tx) m) txs))
           (setq nbad (1+ nbad))
         )
       )
       (setq rows nil)
       (foreach dx drows
         (setq best nil bgap nil drops nil)
-        (foreach t txs
-          (if (= (car t) dx)
+        (foreach tx txs
+          (if (= (car tx) dx)
             (progn
-              (setq m (abs (- (caddr t) dx)))
+              (setq m (abs (- (caddr tx) dx)))
               (cond
-                ( (null bgap) (setq best t bgap m) )
+                ( (null bgap) (setq best tx bgap m) )
                 ( (< m bgap)
                   (setq drops (cons (cadr best) drops)
-                        ndrop (1+ ndrop) best t bgap m) )
-                ( (and (= m bgap) (< (caddr t) (caddr best)))
+                        ndrop (1+ ndrop) best tx bgap m) )
+                ( (and (= m bgap) (< (caddr tx) (caddr best)))
                   (setq drops (cons (cadr best) drops)
-                        ndrop (1+ ndrop) best t bgap m) )
-                ( T (setq drops (cons (cadr t) drops) ndrop (1+ ndrop)) )
+                        ndrop (1+ ndrop) best tx bgap m) )
+                ( T (setq drops (cons (cadr tx) drops) ndrop (1+ ndrop)) )
               )
             )
           )
@@ -5856,6 +5949,7 @@
       )
     )
   )
+  (if stop (princ stop))
   (princ)
 )
 
@@ -5890,7 +5984,7 @@
     ( (null dlay) (setq stop "\nChưa chọn layer dóng. CPDGX dừng, không ghi file.") )
   )
   (if (null stop)
-    (cpg-export tlay dlay (list "566_CPDG_LDXKC" "566_CPDG_TC"))
+    (cpg-export tlay dlay (list "566_CPDG_LDXKC" "566_CPDG_TC") nil)
   )
   (princ)
 )
