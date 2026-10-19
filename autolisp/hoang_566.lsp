@@ -1,11 +1,12 @@
 ﻿(vl-load-com)
 ;; ---------------------------------------------------------------------------
-;; c:DANHCAP - strip mud-layer curve pieces that lie on the fill benches,
-;; then join remaining mud and benches into one open polyline where ends meet.
+;; c:DANHCAP walks the picked lines and draws the lower path where they split.
+;; Pick order does not matter. At a fork the lower line is kept.
+;; Nothing is erased. The new polyline is drawn on top of the sources.
 ;; APPLOAD this file in a drawing you opened yourself, then run đánh cấp.
 ;; The command never opens a drawing and never writes a drawing to disk.
-;; It picks one mud entity and one bench entity to learn the two layer names,
-;; then windows every cross-section, or takes the entire drawing on Enter.
+;; Pick again until Enter. Names stay comma-separated.
+;; Then it windows every cross-section, or takes the entire drawing on Enter.
 ;; ---------------------------------------------------------------------------
 
 ;; tb-pick keeps asking until the pick hits an object. Enter still returns nil.
@@ -783,15 +784,18 @@
 )
 
 ;; tb-prefer-ed picks a mud-layer source so a mixed chain stays with the mud.
-(defun tb-prefer-ed (ents lay / e ed name hit)
+;; lay is one name or a list of names.
+(defun tb-prefer-ed (ents lay / e ed name hit one lays)
   (setq hit nil)
+  (setq lays (if (and lay (listp lay)) lay (list lay)))
   (foreach e ents
     (if (and (null hit) (setq ed (entget e)))
       (progn
         (setq name (cdr (assoc 8 ed)))
-        (if (or (= name lay)
-                (= name (strcat "H566_" lay)))
-          (setq hit ed)
+        (foreach one lays
+          (if (and one (or (= name one) (= name (strcat "H566_" one))))
+            (setq hit ed)
+          )
         )
       )
     )
@@ -862,12 +866,522 @@
   (princ "\ntb-weld-demo failed")
 )
 
-(defun c:DANHCAP ( / olderr osmd cmdch mud-sel bench-sel mud-ent bench-ent
-                     med bed mtyp btyp mlay blay badch wc mtab btab mf70 bf70
-                     p1 p2 flt ss i e lay mud-lst bench-lst
-                     uopen fuzz cnt-erase cnt-closed
-                     m b bench-segs seg ncut
-                     pieces made cnt-skip skip-typ cnt-join)
+;; tb-lay-list splits a comma layer string. A layer name never contains a comma.
+(defun tb-lay-list (s / out i n ch)
+  (setq out nil i 1 n "")
+  (if (= (type s) 'STR)
+    (while (<= i (strlen s))
+      (setq ch (substr s i 1))
+      (if (= ch ",")
+        (progn
+          (if (/= n "") (setq out (append out (list n))))
+          (setq n "")
+        )
+        (setq n (strcat n ch))
+      )
+      (setq i (1+ i))
+    )
+  )
+  (if (/= n "") (setq out (append out (list n))))
+  out
+)
+
+;; tb-lay-wild is T when ssget would treat the name as a pattern.
+(defun tb-lay-wild (lay / wc hit)
+  (setq hit nil)
+  (if (= (type lay) 'STR)
+    (foreach wc (list "|" "," "*" "?" "`")
+      (if (vl-string-search wc lay) (setq hit T))
+    )
+  )
+  hit
+)
+
+;; tb-lay-share is T when the two lists name one layer, ignoring case.
+(defun tb-lay-share (a b / x y hit)
+  (setq hit nil)
+  (foreach x a
+    (foreach y b
+      (if (and x y (= (strcase x) (strcase y))) (setq hit T))
+    )
+  )
+  hit
+)
+
+;; tb-lays-wild is T when any name is an ssget pattern.
+(defun tb-lays-wild (lays / lay hit)
+  (setq hit nil)
+  (foreach lay lays
+    (if (tb-lay-wild lay) (setq hit T))
+  )
+  hit
+)
+
+;; tb-lays-blocked is T when a mud layer is missing, frozen, or locked,
+;; or a bench layer is missing or frozen. A locked bench layer stays readable.
+(defun tb-lays-blocked (mlays blays / lay rec f hit)
+  (setq hit nil)
+  (foreach lay mlays
+    (setq rec (tblsearch "LAYER" lay))
+    (setq f (if rec (cdr (assoc 70 rec)) nil))
+    (if (or (null rec) (not (numberp f))
+            (/= 0 (logand 1 f))
+            (/= 0 (logand 4 f)))
+      (setq hit T)
+    )
+  )
+  (foreach lay blays
+    (setq rec (tblsearch "LAYER" lay))
+    (setq f (if rec (cdr (assoc 70 rec)) nil))
+    (if (or (null rec) (not (numberp f)) (/= 0 (logand 1 f)))
+      (setq hit T)
+    )
+  )
+  hit
+)
+
+;; tb-but-last drops the last name. One name yields nil.
+(defun tb-but-last (lst / out)
+  (setq out nil)
+  (while (and lst (cdr lst))
+    (setq out (append out (list (car lst))))
+    (setq lst (cdr lst))
+  )
+  out
+)
+
+;; tb-lay-rest is the names after lay. The layer itself is not included.
+(defun tb-lay-rest (lay lays / seen out a)
+  (setq seen nil out nil)
+  (foreach a lays
+    (if seen
+      (setq out (append out (list a)))
+      (if (and lay a (= (strcase a) (strcase lay))) (setq seen T))
+    )
+  )
+  out
+)
+
+;; tb-pick-lays keeps each new layer until Enter. A repeat is not appended.
+(defun tb-pick-lays (msg / sel ed lay got)
+  (setq got nil)
+  (while (setq sel (tb-pick msg))
+    (setq ed (entget (car sel)))
+    (setq lay (if ed (cdr (assoc 8 ed)) nil))
+    (cond
+      ( (and ed (= (cdr (assoc 0 ed)) "INSERT"))
+        (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối.") )
+      ( (or (null lay) (= lay ""))
+        (princ "\nĐối tượng không có layer.") )
+      ( (tb-lay-wild lay)
+        (alert "Tên layer chứa ký tự đặc biệt mà ssget hiểu là wildcard.") )
+      ( (tb-lay-share (list lay) got) )
+      ( T (setq got (append got (list lay))) )
+    )
+  )
+  got
+)
+
+(defun tb-lay-list-demo ()
+  (if (or (tb-lay-list "")
+          (tb-lay-list nil)
+          (not (equal (tb-lay-list "A") (list "A")))
+          (not (equal (tb-lay-list "A,B") (list "A" "B")))
+          (tb-lay-share (list "A") (list "B"))
+          (not (tb-lay-share (list "a") (list "A")))
+          (not (tb-lay-wild "A*"))
+          (tb-lay-wild "AB")
+          (not (equal (tb-but-last (list "A" "B" "C")) (list "A" "B")))
+          (tb-but-last (list "A"))
+          (not (equal (tb-lay-rest "B" (list "A" "B" "C")) (list "C")))
+          (tb-lay-rest "C" (list "A" "B" "C")))
+    (princ "\ntb-lay-list-demo failed")
+  )
+)
+
+(if (vl-catch-all-error-p (vl-catch-all-apply 'tb-lay-list-demo nil))
+  (princ "\ntb-lay-list-demo failed")
+)
+
+;; tb-param is 0..1 of p along a-b when p lies within tol of the segment.
+(defun tb-param (a b p tol / ab lab u q)
+  (setq ab (tb-v- b a) lab (tb-len ab))
+  (if (< lab 1e-8)
+    nil
+    (progn
+      (setq u (/ (tb-dot (tb-v- p a) ab) (* lab lab)))
+      (setq q (list (+ (car a) (* u (car ab))) (+ (cadr a) (* u (cadr ab)))))
+      (if (and (>= u -1e-8) (<= u (+ 1.0 1e-8))
+               (< (distance q (list (car p) (cadr p))) tol))
+        (max 0.0 (min 1.0 u))
+        nil)
+    )
+  )
+)
+
+;; tb-xing is an interior crossing of ab and cd, or nil when they only meet at an end.
+(defun tb-xing (a b c d / ab cd den tv uv)
+  (setq ab (tb-v- b a) cd (tb-v- d c) den (tb-cross ab cd))
+  (if (< (abs den) 1e-12)
+    nil
+    (progn
+      (setq tv (/ (tb-cross (tb-v- c a) cd) den))
+      (setq uv (/ (tb-cross (tb-v- c a) ab) den))
+      (if (and (> tv 1e-4) (< tv (- 1.0 1e-4)) (> uv 1e-4) (< uv (- 1.0 1e-4)))
+        (list (+ (car a) (* tv (car ab))) (+ (cadr a) (* tv (cadr ab))) 0.0)
+        nil)
+    )
+  )
+)
+
+(defun tb-uniq-num (lst / s out a)
+  (setq s (vl-sort lst '<) out nil)
+  (foreach a s
+    (if (or (null out) (> (abs (- a (car out))) 1e-6))
+      (setq out (cons a out))
+    )
+  )
+  (reverse out)
+)
+
+(defun tb-node-at (reps p tol / i hit found r)
+  (setq i 0 hit nil found nil)
+  (foreach r reps
+    (if (and (null found) (tb-hit-p r p tol))
+      (setq hit i found T)
+    )
+    (setq i (1+ i))
+  )
+  (if found hit nil)
+)
+
+(defun tb-add-node (reps p tol / i)
+  (setq i (tb-node-at reps p tol))
+  ;; 0 is a real node. (if i) would drop it.
+  (if (numberp i)
+    (cons reps i)
+    (cons (append reps (list p)) (length reps))
+  )
+)
+
+;; tb-out lists unused edges leaving node i. Each item is k, other, p-here, p-there, ent.
+(defun tb-out (edges allow i skip / k e out)
+  (setq k 0 out nil)
+  (foreach e edges
+    (if (and (member k allow) (not (member k skip)))
+      (cond
+        ((= (car e) i)
+          (setq out (cons (list k (cadr e) (caddr e) (cadddr e) (nth 4 e)) out)))
+        ((= (cadr e) i)
+          (setq out (cons (list k (car e) (cadddr e) (caddr e) (nth 4 e)) out)))
+      )
+    )
+    (setq k (1+ k))
+  )
+  out
+)
+
+;; tb-probe is a point a short step from here toward there.
+;; The far end of a long chord sits below the first riser of the steps under it.
+(defun tb-probe (here there tol / dx dy len f)
+  (setq dx (- (car there) (car here))
+        dy (- (cadr there) (cadr here))
+        len (sqrt (+ (* dx dx) (* dy dy))))
+  (if (< len 1e-8)
+    here
+    (progn
+      (setq f (/ (min tol (* 0.5 len)) len))
+      (list (+ (car here) (* f dx)) (+ (cadr here) (* f dy)))
+    )
+  )
+)
+
+;; tb-low-p is T when cand a leaves the fork lower than b.
+;; Equal height keeps the righter step. a and b are tb-out items.
+(defun tb-low-p (a b tol / pa pb)
+  (setq pa (tb-probe (caddr a) (cadddr a) tol)
+        pb (tb-probe (caddr b) (cadddr b) tol))
+  (cond
+    ((< (cadr pa) (cadr pb)) T)
+    ((> (cadr pa) (cadr pb)) nil)
+    ((> (car pa) (car pb)) T)
+    ((< (car pa) (car pb)) nil)
+    ((< (car a) (car b)) T)
+    (T nil)
+  )
+)
+
+(defun tb-best (cands tol / best b)
+  (setq best nil)
+  (foreach b cands
+    (if (or (null best) (tb-low-p b best tol)) (setq best b))
+  )
+  best
+)
+
+(defun tb-index-live (n used / i out)
+  (setq i 0 out nil)
+  (while (< i n)
+    (if (not (member i used)) (setq out (append out (list i))))
+    (setq i (1+ i))
+  )
+  out
+)
+
+(defun tb-comp (edges allow seed / seen stack e n m)
+  (setq seen (list seed) stack (list seed))
+  (while stack
+    (setq seed (car stack) stack (cdr stack))
+    (setq e (nth seed edges))
+    (foreach n (list (car e) (cadr e))
+      (foreach m (tb-out edges allow n nil)
+        (if (not (member (car m) seen))
+          (progn
+            (setq seen (cons (car m) seen))
+            (setq stack (cons (car m) stack))
+          )
+        )
+      )
+    )
+  )
+  seen
+)
+
+;; tb-start is the free end at the left, or the leftmost node when the group is a loop.
+(defun tb-start (reps edges comp / nodes n k e d x y cls best)
+  (setq nodes nil)
+  (foreach k comp
+    (setq e (nth k edges))
+    (foreach n (list (car e) (cadr e))
+      (if (not (member n nodes)) (setq nodes (cons n nodes)))
+    )
+  )
+  (setq best nil)
+  (foreach n nodes
+    (setq d 0)
+    (foreach k comp
+      (setq e (nth k edges))
+      (if (or (= (car e) n) (= (cadr e) n)) (setq d (1+ d)))
+    )
+    (setq x (car (nth n reps)) y (cadr (nth n reps)))
+    (setq cls (if (= d 1) 0 1))
+    (if (or (null best)
+            (< cls (car best))
+            (and (= cls (car best)) (< x (cadr best)))
+            (and (= cls (car best)) (equal x (cadr best) 1e-9) (< y (caddr best))))
+      (setq best (list cls x y n))
+    )
+  )
+  (cadddr best)
+)
+
+(defun tb-walk (reps edges comp start tol / cur cands best path ids forked skip ph pt seen keep b)
+  (setq cur start path nil ids nil forked nil skip nil seen (list start))
+  (setq cands (tb-out edges comp cur skip))
+  (while cands
+    (setq keep nil)
+    (foreach b cands
+      (if (not (member (cadr b) seen)) (setq keep (cons b keep)))
+    )
+    (if (null keep)
+      (setq cands nil)
+      (progn
+        (setq cands keep)
+        (if (> (length cands) 1) (setq forked T))
+        (setq best (tb-best cands tol))
+        (setq ph (caddr best) pt (cadddr best))
+        (if (or (null path) (not (tb-hit-p (last path) ph tol)))
+          (setq path (append path (list ph)))
+        )
+        (if (not (tb-hit-p (last path) pt tol))
+          (setq path (append path (list pt)))
+        )
+        (if (not (member (nth 4 best) ids))
+          (setq ids (cons (nth 4 best) ids))
+        )
+        (setq skip (cons (car best) skip))
+        (setq cur (cadr best))
+        (setq seen (cons cur seen))
+        (setq cands (tb-out edges comp cur skip))
+      )
+    )
+  )
+  (list path ids forked)
+)
+
+;; tb-low-paths connects open chains. items are (id point-list).
+;; One path per touching group. A fork keeps the lower next segment.
+;; ponytail: pairwise split, no spatial index. Enough for one cross-section window.
+(defun tb-low-paths (items tol / raw it e p q s o u pt params lab segs p0 p1
+                           reps got ia ib edges used live seed comp walk path ids forked out)
+  (setq raw nil)
+  (foreach it items
+    (setq e (car it) p nil)
+    (foreach q (cadr it)
+      (if (and p (> (distance (list (car p) (cadr p)) (list (car q) (cadr q))) 1e-8))
+        (setq raw (cons (list p q e) raw))
+      )
+      (setq p q)
+    )
+  )
+  (setq segs nil)
+  (foreach s raw
+    (setq params (list 0.0 1.0))
+    (foreach o raw
+      (if (not (eq s o))
+        (progn
+          (setq u (tb-param (car s) (cadr s) (car o) tol))
+          (if (and u (> u 1e-4) (< u (- 1.0 1e-4))) (setq params (cons u params)))
+          (setq u (tb-param (car s) (cadr s) (cadr o) tol))
+          (if (and u (> u 1e-4) (< u (- 1.0 1e-4))) (setq params (cons u params)))
+          (setq pt (tb-xing (car s) (cadr s) (car o) (cadr o)))
+          (if pt
+            (progn
+              (setq u (tb-param (car s) (cadr s) pt tol))
+              (if (and u (> u 1e-4) (< u (- 1.0 1e-4))) (setq params (cons u params)))
+            )
+          )
+        )
+      )
+    )
+    (setq params (tb-uniq-num params))
+    (setq lab (distance (car s) (cadr s)))
+    (setq u (car params) params (cdr params))
+    (while params
+      (setq p0 (tb-at (car s) (cadr s) (* u lab) lab))
+      (setq p1 (tb-at (car s) (cadr s) (* (car params) lab) lab))
+      (if (> (distance (list (car p0) (cadr p0)) (list (car p1) (cadr p1))) 1e-8)
+        (setq segs (cons (list p0 p1 (caddr s)) segs))
+      )
+      (setq u (car params) params (cdr params))
+    )
+  )
+  (setq reps nil edges nil)
+  (foreach s segs
+    (setq got (tb-add-node reps (car s) tol))
+    (setq reps (car got) ia (cdr got))
+    (setq got (tb-add-node reps (cadr s) tol))
+    (setq reps (car got) ib (cdr got))
+    (if (/= ia ib)
+      (setq edges (cons (list ia ib (car s) (cadr s) (caddr s)) edges))
+    )
+  )
+  (setq used nil out nil)
+  (while (setq live (tb-index-live (length edges) used))
+    (setq seed (car live))
+    (setq comp (tb-comp edges live seed))
+    (setq walk (tb-walk reps edges comp (tb-start reps edges comp) tol))
+    (setq path (car walk) ids (cadr walk) forked (caddr walk))
+    (if (and path (> (length path) 1))
+      (setq out (cons (list path ids) out))
+    )
+    (setq used (append used comp))
+  )
+  (reverse out)
+)
+
+(defun tb-low-has (pts x y / hit p)
+  (setq hit nil)
+  (foreach p pts
+    (if (and (< (abs (- (car p) x)) 1e-4) (< (abs (- (cadr p) y)) 1e-4))
+      (setq hit T)
+    )
+  )
+  hit
+)
+
+;; tb-low-demo checks a fork, a mid-edge touch, a plain join, and a lone line.
+(defun tb-low-demo (/ p pts)
+  (setq p (tb-low-paths
+            (list
+              (list 'hi (list '(0.0 0.0 0.0) '(2.0 0.0 0.0) '(4.0 0.0 0.0)))
+              (list 'lo (list '(2.0 0.0 0.0) '(2.0 -1.0 0.0) '(4.0 -1.0 0.0))))
+            0.05))
+  (setq pts (if (= (length p) 1) (car (car p)) nil))
+  (if (and pts (tb-low-has pts 0.0 0.0) (tb-low-has pts 4.0 -1.0) (not (tb-low-has pts 4.0 0.0)))
+    T
+    (princ "\ntb-low-demo fork failed"))
+  (setq p (tb-low-paths
+            (list
+              (list 'lo (list '(2.0 0.0 0.0) '(2.0 -1.0 0.0) '(4.0 -1.0 0.0)))
+              (list 'hi (list '(0.0 0.0 0.0) '(4.0 0.0 0.0))))
+            0.05))
+  (setq pts (if (= (length p) 1) (car (car p)) nil))
+  (if (and pts (tb-low-has pts 0.0 0.0) (tb-low-has pts 2.0 -1.0) (not (tb-low-has pts 4.0 0.0)))
+    T
+    (princ "\ntb-low-demo tee failed"))
+  (setq p (tb-low-paths
+            (list
+              (list 'a (list '(1.0 0.0 0.0) '(0.0 0.0 0.0)))
+              (list 'b (list '(1.0 0.0 0.0) '(2.0 1.0 0.0))))
+            0.05))
+  (setq pts (if (= (length p) 1) (car (car p)) nil))
+  (if (and pts (= (length pts) 3) (tb-low-has pts 0.0 0.0) (tb-low-has pts 2.0 1.0))
+    T
+    (princ "\ntb-low-demo join failed"))
+  (setq p (tb-low-paths
+            (list
+              (list 'chord (list '(-1.0 0.0 0.0) '(0.0 0.0 0.0) '(4.0 -1.0 0.0) '(5.0 -1.0 0.0)))
+              (list 'step (list '(0.0 0.0 0.0) '(0.0 -0.6 0.0) '(2.0 -0.6 0.0)
+                                '(2.0 -1.0 0.0) '(4.0 -1.0 0.0))))
+            0.05))
+  (setq pts (if (= (length p) 1) (car (car p)) nil))
+  (if (and pts (tb-low-has pts -1.0 0.0) (tb-low-has pts 0.0 -0.6)
+           (tb-low-has pts 2.0 -0.6) (tb-low-has pts 5.0 -1.0))
+    T
+    (princ "\ntb-low-demo step failed"))
+  (setq p (tb-low-paths (list (list 'a (list '(0.0 0.0 0.0) '(1.0 0.0 0.0)))) 0.05))
+  (setq pts (if (= (length p) 1) (car (car p)) nil))
+  (if (and pts (tb-low-has pts 0.0 0.0) (tb-low-has pts 1.0 0.0))
+    T
+    (princ "\ntb-low-demo lone failed"))
+)
+
+(if (vl-catch-all-error-p (vl-catch-all-apply 'tb-low-demo nil))
+  (princ "\ntb-low-demo failed")
+)
+
+;; tb-lay-col is the layer color. A missing layer is white.
+(defun tb-lay-col (lay / rec col)
+  (setq rec (if lay (tblsearch "LAYER" lay) nil))
+  (setq col (if rec (cdr (assoc 62 rec)) 7))
+  (if (not (numberp col)) (setq col 7))
+  (setq col (abs col))
+  (if (= col 0) 7 col)
+)
+
+;; tb-red-poly draws an open LWPOLYLINE in col. Color sits in the entity header.
+;; tb-poly-data keeps 62 after AcDbPolyline, and entmake then returns nil.
+(defun tb-red-poly (ed pts col / lay elev)
+  (if (< (length pts) 2)
+    nil
+    (progn
+      (setq lay (tb-h566-lay (if ed (cdr (assoc 8 ed)) "0")))
+      (setq elev (if ed (cdr (assoc 38 ed)) nil))
+      (if (not (numberp col)) (setq col 7))
+      (entmake
+        (append
+          (list (cons 0 "LWPOLYLINE")
+                (cons 100 "AcDbEntity")
+                (cons 8 lay)
+                (cons 62 col)
+                (cons 100 "AcDbPolyline")
+                (cons 90 (length pts))
+                (cons 70 0))
+          (if elev (list (cons 38 elev)) nil)
+          (apply 'append
+            (mapcar (function (lambda (p)
+                                (list (cons 10 (list (car p) (cadr p))) (cons 42 0.0))))
+                    pts))))
+    )
+  )
+)
+
+(defun c:DANHCAP ( / olderr osmd cmdch picked work
+                     p1 p2 flt ss i e ed lay all-lst
+                     uopen fuzz cnt-closed
+                     cnt-skip skip-typ cnt-join
+                     items pts path seen paths bad)
 
   ;; install the handler before any prompt, and never bind the symbol T
   (setq olderr *error*)
@@ -892,54 +1406,26 @@
 
   (cond
 
-    ;; the two sample picks define the two layer names
-    ( (not (setq mud-sel (if *GUI-FROM* (gui-picked "Vết bùn") (tb-pick "\nChọn một nét vết bùn: "))))
-      (princ "\nChưa chọn vết bùn. đánh cấp dừng.") )
-    ( (not (setq bench-sel (if *GUI-FROM* (gui-picked "Đánh cấp") (tb-pick "\nChọn một nét đánh cấp: "))))
-      (princ "\nChưa chọn đánh cấp. đánh cấp dừng.") )
-
-    ;; gate 3 - both picks must be plain curves, on two different layers
-    ;; ponytail: a deleted pick has no layer. Fall back to the remembered name.
-    ;; Two missing layers are not the same layer.
+    ;; ponytail: one list. Enter ends it. Order does not matter.
     ( (progn
-        (setq mud-ent (car mud-sel) bench-ent (car bench-sel))
-        (setq med (if (= (type mud-ent) 'ENAME) (entget mud-ent) nil))
-        (setq bed (if (= (type bench-ent) 'ENAME) (entget bench-ent) nil))
-        (setq mtyp (cdr (assoc 0 med)) btyp (cdr (assoc 0 bed)))
-        (setq mlay (tb-lay mud-ent "Vết bùn") blay (tb-lay bench-ent "Đánh cấp"))
-        (or (= mtyp "INSERT") (= btyp "INSERT")))
-      (alert "Một đối tượng chọn là BLOCK. Lệnh không phá khối. đánh cấp dừng.") )
-    ( (or (null mlay) (null blay))
-      (alert "Chưa còn nét vết bùn hoặc đánh cấp. đánh cấp dừng.") )
-    ( (= mlay blay)
-      (alert "Hai đối tượng cùng một layer. đánh cấp dừng.") )
-
-    ;; gate 4 - a wildcard inside a layer name would make ssget match more
-    ;; than the user asked for, and no escaper is written here
-    ( (progn
-        (setq badch nil)
-        (foreach wc (list "|" "," "*" "?" "`")
-          (if (or (vl-string-search wc mlay) (vl-string-search wc blay))
-            (setq badch wc))
+        (setq picked (if *GUI-FROM*
+                       (tb-lay-list (gui-lay-get (tb-noi-lab)))
+                       (tb-pick-lays "\nNối nét thấp (các nét, không cần thứ tự, Enter để xong): ")))
+        (setq work picked)
+        (if *GUI-FROM*
+          (foreach lay (tb-lay-list (gui-lay-get "AoDuongCu"))
+            (if (not (tb-lay-share (list lay) work))
+              (setq work (append work (list lay)))
+            )
+          )
         )
-        badch)
+        (null picked))
+      (princ "\nChưa chọn layer nối. đánh cấp dừng.") )
+    ( (tb-lays-wild work)
       (alert (strcat "Tên layer chứa ký tự đặc biệt mà ssget hiểu là wildcard."
                      "\nđánh cấp dừng.")) )
-
-    ;; gate 5 - a frozen bench layer cannot be edited, and neither can a
-    ;; frozen or locked mud layer
-    ( (progn
-        (setq mtab (tblsearch "LAYER" mlay) btab (tblsearch "LAYER" blay))
-        (if (not (and mtab btab))
-          T
-          (progn
-            (setq mf70 (cdr (assoc 70 mtab)) bf70 (cdr (assoc 70 btab)))
-            (or (/= 0 (logand 1 mf70))
-                (/= 0 (logand 1 bf70))
-                (/= 0 (logand 4 mf70)))
-          )
-        ))
-      (alert (strcat "Layer đang đóng băng, layer vết bùn đang khóa,"
+    ( (tb-lays-blocked work nil)
+      (alert (strcat "Layer đang đóng băng, đang khóa,"
                      "\nhoặc không thấy layer trong bản vẽ."
                      "\nđánh cấp dừng.")) )
 
@@ -959,80 +1445,90 @@
         (princ "\nChưa chọn góc thứ hai. đánh cấp dừng.")
         (progn
           (setq flt (list (cons 0 "LINE,ARC,SPLINE,LWPOLYLINE,POLYLINE")
-                          (cons 8 (strcat mlay "," blay))))
+                          (cons 8 (bc-lay-str work))))
           (if p1
             (setq ss (ssget "C" p1 p2 flt))
             (setq ss (ssget "X" flt))
           )
 
-          ;; capture both ename lists before any BREAK touches the drawing
-          (setq mud-lst '() bench-lst '() i 0)
+          (setq all-lst '() i 0)
           (if ss
             (while (< i (sslength ss))
               (setq e (ssname ss i))
               (setq lay (cdr (assoc 8 (entget e))))
-              (if (= lay mlay)
-                (setq mud-lst (cons e mud-lst))
-                (setq bench-lst (cons e bench-lst))
+              (if (bc-lay-has lay work)
+                (setq all-lst (cons e all-lst))
               )
               (setq i (1+ i))
             )
           )
 
-          (if (or (null mud-lst) (null bench-lst))
-            (princ "\nVùng chọn không có vết bùn hoặc không có đánh cấp. đánh cấp dừng.")
+          (if (null all-lst)
+            (princ "\nVùng chọn không có nét nối. đánh cấp dừng.")
             (progn
               (setvar "OSMODE" 0)
               (setvar "CMDECHO" 0)
               (command "_.UNDO" "_Begin")
               (setq uopen T)
 
-              ;; ponytail: 0.05 drawing units is the floor. A mud edge also matches a
-              ;; bench edge out to 2 percent of the shorter one, and a mud curve
-              ;; is cut between the two ends of a bench chain.
+              ;; ponytail: 0.05 joins ends. At a fork the lower segment wins.
+              ;; A wider gap stays open. Source lines are not deleted.
               (setq fuzz 0.05)
-              (setq *tb-gap* nil)
-              (setq *tb-made* nil)
-              (setq cnt-erase 0 cnt-closed 0 cnt-skip 0 skip-typ nil)
-              (setq bench-segs '() chains '())
-              (foreach b bench-lst
-                (foreach seg (tb-segs b)
-                  (setq bench-segs (cons seg bench-segs))
-                )
-                (setq seg (tb-chain-of b))
-                (if seg (setq chains (cons seg chains)))
-              )
-              (setq chains (tb-link chains))
-
-              (foreach m mud-lst
-                (if (tb-closed-p m)
-                  (setq cnt-closed (1+ cnt-closed))
+              (setq cnt-closed 0 cnt-skip 0 skip-typ nil cnt-join 0)
+              (setq items nil seen nil)
+              (foreach e (append all-lst *dc-made*)
+                (if (and (= (type e) 'ENAME) (entget e) (not (member e seen)))
                   (progn
-                    (setq ncut (tb-trim-one m bench-segs chains fuzz))
+                    (setq seen (cons e seen))
                     (cond
-                      ((null ncut)
-                        (setq cnt-skip (1+ cnt-skip))
-                        (if (null skip-typ)
-                          (setq skip-typ (cdr (assoc 0 (entget m))))
+                      ((tb-closed-p e)
+                        (setq cnt-closed (1+ cnt-closed)))
+                      ((tb-blocked-p e)
+                        (setq cnt-skip (1+ cnt-skip)))
+                      (T
+                        (setq pts (tb-open-pts e))
+                        (if pts
+                          (setq items (cons (list e pts) items))
+                          (progn
+                            (setq cnt-skip (1+ cnt-skip))
+                            (if (null skip-typ)
+                              (setq skip-typ (cdr (assoc 0 (entget e))))
+                            )
+                          )
                         ))
-                      ((> ncut 0)
-                        (setq cnt-erase (+ cnt-erase ncut)))
                     )
                   )
                 )
               )
-
-              ;; ponytail: weld entdels the registered picks. Remember the layers for Status.
-              (gui-lay-put "Vết bùn" mlay)
-              (gui-lay-put "Đánh cấp" blay)
-              (setq *tb-lids* nil)
-              (foreach e *dc-made*
-                (if (and (= (type e) 'ENAME) (entget e))
-                  (setq *tb-lids* (cons e *tb-lids*))
+              (setq paths (vl-catch-all-apply 'tb-low-paths (list items fuzz)))
+              (if (vl-catch-all-error-p paths)
+                (progn
+                  (princ (strcat "\nđánh cấp lỗi nối: " (vl-catch-all-error-message paths)))
+                  (setq paths nil)
                 )
               )
-              ;; ponytail: 0.05 joins ends. A wider khe is left open so a riser is not bridged.
-              (setq cnt-join (tb-weld (append *tb-lids* *tb-made* mud-lst bench-lst) mlay 0.05))
+              (if (null paths)
+                (foreach path items
+                  (setq paths (cons (list (cadr path) (list (car path))) paths))
+                )
+              )
+              (setq bad nil)
+              (foreach path paths
+                (setq ed (tb-prefer-ed (cadr path) picked))
+                (if (null ed)
+                  (setq ed (entget (car (cadr path))))
+                )
+                (if (tb-red-poly ed (car path) (tb-lay-col (car picked)))
+                  (setq cnt-join (1+ cnt-join))
+                  (if (null bad)
+                    (progn
+                      (setq bad T)
+                      (princ "\nđánh cấp không tạo được polyline.")
+                    )
+                  )
+                )
+              )
+              (gui-lay-put (tb-noi-lab) (cp-gui-join picked))
 
               (command "_.UNDO" "_End")
               (setq uopen nil)
@@ -1040,17 +1536,12 @@
               (setvar "CMDECHO" cmdch)
               (setq *error* olderr)
 
-              (princ (strcat "\nđánh cấp đã xóa " (itoa cnt-erase)
-                             " đoạn vết bùn trên đánh cấp, nối "
-                             (itoa cnt-join)
-                             " cụm, để lại "
+              (princ (strcat "\nđánh cấp đã vẽ " (itoa cnt-join)
+                             " nét mới từ " (itoa (length items))
+                             " nét thẳng, không xóa nét cũ, để lại "
                              (itoa cnt-closed) " đường kín, bỏ qua "
                              (itoa cnt-skip)
                              (if skip-typ (strcat " kiểu " skip-typ) "")
-                             ". Chuỗi đánh cấp " (itoa (length chains))
-                             (if *tb-gap*
-                               (strcat ", khe gần nhất " (rtos *tb-gap* 2 3))
-                               "")
                              "."))
               (princ "\nNét mới nằm trên layer H566_ cộng layer nguồn. Lệnh không đổi layer hiện hành.")
               (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa.")
@@ -2558,21 +3049,14 @@
 )
 
 ;; ---------------------------------------------------------------------------
-;; c:GIUAK98 uses one of the two K98 khuon in the middle of each road.
-;; The left khuon is the one used. A new pline lies on that khuon's right-hand
-;; line, then EXTEND lengthens the lower end to the next boundary.
-;; APPLOAD this file in a drawing you opened yourself, then run giữa k98.
+;; c:GIUAK98 copies a dóng TK onto H566_ plus that layer, then EXTEND
+;; lengthens the lower end. The picked text and the picked dóng set the
+;; X offset. Each station text then keeps only the nearest dóng at that offset.
+;; APPLOAD this file in a drawing you opened yourself, then run GIUAK98.
 ;; The command never opens a drawing and never writes a drawing to disk.
-;; One pick names the K98 layer. Then a window, or Enter for the whole drawing.
-;; The source curve stays as it is. New lines use the current layer and color.
+;; One pick names the dóng layer, one pick names the text layer.
+;; Then a window, or Enter for the whole drawing. The source curve stays.
 ;; ---------------------------------------------------------------------------
-
-(defun kg-lo (sa)
-  (min (car (car sa)) (car (cadr sa)))
-)
-(defun kg-hi (sa)
-  (max (car (car sa)) (car (cadr sa)))
-)
 
 ;; kg-segs adds the closing edge. tb-segs stops on the last vertex.
 (defun kg-segs (ent / segs a b)
@@ -2589,373 +3073,151 @@
   segs
 )
 
-;; kg-pack keeps one section together. A gap above half a unit starts another.
-;; ponytail: 0.5 drawing units. Sections closer than that stay one group.
-(defun kg-pack (segs / sorted groups acc glo gmax sa lo hi)
+;; kg-chain is the vertices of straight edges, in order.
+(defun kg-chain (segs / pts sa)
   (if (null segs)
-    '()
-    (progn
-      (setq sorted (vl-sort (mapcar (function (lambda (a) a)) segs)
-                            (function (lambda (a b)
-                              (< (kg-lo a) (kg-lo b))))))
-      (setq groups '() acc (list (car sorted)))
-      (setq glo (kg-lo (car sorted)) gmax (kg-hi (car sorted)))
-      (foreach sa (cdr sorted)
-        (setq lo (kg-lo sa) hi (kg-hi sa))
-        (if (<= lo (+ gmax 0.5))
-          (progn
-            (setq acc (cons sa acc))
-            (if (< lo glo) (setq glo lo))
-            (if (> hi gmax) (setq gmax hi))
-          )
-          (progn
-            (setq groups (cons (reverse acc) groups))
-            (setq acc (list sa) glo lo gmax hi)
-          )
-        )
-      )
-      (reverse (cons (reverse acc) groups))
-    )
-  )
-)
-
-(defun kg-span (segs / lo hi sa)
-  (setq lo (kg-lo (car segs)) hi (kg-hi (car segs)))
-  (foreach sa (cdr segs)
-    (if (< (kg-lo sa) lo) (setq lo (kg-lo sa)))
-    (if (> (kg-hi sa) hi) (setq hi (kg-hi sa)))
-  )
-  (list lo hi)
-)
-
-;; kg-ys is every Y where a segment crosses the vertical line at x.
-(defun kg-ys (segs x / ys sa a b dx x0 x1 y)
-  (setq ys '())
-  (foreach sa segs
-    (setq a (car sa) b (cadr sa))
-    (setq x0 (car a) x1 (car b) dx (- x1 x0))
-    (if (< (abs dx) 1e-8)
-      (if (<= (abs (- x0 x)) 1e-4)
-        (setq ys (cons (cadr a) (cons (cadr b) ys)))
-      )
-      (if (<= (* (- x x0) (- x x1)) 0.0)
-        (setq y (+ (cadr a) (* (/ (- x x0) dx) (- (cadr b) (cadr a))))
-              ys (cons y ys))
-      )
-    )
-  )
-  ys
-)
-
-;; kg-ends is top then bottom. Nil when the outline has no height at this x.
-(defun kg-ends (ys / lo hi y)
-  (if (null ys)
     nil
     (progn
-      (setq lo (car ys) hi (car ys))
-      (foreach y (cdr ys)
-        (if (< y lo) (setq lo y))
-        (if (> y hi) (setq hi y))
-      )
-      (if (> (- hi lo) 1e-4) (list hi lo) nil)
-    )
-  )
-)
-
-;; kg-horiz-p is a segment that runs at least as far in X as in Y.
-(defun kg-horiz-p (sa / a b dx dy)
-  (setq a (car sa) b (cadr sa))
-  (setq dx (abs (- (car a) (car b))))
-  (setq dy (abs (- (cadr a) (cadr b))))
-  (and (>= dx dy) (> (+ dx dy) 1e-8))
-)
-
-;; kg-cover-p is true when x lies on the segment span.
-(defun kg-cover-p (sa x / a b x0 x1)
-  (setq a (car sa) b (cadr sa))
-  (setq x0 (min (car a) (car b)) x1 (max (car a) (car b)))
-  (and (<= x0 (+ x 1e-6)) (<= x (+ x1 1e-6)))
-)
-
-;; kg-low-p is a bottom segment: both ends stay near the lowest point.
-;; A side slope can touch that point and still be rejected.
-(defun kg-low-p (sa ymin / a b y dx)
-  (setq a (car sa) b (cadr sa))
-  (setq y (max (cadr a) (cadr b)))
-  (setq dx (abs (- (car a) (car b))))
-  (and (kg-horiz-p sa) (<= (- y ymin) (max 0.5 (* 0.25 dx))))
-)
-
-;; kg-floor-x is the middle of the lowest bottom band.
-;; If that middle misses every bottom segment, use the longest piece.
-(defun kg-floor-x (segs / sa a b y ymin xa xb x0 x1 cx hit best blen)
-  (setq ymin nil best nil blen 0.0)
-  (foreach sa segs
-    (if (kg-horiz-p sa)
-      (progn
-        (setq a (car sa) b (cadr sa))
-        (setq y (min (cadr a) (cadr b)))
-        (if (or (null ymin) (< y ymin)) (setq ymin y))
-      )
-    )
-  )
-  (if (null ymin)
-    nil
-    (progn
-      (setq x0 nil x1 nil)
+      (setq pts (list (car (car segs))))
       (foreach sa segs
-        (if (kg-low-p sa ymin)
-          (progn
-            (setq a (car sa) b (cadr sa))
-            (setq xa (min (car a) (car b)) xb (max (car a) (car b)))
-            (if (or (null x0) (< xa x0)) (setq x0 xa))
-            (if (or (null x1) (> xb x1)) (setq x1 xb))
-            (if (> (- xb xa) blen)
-              (setq blen (- xb xa) best sa)
-            )
-          )
-        )
+        (setq pts (append pts (list (cadr sa))))
       )
-      (cond
-        ((null x0) nil)
-        (T
-          (setq cx (/ (+ x0 x1) 2.0) hit nil)
-          (foreach sa segs
-            (if (and (kg-low-p sa ymin) (kg-cover-p sa cx))
-              (setq hit T)
-            )
-          )
-          (if hit
-            cx
-            (if best
-              (/ (+ (car (car best)) (car (cadr best))) 2.0)
-              nil)))
-      )
+      pts
     )
   )
 )
 
-;; kg-lowest is the lowest crossing at x between ycut and y-from.
-(defun kg-lowest (segs x y-from ycut / ys y best)
-  (setq ys (kg-ys segs x) best nil)
-  (foreach y ys
-    (if (and (<= y y-from) (>= y ycut) (or (null best) (< y best)))
-      (setq best y)
+;; kg-low-end is (outer inner) at the lower end, so Extend picks that end.
+(defun kg-low-end (pts / a n)
+  (setq a (car pts))
+  (setq n (reverse pts))
+  (if (<= (cadr a) (cadr (car n)))
+    (list a (cadr pts))
+    (list (car n) (cadr n))
+  )
+)
+
+(defun kg-low-end-demo (/ a b)
+  (setq a (kg-low-end (list (list 0 5 0) (list 0 1 0))))
+  (setq b (kg-low-end (list (list 1 0 0) (list 1 4 0))))
+  (if (and (equal (car a) (list 0 1 0) 1e-6)
+           (equal (cadr a) (list 0 5 0) 1e-6)
+           (equal (car b) (list 1 0 0) 1e-6)
+           (equal (cadr b) (list 1 4 0) 1e-6))
+    T
+    (progn (princ "\nkg-low-end-demo failed") nil)
+  )
+)
+
+(if (vl-catch-all-error-p (vl-catch-all-apply 'kg-low-end-demo nil))
+  (princ "\nkg-low-end-demo failed")
+)
+
+;; kg-chain-x is the X at the middle of the chain. A vertical dóng keeps that X.
+(defun kg-chain-x (pts)
+  (/ (+ (car (car pts)) (car (car (reverse pts)))) 2.0)
+)
+
+;; kg-sep is the smallest gap between two different dóng X values.
+(defun kg-sep (xs / s a b d best)
+  (setq s (vl-sort (mapcar '(lambda (z) z) xs) '<))
+  (setq best nil a nil)
+  (foreach b s
+    (if (and (numberp a) (> (abs (- b a)) 1e-6))
+      (progn
+        (setq d (abs (- b a)))
+        (if (or (null best) (< d best)) (setq best d))
+      )
     )
+    (setq a b)
   )
   best
 )
 
-;; kg-box is xmin xmax ymin ymax of one khuon.
-(defun kg-box (segs / x0 x1 y0 y1 sa p)
-  (setq x0 nil x1 nil y0 nil y1 nil)
-  (foreach sa segs
-    (foreach p (list (car sa) (cadr sa))
-      (if (or (null x0) (< (car p) x0)) (setq x0 (car p)))
-      (if (or (null x1) (> (car p) x1)) (setq x1 (car p)))
-      (if (or (null y0) (< (cadr p) y0)) (setq y0 (cadr p)))
-      (if (or (null y1) (> (cadr p) y1)) (setq y1 (cadr p)))
-    )
-  )
-  (list x0 x1 y0 y1)
-)
-
-(defun kg-box-add (a b)
-  (list (min (car a) (car b))
-        (max (cadr a) (cadr b))
-        (min (caddr a) (caddr b))
-        (max (cadddr a) (cadddr b)))
-)
-
-(defun kg-ubox (band / box b)
-  (setq box (kg-box (car band)))
-  (foreach b (cdr band)
-    (setq box (kg-box-add box (kg-box b)))
-  )
-  box
-)
-
-;; kg-near is true when two khuon can belong to the same road.
-;; A wide median still joins. The next cross-section does not.
-(defun kg-near (box kbox / w h gapx gapy)
-  (setq w (max (- (cadr box) (car box)) (- (cadr kbox) (car kbox))))
-  (setq h (max (- (cadddr box) (caddr box)) (- (cadddr kbox) (caddr kbox))))
-  (setq gapx (max 0.0 (- (car kbox) (cadr box)) (- (car box) (cadr kbox))))
-  (setq gapy (max 0.0 (- (caddr kbox) (cadddr box)) (- (caddr box) (cadddr kbox))))
-  (and (<= gapx (max 2.0 (* 0.75 w)))
-       (<= gapy (max 2.0 (* 0.75 h))))
-)
-
-(defun kg-bands (khuon / bands left out b k joined)
-  (setq bands '())
-  (foreach k khuon
-    (setq left bands out '() joined nil)
-    (while left
-      (setq b (car left) left (cdr left))
-      (if (and (null joined) (kg-near (kg-ubox b) (kg-box k)))
-        (progn
-          (setq b (append b (list k)))
-          (setq joined T)
-        )
-      )
-      (setq out (cons b out))
-    )
-    (if (null joined) (setq out (cons (list k) out)))
-    (setq bands out)
-  )
-  bands
-)
-
-;; kg-face is the line on one side of a khuon. side +1 is the right line.
-(defun kg-face (segs side / box rx best sa a b xa xb score)
-  (setq box (kg-box segs))
-  (setq rx (if (> side 0.0) (cadr box) (car box)))
-  (setq best nil)
-  (foreach sa segs
-    (setq a (car sa) b (cadr sa))
-    (setq xa (car a) xb (car b))
-    (if (and (> (distance (list xa (cadr a)) (list xb (cadr b))) 1e-6)
-             (or (<= (abs (- xa rx)) 1e-4) (<= (abs (- xb rx)) 1e-4)))
-      (progn
-        (setq score (if (> side 0.0) (- rx (min xa xb)) (- (max xa xb) rx)))
-        (if (or (null best) (< score (car best)))
-          (setq best (cons score sa))
-        )
+;; kg-keep keeps a dóng only when (dóng X - text X) equals the picked offset.
+;; The slack is half the closest pair of dóng, so a side dóng cannot pass.
+(defun kg-keep (xs txs off / sep tol keep x tx ok)
+  (setq sep (kg-sep xs))
+  (setq tol (if (numberp sep) (* 0.5 sep) 1e-3))
+  (setq keep nil)
+  (foreach x xs
+    (setq ok nil)
+    (foreach tx txs
+      (if (<= (abs (- (- x tx) off)) tol)
+        (setq ok T)
       )
     )
+    (if ok (setq keep (cons x keep)))
   )
-  (if best (cdr best) nil)
+  keep
 )
 
-;; kg-mx is the X at the middle of one segment.
-(defun kg-mx (sa)
-  (/ (+ (car (car sa)) (car (cadr sa))) 2.0)
-)
-
-;; kg-steep-p is a line that rises at least as much as it runs.
-(defun kg-steep-p (sa / dx dy)
-  (setq dx (abs (- (car (car sa)) (car (cadr sa)))))
-  (setq dy (abs (- (cadr (car sa)) (cadr (cadr sa)))))
-  (and (> dy 1e-4) (>= dy dx))
-)
-
-;; kg-pave-span is the width of the flat top, slope at most 12 percent.
-;; Only lines near that top count, so a lower berm cannot move the middle.
-(defun kg-pave-span (segs / ymax sa a b dx dy y ylo x0 x1 xa xb)
-  (setq ymax nil)
-  (foreach sa segs
-    (setq a (car sa) b (cadr sa))
-    (setq dx (abs (- (car a) (car b))))
-    (setq dy (abs (- (cadr a) (cadr b))))
-    (if (and (> dx 1e-4) (<= dy (* 0.12 dx)))
-      (progn
-        (setq y (max (cadr a) (cadr b)))
-        (if (or (null ymax) (> y ymax)) (setq ymax y))
-      )
+;; kg-hit is true when x is one of the kept dóng X values.
+(defun kg-hit (x xs / hit a)
+  (setq hit nil)
+  (foreach a xs
+    (if (and (numberp a) (<= (abs (- x a)) 1e-6))
+      (setq hit T)
     )
   )
-  (if (null ymax)
-    nil
-    (progn
-      (setq x0 nil x1 nil)
-      (foreach sa segs
-        (setq a (car sa) b (cadr sa))
-        (setq dx (abs (- (car a) (car b))))
-        (setq dy (abs (- (cadr a) (cadr b))))
-        (setq ylo (min (cadr a) (cadr b)))
-        (if (and (> dx 1e-4) (<= dy (* 0.12 dx)) (>= ylo (- ymax 1.2)))
-          (progn
-            (setq xa (min (car a) (car b)) xb (max (car a) (car b)))
-            (if (or (null x0) (< xa x0)) (setq x0 xa))
-            (if (or (null x1) (> xb x1)) (setq x1 xb))
-          )
-        )
-      )
-      (if x0 (list x0 x1) nil)
+  hit
+)
+
+(defun kg-keep-demo (/ k far)
+  (setq k (kg-keep (list -5.0 0.0 5.0 95.0 100.0 105.0) (list 0.0 100.0) 0.0))
+  (setq far (kg-keep (list 10.0 12.0) (list 0.0) 0.0))
+  (if (and (= (length k) 2) (kg-hit 0.0 k) (kg-hit 100.0 k) (not (kg-hit 5.0 k))
+           (null far))
+    T
+    (progn (princ "\nkg-keep-demo failed") nil)
+  )
+)
+
+(if (vl-catch-all-error-p (vl-catch-all-apply 'kg-keep-demo nil))
+  (princ "\nkg-keep-demo failed")
+)
+
+;; kg-text-x is the alignment X. A long label must not move this point.
+;; Justified TEXT uses group 11. Left TEXT and MTEXT use group 10.
+(defun kg-text-x (ent / ed typ h v p)
+  (setq ed (if (= (type ent) 'ENAME) (entget ent) nil))
+  (setq typ (if ed (cdr (assoc 0 ed)) ""))
+  (cond
+    ((= typ "MTEXT") (setq p (cdr (assoc 10 ed))))
+    ((= typ "TEXT")
+      (setq h (cdr (assoc 72 ed)) v (cdr (assoc 73 ed)))
+      (setq p (if (or (and (numberp h) (/= h 0)) (and (numberp v) (/= v 0)))
+                (cdr (assoc 11 ed))
+                (cdr (assoc 10 ed)))))
+    (T (setq p nil))
+  )
+  (if (and p (numberp (car p))) (car p) nil)
+)
+
+;; kg-text-xs is the alignment X of each station text on lay inside the window.
+;; p1 nil means the whole drawing.
+(defun kg-text-xs (lay p1 p2 / flt ss i e x xs)
+  (setq flt (list (cons 0 "TEXT,MTEXT") (cons 8 lay)))
+  (if p1
+    (setq ss (ssget "C" p1 p2 flt))
+    (setq ss (ssget "X" flt))
+  )
+  (setq xs nil i 0)
+  (if ss
+    (while (< i (sslength ss))
+      (setq e (ssname ss i))
+      (setq x (kg-text-x e))
+      (if (numberp x) (setq xs (cons x xs)))
+      (setq i (1+ i))
     )
   )
-)
-
-;; kg-joint is the right-hand line of the left middle khuon.
-;; The outer line of the right shoulder is far from this middle, so it loses.
-(defun kg-joint (segs / span mid wide tol best sa a b xm dist)
-  (setq span (kg-pave-span segs))
-  (if (null span)
-    nil
-    (progn
-      (setq mid (/ (+ (car span) (cadr span)) 2.0))
-      (setq wide (- (cadr span) (car span)))
-      (setq tol (max 0.8 (* 0.15 wide)))
-      (setq best nil)
-      (foreach sa segs
-        (if (kg-steep-p sa)
-          (progn
-            (setq a (car sa) b (cadr sa))
-            (setq xm (/ (+ (car a) (car b)) 2.0))
-            (setq dist (abs (- xm mid)))
-            (if (and (<= dist tol)
-                     (or (null best)
-                         (< dist (car (car best)))
-                         (and (<= (abs (- dist (car (car best)))) 1e-6)
-                              (< xm (cadr (car best))))))
-              (setq best (list (list dist xm) sa))
-            )
-          )
-        )
-      )
-      (if best (cadr best) nil)
-    )
-  )
-)
-
-(defun kg-band-segs (band / acc k sa)
-  (setq acc '())
-  (foreach k band
-    (foreach sa k (setq acc (cons sa acc)))
-  )
-  acc
-)
-
-;; kg-left-seg is the right-hand line of the left khuon in a pair.
-;; The pair is the two khuon whose shared side sits nearest the road middle.
-(defun kg-left-seg (band / sorted n i best a b face gap mid x0 x1)
-  (if (< (length band) 2)
-    nil
-    (progn
-      (setq sorted (vl-sort (mapcar (function (lambda (a) a)) band)
-                            (function (lambda (a b)
-                              (< (car (kg-box a)) (car (kg-box b)))))))
-      (setq x0 (car (kg-box (car sorted))))
-      (setq x1 (cadr (kg-box (car (reverse sorted)))))
-      (setq mid (/ (+ x0 x1) 2.0))
-      (setq best nil i 0 n (length sorted))
-      (repeat (1- n)
-        (setq a (nth i sorted) b (nth (1+ i) sorted))
-        (setq face (/ (+ (cadr (kg-box a)) (car (kg-box b))) 2.0))
-        (setq gap (abs (- face mid)))
-        (if (or (null best) (< gap (car best)))
-          (setq best (list gap a))
-        )
-        (setq i (1+ i))
-      )
-      (if best (kg-face (cadr best) 1.0) nil)
-    )
-  )
-)
-
-;; kg-pair is one elevation at x, used when the outline is flat there.
-(defun kg-pair (segs x / ys y hi)
-  (setq ys (kg-ys segs x) hi nil)
-  (foreach y ys
-    (if (or (null hi) (> y hi)) (setq hi y))
-  )
-  (if hi (list hi hi) nil)
+  xs
 )
 
 (defun c:GIUAK98 ( / olderr osmd cmdch uopen ent ed etyp lay badch wc ltab f70
-                     p1 p2 flt ss i e sg sa cnt-ns open-segs khuon cl
-                     bands band face seg hi lo specs pr cnt-skip cnt-draw
-                     todo en mode)
+                     p1 p2 flt ss i e sg pts ends specs pr cnt-ns cnt-skip
+                     cnt-off cnt-draw todo en mode tent ted ttyp tlay txs dx
+                     off sdx stx it rows keep row)
 
   (setq olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil mode nil)
@@ -2963,7 +3225,7 @@
     (setq *GUI-FROM* nil *GUI-WIN* nil)
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
-      (princ (strcat "\ngiữa k98 dừng vì lỗi: " msg))
+      (princ (strcat "\ndóng TK dừng vì lỗi: " msg))
     )
     (if (/= (getvar "CMDACTIVE") 0)
       (vl-catch-all-apply 'command (list nil))
@@ -2984,13 +3246,15 @@
   )
 
   (cond
-    ( (not (setq ent (car (if *GUI-FROM* (gui-picked "K98") (tb-pick "\nChọn một nét K98: ")))))
-      (princ "\nChưa chọn nét K98. giữa k98 dừng.") )
+    ( (not (setq ent (car (if *GUI-FROM*
+                             (gui-picked "Dóng TK")
+                             (tb-pick "\nChọn một dóng TK (dóng với tim tuyến): ")))))
+      (princ "\nChưa chọn dóng TK. dóng TK dừng.") )
     ( (progn
         (setq ed (entget ent))
         (setq etyp (cdr (assoc 0 ed)) lay (cdr (assoc 8 ed)))
         (= etyp "INSERT"))
-      (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. giữa k98 dừng.") )
+      (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. dóng TK dừng.") )
     ( (progn
         (setq badch nil)
         (foreach wc (list "|" "," "*" "?" "`")
@@ -2998,7 +3262,7 @@
         )
         badch)
       (alert (strcat "Tên layer chứa ký tự đặc biệt mà ssget hiểu là wildcard."
-                     "\ngiữa k98 dừng.")) )
+                     "\ndóng TK dừng.")) )
     ( (progn
         (setq ltab (tblsearch "LAYER" lay))
         (if (not ltab)
@@ -3011,8 +3275,37 @@
         ))
       (alert (strcat "Layer đang đóng băng, đang khóa,"
                      "\nhoặc không thấy layer trong bản vẽ."
-                     "\ngiữa k98 dừng.")) )
+                     "\ndóng TK dừng.")) )
     ( T
+      (setq tent (if *GUI-FROM*
+                   (gui-picked "Lý trình")
+                   (tb-pick "\nChọn một chữ lý trình: ")))
+      (setq tent (if tent (car tent) nil))
+      (setq ted (if tent (entget tent) nil))
+      (setq ttyp (if ted (cdr (assoc 0 ted)) ""))
+      (setq tlay (if ted (cdr (assoc 8 ted)) ""))
+      (setq badch nil)
+      (foreach wc (list "|" "," "*" "?" "`")
+        (if (and tlay (vl-string-search wc tlay)) (setq badch wc))
+      )
+      (cond
+        ( (null tent)
+          (princ "\nChưa chọn chữ lý trình. dóng TK dừng.") )
+        ( (not (member ttyp (list "TEXT" "MTEXT")))
+          (princ "\nĐối tượng chọn không phải chữ lý trình. dóng TK dừng.") )
+        ( badch
+          (alert (strcat "Tên layer chữ chứa ký tự đặc biệt mà ssget hiểu là wildcard."
+                         "\ndóng TK dừng.")) )
+        ( (progn
+            (setq sg (tb-segs ent))
+            (setq pts (if sg (kg-chain sg) nil))
+            (setq sdx (if (and pts (cdr pts)) (kg-chain-x pts) nil))
+            (setq stx (kg-text-x tent))
+            (or (null sdx) (null stx)))
+          (princ "\nKhông đo được lệch X giữa chữ lý trình và dóng TK. dóng TK dừng.") )
+        ( T
+      (setq off (- sdx stx))
+      (princ (strcat "\nKhoảng cách X giữa chữ và dóng đã chọn: " (rtos off 2 3)))
       (if *GUI-FROM*
         (setq p1 (car *GUI-WIN*) p2 (cadr *GUI-WIN*))
         (progn
@@ -3021,55 +3314,56 @@
         )
       )
       (if (and p1 (not p2))
-        (princ "\nChưa chọn góc thứ hai. giữa k98 dừng.")
+        (princ "\nChưa chọn góc thứ hai. dóng TK dừng.")
         (progn
+          (setq txs (kg-text-xs tlay p1 p2))
+          (if (null txs)
+            (princ "\nVùng chọn không có chữ lý trình. dóng TK dừng.")
+            (progn
           (setq flt (list (cons 0 "LINE,LWPOLYLINE,POLYLINE") (cons 8 lay)))
           (if p1
             (setq ss (ssget "C" p1 p2 flt))
             (setq ss (ssget "X" flt))
           )
           (if (null ss)
-            (princ "\nVùng chọn không có nét K98. giữa k98 dừng.")
+            (princ "\nVùng chọn không có dóng TK. dóng TK dừng.")
             (progn
-              (setq khuon '() open-segs '() cnt-ns 0 i 0)
+              (setq rows '() cnt-skip 0 cnt-ns 0 cnt-off 0 i 0)
               (while (< i (sslength ss))
                 (setq e (ssname ss i))
-                (setq sg (kg-segs e))
-                (if (null sg)
-                  (setq cnt-ns (1+ cnt-ns))
-                  (if (tb-closed-p e)
-                    (setq khuon (cons sg khuon))
-                    (foreach sa sg (setq open-segs (cons sa open-segs)))
-                  )
+                (cond
+                  ((tb-closed-p e)
+                    (setq cnt-skip (1+ cnt-skip)))
+                  ((null (setq sg (tb-segs e)))
+                    (setq cnt-ns (1+ cnt-ns)))
+                  ((or (null (setq pts (kg-chain sg))) (null (cdr pts)))
+                    (setq cnt-ns (1+ cnt-ns)))
+                  (T
+                    (setq dx (kg-chain-x pts))
+                    (setq ends (kg-low-end pts))
+                    (if (> (distance (car ends) (cadr ends)) 1e-8)
+                      (setq rows (cons (list dx (entget e) pts ends) rows))
+                      (setq cnt-skip (1+ cnt-skip))
+                    ))
                 )
                 (setq i (1+ i))
               )
-              (if open-segs
-                (foreach cl (kb-clusters open-segs 0.05)
-                  (setq khuon (cons cl khuon))
-                )
-              )
-              (setq bands (kg-bands khuon))
-              (setq specs '() cnt-skip 0)
-              (foreach band bands
-                (setq face (kg-joint (kg-band-segs band)))
-                (if (null face)
-                  (setq cnt-skip (1+ cnt-skip))
-                  (progn
-                    (setq seg face)
-                    (setq hi (car seg) lo (cadr seg))
-                    (if (< (cadr hi) (cadr lo))
-                      (setq sa hi hi lo lo sa)
-                    )
-                    (setq specs (cons (list hi lo (kb-inpt lo hi)) specs))
-                  )
+              (setq keep (kg-keep (mapcar 'car rows) txs off))
+              (setq specs '())
+              (foreach row rows
+                (if (kg-hit (car row) keep)
+                  (setq specs (cons (list (cadr row) (caddr row)
+                                          (kb-inpt (car (cadddr row)) (cadr (cadddr row))))
+                                    specs))
+                  (setq cnt-off (1+ cnt-off))
                 )
               )
               (if (null specs)
                 (progn
-                  (princ (strcat "\ngiữa k98 đọc " (itoa (length bands))
-                                 " nhóm, bỏ qua " (itoa cnt-skip)
-                                 " nhóm không thấy cạnh giữa, bỏ qua "
+                  (princ (strcat "\ndóng TK đọc " (itoa (sslength ss))
+                                 " nét, bỏ qua " (itoa cnt-off)
+                                 " dóng lệch lý trình, bỏ qua " (itoa cnt-skip)
+                                 " dóng không có đầu dưới, bỏ qua "
                                  (itoa cnt-ns) " nét không thẳng."))
                   (princ "\nKhông có gì để vẽ. Không ghi bản vẽ ra đĩa.")
                 )
@@ -3081,7 +3375,7 @@
                   (command "_.UNDO" "_Begin")
                   (setq uopen T cnt-draw 0 todo '())
                   (foreach pr specs
-                    (if (entmake (tb-poly-data (tb-cur-ed ed) (list (car pr) (cadr pr)) nil))
+                    (if (entmake (tb-poly-data (tb-cur-ed (car pr)) (cadr pr) nil))
                       (progn
                         (setq en (entlast) cnt-draw (1+ cnt-draw))
                         (setq todo (cons (list en (caddr pr)) todo))
@@ -3104,15 +3398,21 @@
                   (setvar "OSMODE" osmd)
                   (setvar "CMDECHO" cmdch)
                   (setq *error* olderr)
-                  (princ (strcat "\ngiữa k98 đã đè " (itoa cnt-draw)
-                                 " pline lên cạnh phải của khuôn trái và Extend đầu dưới, bỏ qua "
-                                 (itoa cnt-skip) " nhóm không thấy cạnh phải, bỏ qua "
+                  (princ (strcat "\ndóng TK đã đè " (itoa cnt-draw)
+                                 " pline lên dóng tim và Extend đầu dưới, bỏ qua "
+                                 (itoa cnt-skip) " dóng không có đầu dưới, bỏ qua "
                                  (itoa cnt-ns)
-                                 " nét không thẳng. Nét mới nằm trên layer H566_ cộng layer nguồn, màu hiện hành. Một lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
+                                 " nét không thẳng, bỏ qua "
+                                 (itoa cnt-off)
+                                 " dóng lệch lý trình. Nét mới nằm trên layer H566_ cộng layer nguồn, màu hiện hành. Một lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
                 )
               )
             )
           )
+            )
+          )
+        )
+      )
         )
       )
     )
@@ -3182,8 +3482,11 @@
   )
 )
 
-(defun gui-seed (/ seeds s keep row lab val)
-  (setq seeds (list "Đường tự nhiên" "Vết bùn" "Đánh cấp" "K98" "AoDuongCu"))
+;; tb-noi-lab is the nối nét thấp row. The string is the saved layer-list key.
+(defun tb-noi-lab () "Nối nét thấp")
+
+(defun gui-seed (/ seeds s keep row lab val old)
+  (setq seeds (list "Đường tự nhiên" (tb-noi-lab) "K98" "Dóng TK" "Lý trình" "AoDuongCu"))
   (setq keep nil)
   (foreach row *GUI-ROWS*
     (setq lab (car row))
@@ -3191,7 +3494,18 @@
     (if (= lab "Tự nhiên")
       (setq lab "Đường tự nhiên" row (cons lab val))
     )
+    (if (or (= lab "Vết bùn") (= lab "Nối") (= lab "Nối đánh cấp (nét bị cắt trước)")
+            (= lab "Nối đánh cấp (nét bị cắt - nét chính - các nét nối)"))
+      (if (assoc (tb-noi-lab) *GUI-ROWS*)
+        (setq lab nil)
+        (setq lab (tb-noi-lab) row (cons (tb-noi-lab) val))
+      )
+    )
+    (if (= lab "Đánh cấp")
+      (setq lab nil)
+    )
     (if (and
+          lab
           (null (wcmatch lab "Quét*"))
           (null (and
             val
@@ -3207,6 +3521,15 @@
     )
   )
   (setq *GUI-ROWS* (reverse keep))
+  (foreach old (list "Vết bùn" "Nối" "Đánh cấp" "Nối đánh cấp (nét bị cắt trước)"
+                     "Nối đánh cấp (nét bị cắt - nét chính - các nét nối)")
+    (if (assoc old *GUI-LAY*)
+      (progn
+        (gui-lay-add (tb-noi-lab) (gui-lay-get old))
+        (setq *GUI-LAY* (vl-remove (assoc old *GUI-LAY*) *GUI-LAY*))
+      )
+    )
+  )
   (foreach s seeds
     (if (null (assoc s *GUI-ROWS*))
       (setq *GUI-ROWS* (append *GUI-ROWS* (list (cons s nil))))
@@ -3274,29 +3597,73 @@
   lay
 )
 
-(defun gui-stat (row / en ed lay)
-  (setq en (cdr row) lay nil)
-  (if (and en (= (type en) 'ENAME))
-    (progn
-      (setq ed (entget en))
-      (setq lay (if ed (cdr (assoc 8 ed)) nil))
+;; gui-lay-add appends layer names onto a row. A repeat is skipped.
+(defun gui-lay-add (lab more / cur x)
+  (setq cur (tb-lay-list (gui-lay-get lab)))
+  (foreach x (tb-lay-list more)
+    (if (not (tb-lay-share (list x) cur))
+      (setq cur (append cur (list x)))
     )
   )
-  (if (and lay (/= lay ""))
-    (gui-lay-put (car row) lay)
-    (gui-lay-get (car row))
+  (if cur (gui-lay-put lab (cp-gui-join cur)))
+  cur
+)
+
+;; gui-dong-dx is the picked dóng X minus the picked station-text X.
+;; nil until both rows are registered.
+(defun gui-dong-dx (/ den ten sg pts sdx stx)
+  (setq den (gui-src "Dóng TK"))
+  (setq ten (gui-src "Lý trình"))
+  (setq sg (if den (tb-segs den) nil))
+  (setq pts (if sg (kg-chain sg) nil))
+  (setq sdx (if (and pts (cdr pts)) (kg-chain-x pts) nil))
+  (setq stx (if ten (kg-text-x ten) nil))
+  (if (and (numberp sdx) (numberp stx)) (- sdx stx) nil)
+)
+
+(defun gui-stat (row / en ed lay txt dx kept)
+  ;; A stored comma list is the row. One old entity must not collapse it.
+  (setq kept (and (member (car row) (list (tb-noi-lab) "AoDuongCu"))
+                  (/= (gui-lay-get (car row)) "")))
+  (if kept
+    (setq txt (gui-lay-get (car row)))
+    (progn
+      (setq en (cdr row) lay nil)
+      (if (and en (= (type en) 'ENAME))
+        (progn
+          (setq ed (entget en))
+          (setq lay (if ed (cdr (assoc 8 ed)) nil))
+        )
+      )
+      (setq txt (if (and lay (/= lay ""))
+                  (gui-lay-put (car row) lay)
+                  (gui-lay-get (car row))))
+    )
   )
+  (if (member (car row) (list "Dóng TK" "Lý trình"))
+    (progn
+      (setq dx (vl-catch-all-apply 'gui-dong-dx nil))
+      (if (and (not (vl-catch-all-error-p dx)) (numberp dx) (= (type txt) 'STR))
+        (setq txt (strcat txt "  kc=" (rtos dx 2 3)))
+      )
+    )
+  )
+  txt
 )
 
 (defun gui-stat-demo (/ old)
   (setq old *GUI-LAY* *GUI-LAY* nil)
-  (gui-lay-put "Vết bùn" "BUN")
-  (gui-lay-put "Đánh cấp" "CAP")
-  (if (or (/= (gui-stat (cons "Vết bùn" nil)) "BUN")
-          (/= (gui-stat (cons "Đánh cấp" nil)) "CAP")
-          (/= (tb-lay nil "Vết bùn") "BUN")
-          (/= (tb-lay nil "Đánh cấp") "CAP")
-          (= (tb-lay nil "Vết bùn") (tb-lay nil "Đánh cấp")))
+  (gui-lay-put (tb-noi-lab) "BUN")
+  (gui-lay-put "K98" "CAP")
+  (if (or (/= (gui-stat (cons (tb-noi-lab) nil)) "BUN")
+          (/= (gui-stat (cons "K98" nil)) "CAP")
+          (/= (tb-lay nil (tb-noi-lab)) "BUN")
+          (/= (tb-lay nil "K98") "CAP")
+          (= (tb-lay nil (tb-noi-lab)) (tb-lay nil "K98")))
+    (princ "\ngui-stat-demo failed")
+  )
+  (gui-lay-put (tb-noi-lab) "BUN,BUN2")
+  (if (/= (gui-stat (cons (tb-noi-lab) nil)) "BUN,BUN2")
     (princ "\ngui-stat-demo failed")
   )
   (setq *GUI-LAY* old)
@@ -3399,20 +3766,27 @@
   (list (/ (+ (car a) (car b)) 2.0) (/ (+ (cadr a) (cadr b)) 2.0) 0.0)
 )
 
-;; gui-hatches is every AoDuongCu hatch that crosses the scan window.
-;; The registered hatch is only a layer name. It is not drawn when it sits outside.
-(defun gui-hatches (/ en ed lay ss i out)
-  (setq en (gui-src "AoDuongCu"))
-  (setq ed (if en (entget en) nil))
-  (setq lay "AoDuongCu")
-  (if (and ed (= (cdr (assoc 0 ed)) "HATCH")
-           (cdr (assoc 8 ed)) (/= (cdr (assoc 8 ed)) ""))
-    (setq lay (cdr (assoc 8 ed)))
+;; gui-hatches is every registered old-road hatch that crosses the scan window.
+;; The row is a comma layer list. One leftover hatch entity is still one layer.
+;; Nothing registered still means the layer AoDuongCu.
+(defun gui-hatches (/ en ed lays lay ss i out)
+  (setq lays (tb-lay-list (gui-lay-get "AoDuongCu")))
+  (if (null lays)
+    (progn
+      (setq en (gui-src "AoDuongCu"))
+      (setq ed (if en (entget en) nil))
+      (setq lay "AoDuongCu")
+      (if (and ed (= (cdr (assoc 0 ed)) "HATCH")
+               (cdr (assoc 8 ed)) (/= (cdr (assoc 8 ed)) ""))
+        (setq lay (cdr (assoc 8 ed)))
+      )
+      (setq lays (list lay))
+    )
   )
   (setq out nil ss nil)
   (if (and *GUI-WIN* (car *GUI-WIN*) (cadr *GUI-WIN*))
     (setq ss (ssget "C" (car *GUI-WIN*) (cadr *GUI-WIN*)
-                    (list (cons 0 "HATCH") (cons 8 lay))))
+                    (list (cons 0 "HATCH") (cons 8 (bc-lay-str lays)))))
   )
   (if ss
     (progn
@@ -3439,7 +3813,7 @@
   (if (gui-on "danhcap") (c:DANHCAP))
 )
 
-(defun gui-add (/ p1 p2 on pair)
+(defun gui-add (/ p1 p2 on pair err)
   (setq on nil)
   (foreach pair *GUI-TICK*
     (if (= (cdr pair) "1") (setq on T))
@@ -3457,7 +3831,10 @@
             (progn
               (setq *GUI-FROM* T)
               (setq *GUI-WIN* (list p1 p2))
-              (vl-catch-all-apply 'gui-fire nil)
+              (setq err (vl-catch-all-apply 'gui-fire nil))
+              (if (vl-catch-all-error-p err)
+                (princ (strcat "\nQuét lỗi: " (vl-catch-all-error-message err)))
+              )
               (setq *GUI-FROM* nil)
               (setq *GUI-WIN* nil)
             )
@@ -3468,11 +3845,21 @@
   )
 )
 
-(defun gui-bind (/ sel row ed lay)
+(defun gui-bind (/ sel row ed lay got)
   (setq row (if (numberp *GUI-PICK*) (nth *GUI-PICK* *GUI-ROWS*) nil))
-  (if (null row)
-    (princ "\nChưa chọn tên. Danh sách giữ nguyên.")
-    (progn
+  (cond
+    ( (null row)
+      (princ "\nChưa chọn tên. Danh sách giữ nguyên.") )
+    ( (member (car row) (list (tb-noi-lab) "AoDuongCu"))
+      (setq got (tb-pick-lays (strcat "\nChọn một layer " (car row) " (Enter để xong): ")))
+      (if got
+        (progn
+          (gui-lay-put (car row) (cp-gui-join got))
+          (setq *GUI-ROWS* (subst (cons (car row) nil) row *GUI-ROWS*))
+        )
+        (princ "\nChưa chọn layer. Danh sách giữ nguyên.")
+      ) )
+    ( T
       (setq sel (entsel (strcat "\nChọn nét cho " (car row) ": ")))
       (if (null sel)
         (princ "\nChưa chọn nét. Danh sách giữ nguyên.")
@@ -3482,8 +3869,7 @@
           (setq lay (if ed (cdr (assoc 8 ed)) nil))
           (if lay (gui-lay-put (car row) lay))
         )
-      )
-    )
+      ) )
   )
 )
 

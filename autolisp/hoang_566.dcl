@@ -22,7 +22,7 @@
       }
       : list_box {
         key = "lines";
-        width = 18;
+        width = 54;
         height = 10;
       }
     }
@@ -32,14 +32,14 @@
       }
       : list_box {
         key = "stat";
-        width = 22;
+        width = 36;
         height = 10;
       }
     }
     : column {
       : toggle {
         key = "giuak98";
-        label = "giữa k98";
+        label = "dóng TK";
         value = "0";
       }
       : toggle {
@@ -54,7 +54,7 @@
       }
       : toggle {
         key = "danhcap";
-        label = "đánh cấp";
+        label = "nối nét thấp";
         value = "0";
       }
     }
