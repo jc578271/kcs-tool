@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-19T19:05:05.029Z"
+last_updated: "2026-10-19T19:14:28.195Z"
 last_activity: 2026-10-19
 last_activity_desc: "Quick task 261019-eir: tab Ly Trinh trong H566, chọn layer chữ, dóng TK và các layer KL, ghi CSV"
-state_head: 0f2fe8574c91ff416959d5d49ff0208f91f3dc6e
+state_head: b7745516af8a391ddb5de50cf7a806cd4d5d6700
 progress:
   total_phases: 6
   completed_phases: 6
@@ -518,6 +518,7 @@ None yet.
 | 43 | Tính KL không còn để bán kính tim loại hết diện tích; chỉ quét theo vùng | 2026-10-20 | 0d30bfb | — |
 | 44 | Tính KL giữ outline nằm trong bán kính ngang của dóng, kể cả khi hộp không chạm vùng quét | 2026-10-20 | 67a1d4f | — |
 | 45 | Bỏ tim tuyến; bán kính đo từ tâm (X chữ lý trình, Y dóng TK) | 2026-10-20 | 0f2fe85 | — |
+| 46 | Bán kính lấy tâm (X dóng TK, Y chữ lý trình) | 2026-10-20 | b774551 | — |
 
 ## Deferred Items
 
