@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-19T16:29:06.429Z"
+last_updated: "2026-10-19T17:16:05.395Z"
 last_activity: 2026-10-19
 last_activity_desc: "Quick task 261019-eir: tab Ly Trinh trong H566, chọn layer chữ, dóng TK và các layer KL, ghi CSV"
-state_head: a4dbfd26d841e9f1408813b23ab7c72234e5d526
+state_head: 7e6b82f908d0a4d2d7f5b5023d42ecfd4422bae7
 progress:
   total_phases: 6
   completed_phases: 6
@@ -510,6 +510,7 @@ None yet.
 | 261019-eir | thêm tab GUI Ly Trinh trong H566. Dòng 1 Lý trình chọn một layer chữ. Dòng 2 Dóng TK chọn một layer dóng đi qua tim. Dòng 3 KL chọn nhiều layer cần tính, hiện cách nhau bằng dấu phẩy, ví dụ 566_CPDG_TC,566_CPDG_LDXKC. Nút trên tab tính khối lượng các object kín của từng layer KL theo từng lý trình, vẫn ghi CSV, không ghi xlsx. Không APPLOAD. | 2026-10-19 | 0f5f2d4 | [261019-eir-th-m-tab-gui-ly-trinh-trong-h566-d-ng-1-](./quick/261019-eir-th-m-tab-gui-ly-trinh-trong-h566-d-ng-1-/) |
 | 36 | Bỏ cột m3, chỉ giữ cột m2 khi xuất CSV tính KL trong AutoLISP | 2026-10-19 | 3c58e67 | — |
 | 37 | Bỏ cột L (m) và Ghi chú, CSV KL chỉ còn lý trình và m2 | 2026-10-19 | a4dbfd2 | — |
+| 38 | Gán hai LDXKC cùng mặt cắt vào một dóng trước khi cộng diện tích CSV | 2026-10-20 | 7e6b82f | — |
 
 ## Deferred Items
 
