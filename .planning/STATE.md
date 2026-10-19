@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-18T16:18:03.560Z"
+last_updated: "2026-10-19T03:50:28.426Z"
 last_activity: 2026-10-18
-last_activity_desc: "Quick task 261018-v1f: tôi muốn thêm một lệnh là xuất thành excel của cpdg (tc và ldxkc), kèm lý trình của từng mặt cắt"
-state_head: 6b9fdc0d0597581c3e3c6f5749f232da58d571e2
+last_activity_desc: "Quick task 261019-eir: tab Ly Trinh trong H566, chọn layer chữ, dóng TK và các layer KL, ghi CSV"
+state_head: 0f5f2d4b0545f8b9bdd67e67841f8b69b3d4fac8
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-18 - Completed quick task 261018-v1f: tôi muốn thêm một lệnh là xuất thành excel của cpdg (tc và ldxkc), kèm lý trình của từng mặt cắt
+Last activity: 2026-10-19 - Completed quick task 261019-eir: thêm tab GUI Ly Trinh trong H566. Dòng 1 Lý trình chọn một layer chữ. Dòng 2 Dóng TK chọn một layer dóng đi qua tim. Dòng 3 KL chọn nhiều layer cần tính, hiện cách nhau bằng dấu phẩy.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -507,6 +507,7 @@ None yet.
 | 261018-nj5 | CPDG chỉ bo LDXKC/TC, bỏ đường tự nhiên và trim; offline đạt, chờ thử AutoCAD | 2026-10-18 | 8a4af28 | [261018-nj5-cpdg-boundary-only-without-natural-groun](./quick/261018-nj5-cpdg-boundary-only-without-natural-groun/) |
 | 261018-r1b | CPDG chọn tim CIRCLE và điểm bo, chuyển ΔX/ΔY sang các lý trình; offline đạt, chờ thử AutoCAD | 2026-10-18 | 0f77093 | [261018-r1b-i-c-cpdg-trong-autolisp-hoang-566-lsp-ch](./quick/261018-r1b-i-c-cpdg-trong-autolisp-hoang-566-lsp-ch/) |
 | 261018-v1f | tôi muốn thêm một lệnh là xuất thành excel của cpdg (tc và ldxkc), kèm lý trình của từng mặt cắt | 2026-10-18 | 6b9fdc0 | [261018-v1f-t-i-mu-n-th-m-m-t-l-nh-l-xu-t-th-nh-exce](./quick/261018-v1f-t-i-mu-n-th-m-m-t-l-nh-l-xu-t-th-nh-exce/) |
+| 261019-eir | thêm tab GUI Ly Trinh trong H566. Dòng 1 Lý trình chọn một layer chữ. Dòng 2 Dóng TK chọn một layer dóng đi qua tim. Dòng 3 KL chọn nhiều layer cần tính, hiện cách nhau bằng dấu phẩy, ví dụ 566_CPDG_TC,566_CPDG_LDXKC. Nút trên tab tính khối lượng các object kín của từng layer KL theo từng lý trình, vẫn ghi CSV, không ghi xlsx. Không APPLOAD. | 2026-10-19 | 0f5f2d4 | [261019-eir-th-m-tab-gui-ly-trinh-trong-h566-d-ng-1-](./quick/261019-eir-th-m-tab-gui-ly-trinh-trong-h566-d-ng-1-/) |
 
 ## Deferred Items
 
