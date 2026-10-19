@@ -829,11 +829,10 @@ def main() -> None:
     assert call("cpg-disk", ["a", 11.0, 0.0, 12.0, 1.0], [0.0, 0.0], 10.0) is False
     assert call("cpg-disk", ["a", 9.0, 0.0, 12.0, 1.0], [0.0, 0.0], 10.0) is True
     assert call("cpg-disk", ["a", 11.0, 0.0, 12.0, 1.0], [0.0, 0.0], None) is True
-    assert call("cpg-on-dong", 0.0, [0.0, 20.0]) is True
-    assert call("cpg-on-dong", 1.0, [0.0, 20.0]) is None
-    assert call("cpg-at-tim", ["a", 8.0, 0.0, 14.0, 1.0], 0.0, [[0.0, 0.0]], 12.0) is True
-    assert call("cpg-at-tim", ["a", 11.0, 0.0, 12.0, 1.0], 0.0, [[0.0, 0.0]], 10.0) is False
-    assert call("cpg-at-tim", ["a", 11.0, 0.0, 12.0, 1.0], 0.0, None, None) is True
+    cens = call("cpg-cens", [0.5, 20.5], [[0.0, 5.0], [20.0, 8.0]])
+    hit = call("cpg-tim-near", [1.0, 0.0], cens)
+    assert abs(hit[0] - 0.5) < 1e-6 and abs(hit[1] - 5.0) < 1e-6, hit
+    assert call("cpg-cens", None, [[0.0, 5.0]]) is None
     assert call("cpg-tim-near", [1.0, 0.0], [[0.0, 0.0], [20.0, 0.0]])[0] == 0.0
     assert call("cpg-x-hit", ["a", 8.0, 0.0, 14.0, 1.0], 0.0, 12.0) is True
     assert call("cpg-x-hit", ["a", 11.0, 0.0, 12.0, 1.0], 0.0, 10.0) is False
@@ -903,16 +902,18 @@ def main() -> None:
     assert 'key = "tab_lt"' in KCS_GUI_BASELINE, "the baseline carries the new button"
 
     lt_rows = body("lt-gui-rows")
-    for lab in ("Lý trình", "Dóng TK", "KL", "Tim tuyến", "Bán kính"):
+    for lab in ("Lý trình", "Dóng TK", "KL", "Bán kính"):
         assert f'"{lab}"' in lt_rows, lab
+    assert '"Tim tuyến"' not in lt_rows
     assert lt_rows.index('"Lý trình"') < lt_rows.index('"Dóng TK"') < lt_rows.index('"KL"')
-    assert lt_rows.index('"KL"') < lt_rows.index('"Tim tuyến"') < lt_rows.index('"Bán kính"')
+    assert lt_rows.index('"KL"') < lt_rows.index('"Bán kính"')
 
     lt_bind = body("lt-gui-bind")
-    assert lt_bind.count("(cp-ask-lays ") == 3, "Lý trình, Dóng TK, and Tim tuyến are layers"
+    assert lt_bind.count("(cp-ask-lays ") == 2, "Lý trình and Dóng TK are layers"
     assert "(tb-pick " in lt_bind and "while" in lt_bind, "KL loops until Enter"
+    assert "*LT-TIM*" not in lt_bind and "cpg-cens" in lt_bind
     assert "(entsel " not in lt_bind and "(getpoint " in lt_bind, (
-        "tim tuyến is a layer; the radius is a click measured from a detected circle"
+        "the radius is a click measured from (text X, dóng Y)"
     )
     assert "while" not in ask, "one layer pick"
 

@@ -3434,13 +3434,11 @@
   (if (and *LT-TEXT* (/= (length *LT-TEXT*) 1)) (setq *LT-TEXT* nil))
   (if (and *LT-DONG* (/= (length *LT-DONG*) 1)) (setq *LT-DONG* nil))
   (setq *LT-KL* (cp-gui-names *LT-KL*))
-  (setq *LT-TIM* (cp-gui-names *LT-TIM*))
-  (if (and *LT-TIM* (/= (length *LT-TIM*) 1)) (setq *LT-TIM* nil))
   (setq *LT-PICK* nil)
 )
 
 (defun lt-gui-rows ()
-  (list "Lý trình" "Dóng TK" "KL" "Tim tuyến" "Bán kính")
+  (list "Lý trình" "Dóng TK" "KL" "Bán kính")
 )
 
 (defun lt-gui-stat (lab)
@@ -3448,7 +3446,6 @@
     ( (= lab "Lý trình") (cp-gui-join *LT-TEXT*) )
     ( (= lab "Dóng TK") (cp-gui-join *LT-DONG*) )
     ( (= lab "KL") (cp-gui-join *LT-KL*) )
-    ( (= lab "Tim tuyến") (cp-gui-join *LT-TIM*) )
     ( (= lab "Bán kính") (if (numberp *LT-RAD*) (rtos *LT-RAD* 2 3) "") )
     ( T "" )
   )
@@ -3487,35 +3484,45 @@
 
 ;; Double-click registers one row. KL loops until Enter; a refused pick keeps
 ;; looping, and a repeated layer name is not appended.
-(defun lt-gui-bind (/ lab got lay sel pt xs it dx pts best)
+(defun lt-gui-bind (/ lab got lay sel pt xs it dx dy dpts pts best i)
   (setq lab (if (numberp *LT-PICK*) (nth *LT-PICK* (lt-gui-rows)) nil))
   (cond
-    ( (not (member lab (list "Lý trình" "Dóng TK" "KL" "Tim tuyến" "Bán kính")))
+    ( (not (member lab (list "Lý trình" "Dóng TK" "KL" "Bán kính")))
       (princ "\nChưa chọn tên. Danh sách giữ nguyên.") )
     ( (= lab "Lý trình")
       (setq *LT-TEXT* (cp-ask-lays "\nChọn một layer chữ lý trình: ")) )
     ( (= lab "Dóng TK")
       (setq *LT-DONG* (cp-ask-lays "\nChọn một layer dóng: ")) )
-    ( (= lab "Tim tuyến")
-      (setq *LT-TIM* (cp-ask-lays "\nChọn một layer tim tuyến: ")) )
     ( (= lab "Bán kính")
       (cond
+        ( (null *LT-TEXT*) (princ "\nChưa chọn layer chữ lý trình.") )
         ( (null *LT-DONG*) (princ "\nChưa chọn layer dóng.") )
-        ( (null *LT-TIM*) (princ "\nChưa chọn layer tim tuyến.") )
         ( T
-          (setq xs nil)
-          (foreach it (bc-records *LT-DONG*)
-            (setq dx (vl-catch-all-apply 'bc-mid (list it 0)))
-            (if (and (not (vl-catch-all-error-p dx)) (numberp dx))
-              (setq xs (cons dx xs))
+          (setq xs nil dpts nil i 0)
+          (setq sel (ssget "X" (list (cons 0 "TEXT,MTEXT") (cons 8 (bc-lay-str *LT-TEXT*)))))
+          (if sel
+            (while (< i (sslength sel))
+              (setq it (vl-catch-all-apply 'bc-ent-box (list (ssname sel i))))
+              (if (not (vl-catch-all-error-p it))
+                (setq xs (cons (bc-mid it 0) xs))
+              )
+              (setq i (1+ i))
             )
           )
-          (setq pts (cpg-tims *LT-TIM* xs))
+          (foreach it (bc-records *LT-DONG*)
+            (setq dx (vl-catch-all-apply 'bc-mid (list it 0)))
+            (setq dy (vl-catch-all-apply 'bc-mid (list it 1)))
+            (if (and (not (vl-catch-all-error-p dx)) (not (vl-catch-all-error-p dy))
+                     (numberp dx) (numberp dy))
+              (setq dpts (cons (list dx dy) dpts))
+            )
+          )
+          (setq pts (cpg-cens xs dpts))
           (setq pt (if pts (getpoint "\nBấm một điểm để lấy bán kính: ") nil))
           (setq best (if pt (cpg-tim-near (trans pt 1 0) pts) nil))
           (if best
             (setq *LT-RAD* (distance best (trans pt 1 0)))
-            (princ "\nKhông thấy hình tròn nào có X trùng dóng TK.")
+            (princ "\nKhông thấy chữ lý trình gần dóng TK.")
           ) ) ) )
     ( T
       (setq got nil)
@@ -3529,7 +3536,7 @@
   )
 )
 
-;; Tính asks for one zone window. Tim and radius never filter the KL areas.
+;; Tính asks for one zone window. The radius is only the horizontal reach.
 (defun lt-gui-run (/ p1 p2 box)
   (cond
     ( (null *LT-TEXT*)
@@ -5629,30 +5636,33 @@
   )
 )
 
-;; cpg-on-dong is T when x is the same X as a dóng TK. 1e-6 is the same
-;; tolerance cpg-dup-x uses for one station.
-(defun cpg-on-dong (x xs / hit v)
-  (if (numberp x)
-    (foreach v xs
-      (if (and (numberp v) (<= (abs (- x v)) 1e-6))
-        (setq hit T)
+;; cpg-cens is one point per station text: X of the text, Y of the nearest dóng.
+(defun cpg-cens (txs dpts / out x dxs dx dy v)
+  (setq dxs nil)
+  (foreach v dpts
+    (if (and v (numberp (car v)))
+      (setq dxs (cons (car v) dxs))
+    )
+  )
+  (foreach x txs
+    (if (numberp x)
+      (progn
+        (setq dx (cpg-near x dxs) dy nil)
+        (foreach v dpts
+          (if (and (numberp dx) (numberp (car v)) (<= (abs (- (car v) dx)) 1e-6))
+            (setq dy (cadr v))
+          )
+        )
+        (if (numberp dy)
+          (setq out (cons (list x dy) out))
+        )
       )
     )
   )
-  hit
+  out
 )
 
-;; cpg-tim-pt is the detected circle center that sits on this dóng.
-(defun cpg-tim-pt (dx pts / hit p)
-  (foreach p pts
-    (if (and p (cpg-on-dong (car p) (list dx)))
-      (setq hit p)
-    )
-  )
-  hit
-)
-
-;; cpg-tim-near is the tim circle closest to a picked point.
+;; cpg-tim-near is the center closest to a picked point.
 (defun cpg-tim-near (pt pts / best bd d p)
   (foreach p pts
     (setq d (distance pt p))
@@ -5661,28 +5671,6 @@
     )
   )
   best
-)
-
-;; cpg-tims returns circle centers on lay whose X is a dóng X.
-(defun cpg-tims (lay xs / ss i en ed p out)
-  (if (and lay xs)
-    (progn
-      (setq ss (ssget "X" (list (cons 0 "CIRCLE") (cons 8 (bc-lay-str lay)))))
-      (setq i 0 out nil)
-      (if ss
-        (while (< i (sslength ss))
-          (setq en (ssname ss i))
-          (setq ed (entget en))
-          (setq p (trans (cdr (assoc 10 ed)) en 0))
-          (if (cpg-on-dong (car p) xs)
-            (setq out (cons (list (car p) (cadr p)) out))
-          )
-          (setq i (1+ i))
-        )
-      )
-      out
-    )
-  )
 )
 
 ;; cpg-x-hit is T when the outline's X range meets [x-rad, x+rad].
@@ -5697,28 +5685,17 @@
   )
 )
 
-;; cpg-at-tim is T when the outline meets this lý trình's own tim circle.
-;; No circle, or no radius, means the zone still counts the outline.
-(defun cpg-at-tim (it dx pts rad / p)
-  (setq p (cpg-tim-pt dx pts))
-  (if (or (null p) (not (numberp rad)) (<= rad 0.0))
-    T
-    (cpg-disk it p rad)
-  )
-)
-
-(defun cpg-disk-demo ()
+(defun cpg-disk-demo (/ pts hit)
+  (setq pts (cpg-cens (list 0.5 20.5) (list (list 0.0 5.0) (list 20.0 8.0))))
+  (setq hit (cpg-tim-near (list 1.0 0.0) pts))
   (if (or (not (cpg-disk (list "a" -1.0 -1.0 1.0 1.0) (list 0.0 0.0) 10.0))
           (cpg-disk (list "a" 11.0 0.0 12.0 1.0) (list 0.0 0.0) 10.0)
           (not (cpg-disk (list "a" 11.0 0.0 12.0 1.0) (list 0.0 0.0) nil))
           (not (cpg-disk (list "a" 9.0 0.0 12.0 1.0) (list 0.0 0.0) 10.0))
-          (not (cpg-on-dong 0.0 (list 0.0 20.0)))
-          (cpg-on-dong 1.0 (list 0.0 20.0))
-          (not (cpg-at-tim (list "a" 8.0 0.0 14.0 1.0) 0.0 (list (list 0.0 0.0)) 12.0))
-          (cpg-at-tim (list "a" 11.0 0.0 12.0 1.0) 0.0 (list (list 0.0 0.0)) 10.0)
-          (not (cpg-at-tim (list "a" 11.0 0.0 12.0 1.0) 0.0 nil nil))
-          (not (equal (car (cpg-tim-near (list 1.0 0.0)
-                          (list (list 0.0 0.0) (list 20.0 0.0)))) 0.0 1e-6))
+          (cpg-cens nil (list (list 0.0 5.0)))
+          (null hit)
+          (not (equal (car hit) 0.5 1e-6))
+          (not (equal (cadr hit) 5.0 1e-6))
           (not (cpg-x-hit (list "a" 8.0 0.0 14.0 1.0) 0.0 12.0))
           (cpg-x-hit (list "a" 11.0 0.0 12.0 1.0) 0.0 10.0)
           (cpg-x-hit (list "a" 8.0 0.0 14.0 1.0) 0.0 nil))
