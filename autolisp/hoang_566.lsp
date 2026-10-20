@@ -5597,16 +5597,14 @@
   best
 )
 
-;; cpg-own is the nearest dóng when x sits between the first and last scanned dóng.
-;; A KL box below the window still counts; one outside the station row does not.
-(defun cpg-own (x xs / lo hi)
-  (if (and (numberp x) xs (numberp (car xs)))
-    (progn
-      (setq lo (car xs) hi (car (reverse xs)))
-      (if (and (<= lo x) (<= x hi))
-        (cpg-near x xs)
-      )
-    )
+;; cpg-own is the scanned dóng that owns x. Anchors are the dóng X of every
+;; station text. The nearest anchor must be one of the scanned dóngs, so one
+;; windowed dóng still keeps the KL beside it.
+(defun cpg-own (x anchors scanned / a b)
+  (setq a (if (and (numberp x) anchors) (cpg-near x anchors) nil))
+  (setq b (if (and (numberp a) scanned) (cpg-near a scanned) nil))
+  (if (and (numberp a) (numberp b) (<= (abs (- a b)) 1e-6))
+    a
   )
 )
 
@@ -5711,10 +5709,10 @@
           (null hit)
           (not (equal (car hit) 0.0 1e-6))
           (not (equal (cadr hit) 9.0 1e-6))
-          (not (equal (cpg-own 11.0 (list 0.0 20.0)) 20.0 1e-6))
-          (not (equal (cpg-own 5.0 (list 0.0 20.0)) 0.0 1e-6))
-          (cpg-own -1.0 (list 0.0 20.0))
-          (cpg-own 21.0 (list 0.0 20.0))
+          (not (equal (cpg-own 9.0 (list 0.0 200.0) (list 0.0)) 0.0 1e-6))
+          (cpg-own 190.0 (list 0.0 200.0) (list 0.0))
+          (not (equal (cpg-own 190.0 (list 0.0 200.0) (list 0.0 200.0)) 200.0 1e-6))
+          (cpg-own 9.0 nil (list 0.0))
           (not (equal (cadr (cpg-cen 0.0 (list (list "e" 0.4 "Km" 9.0)
                                                 (list "e" 20.0 "Km" 3.0)))) 9.0 1e-6))
           (not (cpg-disk (list "a" 8.0 0.0 14.0 1.0) (list 0.0 9.0) 12.0))
@@ -5862,7 +5860,7 @@
 (defun cpg-export (tlay dlay klays box rad / kl recs en ed lay obj a a1 dx cen m tx best
                    bgap nbad nskip ndrop nreg n1 r rows keep prevr drops ins
                    unit ulab warn seps decs sep dec path fp nrow head notes it
-                   sel i j txts txs drecs drows areas cells iv0 ivs safe stop
+                   sel i j txts tax txs drecs dall drows anchors areas cells iv0 ivs safe stop
                    fields sects)
   (vl-load-com)
   (setq nbad 0 nskip 0 ndrop 0 nreg 0 nrow 0 stop nil)
@@ -5886,7 +5884,7 @@
   (if (null stop)
     (progn
       (setq sel (ssget "X" (list (cons 0 "TEXT,MTEXT") (cons 8 (bc-lay-str tlay)))))
-      (setq i 0 txts nil n1 0)
+      (setq i 0 txts nil tax nil n1 0)
       (if sel
         (while (< i (sslength sel))
           (setq en (ssname sel i))
@@ -5895,6 +5893,7 @@
           (if (not (vl-catch-all-error-p it))
             (progn
               (setq n1 (1+ n1))
+              (setq tax (cons (bc-mid it 0) tax))
               (if (or (null box) (bc-meet it box))
                 (setq txts (cons (list en (bc-mid it 0) (cdr (assoc 1 ed)) (bc-mid it 1)) txts))
               )
@@ -5938,13 +5937,14 @@
           (setq stop (strcat "\nLayer dóng có " (itoa (sslength sel))
                              " XLINE/RAY, không có bao hữu hạn. Tính dừng, không ghi file.")) )
         ( T
-          (setq drows nil)
+          (setq drows nil dall nil)
           (foreach it drecs
-            (if (or (null box) (bc-meet it box))
+            (setq dx (vl-catch-all-apply 'bc-mid (list it 0)))
+            (if (and (not (vl-catch-all-error-p dx)) (numberp dx))
               (progn
-                (setq dx (vl-catch-all-apply 'bc-mid (list it 0)))
-                (if (not (vl-catch-all-error-p dx))
-                  (if (numberp dx) (setq drows (cons dx drows)))
+                (setq dall (cons dx dall))
+                (if (or (null box) (bc-meet it box))
+                  (setq drows (cons dx drows))
                 )
               )
             )
@@ -5978,11 +5978,16 @@
     (progn
       (setq recs (bc-records kl))
       (setq areas nil)
+      (setq anchors nil)
+      (foreach m tax
+        (setq dx (cpg-near m dall))
+        (if (numberp dx) (setq anchors (cons dx anchors)))
+      )
       (setq sects (cpg-sects box tlay))
       (foreach it recs
         (setq dx (cpg-near (bc-mid it 0) drows))
         (setq cen (cpg-cen dx txts))
-        (if (or (null box) (bc-meet it box) (cpg-own (bc-mid it 0) drows)
+        (if (or (null box) (bc-meet it box) (cpg-own (bc-mid it 0) anchors drows)
                 (and (numberp rad) (> rad 0.0)
                      (or (cpg-x-hit it dx rad)
                          (and cen (cpg-disk it cen rad)))))

@@ -834,10 +834,10 @@ def main() -> None:
     assert abs(hit[0] - 0.0) < 1e-6 and abs(hit[1] - 9.0) < 1e-6, hit
     assert call("cpg-cens", None, [0.0]) is None
     assert call("cpg-tim-near", [1.0, 0.0], [[0.0, 0.0], [20.0, 0.0]])[0] == 0.0
-    assert call("cpg-own", 11.0, [0.0, 20.0]) == 20.0
-    assert call("cpg-own", 5.0, [0.0, 20.0]) == 0.0
-    assert call("cpg-own", -1.0, [0.0, 20.0]) is None
-    assert call("cpg-own", 21.0, [0.0, 20.0]) is None
+    assert call("cpg-own", 9.0, [0.0, 200.0], [0.0]) == 0.0
+    assert call("cpg-own", 190.0, [0.0, 200.0], [0.0]) is None
+    assert call("cpg-own", 190.0, [0.0, 200.0], [0.0, 200.0]) == 200.0
+    assert call("cpg-own", 9.0, None, [0.0]) is None
     cen = call("cpg-cen", 0.0, [["e", 0.4, "Km", 9.0], ["e", 20.0, "Km", 3.0]])
     assert abs(cen[0]) < 1e-6 and abs(cen[1] - 9.0) < 1e-6, cen
     assert call("cpg-disk", ["a", 8.0, 0.0, 14.0, 1.0], [0.0, 9.0], 12.0) is True
