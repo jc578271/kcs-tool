@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-20T11:11:13.309Z"
+last_updated: "2026-10-20T12:05:50.476Z"
 last_activity: 2026-10-20
-last_activity_desc: "Quick tasks 261020-jwp, 261020-krl, 261020-o8f committed in 75572d4; offline PASS, chưa thử AutoCAD"
-state_head: 75572d46794078ad2d72cab85195c28e1fbafdf8
+last_activity_desc: "Quick task 261020-ptv: CPDG giảm ZOOM lặp, giữ khung bo từng U và khôi phục khung gốc một lần; offline PASS, chưa thử AutoCAD hay đo thời gian thực"
+state_head: 9c03a5f861b298854e84012837465768c4cfc104
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-20 - Committed quick tasks 261020-jwp, 261020-krl, and 261020-o8f in 75572d4 (source/offline only): KL typed radius, one K98 input, per-station CPDG radius and gap roles; chưa thử AutoCAD.
+Last activity: 2026-10-20 - Completed quick task 261020-ptv (source/offline only): CPDG giảm ZOOM lặp, giữ khung bo từng U và khôi phục khung gốc một lần; offline PASS, chưa thử AutoCAD hay đo thời gian thực.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -527,6 +527,7 @@ None yet.
 | 261020-jwp | H566 KL: nhập bán kính dương bằng tay, bỏ đo từ điểm; offline PASS, chưa thử AutoCAD | 2026-10-20 | 75572d4 | [261020-jwp-h566-manual-numeric-kl-radius-instead-of](./quick/261020-jwp-h566-manual-numeric-kl-radius-instead-of/) |
 | 261020-krl | CPDG: một input K98 nhiều layer, phân loại hình học; đáy chỉ mở rộng biên LDXKC ra ngoài; offline PASS, chưa thử AutoCAD | 2026-10-20 | 75572d4 | [261020-krl-cpdg-one-multi-layer-k98-input-and-outwa](./quick/261020-krl-cpdg-one-multi-layer-k98-input-and-outwa/) |
 | 261020-o8f | CPDG: bán kính riêng từng lý trình, khoảng cách ngang tới tim và 3 nhánh phân loại; đáy chỉ mở ra ngoài; offline PASS, chưa thử AutoCAD | 2026-10-20 | 75572d4 | [261020-o8f-cpdg-station-radius-candidates-and-two-g](./quick/261020-o8f-cpdg-station-radius-candidates-and-two-g/) |
+| 261020-ptv | CPDG: giảm ZOOM lặp từ 2N xuống N+1 khi lưu được view; giữ khung bo, khôi phục khung gốc; offline PASS, chưa thử AutoCAD/đo thời gian | 2026-10-20 | this commit | [261020-ptv-cpdg-reduce-per-object-zoom-and-restore-](./quick/261020-ptv-cpdg-reduce-per-object-zoom-and-restore-/) |
 
 ## Deferred Items
 

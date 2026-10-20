@@ -4619,6 +4619,65 @@
   )
 )
 
+;; cp-view-get snapshots the run's opening view once. VIEWCTR is DCS and that
+;; frame moves as the view pans, so convert to WCS now and keep the absolute
+;; height for ZOOM Center later. Nil leaves the legacy previous-view path in charge.
+(defun cp-view-get (/ act size mode ctr tm cv cen)
+  (if (and (numberp (setq act (vl-catch-all-apply 'getvar (list "CMDACTIVE"))))
+           (= 0 act)
+           (numberp (setq size (vl-catch-all-apply 'getvar (list "VIEWSIZE"))))
+           (> size 0.0)
+           (numberp (setq mode (vl-catch-all-apply 'getvar (list "VIEWMODE"))))
+           (= 0 (logand 1 mode))
+           (numberp (setq tm (vl-catch-all-apply 'getvar (list "TILEMODE"))))
+           (numberp (setq cv (vl-catch-all-apply 'getvar (list "CVPORT"))))
+           (listp (setq ctr (vl-catch-all-apply 'getvar (list "VIEWCTR"))))
+           (numberp (car ctr))
+           (numberp (cadr ctr))
+           (or (= (length ctr) 2)
+               (and (= (length ctr) 3) (numberp (caddr ctr)))))
+    (progn
+      (setq cen (vl-catch-all-apply 'trans
+                  (list (list (car ctr) (cadr ctr)
+                              (if (numberp (caddr ctr)) (caddr ctr) 0.0))
+                        2 0)))
+      (if (and (listp cen) (numberp (car cen)) (numberp (cadr cen))
+               (numberp (caddr cen)))
+        (list cen size tm cv))
+    )
+  )
+)
+
+;; cp-view-put restores that snapshot once with ZOOM Center in the current UCS.
+;; It refuses a busy command or another viewport and returns nil when unconfirmed.
+(defun cp-view-put (snap / ctr size tm cv cen got cur)
+  (if (and (listp snap) (= (length snap) 4)
+           (listp (setq ctr (car snap))) (= (length ctr) 3)
+           (numberp (car ctr)) (numberp (cadr ctr)) (numberp (caddr ctr))
+           (numberp (setq size (nth 1 snap))) (> size 0.0)
+           (numberp (setq tm (nth 2 snap)))
+           (numberp (setq cv (nth 3 snap)))
+           (numberp (setq cur (vl-catch-all-apply 'getvar (list "CMDACTIVE"))))
+           (= 0 cur)
+           (numberp (setq cur (vl-catch-all-apply 'getvar (list "TILEMODE"))))
+           (= tm cur)
+           (numberp (setq cur (vl-catch-all-apply 'getvar (list "CVPORT"))))
+           (= cv cur))
+    (progn
+      (setq cen (vl-catch-all-apply 'trans (list ctr 0 1)))
+      (setq got (if (and (listp cen) (numberp (car cen)) (numberp (cadr cen))
+                         (numberp (caddr cen)))
+                  (vl-catch-all-apply 'cp-cmd
+                    (list (list "_.ZOOM" "_C" cen size)))
+                  nil))
+      (and got
+           (not (vl-catch-all-error-p got))
+           (numberp (setq cur (vl-catch-all-apply 'getvar (list "CMDACTIVE"))))
+           (= 0 cur))
+    )
+  )
+)
+
 ;; cp-stage prints the phase so a stalled manual run names the last reached stage.
 ;; It never interrupts a native call; it only writes one line to the command log.
 (defun cp-stage (lab)
@@ -5321,11 +5380,12 @@
                   gather recs cells old-out jobs job it
                   nmiss nleft nmade njob njobs
                   seed cov cell cbox pick pkt grp far bset nnew zoomed oldgap caught
+                  vget vtry vneed
                   chg newlays bad ustate rolled clay keep ltab f70)
 
   (setq olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") clay (getvar "CLAYER"))
-  (setq uopen nil hang nil cap nil *cp-in-err* nil)
+  (setq uopen nil hang nil cap nil vget nil vtry nil vneed nil *cp-in-err* nil)
   (defun *error* (msg)
     (setq *cp-in-err* T)
     (setq *GUI-FROM* nil *GUI-WIN* nil *CPDG-FROM* nil)
@@ -5338,6 +5398,13 @@
     )
     (if (numberp oldgap)
       (vl-catch-all-apply 'setvar (list "HPGAPTOL" oldgap))
+    )
+    (if vneed
+      (progn
+        (setq vneed nil)
+        (if (not (if vget (cp-view-put vget) (cp-zoom-back)))
+          (princ "\nChưa xác nhận khôi phục khung nhìn ban đầu; kiểm tra bản vẽ."))
+      )
     )
     (if (and uopen (/= 0 (logand (getvar "UNDOCTL") 8)))
       (progn
@@ -5551,9 +5618,18 @@
                                             (setq nmiss (1+ nmiss))
                                             (progn
                                               (setq zoomed nil nnew 0 oldgap nil)
+                                              ;; Snapshot once, before the first local zoom, so a
+                                              ;; later bo view can never become the "original".
+                                              (if (not vtry)
+                                                (progn
+                                                  (setq vtry T)
+                                                  (setq vget (cp-view-get))))
                                               (setq bset (cp-bo-set grp))
                                               (cp-stage "zoom")
+                                              ;; A snapshot can restore even a partial zoom + Esc.
+                                              (setq vneed (if vget T nil))
                                               (setq zoomed (cp-zoom-pt pick far cbox grp))
+                                              (if (and (null vget) zoomed) (setq vneed T))
                                               (setq oldgap (vl-catch-all-apply 'getvar (list "HPGAPTOL")))
                                               (cp-stage "bo")
                                               (if (numberp oldgap)
@@ -5582,10 +5658,14 @@
                                                   )
                                                 )
                                               )
-                                              (if zoomed
+                                              ;; Legacy path only: one previous-view return after
+                                              ;; bo. A snapshot keeps the loop in the bo windows.
+                                              (if (and (null vget) zoomed)
                                                 (progn
                                                   (cp-stage "trả khung nhìn")
-                                                  (cp-zoom-back)
+                                                  (setq vneed nil)
+                                                  (if (not (cp-zoom-back))
+                                                    (princ "\nChưa xác nhận trả khung nhìn sau bo; kiểm tra bản vẽ."))
                                                 )
                                               )
                                             )
@@ -5599,6 +5679,14 @@
                             )
                         (if (and uopen (/= (getvar "CMDACTIVE") 0))
                           (cp-esc)
+                        )
+                        ;; One restore, still inside the owned group, so one U keeps undoing CPDG.
+                        (if vneed
+                          (progn
+                            (setq vneed nil)
+                            (if (not (if vget (cp-view-put vget) (cp-zoom-back)))
+                              (princ "\nChưa xác nhận khôi phục khung nhìn ban đầu; kiểm tra bản vẽ."))
+                          )
                         )
                         (if (and (numberp nmade) (> nmade 0)) (setq chg T))
                         ;; ponytail: no outline is not a result. Undo only a provable change in this run's group.

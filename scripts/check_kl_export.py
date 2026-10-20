@@ -53,6 +53,8 @@ bc-keep-p bc-in bc-grow bc-union bc-area bc-cover bc-gather
 tb-v- tb-dot tb-len tb-at kb-clusters kb-bottom kb-inpt kb-k98-lays kb-out-sides
 cp-cen cp-u-pt cp-u-cell cp-near-tim cp-cell-tim cp-tim-gap cp-tim-on cp-tim-keep cp-tim-xs
 cp-st-cens cp-cens-box cp-k98-class cp-k98-buckets cp-k98-jobs cp-wall-drop
+cp-xy cp-flat cp-clip cp-item-box cp-union-flat cp-zoom-box cp-zoom-pt cp-zoom-back
+cp-cmd cp-view-get cp-view-put
 lt-gui-rows lt-gui-stat lt-gui-bind lt-gui-run c:CPDGX
 gui-seed gui-stat gui-bind gui-dong-dx gui-src gui-fill tb-noi-lab gui-lay-get gui-lay-put
 gui-lay-add tb-lay-list tb-lay-share tb-lay-wild tb-pick-lays cp-gui-join
@@ -61,6 +63,22 @@ gui-lay-add tb-lay-list tb-lay-share tb-lay-wild tb-pick-lays cp-gui-join
 
 class Ename(str):
     """Distinguish synthetic entity names from ordinary AutoLISP strings."""
+
+
+class CatchError:
+    """Synthetic vl-catch-all error object; non-nil in AutoLISP."""
+
+
+def trans_point(out, pt, src, dst):
+    """DCS moves as the view pans; WCS and UCS stay fixed in these tests."""
+    if out.trans_fail:
+        return CatchError()
+    z = pt[2] if len(pt) > 2 else 0.0
+    if src == 2 and dst == 0:
+        return [pt[0] + out.dcs[0], pt[1] + out.dcs[1], z]
+    if src == 0 and dst == 1:
+        return [pt[0] + out.ucs[0], pt[1] + out.ucs[1], z]
+    return [pt[0], pt[1], z]
 
 
 class Drawing:
@@ -111,6 +129,12 @@ def drawing_host(drawing):
         files=[],
         lists={},
         tiles={},
+        commands=[],
+        vars={},
+        dcs=[0.0, 0.0],
+        ucs=[0.0, 0.0],
+        cmd_fail=False,
+        trans_fail=False,
     )
     active_list = [None]
 
@@ -150,12 +174,22 @@ def drawing_host(drawing):
             return args[0]
         if fn == "vlax-curve-getarea":
             return drawing.area.get(args[0])
-        if fn in ("getvar", "setvar"):
+        if fn in ("getvar", "setvar", "trans"):
             return env[fn](*args)
+        if fn == "command-s":
+            return CatchError() if out.cmd_fail else command(*args)
         if fn in helpers:
             # A nil argument list means no arguments, as in AutoLISP.
             return ev.invoke(fn, list(args or []), env, helpers)
         raise AssertionError(f"unstubbed call: {fn}")
+
+    def command(*args):
+        out.commands.append(list(args))
+        if list(args)[:2] == ["_.ZOOM", "_W"]:
+            # A window zoom moves the DCS frame the next capture would read.
+            out.dcs[0] += 5.0
+            out.dcs[1] -= 5.0
+        return None
 
     def ssget(mode, flt=None):
         assert mode == "X", mode
@@ -229,12 +263,16 @@ def drawing_host(drawing):
             "entget": lambda name: drawing.ents.get(name, {}).get("pairs"),
             "type": lambda value: "ename" if isinstance(value, Ename) else base_type(value),
             "vl-catch-all-apply": catch,
-            "vl-catch-all-error-p": lambda value: False,
-            "getvar": lambda name: {
-                "INSUNITS": 6,
-                "EXTMIN": [0, 0],
-                "EXTMAX": [1, 1],
-            }.get(name),
+            "vl-catch-all-error-p": lambda value: isinstance(value, CatchError),
+            "getvar": lambda name: (
+                out.vars[name]
+                if name in out.vars
+                else {"INSUNITS": 6, "EXTMIN": [0, 0], "EXTMAX": [1, 1]}.get(name)
+            ),
+            "setvar": lambda name, value: out.vars.__setitem__(name, value),
+            "command": command,
+            "atoms-family": lambda _flag: ["COMMAND-S"],
+            "cp-esc": lambda: out.vars.__setitem__("CMDACTIVE", 0),
             "vl-registry-read": lambda *a: "." if "sDecimal" in a[-1] else ",",
             "tb-pick": lambda *args: answer("picks", args),
             "cp-gui-lay-of": lambda sel: drawing.ents.get(sel[0], {}).get("lay") if sel else None,
@@ -242,7 +280,7 @@ def drawing_host(drawing):
             "getcorner": lambda *args: answer("corners", args),
             "initget": lambda bits, *keywords: out.initgets.append(bits),
             "getreal": getreal,
-            "trans": lambda pt, _src, _dst: pt,
+            "trans": lambda pt, src, dst: trans_point(out, pt, src, dst),
             "rtos": lambda value, _mode, places: f"{value:.{places}f}",
             "getfiled": lambda *args: out.files.append(args) or "OUT.csv",
             "open": lambda path, mode: out,
@@ -264,6 +302,7 @@ def drawing_host(drawing):
                 "*lt-text-sample*",
                 "*lt-dong-sample*",
                 "*cpdg-rad*",
+                "*cp-in-err*",
             )
         )
     )
@@ -1190,6 +1229,115 @@ def main():
     env["*gui-rows*"] = [("Lý trình", Ename("t1")), ("Dóng TK", Ename("tdong"))]
     assert ev.invoke("cp-st-cens", [window, ["LYTRINH"], ["DONG"]], env, helpers) == stations
 
+    # ---- One captured view replaces the per-U previous-view return. ----
+
+    def view_host(**over):
+        h, e, o = drawing_host(Drawing())
+        o.vars.update(
+            {
+                "CMDACTIVE": 0,
+                "VIEWSIZE": 100.0,
+                "VIEWMODE": 0,
+                "TILEMODE": 1,
+                "CVPORT": 2,
+                "VIEWCTR": [1000.0, 500.0],
+            }
+        )
+        o.vars.update(over)
+        o.dcs = [10.0, -20.0]
+        native_equal = e["="]
+
+        def view_equal(*values):
+            assert not any(isinstance(v, CatchError) for v in values), "unguarded getvar error"
+            return native_equal(*values)
+
+        e["="] = view_equal
+        return h, e, o
+
+    def windows(h, e, o, count, snap):
+        grp = [["e1", 0.0, 0.0, 10.0, 10.0]]
+        cell = [[0.0, 0.0], [20.0, 20.0]]
+        for _ in range(count):
+            assert ev.invoke("cp-zoom-pt", [[5.0, 5.0], 2.0, cell, grp], e, h)
+            if not snap:
+                assert ev.invoke("cp-zoom-back", [], e, h)
+        if count > 0 and snap:
+            assert ev.invoke("cp-view-put", [snap], e, h)
+        return [cmd[:2] for cmd in o.commands]
+
+    # Snapshot is WCS at capture time: DCS shifts must not leak into the centre.
+    helpers, env, out = view_host()
+    snap = ev.invoke("cp-view-get", [], env, helpers)
+    assert snap == [[1010.0, 480.0, 0.0], 100.0, 1, 2], snap
+
+    # 0/1/3 windows: no restore, then one ZOOM Center only after all windows.
+    assert windows(helpers, env, out, 0, snap) == []
+    out.commands.clear()
+    got = windows(helpers, env, out, 1, snap)
+    assert got == [["_.ZOOM", "_W"], ["_.ZOOM", "_C"]], got
+    assert out.commands[-1] == ["_.ZOOM", "_C", [1010.0, 480.0, 0.0], 100.0], out.commands[-1]
+    out.commands.clear()
+    got = windows(helpers, env, out, 3, snap)
+    assert got == [["_.ZOOM", "_W"]] * 3 + [["_.ZOOM", "_C"]], got
+    assert out.commands[-1][2] == [1010.0, 480.0, 0.0], out.commands[-1]
+    assert out.dcs != [10.0, -20.0], out.dcs  # the DCS frame really moved
+
+    # Unsupported snapshots fall back to legacy: nil, never a guessed view.
+    for over in (
+        {"VIEWSIZE": None},
+        {"VIEWSIZE": 0.0},
+        {"VIEWCTR": [1000.0]},
+        {"VIEWCTR": ["x", "y"]},
+        {"VIEWCTR": [1000.0, 500.0, "z"]},
+        {"VIEWCTR": [1000.0, 500.0, 0.0, 1.0]},
+        {"VIEWMODE": 1},
+        {"CMDACTIVE": 1},
+        *({name: CatchError()} for name in (
+            "CMDACTIVE", "VIEWSIZE", "VIEWMODE", "TILEMODE", "CVPORT", "VIEWCTR"
+        )),
+    ):
+        h, e, _ = view_host(**over)
+        assert ev.invoke("cp-view-get", [], e, h) is None, over
+    for over in ({"VIEWMODE": 1}, {"VIEWSIZE": None}):
+        h, e, o = view_host(**over)
+        assert windows(h, e, o, 3, ev.invoke("cp-view-get", [], e, h)) == [
+            ["_.ZOOM", "_W"], ["_.ZOOM", "_P"]
+        ] * 3
+    h, e, o = view_host()
+    o.trans_fail = True
+    assert ev.invoke("cp-view-get", [], e, h) is None
+
+    # Restore refuses another viewport, a busy command, or failed native calls.
+    h, e, o = view_host()
+    snap = ev.invoke("cp-view-get", [], e, h)
+    assert snap is not None
+    o.vars["CVPORT"] = 3
+    assert not ev.invoke("cp-view-put", [snap], e, h) and not o.commands
+    o.vars["CVPORT"] = 2
+    o.vars["CMDACTIVE"] = 1
+    assert not ev.invoke("cp-view-put", [snap], e, h) and not o.commands
+    o.vars["CMDACTIVE"] = 0
+    o.cmd_fail = True
+    assert not ev.invoke("cp-view-put", [snap], e, h) and not o.commands
+    o.cmd_fail = False
+    o.trans_fail = True
+    assert not ev.invoke("cp-view-put", [snap], e, h) and not o.commands
+    o.trans_fail = False
+    assert not ev.invoke("cp-view-put", [None], e, h) and not o.commands
+    assert not ev.invoke("cp-view-put", [[[1.0, 2.0], 100.0, 1, 2]], e, h)
+    assert ev.invoke("cp-view-put", [snap], e, h)
+    assert [cmd[:2] for cmd in o.commands] == [["_.ZOOM", "_C"]], o.commands
+    for name in ("CMDACTIVE", "TILEMODE", "CVPORT"):
+        h, e, o = view_host()
+        saved = ev.invoke("cp-view-get", [], e, h)
+        o.vars[name] = CatchError()
+        assert not ev.invoke("cp-view-put", [saved], e, h) and not o.commands
+    h, e, o = view_host()
+    saved = ev.invoke("cp-view-get", [], e, h)
+    o.ucs = [25.0, -15.0]
+    assert ev.invoke("cp-view-put", [saved], e, h)
+    assert o.commands[-1] == ["_.ZOOM", "_C", [1035.0, 465.0, 0.0], 100.0]
+
     # Both commands read only the one K98 list and classify every U. BIENK98
     # wiring: one spec per outward pair, one kb-bottom call, one EXTEND loop.
     body = load_source()
@@ -1209,6 +1357,35 @@ def main():
     assert "(cp-role-items nil lays" in cpdg
     assert "(cp-k98-jobs" in cpdg and "*CPDG-RAD*" in cpdg
     assert "cpg-disk" not in cpdg and "cp-tim-xs" not in cpdg
+
+    # One capture attempt, pending marked before the zoom, and no per-U return
+    # when a snapshot exists; the legacy return stays after its native bo.
+    assert cpdg.count("(setq vget (cp-view-get))") == 1
+    assert "(if (not vtry)" in cpdg
+    zoom_at = cpdg.index("(cp-zoom-pt pick far cbox grp)")
+    assert cpdg.index('(cp-stage "zoom")') < cpdg.index("(setq vneed (if vget T nil))") < zoom_at
+    assert zoom_at < cpdg.index("(setq vneed T)") < cpdg.index("(cp-bo-one pick bset outlay)")
+    bo_at = cpdg.index("(cp-bo-one pick bset outlay)")
+    fallback_at = cpdg.index("(if (and (null vget) zoomed)", bo_at)
+    assert cpdg.index("(cp-zoom-back)", zoom_at) > bo_at
+    assert "(cp-zoom-back)" in cpdg[fallback_at : fallback_at + 400]
+    assert "(if zoomed" not in cpdg
+    # Normal restore runs once after the bo loop and before the group ends.
+    tail = cpdg[cpdg.index("(foreach job jobs") :]
+    assert tail.count("(if vneed") == 1
+    assert "(cp-undo-close uopen chg (= nmade 0))" in tail[tail.index("(if vneed") :]
+    # Error restore follows cancellation and still precedes ending the group.
+    err = cpdg[cpdg.index("(defun *error* (msg)") : cpdg.index(";; Esc during -BOUNDARY")]
+    assert err.index("(cp-esc)") < err.index("(if vneed") < err.index("vla-EndUndoMark")
+    # One restore call site per exit, each guarded by the shared pending flag.
+    assert cpdg.count("(cp-view-put vget)") == 2
+    assert cpdg.count("(if vneed") == 2
+    # Capture is DCS->WCS now; restore is WCS->UCS with _C, never a final _P.
+    vget = body("cp-view-get")
+    vput = body("cp-view-put")
+    assert "2 0)" in vget and "(list cen size tm cv)" in vget
+    assert '"_C"' in vput and '"_P"' not in vput and "0 1)" in vput
+    assert '(numberp (setq cur (vl-catch-all-apply \'getvar (list "CMDACTIVE"))))' in vput
     assert "cp-st-cens box txtlay timlay" in bien
     assert "(setq sides (kb-out-sides items cens *CPDG-RAD*))" in bien
     assert "cpg-disk" not in bien
@@ -1232,7 +1409,8 @@ def main():
         " the KL radius is the typed positive number, kept on Enter/cancel/"
         " zero/negative; one K98 multi-layer row feeds CPDG and BIENK98, the PLD"
         " radius owns per-station circles, gap ranking picks LDXKC, and only an"
-        " outward end is extended"
+        " outward end is extended; one WCS view snapshot replaces the per-U"
+        " previous-view zoom and restores once with ZOOM Center"
     )
     print(
         "OFFLINE ONLY: bounded helper evaluation with host stubs; AutoCAD was not"
