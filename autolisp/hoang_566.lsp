@@ -1722,12 +1722,16 @@
 ;; larger X. Among this station's LDXKC, the smaller center X gets -1.0 and the
 ;; larger gets +1.0; the tim-side guard drops an inward end, so two LDXKC on one
 ;; side keep only the farther one. A TC bottom or no station yields no pair.
+;; The role comes from the surface directly above; the tim X only picks a side.
 ;; ponytail: one end per side, no getdist.
-(defun kb-out-sides (items cens rad / out b ldx it tx lo hi c)
+(defun kb-out-sides (items cens rad / out b ldx it tx lo hi c le road ymax)
   (setq out nil)
+  (setq le (cp-lay-segs (tb-lay-list (gui-lay-get "Lề GC"))))
+  (setq road (cp-lay-segs (tb-lay-list (gui-lay-get "Mặt đường"))))
   (foreach b (cp-k98-buckets items cens rad)
     (setq ldx nil tx (cadr b))
-    (foreach it (cp-k98-class (cddr b) tx)
+    (setq ymax (+ (cadr (car b)) rad))
+    (foreach it (cp-k98-class (cddr b) le road ymax)
       (if (= (car it) "566_CPDG_LDXKC")
         (setq ldx (append ldx (list it)))
       )
@@ -1844,6 +1848,12 @@
             (null (gui-src "Lý trình")) (null (gui-src "Dóng TK"))
             (not (numberp (cpg-offset (gui-src "Lý trình") (gui-src "Dóng TK"))))))
       (princ "\nChưa chọn đủ chữ lý trình và dóng TK mẫu. mở rộng đáy k98 dừng.") )
+
+    ;; The role is read from these two surfaces, so an empty row means no role.
+    ( (null (tb-lay-list (gui-lay-get "Lề GC")))
+      (princ "\nChưa chọn Lề GC. mở rộng đáy k98 dừng.") )
+    ( (null (tb-lay-list (gui-lay-get "Mặt đường")))
+      (princ "\nChưa chọn Mặt đường. mở rộng đáy k98 dừng.") )
 
     ;; -----------------------------------------------------------------------
     ;; the edit
@@ -2322,9 +2332,22 @@
   s
 )
 
+;; bc-tail-first is the first entity created after from. entlast returns the
+;; last main entity, so a heavy POLYLINE's VERTEX/SEQEND records (and an
+;; INSERT's ATTRIB) still follow it in the chain and predate the command.
+;; Skip only leading subentities, not a new main entity or its own subentities.
+(defun bc-tail-first (from / e typ)
+  (setq e (if from (entnext from) (entnext)))
+  (while (and e (member (setq typ (cdr (assoc 0 (entget e)))) '("VERTEX" "SEQEND" "ATTRIB")))
+    (setq e (entnext e))
+  )
+  e
+)
+
+;; bc-count counts every entity created after ent. It never edits or deletes geometry.
 (defun bc-count (ent / n e)
   (setq n 0)
-  (setq e (if ent (entnext ent) (entnext)))
+  (setq e (bc-tail-first ent))
   (while e
     (setq n (1+ n))
     (setq e (entnext e))
@@ -2469,7 +2492,7 @@
 
 ;; bc-retag moves each new boundary onto layer H566_BO, color white (7).
 (defun bc-retag (from / e ed lay rec)
-  (setq e (if from (entnext from) (entnext)))
+  (setq e (bc-tail-first from))
   (while e
     (setq ed (entget e))
     (setq lay (if ed (cdr (assoc 8 ed)) nil))
@@ -3124,7 +3147,8 @@
 (defun tb-noi-lab () "Nối nét thấp")
 
 (defun gui-seed (/ seeds s keep row lab val old)
-  (setq seeds (list "Đường tự nhiên" (tb-noi-lab) "K98" "Dóng TK" "Lý trình" "Bán kính"))
+  (setq seeds (list "Đường tự nhiên" (tb-noi-lab) "K98" "Lề GC" "Mặt đường"
+                    "Dóng TK" "Lý trình" "Bán kính"))
   (setq keep nil)
   (foreach row *GUI-ROWS*
     (setq lab (car row))
@@ -3479,7 +3503,8 @@
   (cond
     ( (null row)
       (princ "\nChưa chọn tên. Danh sách giữ nguyên.") )
-    ( (or (= (car row) (tb-noi-lab)) (= (car row) "K98"))
+    ( (or (= (car row) (tb-noi-lab)) (= (car row) "K98")
+          (= (car row) "Lề GC") (= (car row) "Mặt đường"))
       (setq got (tb-pick-lays (strcat "\nChọn một layer " (car row) " (Enter để xong): ")))
       (if got
         (progn
@@ -3766,7 +3791,8 @@
 ;; ---------------------------------------------------------------------------
 ;; c:CPDG takes each open U (three or more segments) on the one K98 layer list
 ;; when it touches a lý trình station circle of the CPDG radius, then classes
-;; it inside that station by its horizontal gap to the tim dóng.
+;; it by the surface directly above its center X: Lề GC gives LDXKC and
+;; Mặt đường gives TC. The tim dóng no longer chooses the role.
 ;; Each center seeds BOUNDARY on that class's result layer.
 ;; APPLOAD this file in a drawing you opened yourself, then run CPDG.
 ;; The command never opens a drawing and never writes a drawing to disk.
@@ -4439,20 +4465,50 @@
   )
 )
 
-(defun cp-bo-try (pt bset outlay / last n nxt ed2)
+(defun cp-bo-try (pt bset outlay / last n nxt ed2 esc)
   (setvar "OSMODE" 0)
   (setq last (entlast))
-  ;; Same ending pair as bc-bo. The Advanced menu never returns while CMDECHO is off.
+  ;; Trace only: these markers cannot interrupt the native command.
+  (cp-stage "gọi -BOUNDARY")
   (command "_.-BOUNDARY" (trans pt 0 1) "")
-  (if (/= (getvar "CMDACTIVE") 0) (command ""))
-  (if (/= (getvar "CMDACTIVE") 0) (command nil))
+  (cp-stage "-BOUNDARY trả điều khiển")
+  (cp-stage (strcat "sau bo CMDACTIVE=" (itoa (getvar "CMDACTIVE"))))
+  (setq esc nil)
   (if (/= (getvar "CMDACTIVE") 0)
-    nil
     (progn
+      (cp-stage "gửi Enter kết thúc -BOUNDARY")
+      (command "")
+      (cp-stage "Enter trả điều khiển")
+    )
+  )
+  ;; Cancel with the documented no-argument (command) = Esc, not guessed input.
+  (if (/= (getvar "CMDACTIVE") 0)
+    (progn
+      (cp-stage "hủy -BOUNDARY")
+      (command)
+      (setq esc T)
+      (cp-stage (strcat "sau Esc CMDACTIVE=" (itoa (getvar "CMDACTIVE"))))
+    )
+  )
+  (cond
+    ((/= (getvar "CMDACTIVE") 0)
+      (cp-stage "lệnh bo còn hoạt động; dừng đọc entity")
+      nil
+    )
+    (esc
+      ;; Only inspect a cancelled command's appended objects once it is idle.
+      ;; A negative count marks a change, never a successfully made outline.
+      (cp-stage "đếm phần bo đã hủy")
       (setq n (bc-count last))
+      (if (> n 0) (- 0 n))
+    )
+    (T
+      (cp-stage "đếm nét sau bo")
+      (setq n (bc-count last))
+      (cp-stage (strcat "đếm nét mới " (itoa n)))
       (if (> n 0)
         (progn
-          (setq nxt (if last (entnext last) (entnext)))
+          (setq nxt (bc-tail-first last))
           (while nxt
             (setq ed2 (entget nxt))
             (if ed2
@@ -4467,6 +4523,7 @@
             )
             (setq nxt (entnext nxt))
           )
+          (cp-stage "gán layer xong")
         )
       )
       n
@@ -4477,9 +4534,12 @@
 (defun cp-bo-one (pt bset outlay / n)
   (setq n 0)
   (if (and (cp-xy pt) bset (> (sslength bset) 0) (= (getvar "CMDACTIVE") 0))
-    (if (cp-free-pt pt 1e-6 bset)
-      (setq n (cp-bo-try pt bset outlay))
-      (princ "\nĐiểm bo nằm trên nét hoặc không kiểm tra được. Giữ nguyên điểm, không dò vùng khác.")
+    (progn
+      (cp-stage "kiểm tra điểm bo")
+      (if (cp-free-pt pt 1e-6 bset)
+        (setq n (cp-bo-try pt bset outlay))
+        (princ "\nĐiểm bo nằm trên nét hoặc không kiểm tra được. Giữ nguyên điểm, không dò vùng khác.")
+      )
     )
   )
   n
@@ -4794,18 +4854,6 @@
   (if lay (list lay) nil)
 )
 
-;; cp-tim-gap is the horizontal distance from the tim X to the object's X
-;; interval. A curve crossing the tim is 0 even when its box center is offset.
-(defun cp-tim-gap (it timx / x0 x1 raw)
-  (if (and (numberp timx) (numberp (nth 1 it)) (numberp (nth 3 it)))
-    (progn
-      (setq x0 (min (nth 1 it) (nth 3 it)) x1 (max (nth 1 it) (nth 3 it)))
-      (setq raw (max (- x0 timx) (- timx x1)))
-      (if (<= raw 1e-4) 0.0 raw)
-    )
-  )
-)
-
 ;; cp-near-tim is the tim X closest to the U center.
 (defun cp-near-tim (it xs / x best bd d a)
   (setq x (bc-mid it 0) best nil bd nil)
@@ -4822,106 +4870,61 @@
   best
 )
 
-;; cp-tim-keep drops a short dóng. The tim is at least half the tallest one.
-;; ponytail: a side stroke on the Dóng TK layer is not a second tim. Lower the
-;; ratio if a real tim is shorter than half the tallest.
-(defun cp-tim-keep (pairs / hmax kept it)
-  (setq hmax 0.0 kept nil)
-  (foreach it pairs
-    (if (and (numberp (cdr it)) (> (cdr it) hmax))
-      (setq hmax (cdr it))
+;; cp-lay-segs flattens the straight segments of every curve on lays.
+;; A bulged or arc entity adds nothing: tb-segs returns nil for it.
+(defun cp-lay-segs (lays / segs rec s)
+  (setq segs nil)
+  (foreach rec (bc-records lays)
+    (foreach s (tb-segs (car rec))
+      (setq segs (cons s segs))
     )
   )
-  (foreach it pairs
-    (if (and (numberp (car it)) (numberp (cdr it))
-             (>= (cdr it) (* 0.5 hmax))
-             (not (vl-some '(lambda (a) (<= (abs (- a (car it))) 1e-4)) kept)))
-      (setq kept (cons (car it) kept))
-    )
-  )
-  kept
+  (reverse segs)
 )
 
-;; cp-tim-xs keeps one X per dóng whose box meets the window.
-(defun cp-tim-xs (box lays / xs it dx h)
-  (setq xs nil)
-  (if lays
-    (foreach it (bc-records lays)
-      (if (and it (or (null box) (bc-meet it box)))
-        (progn
-          (setq dx (bc-mid it 0))
-          (setq h (abs (- (nth 4 it) (nth 2 it))))
-          ;; ponytail: a dóng is a tall thin stroke. A flat line on the same layer is not a tim.
-          (if (and (numberp dx)
-                   (> h (* 4.0 (max 1e-9 (abs (- (nth 3 it) (nth 1 it)))))))
-            (setq xs (cons (cons dx h) xs))
-          )
+;; cp-under-p is the nearest segment Y directly above (x,y0), or nil.
+;; A vertical stroke covers no X. ymax is the current station circle's top and
+;; only bounds the search; it never chooses a role.
+(defun cp-under-p (x y0 segs ymax / s a b xa xb ya yb y best)
+  (setq best nil)
+  (foreach s segs
+    (setq a (car s) b (cadr s))
+    (setq xa (car a) xb (car b) ya (cadr a) yb (cadr b))
+    (if (and (numberp x) (numberp y0) (numberp ymax)
+             (numberp xa) (numberp xb) (numberp ya) (numberp yb)
+             (> (abs (- xb xa)) 1e-6)
+             (>= x (min xa xb)) (<= x (max xa xb)))
+      (progn
+        (setq y (+ ya (/ (* (- yb ya) (- x xa)) (- xb xa))))
+        (if (and (> y (+ y0 1e-4)) (<= y (+ ymax 1e-4))
+                 (or (null best) (< y best)))
+          (setq best y)
         )
       )
     )
   )
-  (cp-tim-keep xs)
+  best
 )
 
-;; cp-tim-on is T when the tim X lies inside the U. That is horizontal distance 0.
-(defun cp-tim-on (it timx / x0 x1)
-  (and (numberp timx) (numberp (nth 1 it)) (numberp (nth 3 it))
-       (setq x0 (min (nth 1 it) (nth 3 it)) x1 (max (nth 1 it) (nth 3 it)))
-       (>= timx (- x0 1e-4))
-       (<= timx (+ x1 1e-4)))
-)
-
-;; cp-k98-class splits one station's U list by horizontal projection gap.
-;; Gap 0 means the tim X lies in the U box; a positive gap is an offset U.
-;; One U or a mixed pair: gap 0 is TC, positive is LDXKC.
-;; Exactly two: both 0 are TC, both positive are LDXKC.
-;; More than two: the two largest gaps are LDXKC and the rest are TC.
-;; Ties break by |center X - tim|, then input order. The input index keeps every
-;; record distinct, so vl-sort never drops two equal-gap objects.
-(defun cp-k98-class (items timx / recs rec it g n i out)
-  (setq n (length items))
-  (cond
-    ( (null n) nil )
-    ( (< n 3)
-      (setq out nil)
-      (foreach it items
-        (setq g (cp-tim-gap it timx))
-        (setq out (cons
-                    (cons (if (and g (> g 1e-4))
-                            "566_CPDG_LDXKC"
-                            "566_CPDG_TC")
-                          it)
-                    out))
+;; Lề GC above the seed is LDXKC; Mặt đường is TC. No hit or a level tie is
+;; omitted. ymax scopes this station, never the role.
+;; ponytail: use the existing boundary seed, not a remote bbox corner on a slope.
+;; Surfaces crossing the seed region need splitting, not a tim fallback.
+(defun cp-k98-class (items le-segs road-segs ymax / out it x y0 yle ymd role)
+  (setq out nil)
+  (foreach it items
+    (setq x (bc-mid it 0) y0 (bc-mid it 1))
+    (setq yle (cp-under-p x y0 le-segs ymax))
+    (setq ymd (cp-under-p x y0 road-segs ymax))
+    (setq role
+      (cond
+        ((and yle (or (null ymd) (< yle (- ymd 1e-4)))) "566_CPDG_LDXKC")
+        ((and ymd (or (null yle) (< ymd (- yle 1e-4)))) "566_CPDG_TC")
       )
-      (reverse out) )
-    ( T
-      (setq recs nil i 0)
-      (foreach it items
-        (setq g (cp-tim-gap it timx))
-        (setq recs (cons (list (if g g 0.0)
-                               (abs (- (bc-mid it 0) timx))
-                               i it)
-                         recs))
-        (setq i (1+ i))
-      )
-      (setq recs
-        (vl-sort recs
-          '(lambda (a b)
-             (or (> (car a) (car b))
-                 (and (= (car a) (car b))
-                      (or (> (cadr a) (cadr b))
-                          (and (= (cadr a) (cadr b))
-                               (< (caddr a) (caddr b)))))))))
-      (setq out nil i 0)
-      (foreach rec recs
-        (setq out (cons
-                    (cons (if (< i 2) "566_CPDG_LDXKC" "566_CPDG_TC")
-                          (cadddr rec))
-                    out))
-        (setq i (1+ i))
-      )
-      (reverse out) )
+    )
+    (if role (setq out (cons (cons role it) out)))
   )
+  (reverse out)
 )
 
 ;; cp-u-cell is the section that holds this U. Nil when cells is nil.
@@ -5069,10 +5072,13 @@
   )
 )
 
-(defun cp-k98-jobs (items cens rad / b seed jobs pair)
+(defun cp-k98-jobs (items cens rad / b seed jobs pair le road ymax)
   (setq jobs nil)
+  (setq le (cp-lay-segs (tb-lay-list (gui-lay-get "Lề GC"))))
+  (setq road (cp-lay-segs (tb-lay-list (gui-lay-get "Mặt đường"))))
   (foreach b (cp-k98-buckets items cens rad)
-    (foreach pair (cp-k98-class (cddr b) (cadr b))
+    (setq ymax (+ (cadr (car b)) rad))
+    (foreach pair (cp-k98-class (cddr b) le road ymax)
       (if (setq seed (cp-u-pt (cdr pair)))
         (setq jobs (cons (list (car pair) seed (cdr pair)) jobs))
       )
@@ -5473,6 +5479,11 @@
                 (null (gui-src "Lý trình")) (null (gui-src "Dóng TK"))
                 (not (numberp (cpg-offset (gui-src "Lý trình") (gui-src "Dóng TK"))))))
           (princ "\nChưa chọn đủ chữ lý trình và dóng TK mẫu. CPDG dừng.") )
+        ;; The role is read from these two surfaces, so an empty row means no role.
+        ( (null (tb-lay-list (gui-lay-get "Lề GC")))
+          (princ "\nChưa chọn Lề GC. CPDG dừng.") )
+        ( (null (tb-lay-list (gui-lay-get "Mặt đường")))
+          (princ "\nChưa chọn Mặt đường. CPDG dừng.") )
         ( T
             (progn
           (if *GUI-FROM*
@@ -5652,6 +5663,13 @@
                                                   (setq nmade (+ nmade nnew))
                                                   (progn
                                                     (setq nmiss (1+ nmiss))
+                                                    ;; A cancelled bo may have appended objects;
+                                                    ;; keep the owned-group rollback available.
+                                                    (if (and (numberp nnew) (< nnew 0))
+                                                      (progn
+                                                        (setq chg T)
+                                                        (princ (strcat "\nBo đã hủy; còn " (itoa (- 0 nnew))
+                                                                       " bản ghi mới. Kiểm tra/hoàn tác nhóm trước khi dùng số liệu."))))
                                                     (princ (strcat "\nCPDG chưa bo vùng X=" (rtos (car pick) 2 3)
                                                                    " Y=" (rtos (cadr pick) 2 3)
                                                                    ", nét=" (itoa (length grp)) "."))

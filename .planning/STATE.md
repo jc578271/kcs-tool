@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-20T13:12:47.916Z"
+last_updated: "2026-10-20T16:11:13.576Z"
 last_activity: 2026-10-20
-last_activity_desc: "Quick task 261020-r62: nghiên cứu Boundary Set New cho CPDG; chỉ tài liệu, checker offline PASS; prompt, độ đầy đủ của grp và tốc độ chưa thử AutoCAD"
-state_head: be485fd4272cc8d97e5c4ee0c1a4ab2359903b23
+last_activity_desc: "Commit all: CPDG theo Lề GC/Mặt đường, an toàn entity-tail và hủy bo; checker và 602 tests PASS; người dùng báo chạy xong; chưa nghiệm thu hình học/UNDO; không push."
+state_head: 46af01fdbc17e90ca0a6879c87d891aabb5bc85a
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-20 - Completed quick task 261020-r62 (research only): nghiên cứu Boundary Set New cho CPDG; checker offline PASS, không sửa Lisp; thứ tự prompt, tập biên đầy đủ và tốc độ vẫn chờ thử AutoCAD trên bản sao.
+Last activity: 2026-10-20 - Commit all: CPDG theo Lề GC/Mặt đường, an toàn entity-tail và hủy bo; checker và 602 tests PASS; người dùng báo chạy xong; chưa nghiệm thu hình học/UNDO; không push.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -529,6 +529,8 @@ None yet.
 | 261020-o8f | CPDG: bán kính riêng từng lý trình, khoảng cách ngang tới tim và 3 nhánh phân loại; đáy chỉ mở ra ngoài; offline PASS, chưa thử AutoCAD | 2026-10-20 | 75572d4 | [261020-o8f-cpdg-station-radius-candidates-and-two-g](./quick/261020-o8f-cpdg-station-radius-candidates-and-two-g/) |
 | 261020-ptv | CPDG: giảm ZOOM lặp từ 2N xuống N+1 khi lưu được view; giữ khung bo, khôi phục khung gốc; offline PASS, chưa thử AutoCAD/đo thời gian | 2026-10-20 | this commit | [261020-ptv-cpdg-reduce-per-object-zoom-and-restore-](./quick/261020-ptv-cpdg-reduce-per-object-zoom-and-restore-/) |
 | 261020-r62 | CPDG: nghiên cứu Boundary Set New dùng tập lọc; chỉ tài liệu, checker offline PASS; prompt, độ đầy đủ của grp và tốc độ chưa thử AutoCAD | 2026-10-20 | be485fd | [261020-r62-research-filtered-boundary-set-optimizat](./quick/261020-r62-research-filtered-boundary-set-optimizat/) |
+| 261020-t07 | CPDG: GUI Lề GC/Mặt đường nhiều layer, bỏ khoảng cách ngang tới tim; checker và 602 tests PASS; người dùng báo chạy xong, chưa nghiệm thu hình học/UNDO | 2026-10-20 | this commit | [261020-t07-h566-cpdg-under-shoulder-road](./quick/261020-t07-h566-cpdg-under-shoulder-road/) |
+| 58 | Commit all: CPDG theo Lề GC/Mặt đường, an toàn entity-tail và hủy bo; checker và 602 tests PASS; người dùng báo chạy xong; chưa nghiệm thu hình học/UNDO; không push | 2026-10-20 | this commit | — |
 
 ## Deferred Items
 

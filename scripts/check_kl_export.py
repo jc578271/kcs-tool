@@ -51,10 +51,11 @@ kg-text-x kg-chain kg-chain-x kg-low-end kg-sep kg-keep
 tb-pt tb-segs tb-lwverts tb-closed-p bc-mid bc-meet bc-lay-esc bc-lay-str bc-lay-has bc-records
 bc-keep-p bc-in bc-grow bc-union bc-area bc-cover bc-gather
 tb-v- tb-dot tb-len tb-at kb-clusters kb-bottom kb-inpt kb-k98-lays kb-out-sides
-cp-cen cp-u-pt cp-u-cell cp-near-tim cp-cell-tim cp-tim-gap cp-tim-on cp-tim-keep cp-tim-xs
-cp-st-cens cp-cens-box cp-k98-class cp-k98-buckets cp-k98-jobs cp-wall-drop
+cp-cen cp-u-pt cp-u-cell cp-near-tim cp-cell-tim
+cp-under-p cp-lay-segs cp-st-cens cp-cens-box cp-k98-class cp-k98-buckets cp-k98-jobs cp-wall-drop
 cp-xy cp-flat cp-clip cp-item-box cp-union-flat cp-zoom-box cp-zoom-pt cp-zoom-back
 cp-cmd cp-view-get cp-view-put
+bc-tail-first bc-count bc-retag tb-drop cp-stage cp-bo-try
 lt-gui-rows lt-gui-stat lt-gui-bind lt-gui-run c:CPDGX
 gui-seed gui-stat gui-bind gui-dong-dx gui-src gui-fill tb-noi-lab gui-lay-get gui-lay-put
 gui-lay-add tb-lay-list tb-lay-share tb-lay-wild tb-pick-lays cp-gui-join
@@ -238,9 +239,7 @@ def drawing_host(drawing):
             "eq": lambda a, b: a is b,
             "sqrt": lambda value: value**0.5,
             "vl-remove": lambda item, items: [x for x in (items or []) if x != item],
-            "vl-string-search": lambda what, text: (
-                text.find(what) if what in text else None
-            ),
+            "vl-string-search": lambda what, text: text.find(what) if what in text else None,
             "alert": lambda *args: out.notes.extend(args),
             "wcmatch": lambda text, pattern: fnmatch.fnmatchcase(text, pattern),
             "entsel": lambda *args: answer("picks", args),
@@ -769,7 +768,7 @@ def main():
     assert not out.prompts and not out.files and not out.lines
 
     # ---- PLD tab: Khoảng cách X and Bán kính are separate PLD rows. ----
-    # A fresh nil session gets the seven rows in seed order, one status row.
+    # A fresh nil session gets the nine rows in seed order, one status row.
     helpers, env, out = drawing_host(Drawing())
     env.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
     run_body("gui-seed", env, helpers)
@@ -778,6 +777,8 @@ def main():
         "Đường tự nhiên",
         "Nối nét thấp",
         "K98",
+        "Lề GC",
+        "Mặt đường",
         "Dóng TK",
         "Khoảng cách X",
         "Lý trình",
@@ -786,9 +787,11 @@ def main():
     # A second seed still keeps one K98, one status, and one radius row.
     run_body("gui-seed", env, helpers)
     labels = [row[0] for row in env["*gui-rows*"]]
-    assert len(labels) == 7, labels
+    assert len(labels) == 9, labels
     assert labels.count("Khoảng cách X") == 1
     assert labels.count("K98") == 1
+    assert labels.count("Lề GC") == 1
+    assert labels.count("Mặt đường") == 1
     assert labels.count("Bán kính") == 1
 
     # An old session keeps its samples, folds both role layer lists onto K98,
@@ -821,6 +824,8 @@ def main():
         "Khoảng cách X",
         "Lý trình",
         "K98",
+        "Lề GC",
+        "Mặt đường",
         "Bán kính",
     ], labels
     assert labels.index("Khoảng cách X") == labels.index("Dóng TK") + 1, labels
@@ -955,9 +960,7 @@ def main():
     for label in after:
         if label != "Đường tự nhiên":
             assert after[label] == before[label], label
-    assert after["Đường tự nhiên"] == ("Đường tự nhiên", Ename("ptext")), after[
-        "Đường tự nhiên"
-    ]
+    assert after["Đường tự nhiên"] == ("Đường tự nhiên", Ename("ptext")), after["Đường tự nhiên"]
 
     # The one K98 row takes many layers. A repeat is dropped; the row stays nil
     # and its comma list is the status. Lines and stat keep the same index.
@@ -982,75 +985,173 @@ def main():
     out.lists.clear()
     run_body("gui-fill", env, helpers)
     assert (
-        out.lists["lines"].index("K98")
-        == out.lists["stat"].index("A,B")
-        == pld_index(env, "K98")
+        out.lists["lines"].index("K98") == out.lists["stat"].index("A,B") == pld_index(env, "K98")
     )
 
-    # ---- Projection gap and per-station role ranking. ----
+    # Lề GC and Mặt đường take many layers the same way: a repeat is dropped,
+    # the row stays nil, and lines and stat keep the same index.
+    live.add("lc", "LINE", "C", (4.0, 0.0, 5.0, 0.0))
+    live.add("lc2", "LINE", "D", (6.0, 0.0, 7.0, 0.0))
+    live.add("md", "LINE", "E", (8.0, 0.0, 9.0, 0.0))
+    live.add("md2", "LINE", "F", (10.0, 0.0, 11.0, 0.0))
+    for label, first, second, layers in (
+        ("Lề GC", Ename("lc"), Ename("lc2"), "C,D"),
+        ("Mặt đường", Ename("md"), Ename("md2"), "E,F"),
+    ):
+        before = {row[0]: tuple(row) for row in env["*gui-rows*"]}
+        env["*gui-pick*"] = pld_index(env, label)
+        out.picks = [[first], [second], [first], None]
+        run_body("gui-bind", env, helpers)
+        after = {row[0]: tuple(row) for row in env["*gui-rows*"]}
+        for other in after:
+            if other != label:
+                assert after[other] == before[other], other
+        assert after[label] == (label,), after[label]
+        assert ev.invoke("gui-lay-get", [label], env, helpers) == layers
+        assert ev.invoke("gui-stat", [pld_row(env, label)], env, helpers) == layers
+        out.lists.clear()
+        run_body("gui-fill", env, helpers)
+        assert (
+            out.lists["lines"].index(label)
+            == out.lists["stat"].index(layers)
+            == pld_index(env, label)
+        )
+
+    # ---- Role is the surface directly above the object center X. ----
     def box(label, x0, x1, y0=0.0, y1=1.0):
         return [label, x0, y0, x1, y1]
 
-    # Gap is the distance to the X interval, so a crossing box is 0 even when
-    # its center is offset from the tim.
-    assert ev.invoke("cp-tim-gap", [box("wide", 0.0, 10.0), 0.2], env, helpers) == 0.0
-    assert ev.invoke("cp-tim-gap", [box("right", 2.0, 4.0), 0.0], env, helpers) == 2.0
-    assert ev.invoke("cp-tim-gap", [box("left", -4.0, -2.0), 0.0], env, helpers) == 2.0
-    assert ev.invoke("cp-tim-gap", [box("through", 0.0, 10.0), 5.0], env, helpers) == 0.0
+    le_line = [[[90.0, 10.0], [110.0, 10.0]]]
+    md_line = [[[190.0, 10.0], [210.0, 10.0]]]
+    under_le = box("LE", 95.0, 105.0)
+    under_md = box("MD", 195.0, 205.0)
+    # A box far from X=0 still takes the line over its own center only.
+    pairs = ev.invoke("cp-k98-class", [[under_le, under_md], le_line, md_line, 50.0], env, helpers)
+    assert [(pair[0], pair[1]) for pair in pairs] == [
+        ("566_CPDG_LDXKC", "LE"),
+        ("566_CPDG_TC", "MD"),
+    ], pairs
 
-    # Four boxes with ascending centers but non-monotonic gaps: the two largest
-    # gaps are LDXKC, so the wide crossing box with the leftmost center is TC.
-    cross = box("A", -100.0, 0.5)
-    left = box("B", -10.0, -9.0)
-    near = box("C", 1.0, 2.0)
-    right = box("D", 5.0, 6.0)
-    roles = ev.invoke("cp-k98-class", [[cross, left, near, right], 0.0], env, helpers)
-    assert [pair[0] for pair in roles] == [
-        "566_CPDG_LDXKC",
-        "566_CPDG_LDXKC",
-        "566_CPDG_TC",
-        "566_CPDG_TC",
-    ], roles
-    assert [pair[1][0] for pair in roles] == ["B", "D", "C", "A"], roles
+    # Nothing directly above: omitted, however far the box is from any tim X.
+    assert (
+        ev.invoke("cp-k98-class", [[box("N", 500.0, 510.0)], le_line, md_line, 50.0], env, helpers)
+        is None
+    )
+    # Level role hits, a surface at/below the seed, and a vertical stroke add
+    # no role. A sloped surface crossing above the seed does.
+    level = [[[[95.0, 5.0], [105.0, 5.0]]], [[[95.0, 5.0], [105.0, 5.0]]], 50.0]
+    assert ev.invoke("cp-k98-class", [[box("S", 95.0, 105.0)], *level], env, helpers) is None
+    for y in (0.25, 0.5):
+        below = [[[[95.0, y], [105.0, y]]], []]
+        assert (
+            ev.invoke("cp-k98-class", [[box("S", 95.0, 105.0)], *below, 50.0], env, helpers) is None
+        )
+    vertical = [[[[100.0, 0.0], [100.0, 50.0]]], []]
+    assert (
+        ev.invoke("cp-k98-class", [[box("S", 95.0, 105.0)], *vertical, 50.0], env, helpers) is None
+    )
+    sloped = [[[[90.0, 5.0], [110.0, 15.0]]], []]
+    assert [
+        pair[0]
+        for pair in ev.invoke(
+            "cp-k98-class", [[box("S", 95.0, 105.0)], *sloped, 50.0], env, helpers
+        )
+    ] == ["566_CPDG_LDXKC"]
 
-    # Exactly two: both zero gap are TC, both positive are LDXKC, mixed by item.
-    both_zero = [box("z1", -1.0, 1.0), box("z2", -0.5, 2.0)]
-    assert [p[0] for p in ev.invoke("cp-k98-class", [both_zero, 0.0], env, helpers)] == [
-        "566_CPDG_TC",
-        "566_CPDG_TC",
-    ]
-    both_pos = [box("p1", -4.0, -3.0), box("p2", 3.0, 4.0)]
-    assert [p[0] for p in ev.invoke("cp-k98-class", [both_pos, 0.0], env, helpers)] == [
-        "566_CPDG_LDXKC",
-        "566_CPDG_LDXKC",
-    ]
-    mixed = [box("m1", -1.0, 1.0), box("m2", 3.0, 4.0)]
-    assert [p[0] for p in ev.invoke("cp-k98-class", [mixed, 0.0], env, helpers)] == [
-        "566_CPDG_TC",
-        "566_CPDG_LDXKC",
-    ]
-    assert [p[0] for p in ev.invoke("cp-k98-class", [[box("one", -2.0, -1.0)], 0.0], env, helpers)] == [
-        "566_CPDG_LDXKC"
-    ]
-    assert [p[0] for p in ev.invoke("cp-k98-class", [[box("one", -1.0, 1.0)], 0.0], env, helpers)] == [
-        "566_CPDG_TC"
-    ]
+    # A U entirely under a sloped road can have its bbox top ABOVE the road
+    # at center X. Cast from the existing boundary seed, not that remote corner.
+    grade = box("GRADE", 90.0, 110.0, 0.0, 8.0)
+    grade_road = [[[90.0, 10.0], [110.0, 6.0]]]
+    assert (
+        ev.invoke("cp-k98-class", [[grade], [], grade_road, 50.0], env, helpers)[0][0]
+        == "566_CPDG_TC"
+    )
+    touching = box("TOUCH", 95.0, 105.0, 0.0, 5.0)
+    assert (
+        ev.invoke(
+            "cp-k98-class", [[touching], [], [[[95.0, 5.0], [105.0, 5.0]]], 50.0], env, helpers
+        )[0][0]
+        == "566_CPDG_TC"
+    )
+    # Being centered on the tim cannot turn shoulder cover into TC; nor can
+    # having three objects force two under the road to become LDXKC.
+    near_center = box("CENTER", -1.0, 1.0)
+    assert (
+        ev.invoke(
+            "cp-k98-class", [[near_center], [[[-2.0, 5.0], [2.0, 5.0]]], [], 50.0], env, helpers
+        )[0][0]
+        == "566_CPDG_LDXKC"
+    )
+    three = [box(str(i), i * 5.0, i * 5.0 + 2.0) for i in range(3)]
+    assert [
+        pair[0]
+        for pair in ev.invoke(
+            "cp-k98-class", [three, [], [[[-1.0, 5.0], [15.0, 5.0]]], 50.0], env, helpers
+        )
+    ] == ["566_CPDG_TC"] * 3
+    for invalid_ceiling in (None, "unknown"):
+        assert (
+            ev.invoke("cp-k98-class", [[under_le], le_line, [], invalid_ceiling], env, helpers)
+            is None
+        )
 
-    # Three equal gaps all survive the sort; the cut, not vl-sort, picks two.
-    equal = [
-        box("e1", -10.0, -5.0, 0.0, 1.0),
-        box("e2", 5.0, 10.0, 0.0, 1.0),
-        box("e3", -10.0, -5.0, 10.0, 11.0),
+    # Two stacked heights at one X: only the lower cover names the role, so an
+    # upper Lề GC line cannot steal a box directly under Mặt đường.
+    stacked = [
+        [[[90.0, 15.0], [110.0, 15.0]]],
+        [[[90.0, 5.0], [110.0, 5.0]]],
+        50.0,
     ]
-    ranked = ev.invoke("cp-k98-class", [equal, 0.0], env, helpers)
-    assert len(ranked) == 3, ranked
-    assert [p[0] for p in ranked].count("566_CPDG_LDXKC") == 2, ranked
+    assert [
+        pair[0]
+        for pair in ev.invoke("cp-k98-class", [[box("S", 95.0, 105.0)], *stacked], env, helpers)
+    ] == ["566_CPDG_TC"]
 
-    # More than two zero-gap objects still follow >2, not the old all-TC rule.
-    zeros = [box("q1", -1.0, 1.0), box("q2", -2.0, 2.0), box("q3", -0.5, 3.0)]
-    ranked = ev.invoke("cp-k98-class", [zeros, 0.0], env, helpers)
-    assert len(ranked) == 3, ranked
-    assert [p[0] for p in ranked].count("566_CPDG_LDXKC") == 2, ranked
+    # The station circle's top scopes the search: a line on an upper stacked
+    # section is not a cover for a lower object with no local surface.
+    above = [[[[90.0, 30.0], [110.0, 30.0]]], []]
+    assert ev.invoke("cp-k98-class", [[box("S", 95.0, 105.0)], *above, 20.0], env, helpers) is None
+    assert [
+        pair[0]
+        for pair in ev.invoke("cp-k98-class", [[box("S", 95.0, 105.0)], *above, 40.0], env, helpers)
+    ] == ["566_CPDG_LDXKC"]
+
+    # cp-lay-segs reads real LINE and straight-polyline geometry; an arc or a
+    # bulged curve is unsupported and adds nothing.
+    segs_dr = Drawing()
+    segs_dr.add("line", "LINE", "LE", (0.0, 5.0, 10.0, 5.0))
+    segs_dr.add("poly", "LWPOLYLINE", "MD", (20.0, 5.0, 40.0, 5.0), closed=False)
+    segs_dr.ents["poly"]["pairs"].extend([(10, [20.0, 5.0]), (10, [30.0, 7.0]), (10, [40.0, 5.0])])
+    segs_dr.add("arc", "LWPOLYLINE", "LE", (50.0, 5.0, 60.0, 5.0), closed=False)
+    segs_dr.ents["arc"]["pairs"].extend([(10, [50.0, 5.0]), (42, 0.5), (10, [60.0, 5.0])])
+    h, e, _ = drawing_host(segs_dr)
+    assert ev.invoke("cp-lay-segs", [["LE"]], e, h) == [[[0.0, 5.0, 0.0], [10.0, 5.0, 0.0]]]
+    md_segs = ev.invoke("cp-lay-segs", [["MD"]], e, h)
+    assert len(md_segs) == 2 and md_segs[0] == [
+        [20.0, 5.0, 0.0],
+        [30.0, 7.0, 0.0],
+    ], md_segs
+    assert ev.invoke("cp-lay-segs", [None], e, h) is None
+
+    # The caller scopes by the current station's top (center Y + radius), not a
+    # global ceiling: an upper section's line cannot class a lower object.
+    def job_host(surface_y):
+        job_dr = Drawing()
+        job_dr.add("le", "LINE", "LE", (-5.0, surface_y, 1.0, surface_y))
+        h, e, _ = drawing_host(job_dr)
+        e.update(
+            {
+                "*gui-lay*": [("Lề GC", "LE"), ("Mặt đường", "MD")],
+                "*gui-rows*": None,
+                "*gui-tick*": None,
+            }
+        )
+        item = [[[[-4.0, 0.0], [0.0, 0.0], "J"]], -4.0, 0.0, 0.0, 1.0]
+        return ev.invoke("cp-k98-jobs", [[item], [[0.0, 0.0]], 5.0], e, h)
+
+    assert job_host(30.0) is None
+    jobs = job_host(2.0)
+    assert len(jobs) == 1 and jobs[0][0] == "566_CPDG_LDXKC", jobs
 
     # Missing, deleted and unsupported samples show a blank status.
     helpers, env, out = drawing_host(Drawing())
@@ -1087,7 +1188,7 @@ def main():
         run_body("gui-bind", env, helpers)
     assert ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers) == ""
 
-    # ---- Station circles own candidates; outward ends follow center X. ----
+    # ---- Station circles own candidates; outward ends follow LDXKC class. ----
     helpers, env, _ = drawing_host(Drawing())
 
     def bottom(label, x0, x1, y=0.0, y1=None):
@@ -1099,6 +1200,23 @@ def main():
     def sides(pairs):
         return sorted((pair[0][0][2], pair[1]) for pair in pairs)
 
+    def out_case(bottoms, cens, rad, le, md):
+        # le/md are (xa, xb, y) straight LINEs on their own role layer.
+        role_dr = Drawing()
+        for i, (xa, xb, y) in enumerate(le):
+            role_dr.add(f"le{i}", "LINE", "LE", (xa, y, xb, y))
+        for i, (xa, xb, y) in enumerate(md):
+            role_dr.add(f"md{i}", "LINE", "MD", (xa, y, xb, y))
+        h, e, _ = drawing_host(role_dr)
+        e.update(
+            {
+                "*gui-lay*": [("Lề GC", "LE"), ("Mặt đường", "MD")],
+                "*gui-rows*": None,
+                "*gui-tick*": None,
+            }
+        )
+        return ev.invoke("kb-out-sides", [bottoms, cens, rad], e, h)
+
     one = [[0.0, 0.0]]
     four = [
         bottom("L1", -12.0, -8.0),
@@ -1106,14 +1224,23 @@ def main():
         bottom("R1", 4.0, 6.0),
         bottom("R2", 8.0, 12.0),
     ]
-    assert sides(ev.invoke("kb-out-sides", [four, one, 100.0], env, helpers)) == [
+    # L1 and R2 sit directly under Lề GC; the inner two under Mặt đường.
+    assert sides(
+        out_case(
+            four,
+            one,
+            100.0,
+            [(-11.0, -9.0, 2.0), (9.0, 11.0, 2.0)],
+            [(-6.0, -4.0, 2.0), (4.0, 6.0, 2.0)],
+        )
+    ) == [
         ("L1", -1.0),
         ("R2", 1.0),
     ]
 
     # Reversed vertex order still selects the geometric outer end.
     rev = [bottom("L", -2.0, -12.0), bottom("R", 30.0, 20.0)]
-    assert sides(ev.invoke("kb-out-sides", [rev, one, 100.0], env, helpers)) == [
+    assert sides(out_case(rev, one, 100.0, [(-8.0, -6.0, 2.0), (24.0, 26.0, 2.0)], [])) == [
         ("L", -1.0),
         ("R", 1.0),
     ]
@@ -1123,47 +1250,51 @@ def main():
     assert ev.invoke("kb-inpt", [left[1], left[0]], env, helpers)[0] == -11.5
     assert ev.invoke("kb-inpt", [right[1], right[0]], env, helpers)[0] == 29.5
 
-    # A TC bottom adds no end. No stations, or no positive radius, add none
-    # either and must not call cpg-disk.
+    # A Mặt đường bottom adds no end. No stations, or no positive radius, add
+    # none either and must not call cpg-disk.
     both_tc = [bottom("A", -1.0, 1.0), bottom("B", -0.5, 0.5)]
-    assert ev.invoke("kb-out-sides", [both_tc, one, 100.0], env, helpers) is None
+    assert out_case(both_tc, one, 100.0, [], [(-1.0, 1.0, 2.0)]) is None
     center_tc = [bottom("C", -1.0, 1.0)]
-    assert ev.invoke("kb-out-sides", [center_tc, one, 100.0], env, helpers) is None
-    assert ev.invoke("kb-out-sides", [four, None, 100.0], env, helpers) is None
-    saved_disk = helpers.pop("cpg-disk")
-    assert ev.invoke("kb-out-sides", [four, one, None], env, helpers) is None
-    assert ev.invoke("kb-out-sides", [four, one, 0.0], env, helpers) is None
-    helpers["cpg-disk"] = saved_disk
+    assert out_case(center_tc, one, 100.0, [], [(-1.0, 1.0, 2.0)]) is None
+    plain_helpers, plain_env, _ = drawing_host(Drawing())
+    plain_env.update({"*gui-lay*": [("Lề GC", "LE"), ("Mặt đường", "MD")]})
+    assert ev.invoke("kb-out-sides", [four, None, 100.0], plain_env, plain_helpers) is None
+    saved_disk = plain_helpers.pop("cpg-disk")
+    assert ev.invoke("kb-out-sides", [four, one, None], plain_env, plain_helpers) is None
+    assert ev.invoke("kb-out-sides", [four, one, 0.0], plain_env, plain_helpers) is None
+    plain_helpers["cpg-disk"] = saved_disk
 
     # One offset bottom gets exactly its own outward end.
-    assert sides(
-        ev.invoke("kb-out-sides", [[bottom("SL", -10.0, -2.0)], one, 100.0], env, helpers)
-    ) == [("SL", -1.0)]
-    assert sides(
-        ev.invoke("kb-out-sides", [[bottom("SR", 2.0, 10.0)], one, 100.0], env, helpers)
-    ) == [("SR", 1.0)]
+    assert sides(out_case([bottom("SL", -10.0, -2.0)], one, 100.0, [(-7.0, -5.0, 2.0)], [])) == [
+        ("SL", -1.0)
+    ]
+    assert sides(out_case([bottom("SR", 2.0, 10.0)], one, 100.0, [(5.0, 7.0, 2.0)], [])) == [
+        ("SR", 1.0)
+    ]
 
     # Two LDXKC on one side: only the farther center moves, never the inner one.
     same_left = [bottom("LF", -12.0, -8.0), bottom("LN", -4.0, -1.0)]
-    assert sides(ev.invoke("kb-out-sides", [same_left, one, 100.0], env, helpers)) == [
+    assert sides(out_case(same_left, one, 100.0, [(-11.0, -9.0, 2.0), (-3.0, -2.0, 2.0)], [])) == [
         ("LF", -1.0)
     ]
     same_right = [bottom("RN", 1.0, 4.0), bottom("RF", 8.0, 12.0)]
-    assert sides(ev.invoke("kb-out-sides", [same_right, one, 100.0], env, helpers)) == [
+    assert sides(out_case(same_right, one, 100.0, [(2.0, 3.0, 2.0), (9.0, 11.0, 2.0)], [])) == [
         ("RF", 1.0)
     ]
 
     # Vertically separate stations sharing one tim X, and a second station X,
-    # stay independent. Each circle owns only the bottoms it touches.
+    # stay independent. Each station's own line, inside its own circle top,
+    # covers its bottoms; another section's line does not.
     up_l, up_r = bottom("UL", -10.0, -2.0, 20.0, 21.0), bottom("UR", 2.0, 10.0, 20.0, 21.0)
     low_l, low_r = bottom("DL", -10.0, -2.0, 0.0, 1.0), bottom("DR", 2.0, 10.0, 0.0, 1.0)
     far_l, far_r = bottom("FL", 90.0, 98.0, 40.0, 41.0), bottom("FR", 102.0, 110.0, 40.0, 41.0)
     cens = [[0.0, 20.0], [0.0, 0.0], [100.0, 40.0]]
-    stacked = ev.invoke(
-        "kb-out-sides",
-        [[up_l, up_r, low_l, low_r, far_l, far_r], cens, 12.0],
-        env,
-        helpers,
+    stacked = out_case(
+        [up_l, up_r, low_l, low_r, far_l, far_r],
+        cens,
+        12.0,
+        [(-8.0, 8.0, 22.0), (-8.0, 8.0, 2.0), (92.0, 108.0, 42.0)],
+        [],
     )
     assert sides(stacked) == sorted(
         [
@@ -1182,9 +1313,7 @@ def main():
     edge_cens = [[0.0, 0.0]]
     buckets = ev.invoke("cp-k98-buckets", [[edge], edge_cens, 5.0], env, helpers)
     assert len(buckets) == 1 and len(buckets[0]) == 3, buckets
-    assert sides(ev.invoke("kb-out-sides", [[edge], edge_cens, 5.0], env, helpers)) == [
-        ("LONG", -1.0)
-    ]
+    assert sides(out_case([edge], edge_cens, 5.0, [(-11.0, -10.0, 2.0)], [])) == [("LONG", -1.0)]
     assert (
         ev.invoke(
             "cp-k98-buckets",
@@ -1292,17 +1421,19 @@ def main():
         {"VIEWCTR": [1000.0, 500.0, 0.0, 1.0]},
         {"VIEWMODE": 1},
         {"CMDACTIVE": 1},
-        *({name: CatchError()} for name in (
-            "CMDACTIVE", "VIEWSIZE", "VIEWMODE", "TILEMODE", "CVPORT", "VIEWCTR"
-        )),
+        *(
+            {name: CatchError()}
+            for name in ("CMDACTIVE", "VIEWSIZE", "VIEWMODE", "TILEMODE", "CVPORT", "VIEWCTR")
+        ),
     ):
         h, e, _ = view_host(**over)
         assert ev.invoke("cp-view-get", [], e, h) is None, over
     for over in ({"VIEWMODE": 1}, {"VIEWSIZE": None}):
         h, e, o = view_host(**over)
-        assert windows(h, e, o, 3, ev.invoke("cp-view-get", [], e, h)) == [
-            ["_.ZOOM", "_W"], ["_.ZOOM", "_P"]
-        ] * 3
+        assert (
+            windows(h, e, o, 3, ev.invoke("cp-view-get", [], e, h))
+            == [["_.ZOOM", "_W"], ["_.ZOOM", "_P"]] * 3
+        )
     h, e, o = view_host()
     o.trans_fail = True
     assert ev.invoke("cp-view-get", [], e, h) is None
@@ -1346,7 +1477,9 @@ def main():
     params = ev.read_form(bien)[2]
     assert "lay" in params[params.index("/") + 1 :]
     params = ev.read_form(body("cp-k98-class"))[2]
-    assert "rec" in params[params.index("/") + 1 :]
+    split = params.index("/")
+    assert params[:split] == ["items", "le-segs", "road-segs", "ymax"], params
+    assert "timx" not in params, params
     # The window selects anchors, not source bottoms; circles filter the latter.
     assert '(setq ss (ssget "X" flt))' in bien
     assert '(ssget "C"' not in bien
@@ -1357,6 +1490,148 @@ def main():
     assert "(cp-role-items nil lays" in cpdg
     assert "(cp-k98-jobs" in cpdg and "*CPDG-RAD*" in cpdg
     assert "cpg-disk" not in cpdg and "cp-tim-xs" not in cpdg
+
+    # Diagnostic markers bracket the native call, not just the whole bo interval.
+    # This checks source wiring only; it cannot simulate native prompt consumption.
+    bo_one = body("cp-bo-one")
+    assert bo_one.index('(cp-stage "kiểm tra điểm bo")') < bo_one.index("(cp-free-pt ")
+    bo_try = body("cp-bo-try")
+    assert (
+        bo_try.index('(cp-stage "gọi -BOUNDARY")')
+        < bo_try.index('(command "_.-BOUNDARY" (trans pt 0 1) "")')
+        < bo_try.index('(cp-stage "-BOUNDARY trả điều khiển")')
+        < bo_try.index('(if (/= (getvar "CMDACTIVE") 0)')
+    )
+    # Only documented input may follow the primary call: one Enter to finish the
+    # point prompt, then the documented no-argument (command) = Esc. The old
+    # undocumented (command nil) continuation is gone.
+    assert "(command nil)" not in bo_try
+
+    # ---- Post-boundary tail: entlast is the last MAIN entity. ----
+    # A heavy POLYLINE's VERTEX/SEQEND records still follow it in the entity
+    # chain. Counting or retagging from (entnext (entlast)) would read those
+    # pre-existing subentities: a false outline count and edited old geometry.
+    tail = Drawing()
+    tail.add("tailpoly", "POLYLINE", "SRC", (0.0, 0.0, 10.0, 10.0))
+    tail.add("v1", "VERTEX", "SRC", (0.0, 0.0, 0.0, 0.0))
+    tail.add("v2", "VERTEX", "SRC", (10.0, 10.0, 10.0, 10.0))
+    tail.add("seqend", "SEQEND", "SRC", (0.0, 0.0, 0.0, 0.0))
+    tail.add("new1", "LWPOLYLINE", "0", (0.0, 0.0, 10.0, 10.0))
+    chain = ["tailpoly", "v1", "v2", "seqend", "new1"]
+    for name in chain:
+        tail.ents[name]["pairs"].append((999, name))
+    helpers, env, out = drawing_host(tail)
+    out.edmods = []
+    out.vars.update({"CMDACTIVE": 0, "OSMODE": 0})
+    env.update(
+        {
+            "entlast": lambda: Ename("tailpoly"),
+            "entnext": lambda name=None: (
+                Ename(chain[chain.index(name) + 1])
+                if name in chain and chain.index(name) + 1 < len(chain)
+                else None
+            ),
+            "entmod": lambda pairs: out.edmods.append(
+                next((pair[1] for pair in pairs if pair[0] == 999), None)
+            ),
+        }
+    )
+    assert ev.invoke("bc-tail-first", ["tailpoly"], env, helpers) == "new1"
+    assert ev.invoke("bc-count", ["tailpoly"], env, helpers) == 1
+    assert ev.invoke("cp-bo-try", [[5.0, 5.0, 0.0], None, "OUT"], env, helpers) == 1
+    assert out.edmods == ["new1"], out.edmods
+
+    # In-memory mutation: the previous count/retag must fail exactly these
+    # assertions, so the check really bites on the old logic.
+    legacy = dict(helpers)
+    legacy["old-count"] = ev.read_form(
+        body("bc-count").replace("(bc-tail-first ent)", "(if ent (entnext ent) (entnext))")
+    )
+    legacy["old-bo"] = ev.read_form(
+        body("cp-bo-try")
+        .replace(
+            "(setq nxt (bc-tail-first last))",
+            "(setq nxt (if last (entnext last) (entnext)))",
+        )
+        .replace("(bc-count last)", "(old-count last)")
+    )
+    assert ev.invoke("old-count", ["tailpoly"], env, legacy) == 4
+    out.edmods.clear()
+    assert ev.invoke("old-bo", [[5.0, 5.0, 0.0], None, "OUT"], env, legacy) == 4
+    assert out.edmods == ["v1", "v2", "seqend", "new1"], out.edmods
+
+    # The same helper keeps BOCAT's retag off pre-existing subentities.
+    env.update(
+        {
+            "tblsearch": lambda table, name: None,
+            "tb-h566-lay": lambda lay: "H566_" + lay,
+        }
+    )
+    out.edmods.clear()
+    ev.invoke("bc-retag", ["tailpoly"], env, helpers)
+    assert out.edmods == ["new1"], out.edmods
+    legacy["old-retag"] = ev.read_form(
+        body("bc-retag").replace(
+            "(setq e (bc-tail-first from))",
+            "(setq e (if from (entnext from) (entnext)))",
+        )
+    )
+    out.edmods.clear()
+    ev.invoke("old-retag", ["tailpoly"], env, legacy)
+    assert out.edmods == ["v1", "v2", "seqend", "new1"], out.edmods
+
+    # With no new main entity, the old tail's subentities are not outputs at all.
+    assert chain.pop() == "new1"
+    out.edmods.clear()
+    assert ev.invoke("bc-count", ["tailpoly"], env, helpers) == 0
+    assert ev.invoke("cp-bo-try", [[5.0, 5.0, 0.0], None, "OUT"], env, helpers) == 0
+    ev.invoke("bc-retag", ["tailpoly"], env, helpers)
+    assert out.edmods == [], out.edmods
+    chain.append("new1")
+
+    # After the primary call one Enter may finish -BOUNDARY. A prompt still
+    # active after that Enter is cancelled with the documented no-argument
+    # (command) = Esc; appended objects come back as a negative count and are
+    # not retagged, so the caller can still roll the owned group back.
+    def pending(*args):
+        out.commands.append(list(args))
+        out.vars["CMDACTIVE"] = 0 if not args else 1
+        return None
+
+    out.commands.clear()
+    out.edmods.clear()
+    out.vars["CMDACTIVE"] = 0
+    env["command"] = pending
+    assert ev.invoke("cp-bo-try", [[5.0, 5.0, 0.0], None, "OUT"], env, helpers) == -1
+    assert out.commands[-1] == [] and [c for c in out.commands if c == [""]] == [[""]], out.commands
+    assert out.edmods == [], out.edmods
+
+    # If cancellation does not return the host to idle, do not count or retag
+    # its in-progress entity chain. The caller must take its existing hang exit.
+    next_entity = env["entnext"]
+
+    def still_pending(*args):
+        out.commands.append(list(args))
+        out.vars["CMDACTIVE"] = 1
+        return None
+
+    def idle_next(name=None):
+        assert out.vars["CMDACTIVE"] == 0, "entity walk while native command is active"
+        return next_entity(name)
+
+    out.commands.clear()
+    out.vars["CMDACTIVE"] = 0
+    env.update({"command": still_pending, "entnext": idle_next})
+    assert ev.invoke("cp-bo-try", [[5.0, 5.0, 0.0], None, "OUT"], env, helpers) is None
+    assert out.commands == [["_.-BOUNDARY", [5.0, 5.0, 0.0], ""], [""], []], out.commands
+    assert out.edmods == [], out.edmods
+    env.update({"command": pending, "entnext": next_entity})
+    out.vars["CMDACTIVE"] = 0
+
+    # A cancelled bo may already have appended objects. The negative count is
+    # not "made", but CPDG must still mark the run changed so the owned group
+    # can be rolled back when nothing else was created.
+    assert "(and (numberp nnew) (< nnew 0))" in cpdg
 
     # One capture attempt, pending marked before the zoom, and no per-U return
     # when a snapshot exists; the legacy return stays after its native bo.
@@ -1400,6 +1675,17 @@ def main():
         for old in ("K98 TC", "K98 LDXKC"):
             assert old not in body(name), (name, old)
 
+    # The distance-to-tim split is gone, its helpers with it, and both callers
+    # read the two surface layers before they classify.
+    for name in ("cp-k98-class", "cp-k98-jobs", "kb-out-sides", "c:CPDG", "c:BIENK98"):
+        for old in ("cp-tim-gap", "cp-tim-on", "cp-tim-keep", "cp-tim-xs"):
+            assert old not in body(name), (name, old)
+    assert "cp-lay-segs" in body("cp-k98-jobs") and "cp-lay-segs" in body("kb-out-sides")
+    assert cpdg.index("Chưa chọn Lề GC") < cpdg.index("(cp-k98-jobs")
+    assert cpdg.index("Chưa chọn Mặt đường") < cpdg.index("(cp-k98-jobs")
+    assert bien.index("Chưa chọn Lề GC") < bien.index("(kb-out-sides")
+    assert bien.index("Chưa chọn Mặt đường") < bien.index("(kb-out-sides")
+
     print(
         "PASS: real LT/CPDGX defuns with host stubs: signed/zero PLD offsets,"
         " TEXT/MTEXT alignment and sample guards, canonical CSV centres,"
@@ -1407,9 +1693,10 @@ def main():
         " read-only calibrated X status; the PLD Khoảng cách X row sits after"
         " Dóng TK, shows the signed distance, and ignores a status double-click;"
         " the KL radius is the typed positive number, kept on Enter/cancel/"
-        " zero/negative; one K98 multi-layer row feeds CPDG and BIENK98, the PLD"
-        " radius owns per-station circles, gap ranking picks LDXKC, and only an"
-        " outward end is extended; one WCS view snapshot replaces the per-U"
+        " zero/negative; one K98 multi-layer row feeds CPDG and BIENK98, the"
+        " Lề GC and Mặt đường surfaces above each center pick LDXKC or TC, the"
+        " station top scopes the search only, and only an outward end is"
+        " extended; one WCS view snapshot replaces the per-U"
         " previous-view zoom and restores once with ZOOM Center"
     )
     print(
