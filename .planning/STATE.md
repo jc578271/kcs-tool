@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-20T04:28:00.502Z"
+last_updated: "2026-10-20T05:59:07.714Z"
 last_activity: 2026-10-20
-last_activity_desc: "Quick task 261020-fjs: status Khoảng cách X trong tab Ly Trinh; offline PASS, chưa thử AutoCAD"
-state_head: 1f5df6c32e0fe6d0e9007e429b415412cbba17a5
+last_activity_desc: "Quick task 261020-gf9: PLD tách Khoảng cách X thành dòng chỉ đọc; offline PASS, chưa thử AutoCAD"
+state_head: e91147fc2de7ed0c654ab46471962c3a2e5172be
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-20 - Completed quick task 261020-fjs (source/offline only): thêm status Khoảng cách X có dấu trong tab Ly Trinh; chưa thử AutoCAD.
+Last activity: 2026-10-20 - Completed quick task 261020-gf9 (source/offline only): PLD tách Khoảng cách X có dấu thành dòng chỉ đọc, bỏ kc inline; chưa thử AutoCAD.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -523,6 +523,7 @@ None yet.
 | 48 | Một lý trình vẫn lấy KL trong bán kính quanh (X dóng, Y chữ) | 2026-10-20 | 189c94b | — |
 | 49 | Một lý trình giữ KL gần dóng của nó hơn lý trình bên cạnh | 2026-10-20 | ed00dc7 | — |
 | 261020-fjs | H566 Ly Trinh: thêm status Khoảng cách X có dấu từ cặp mẫu; offline PASS, chưa thử AutoCAD | 2026-10-20 | this commit | [261020-fjs-h566-ly-trinh-show-calibrated-horizontal](./quick/261020-fjs-h566-ly-trinh-show-calibrated-horizontal/) |
+| 261020-gf9 | H566 PLD: tách Khoảng cách X có dấu thành dòng chỉ đọc, bỏ kc inline; offline PASS, chưa thử AutoCAD | 2026-10-20 | this commit | [261020-gf9-h566-pld-separate-calibrated-x-distance-](./quick/261020-gf9-h566-pld-separate-calibrated-x-distance-/) |
 
 ## Deferred Items
 

@@ -3137,6 +3137,23 @@
       (setq *GUI-ROWS* (append *GUI-ROWS* (list (cons s nil))))
     )
   )
+  ;; Khoảng cách X is read-only status, placed right after Dóng TK. Rebuild so an
+  ;; already-loaded session keeps one row and no stale payload.
+  (setq keep nil)
+  (foreach row *GUI-ROWS*
+    (if (/= (car row) "Khoảng cách X")
+      (progn
+        (setq keep (cons row keep))
+        (if (= (car row) "Dóng TK")
+          (setq keep (cons (cons "Khoảng cách X" nil) keep))
+        )
+      )
+    )
+  )
+  (setq *GUI-ROWS* (reverse keep))
+  (if (null (assoc "Dóng TK" *GUI-ROWS*))
+    (setq *GUI-ROWS* (append *GUI-ROWS* (list (cons "Khoảng cách X" nil))))
+  )
   (setq keep nil)
   (foreach row *GUI-TICK*
     (if (and (member (car row) (list "danhcap" "giuak98" "bienk98" "cpdg"))
@@ -3227,31 +3244,31 @@
 )
 
 (defun gui-stat (row / en ed lay txt dx kept)
-  ;; A stored comma list is the row. One old entity must not collapse it.
-  (setq kept (and (= (car row) (tb-noi-lab))
-                  (/= (gui-lay-get (car row)) "")))
-  (if kept
-    (setq txt (gui-lay-get (car row)))
-    (progn
-      (setq en (cdr row) lay nil)
-      (if (and en (= (type en) 'ENAME))
-        (progn
-          (setq ed (entget en))
-          (setq lay (if ed (cdr (assoc 8 ed)) nil))
-        )
-      )
-      (setq txt (if (and lay (/= lay ""))
-                  (gui-lay-put (car row) lay)
-                  (gui-lay-get (car row))))
-    )
-  )
-  (if (member (car row) (list "Dóng TK" "Lý trình"))
-    (progn
+  (cond
+    ( (= (car row) "Khoảng cách X")
       (setq dx (vl-catch-all-apply 'gui-dong-dx nil))
-      (if (and (not (vl-catch-all-error-p dx)) (numberp dx) (= (type txt) 'STR))
-        (setq txt (strcat txt "  kc=" (rtos dx 2 3)))
-      )
-    )
+      (setq txt (if (and (not (vl-catch-all-error-p dx)) (numberp dx))
+                  (rtos dx 2 3)
+                  "")) )
+    ( T
+      ;; A stored comma list is the row. One old entity must not collapse it.
+      (setq kept (and (= (car row) (tb-noi-lab))
+                      (/= (gui-lay-get (car row)) "")))
+      (if kept
+        (setq txt (gui-lay-get (car row)))
+        (progn
+          (setq en (cdr row) lay nil)
+          (if (and en (= (type en) 'ENAME))
+            (progn
+              (setq ed (entget en))
+              (setq lay (if ed (cdr (assoc 8 ed)) nil))
+            )
+          )
+          (setq txt (if (and lay (/= lay ""))
+                      (gui-lay-put (car row) lay)
+                      (gui-lay-get (car row))))
+        )
+      ) )
   )
   txt
 )
@@ -3422,6 +3439,8 @@
         )
         (princ "\nChưa chọn layer. Danh sách giữ nguyên.")
       ) )
+    ( (= (car row) "Khoảng cách X")
+      (princ "\nDòng chỉ đọc. Khoảng cách X tự đo từ cặp mẫu.") )
     ( T
       (setq sel (entsel (strcat "\nChọn nét cho " (car row) ": ")))
       (if (null sel)

@@ -9,6 +9,7 @@ Run: uv run --no-sync python -X utf8 scripts/check_kl_export.py
 
 from pathlib import Path
 from types import SimpleNamespace
+import fnmatch
 import importlib.util
 import sys
 
@@ -49,6 +50,7 @@ cpg-dong-x cpg-dong cpg-offset cpg-pick cpg-cens cpg-disk-demo
 kg-text-x kg-chain kg-chain-x kg-low-end kg-sep kg-keep
 tb-pt tb-segs tb-lwverts tb-closed-p bc-mid bc-meet bc-lay-esc bc-lay-str bc-lay-has bc-records
 lt-gui-rows lt-gui-stat lt-gui-bind lt-gui-run c:CPDGX
+gui-seed gui-stat gui-bind gui-dong-dx gui-src gui-fill tb-noi-lab gui-lay-get gui-lay-put
 """.split()
 
 
@@ -92,13 +94,34 @@ def drawing_host(drawing):
     body = load_source()
     helpers = {name.lower(): ev.read_form(body(name)) for name in HELPERS + ["cpg-export"]}
     env = ev.environment()
-    out = SimpleNamespace(lines=[], notes=[], picks=[], points=[], corners=[], prompts=[], files=[])
+    out = SimpleNamespace(
+        lines=[],
+        notes=[],
+        picks=[],
+        points=[],
+        corners=[],
+        prompts=[],
+        files=[],
+        lists={},
+        tiles={},
+    )
+    active_list = [None]
 
     def answer(kind, args):
         out.prompts.append((kind, args))
         answers = getattr(out, kind)
         assert answers, f"unexpected {kind} prompt: {args}"
         return answers.pop(0)
+
+    def start_list(key, *_mode):
+        active_list[0] = key
+        out.lists[key] = []
+
+    def add_list(value):
+        out.lists[active_list[0]].append(value)
+
+    def end_list():
+        active_list[0] = None
 
     def ent_box(name):
         x0, y0, x1, y1 = drawing.ents[name]["box"]
@@ -113,7 +136,8 @@ def drawing_host(drawing):
         if fn == "vlax-curve-getarea":
             return drawing.area.get(args[0])
         if fn in helpers:
-            return ev.invoke(fn, list(args), env, helpers)
+            # A nil argument list means no arguments, as in AutoLISP.
+            return ev.invoke(fn, list(args or []), env, helpers)
         raise AssertionError(f"unstubbed call: {fn}")
 
     def ssget(mode, flt=None):
@@ -156,6 +180,13 @@ def drawing_host(drawing):
         {
             "cons": lcons,
             "append": lambda *ls: [x for seq in ls for x in (seq or [])],
+            "subst": lambda new, old, items: [new if x == old else x for x in (items or [])],
+            "wcmatch": lambda text, pattern: fnmatch.fnmatchcase(text, pattern),
+            "entsel": lambda *args: answer("picks", args),
+            "start_list": start_list,
+            "add_list": add_list,
+            "end_list": end_list,
+            "set_tile": lambda key, value: out.tiles.__setitem__(key, value),
             "equal": lambda a, b, fuzz=None: (
                 abs(a - b) <= fuzz
                 if fuzz is not None and isinstance(a, (int, float)) and isinstance(b, (int, float))
@@ -212,6 +243,16 @@ def drawing_host(drawing):
 def row_index(helpers, env, label):
     # Index from the real rows so a new status row cannot shift KL or radius.
     return ev.invoke("lt-gui-rows", [], env, helpers).index(label)
+
+
+def pld_index(env, label):
+    # PLD rows come from gui-seed, so read the index from the live list.
+    return [row[0] for row in env["*gui-rows*"]].index(label)
+
+
+def pld_row(env, label):
+    # The status call needs the live row, including its registered entity.
+    return next(row for row in env["*gui-rows*"] if row[0] == label)
 
 
 def run_body(name, env, helpers):
@@ -558,11 +599,190 @@ def main():
     empty = run(d, ["LYTRINH"], ["DONG"], [], window, 40.0)
     assert empty == [], empty
 
+    # ---- PLD tab: Khoảng cách X is its own read-only status row. ----
+    # An empty session seeded twice keeps seven labels and one status row.
+    helpers, env, out = drawing_host(Drawing())
+    env.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
+    for _ in range(2):
+        run_body("gui-seed", env, helpers)
+    labels = [row[0] for row in env["*gui-rows*"]]
+    assert labels == [
+        "Đường tự nhiên",
+        "Nối nét thấp",
+        "K98 TC",
+        "K98 LDXKC",
+        "Dóng TK",
+        "Khoảng cách X",
+        "Lý trình",
+    ], labels
+    assert labels.count("Khoảng cách X") == 1
+
+    # An already-loaded session keeps its samples and drops a stale status payload.
+    helpers, env, out = drawing_host(Drawing())
+    env.update(
+        {
+            "*gui-rows*": [
+                ["Đường tự nhiên"],
+                ["Nối nét thấp"],
+                ["K98 TC"],
+                ["K98 LDXKC"],
+                ["Dóng TK", Ename("right")],
+                ["Lý trình", Ename("text")],
+                ["Khoảng cách X", Ename("area")],
+            ],
+            "*gui-lay*": None,
+            "*gui-tick*": None,
+        }
+    )
+    run_body("gui-seed", env, helpers)
+    labels = [row[0] for row in env["*gui-rows*"]]
+    assert labels == [
+        "Đường tự nhiên",
+        "Nối nét thấp",
+        "K98 TC",
+        "K98 LDXKC",
+        "Dóng TK",
+        "Khoảng cách X",
+        "Lý trình",
+    ], labels
+    loaded_rows = {row[0]: list(row) for row in env["*gui-rows*"]}
+    assert loaded_rows["Dóng TK"] == ["Dóng TK", Ename("right")]
+    assert loaded_rows["Lý trình"] == ["Lý trình", Ename("text")]
+    assert loaded_rows["Khoảng cách X"] == ["Khoảng cách X"]
+
+    # Register the PLD sample pair through gui-bind's real entsel clause.
+    for off, text_x, box_x in ((20.0, 90.0, 100.0), (-20.0, 130.0, 120.0), (0.0, 110.0, 120.0)):
+        for typ, h, v in (("TEXT", 0, 0), ("TEXT", 1, 0), ("TEXT", 0, 2), ("MTEXT", 0, 0)):
+            pld = Drawing()
+            pld.add(
+                "text",
+                typ,
+                "LYTRINH",
+                (box_x - 0.6, 100.0, box_x + 0.6, 102.0),
+                text="Km35+0.00",
+                text_x=box_x if h or v else text_x,
+            )
+            if h or v:
+                pld.ents["text"]["pairs"].extend([(72, h), (73, v), (11, [text_x, 101.0, 0.0])])
+            pld.add("right", "LINE", "DONG", (110.0, 0.0, 110.0, 200.0))
+            helpers, env, out = drawing_host(pld)
+            env.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
+            run_body("gui-seed", env, helpers)
+            out.picks = [[Ename("text"), [box_x, 101.0]], [Ename("right"), [110.0, 0.0]]]
+            for pick in ("Lý trình", "Dóng TK"):
+                env["*gui-pick*"] = pld_index(env, pick)
+                run_body("gui-bind", env, helpers)
+            assert env["*gui-rows*"][pld_index(env, "Dóng TK")][1] == Ename("right")
+            assert ev.invoke("gui-dong-dx", [], env, helpers) == off, (typ, h, v, off)
+            shown = ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers)
+            assert shown == f"{off:.3f}", (typ, h, v, shown)
+            for label, lay in (("Dóng TK", "DONG"), ("Lý trình", "LYTRINH")):
+                text = ev.invoke("gui-stat", [pld_row(env, label)], env, helpers)
+                assert text == lay, (label, text)
+                assert "kc=" not in text
+            # The status path never reaches a layer get or put.
+            strict = {k: v for k, v in helpers.items() if k not in ("gui-lay-get", "gui-lay-put")}
+            assert (
+                ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, strict) == f"{off:.3f}"
+            )
+
+    # An open polyline dóng uses the endpoint-average X, not its bbox centre.
+    live = Drawing()
+    live.add("poly", "LWPOLYLINE", "DONG", (80.0, 0.0, 1000.0, 200.0), closed=False)
+    live.ents["poly"]["pairs"].extend(
+        [(10, [80.0, 0.0]), (10, [1000.0, 100.0]), (10, [120.0, 200.0])]
+    )
+    live.add("ptext", "TEXT", "LYTRINH", (79.4, 100.0, 80.6, 102.0), text="Km35+0.00")
+    helpers, env, out = drawing_host(live)
+    env.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
+    run_body("gui-seed", env, helpers)
+    out.picks = [[Ename("ptext"), [80.0, 101.0]], [Ename("poly"), [540.0, 100.0]]]
+    for pick in ("Lý trình", "Dóng TK"):
+        env["*gui-pick*"] = pld_index(env, pick)
+        run_body("gui-bind", env, helpers)
+    assert ev.invoke("gui-dong-dx", [], env, helpers) == 20.0
+    assert ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers) == "20.000"
+
+    # No stored distance: moving the alignment changes the next shown value.
+    for i, pair in enumerate(live.ents["ptext"]["pairs"]):
+        if pair[0] == 10:
+            live.ents["ptext"]["pairs"][i] = (10, [100.0, 101.0, 0.0])
+    assert ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers) == "0.000"
+
+    # gui-fill emits the same rows, and no sample row carries a kc= suffix.
+    out.lists.clear()
+    run_body("gui-fill", env, helpers)
+    filled = out.lists["lines"]
+    status = out.lists["stat"]
+    assert filled == [row[0] for row in env["*gui-rows*"]]
+    assert status[filled.index("Khoảng cách X")] == "0.000"
+    assert status[filled.index("Dóng TK")] == "DONG"
+    assert status[filled.index("Lý trình")] == "LYTRINH"
+    assert all("kc=" not in item for item in status)
+
+    # A status double-click asks nothing and changes no registration.
+    env["*gui-pick*"] = pld_index(env, "Khoảng cách X")
+    before = {key: value for key, value in env.items() if key.startswith(("*gui-", "*lt-"))}
+    out.prompts.clear()
+    out.notes.clear()
+    run_body("gui-bind", env, helpers)
+    assert not out.prompts and not out.lines and not out.files
+    assert out.notes == ["\\nDòng chỉ đọc. Khoảng cách X tự đo từ cặp mẫu."], out.notes
+    after = {key: value for key, value in env.items() if key.startswith(("*gui-", "*lt-"))}
+    assert before == after
+
+    # An ordinary role still binds, and only that row gains the entity.
+    before = {row[0]: tuple(row) for row in env["*gui-rows*"]}
+    env["*gui-pick*"] = pld_index(env, "K98 TC")
+    out.picks = [[Ename("ptext"), [80.0, 101.0]]]
+    run_body("gui-bind", env, helpers)
+    after = {row[0]: tuple(row) for row in env["*gui-rows*"]}
+    for label in after:
+        if label != "K98 TC":
+            assert after[label] == before[label], label
+    assert after["K98 TC"] == ("K98 TC", Ename("ptext")), after["K98 TC"]
+
+    # Missing, deleted and unsupported samples show a blank status.
+    helpers, env, out = drawing_host(Drawing())
+    env.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
+    run_body("gui-seed", env, helpers)
+    assert ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers) == ""
+
+    blank = Drawing()
+    blank.add("dtxt", "TEXT", "LYTRINH", (99.4, 100.0, 100.6, 102.0), text="Km35+0.00")
+    blank.add("ddong", "LINE", "DONG", (100.0, 0.0, 100.0, 200.0))
+    helpers, env, out = drawing_host(blank)
+    env.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
+    run_body("gui-seed", env, helpers)
+    out.picks = [[Ename("dtxt"), [100.0, 101.0]], [Ename("ddong"), [100.0, 0.0]]]
+    for pick in ("Lý trình", "Dóng TK"):
+        env["*gui-pick*"] = pld_index(env, pick)
+        run_body("gui-bind", env, helpers)
+    assert ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers) == "0.000"
+    saved = blank.ents.pop("dtxt")
+    assert ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers) == ""
+    blank.ents["dtxt"] = saved
+    assert ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers) == "0.000"
+
+    # A circle dóng and a non-text station sample are not measurable.
+    bad = Drawing()
+    bad.add("circle", "CIRCLE", "DONG", (100.0, 0.0, 100.0, 0.0))
+    bad.add("line", "LINE", "LYTRINH", (99.0, 100.0, 101.0, 100.0))
+    helpers, env, out = drawing_host(bad)
+    env.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
+    run_body("gui-seed", env, helpers)
+    out.picks = [[Ename("line"), [100.0, 100.0]], [Ename("circle"), [100.0, 0.0]]]
+    for pick in ("Lý trình", "Dóng TK"):
+        env["*gui-pick*"] = pld_index(env, pick)
+        run_body("gui-bind", env, helpers)
+    assert ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers) == ""
+
     print(
         "PASS: real LT/CPDGX defuns with host stubs: signed/zero PLD offsets,"
         " TEXT/MTEXT alignment and sample guards, shared radius/CSV centres,"
         " labelled-dong assignment, circle overlap/ties and closed-area guards,"
-        " read-only calibrated X status"
+        " read-only calibrated X status; the PLD Khoảng cách X row sits after"
+        " Dóng TK, shows the signed distance, and ignores a status double-click"
     )
     print(
         "OFFLINE ONLY: bounded helper evaluation with host stubs; AutoCAD was not"
