@@ -5610,6 +5610,21 @@
   )
 )
 
+;; cpg-cen is (dóng X, text Y) of the station text nearest this dóng.
+(defun cpg-cen (dx txs / best gap tx m)
+  (foreach tx txs
+    (if (and (numberp dx) tx (numberp (cadr tx)) (numberp (cadddr tx)))
+      (progn
+        (setq m (abs (- (cadr tx) dx)))
+        (if (or (null gap) (< m gap))
+          (setq best tx gap m)
+        )
+      )
+    )
+  )
+  (if best (list dx (cadddr best)))
+)
+
 ;; cpg-bind keeps every outline of one section on that section's dóng.
 ;; The center of a side LDXKC can sit closer to the next dóng than to its own.
 (defun cpg-bind (it drows cells / cell tx)
@@ -5700,6 +5715,10 @@
           (not (equal (cpg-own 5.0 (list 0.0 20.0)) 0.0 1e-6))
           (cpg-own -1.0 (list 0.0 20.0))
           (cpg-own 21.0 (list 0.0 20.0))
+          (not (equal (cadr (cpg-cen 0.0 (list (list "e" 0.4 "Km" 9.0)
+                                                (list "e" 20.0 "Km" 3.0)))) 9.0 1e-6))
+          (not (cpg-disk (list "a" 8.0 0.0 14.0 1.0) (list 0.0 9.0) 12.0))
+          (cpg-disk (list "a" 8.0 0.0 14.0 1.0) (list 0.0 9.0) 10.0)
           (not (cpg-x-hit (list "a" 8.0 0.0 14.0 1.0) 0.0 12.0))
           (cpg-x-hit (list "a" 11.0 0.0 12.0 1.0) 0.0 10.0)
           (cpg-x-hit (list "a" 8.0 0.0 14.0 1.0) 0.0 nil))
@@ -5840,7 +5859,7 @@
 ;; cpg-export writes one CSV for one station layer, one dong layer, and a KL
 ;; layer list. Read-only: it never edits or saves the drawing, never opens a
 ;; template, and never writes a workbook.
-(defun cpg-export (tlay dlay klays box rad / kl recs en ed lay obj a a1 dx m tx best
+(defun cpg-export (tlay dlay klays box rad / kl recs en ed lay obj a a1 dx cen m tx best
                    bgap nbad nskip ndrop nreg n1 r rows keep prevr drops ins
                    unit ulab warn seps decs sep dec path fp nrow head notes it
                    sel i j txts txs drecs drows areas cells iv0 ivs safe stop
@@ -5877,7 +5896,7 @@
             (progn
               (setq n1 (1+ n1))
               (if (or (null box) (bc-meet it box))
-                (setq txts (cons (list en (bc-mid it 0) (cdr (assoc 1 ed))) txts))
+                (setq txts (cons (list en (bc-mid it 0) (cdr (assoc 1 ed)) (bc-mid it 1)) txts))
               )
             )
           )
@@ -5961,7 +5980,12 @@
       (setq areas nil)
       (setq sects (cpg-sects box tlay))
       (foreach it recs
-        (if (or (null box) (bc-meet it box) (cpg-own (bc-mid it 0) drows))
+        (setq dx (cpg-near (bc-mid it 0) drows))
+        (setq cen (cpg-cen dx txts))
+        (if (or (null box) (bc-meet it box) (cpg-own (bc-mid it 0) drows)
+                (and (numberp rad) (> rad 0.0)
+                     (or (cpg-x-hit it dx rad)
+                         (and cen (cpg-disk it cen rad)))))
           (progn
             (setq en (car it))
             (setq lay (cdr (assoc 8 (entget en))))
