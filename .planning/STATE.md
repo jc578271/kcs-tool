@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-20T02:17:40.187Z"
-last_activity: 2026-10-19
-last_activity_desc: "Quick task 261019-eir: tab Ly Trinh trong H566, chọn layer chữ, dóng TK và các layer KL, ghi CSV"
-state_head: ed00dc7b429750164bcdcf1c109b4c16a729ad16
+last_updated: "2026-10-20T04:28:00.502Z"
+last_activity: 2026-10-20
+last_activity_desc: "Quick task 261020-fjs: status Khoảng cách X trong tab Ly Trinh; offline PASS, chưa thử AutoCAD"
+state_head: 1f5df6c32e0fe6d0e9007e429b415412cbba17a5
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-19 - Completed quick task 261019-eir: thêm tab GUI Ly Trinh trong H566. Dòng 1 Lý trình chọn một layer chữ. Dòng 2 Dóng TK chọn một layer dóng đi qua tim. Dòng 3 KL chọn nhiều layer cần tính, hiện cách nhau bằng dấu phẩy.
+Last activity: 2026-10-20 - Completed quick task 261020-fjs (source/offline only): thêm status Khoảng cách X có dấu trong tab Ly Trinh; chưa thử AutoCAD.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -522,6 +522,7 @@ None yet.
 | 47 | Tính KL của các dóng trong vùng quét dù hộp KL không chạm vùng | 2026-10-20 | cfa83a4 | — |
 | 48 | Một lý trình vẫn lấy KL trong bán kính quanh (X dóng, Y chữ) | 2026-10-20 | 189c94b | — |
 | 49 | Một lý trình giữ KL gần dóng của nó hơn lý trình bên cạnh | 2026-10-20 | ed00dc7 | — |
+| 261020-fjs | H566 Ly Trinh: thêm status Khoảng cách X có dấu từ cặp mẫu; offline PASS, chưa thử AutoCAD | 2026-10-20 | this commit | [261020-fjs-h566-ly-trinh-show-calibrated-horizontal](./quick/261020-fjs-h566-ly-trinh-show-calibrated-horizontal/) |
 
 ## Deferred Items
 

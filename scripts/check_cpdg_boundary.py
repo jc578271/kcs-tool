@@ -130,6 +130,16 @@ def evaluate(form, env, helpers):
             if truth(value) == (op == "or"):
                 break
         return value
+    if op == "while":
+        assert len(args) >= 1, "while requires a test"
+        value = None
+        guard = 0
+        while truth(ev(args[0])):
+            for expr in args[1:]:
+                value = ev(expr)
+            guard += 1
+            assert guard < 100000, "while did not terminate"
+        return value
     if op in ("progn", "foreach"):
         value = None
         sequence = [None] if op == "progn" else ev(args[1])
@@ -759,7 +769,9 @@ def main() -> None:
     cpdgx = body("c:CPDGX")
     raw_x = cpdgx
     code_x = strip_lisp(cpdgx)
-    assert raw_x.count("(cp-ask-lays ") == 2, "CPDGX asks for two layers"
+    assert raw_x.count("(cpg-pick ") == 2, "CPDGX asks for a text/dong sample pair"
+    assert "(cpg-offset (cadr txt) (cadr dong))" in raw_x
+    assert "nil nil off)" in raw_x, "CPDGX passes its measured signed offset"
     assert '"566_CPDG_LDXKC"' in raw_x and '"566_CPDG_TC"' in raw_x
     assert "(cpg-export " in raw_x, "CPDGX passes its default result layers"
     assert "cpg-aea" in code, "the AEA volume step stays defined"
@@ -797,8 +809,18 @@ def main() -> None:
         "cpg-safe-lay",
     ):
         assert name in cpg_names, f"missing defun: {name}"
-    for name in cpg_names:
+    for name in [*cpg_names, "kg-sep", "kg-keep"]:
         helpers[name] = read_form(body(name))
+
+    def pld_mapcar(fn, items):
+        assert fn[0] == "lambda" and len(fn[1]) == 1 and len(fn) == 3, fn
+        return [evaluate(fn[2], dict(env, **{fn[1][0]: item}), helpers) for item in items or []]
+
+    def pld_sort(items, cmp):
+        assert cmp == "<", cmp
+        return sorted(items or [])
+
+    env.update({"mapcar": pld_mapcar, "vl-sort": pld_sort})
 
     def call(name, *args):
         return invoke(name, list(args), env, helpers)
@@ -829,16 +851,16 @@ def main() -> None:
     assert call("cpg-disk", ["a", 11.0, 0.0, 12.0, 1.0], [0.0, 0.0], 10.0) is False
     assert call("cpg-disk", ["a", 9.0, 0.0, 12.0, 1.0], [0.0, 0.0], 10.0) is True
     assert call("cpg-disk", ["a", 11.0, 0.0, 12.0, 1.0], [0.0, 0.0], None) is True
-    cens = call("cpg-cens", [[0.5, 9.0], [20.5, 3.0]], [0.0, 20.0])
+    cens = call("cpg-cens", [[0.5, 9.0], [20.5, 3.0]], [0.0, 20.0], -0.5)
     hit = call("cpg-tim-near", [1.0, 0.0], cens)
     assert abs(hit[0] - 0.0) < 1e-6 and abs(hit[1] - 9.0) < 1e-6, hit
-    assert call("cpg-cens", None, [0.0]) is None
+    assert call("cpg-cens", None, [0.0], 0.0) is None
     assert call("cpg-tim-near", [1.0, 0.0], [[0.0, 0.0], [20.0, 0.0]])[0] == 0.0
     assert call("cpg-own", 9.0, [0.0, 200.0], [0.0]) == 0.0
     assert call("cpg-own", 190.0, [0.0, 200.0], [0.0]) is None
     assert call("cpg-own", 190.0, [0.0, 200.0], [0.0, 200.0]) == 200.0
     assert call("cpg-own", 9.0, None, [0.0]) is None
-    cen = call("cpg-cen", 0.0, [["e", 0.4, "Km", 9.0], ["e", 20.0, "Km", 3.0]])
+    cen = call("cpg-cen", 0.0, [["e", 0.4, "Km", 9.0], ["e", 20.0, "Km", 3.0]], 0.0)
     assert abs(cen[0]) < 1e-6 and abs(cen[1] - 9.0) < 1e-6, cen
     assert call("cpg-disk", ["a", 8.0, 0.0, 14.0, 1.0], [0.0, 9.0], 12.0) is True
     assert call("cpg-disk", ["a", 8.0, 0.0, 14.0, 1.0], [0.0, 9.0], 10.0) is False
@@ -917,7 +939,10 @@ def main() -> None:
     assert lt_rows.index('"KL"') < lt_rows.index('"Bán kính"')
 
     lt_bind = body("lt-gui-bind")
-    assert lt_bind.count("(cp-ask-lays ") == 2, "Lý trình and Dóng TK are layers"
+    assert lt_bind.count("(cpg-pick ") == 2, "Lý trình and Dóng TK retain sample entities"
+    assert "(cp-ask-lays " not in lt_bind, "layer-only registration cannot measure an offset"
+    assert "*LT-TEXT-SAMPLE*" in lt_bind and "*LT-DONG-SAMPLE*" in lt_bind
+    assert "(cpg-offset " in lt_bind, "radius registration requires a calibrated sample pair"
     assert "(tb-pick " in lt_bind and "while" in lt_bind, "KL loops until Enter"
     assert "*LT-TIM*" not in lt_bind and "cpg-cens" in lt_bind
     assert "(entsel " not in lt_bind and "(getpoint " in lt_bind, (
@@ -927,7 +952,8 @@ def main() -> None:
 
     lt_run = body("lt-gui-run")
     assert "(cpg-export " in lt_run
-    assert "*LT-RAD*" in lt_run and "*LT-CEN*" not in lt_run
+    assert "*LT-RAD* off)" in lt_run and "*LT-CEN*" not in lt_run
+    assert "(cpg-offset " in lt_run, "Tính rechecks sample calibration before asking for a zone"
     assert "(getpoint " in lt_run and "(getcorner " in lt_run, "Tính still scans a zone"
     for absent in ("c:CPDG", "cp-ask-lays", "(entsel ", "(getdist "):
         assert absent not in lt_run, absent

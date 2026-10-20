@@ -1575,7 +1575,7 @@
 ;; ---------------------------------------------------------------------------
 ;; c:BIENK98 draws an open polyline on the K98 bottom at each side edge,
 ;; then runs EXTEND so that end lengthens to the next boundary.
-;; APPLOAD this file in a drawing you opened yourself, then run biên k98.
+;; APPLOAD this file in a drawing you opened yourself, then run mở rộng đáy k98.
 ;; The command never opens a drawing and never writes a drawing to disk.
 ;; One pick names the K98-bottom layer. Then a window, or Enter for the whole
 ;; drawing. The source curve stays as it is.
@@ -1705,7 +1705,36 @@
   )
 )
 
-(defun c:BIENK98 ( / olderr osmd cmdch uopen ent ed etyp lay badch wc ltab f70
+;; kb-k98-lays is K98 LDXKC then K98 TC, each name once.
+(defun kb-k98-lays (/ a out)
+  (setq out nil)
+  (foreach a (append (tb-lay-list (gui-lay-get "K98 LDXKC"))
+                     (tb-lay-list (gui-lay-get "K98 TC")))
+    (if (and (= (type a) 'STR) (/= a "") (not (member a out)))
+      (setq out (append out (list a)))
+    )
+  )
+  out
+)
+
+(defun kb-k98-lays-demo (/ old)
+  (setq old *GUI-LAY*)
+  (setq *GUI-LAY* (list (cons "K98 LDXKC" "A") (cons "K98 TC" "B,A")))
+  (if (not (equal (kb-k98-lays) (list "A" "B")))
+    (princ "\nkb-k98-lays-demo failed")
+  )
+  (setq *GUI-LAY* (list (cons "K98 TC" "B")))
+  (if (not (equal (kb-k98-lays) (list "B")))
+    (princ "\nkb-k98-lays-demo failed")
+  )
+  (setq *GUI-LAY* old)
+)
+
+(if (vl-catch-all-error-p (vl-catch-all-apply 'kb-k98-lays-demo nil))
+  (princ "\nkb-k98-lays-demo failed")
+)
+
+(defun c:BIENK98 ( / olderr osmd cmdch uopen ent ed etyp lay lays layflt lname badch wc ltab f70
                      p1 p2 flt ss i e sg segs clusters cl epts lp rp p sa sl
                      sr pr cnt-closed cnt-ns cnt-skip cnt-draw specs
                      todo en mode)
@@ -1717,7 +1746,7 @@
     (setq *GUI-FROM* nil *GUI-WIN* nil)
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
-      (princ (strcat "\nbiên k98 dừng vì lỗi: " msg))
+      (princ (strcat "\nmở rộng đáy k98 dừng vì lỗi: " msg))
     )
     (if (/= (getvar "CMDACTIVE") 0)
       (vl-catch-all-apply 'command (list nil))
@@ -1739,43 +1768,67 @@
 
   (cond
 
-    ;; one pick names the only layer the new curves may land on
-    ( (not (setq ent (car (if *GUI-FROM* (gui-picked "K98") (tb-pick "\nChọn một nét đáy K98: ")))))
-      (princ "\nChưa chọn đáy K98. biên k98 dừng.") )
+    ;; GUI uses K98 LDXKC and K98 TC. The command line still picks one curve.
+    ( (progn
+        (setq lays nil ent nil ed nil lay nil)
+        (if *GUI-FROM*
+          (setq lays (kb-k98-lays))
+          (progn
+            (setq ent (car (tb-pick "\nChọn một nét đáy K98: ")))
+            (if ent
+              (progn
+                (setq ed (entget ent))
+                (setq lay (if ed (cdr (assoc 8 ed)) nil))
+                (if (and lay (/= lay "")) (setq lays (list lay)))
+              )
+            )
+          )
+        )
+        (null lays))
+      (princ (if *GUI-FROM*
+               "\nChưa chọn K98 LDXKC hoặc K98 TC. mở rộng đáy k98 dừng."
+               "\nChưa chọn đáy K98. mở rộng đáy k98 dừng.")) )
 
     ;; a block would have to be taken apart, and this command does not
     ( (progn
-        (setq ed (entget ent))
-        (setq etyp (cdr (assoc 0 ed)) lay (cdr (assoc 8 ed)))
+        (setq etyp (if ed (cdr (assoc 0 ed)) ""))
         (= etyp "INSERT"))
-      (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. biên k98 dừng.") )
+      (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. mở rộng đáy k98 dừng.") )
 
     ;; a wildcard inside the layer name would make ssget match more than the
     ;; user asked for, and no escaper is written here
     ( (progn
         (setq badch nil)
-        (foreach wc (list "|" "," "*" "?" "`")
-          (if (vl-string-search wc lay)
-            (setq badch wc))
+        (foreach lay lays
+          (foreach wc (list "|" "," "*" "?" "`")
+            (if (and lay (vl-string-search wc lay))
+              (setq badch wc))
+          )
         )
         badch)
       (alert (strcat "Tên layer chứa ký tự đặc biệt mà ssget hiểu là wildcard."
-                     "\nbiên k98 dừng.")) )
+                     "\nmở rộng đáy k98 dừng.")) )
 
     ;; a frozen layer cannot be edited, and neither can a locked one
     ( (progn
-        (setq ltab (tblsearch "LAYER" lay))
-        (if (not ltab)
-          T
-          (progn
-            (setq f70 (cdr (assoc 70 ltab)))
-            (or (/= 0 (logand 1 f70))
-                (/= 0 (logand 4 f70)))
+        (setq badch nil)
+        (foreach lay lays
+          (setq ltab (tblsearch "LAYER" lay))
+          (if (not ltab)
+            (setq badch T)
+            (progn
+              (setq f70 (cdr (assoc 70 ltab)))
+              (if (or (not (numberp f70))
+                      (/= 0 (logand 1 f70))
+                      (/= 0 (logand 4 f70)))
+                (setq badch T))
+            )
           )
-        ))
+        )
+        badch)
       (alert (strcat "Layer đang đóng băng, đang khóa,"
                      "\nhoặc không thấy layer trong bản vẽ."
-                     "\nbiên k98 dừng.")) )
+                     "\nmở rộng đáy k98 dừng.")) )
 
     ;; -----------------------------------------------------------------------
     ;; the edit
@@ -1790,16 +1843,20 @@
         )
       )
       (if (and p1 (not p2))
-        (princ "\nChưa chọn góc thứ hai. biên k98 dừng.")
+        (princ "\nChưa chọn góc thứ hai. mở rộng đáy k98 dừng.")
         (progn
+          (setq layflt "")
+          (foreach lay lays
+            (setq layflt (if (= layflt "") lay (strcat layflt "," lay)))
+          )
           (setq flt (list (cons 0 "LINE,LWPOLYLINE,POLYLINE")
-                          (cons 8 lay)))
+                          (cons 8 layflt)))
           (if p1
             (setq ss (ssget "C" p1 p2 flt))
             (setq ss (ssget "X" flt))
           )
           (if (null ss)
-            (princ "\nVùng chọn không có nét đáy K98. biên k98 dừng.")
+            (princ "\nVùng chọn không có nét đáy K98. mở rộng đáy k98 dừng.")
             (progn
               ;; ponytail: 0.05 joins one bottom. Extend uses every object as a boundary, standard mode only while this command runs.
               ;; one item per straight run, closed curves and odd types counted
@@ -1811,7 +1868,12 @@
                   (progn
                     (setq sg (tb-segs e))
                     (if sg
-                      (foreach sa sg (setq segs (cons sa segs)))
+                      (progn
+                        (setq ed (entget e))
+                        (setq lname (if ed (cdr (assoc 8 ed)) nil))
+                        (foreach sa sg
+                          (setq segs (cons (list (car sa) (cadr sa) lname) segs)))
+                      )
                       (setq cnt-ns (1+ cnt-ns))
                     )
                   )
@@ -1841,20 +1903,24 @@
                   (setq cnt-skip (1+ cnt-skip))
                   (progn
                     (setq sl (kb-bottom cl -1.0) sr (kb-bottom cl 1.0))
+                    (setq lname (if cl (caddr (car cl)) nil))
                     (cond
                       ((or (null sl) (null sr))
                         (setq cnt-skip (1+ cnt-skip)))
                       ((and (< (distance (cadr sl) (car sr)) 1e-4)
                             (< (distance (car sl) (cadr sr)) 1e-4))
-                        (setq specs (cons (list (list (cadr sl) (cadr sr))
+                        (setq specs (cons (list lname
+                                                (list (cadr sl) (cadr sr))
                                                 (list (cadr sl) (car sl))
                                                 (list (cadr sr) (car sr)))
                                           specs)))
                       (T
-                        (setq specs (cons (list (list (car sl) (cadr sl))
+                        (setq specs (cons (list lname
+                                                (list (car sl) (cadr sl))
                                                 (list (cadr sl) (car sl)))
                                           specs))
-                        (setq specs (cons (list (list (car sr) (cadr sr))
+                        (setq specs (cons (list lname
+                                                (list (car sr) (cadr sr))
                                                 (list (cadr sr) (car sr)))
                                           specs))))
                   )
@@ -1863,7 +1929,7 @@
 
               (if (null specs)
                 (progn
-                  (princ (strcat "\nbiên k98 đọc " (itoa (length segs))
+                  (princ (strcat "\nmở rộng đáy k98 đọc " (itoa (length segs))
                                  " nét đáy trong " (itoa (length clusters))
                                  " cụm, bỏ qua " (itoa cnt-skip)
                                  " biên, bỏ qua "
@@ -1880,10 +1946,14 @@
                   (setq uopen T)
                   (setq cnt-draw 0 todo '())
                   (foreach pr specs
-                    (if (entmake (tb-poly-data (tb-cur-ed ed) (car pr) nil))
+                    (if (entmake (tb-poly-data
+                                   (tb-cur-ed (if (and ed (= (cdr (assoc 8 ed)) (car pr)))
+                                                ed
+                                                (list (cons 8 (car pr)))))
+                                   (cadr pr) nil))
                       (progn
                         (setq en (entlast) cnt-draw (1+ cnt-draw))
-                        (foreach sa (cdr pr)
+                        (foreach sa (cddr pr)
                           (setq todo (cons (list en (kb-inpt (car sa) (cadr sa))) todo))
                         )
                       )
@@ -1905,7 +1975,7 @@
                   (setvar "OSMODE" osmd)
                   (setvar "CMDECHO" cmdch)
                   (setq *error* olderr)
-                  (princ (strcat "\nbiên k98 đã đè " (itoa cnt-draw)
+                  (princ (strcat "\nmở rộng đáy k98 đã đè " (itoa cnt-draw)
                                  " pline lên đáy K98 và Extend các đầu biên, bỏ qua "
                                  (itoa cnt-skip) " biên, bỏ qua "
                                  (itoa cnt-closed) " đường kín, bỏ qua "
@@ -3018,7 +3088,7 @@
 (defun tb-noi-lab () "Nối nét thấp")
 
 (defun gui-seed (/ seeds s keep row lab val old)
-  (setq seeds (list "Đường tự nhiên" (tb-noi-lab) "K98" "K98 TC" "K98 LDXKC" "Dóng TK" "Lý trình"))
+  (setq seeds (list "Đường tự nhiên" (tb-noi-lab) "K98 TC" "K98 LDXKC" "Dóng TK" "Lý trình"))
   (setq keep nil)
   (foreach row *GUI-ROWS*
     (setq lab (car row))
@@ -3033,7 +3103,7 @@
         (setq lab (tb-noi-lab) row (cons (tb-noi-lab) val))
       )
     )
-    (if (or (= lab "Đánh cấp") (= lab "AoDuongCu"))
+    (if (or (= lab "Đánh cấp") (= lab "AoDuongCu") (= lab "K98"))
       (setq lab nil)
     )
     (if (and
@@ -3426,6 +3496,56 @@
   (cp-gui-lay-of sel)
 )
 
+;; Use the same finite, open, straight-chain reference X as PLD.
+(defun cpg-dong-x (ent / segs pts ends)
+  (if (and (= (type ent) 'ENAME) (entget ent) (not (tb-closed-p ent))
+           (setq segs (tb-segs ent)) (setq pts (kg-chain segs)) (cdr pts))
+    (progn
+      (setq ends (kg-low-end pts))
+      (if (> (distance (car ends) (cadr ends)) 1e-8) (kg-chain-x pts))
+    )
+  )
+)
+
+(defun cpg-offset (tent dent / tx dx)
+  (setq tx (vl-catch-all-apply 'kg-text-x (list tent)))
+  (setq dx (vl-catch-all-apply 'cpg-dong-x (list dent)))
+  (if (and (not (vl-catch-all-error-p tx)) (numberp tx)
+           (not (vl-catch-all-error-p dx)) (numberp dx))
+    (- dx tx)
+  )
+)
+
+;; Keep the sample entity, not just its layer, so the offset can be measured.
+(defun cpg-pick (msg textp / sel lay en x)
+  (setq sel (tb-pick msg))
+  (setq lay (cp-gui-lay-of sel))
+  (if lay
+    (progn
+      (setq en (car sel))
+      (setq x (vl-catch-all-apply (if textp 'kg-text-x 'cpg-dong-x) (list en)))
+      (cond
+        ( (or (vl-catch-all-error-p x) (not (numberp x)))
+          (princ (if textp "\nChọn chữ lý trình TEXT/MTEXT có điểm căn."
+                          "\nChọn dóng TK mở gồm các đoạn thẳng, như PLD.")) nil )
+        ( (and textp (null (cpg-station-m (cdr (assoc 1 (entget en))))))
+          (princ "\nKhông đọc được lý trình từ chữ mẫu. Giữ nguyên đăng ký.") nil )
+        ( T (list lay en) )
+      )
+    )
+  )
+)
+
+;; PLD's signed offset and tolerance qualify candidates before nearest is used.
+(defun cpg-dong (tx dxs off / keep)
+  (if (and (numberp tx) (numberp off) dxs)
+    (progn
+      (setq keep (kg-keep dxs (list tx) off))
+      (if keep (cpg-near (+ tx off) (vl-sort keep '<)))
+    )
+  )
+)
+
 ;; The Ly Trinh page keeps its own registrations. It never touches *GUI-ROWS*
 ;; or the CPDG stores. A text or dong value is exactly one layer.
 (defun lt-gui-seed ()
@@ -3438,13 +3558,17 @@
 )
 
 (defun lt-gui-rows ()
-  (list "Lý trình" "Dóng TK" "KL" "Bán kính")
+  (list "Lý trình" "Dóng TK" "Khoảng cách X" "KL" "Bán kính")
 )
 
-(defun lt-gui-stat (lab)
+(defun lt-gui-stat (lab / off)
   (cond
     ( (= lab "Lý trình") (cp-gui-join *LT-TEXT*) )
     ( (= lab "Dóng TK") (cp-gui-join *LT-DONG*) )
+    ( (= lab "Khoảng cách X")
+      (if (numberp (setq off (cpg-offset *LT-TEXT-SAMPLE* *LT-DONG-SAMPLE*)))
+        (rtos off 2 3)
+        "" ) )
     ( (= lab "KL") (cp-gui-join *LT-KL*) )
     ( (= lab "Bán kính") (if (numberp *LT-RAD*) (rtos *LT-RAD* 2 3) "") )
     ( T "" )
@@ -3484,43 +3608,52 @@
 
 ;; Double-click registers one row. KL loops until Enter; a refused pick keeps
 ;; looping, and a repeated layer name is not appended.
-(defun lt-gui-bind (/ lab got lay sel pt xs it dx dxs pts best i)
+(defun lt-gui-bind (/ lab got lay sel pt xs it dx dxs pts best i off)
   (setq lab (if (numberp *LT-PICK*) (nth *LT-PICK* (lt-gui-rows)) nil))
   (cond
-    ( (not (member lab (list "Lý trình" "Dóng TK" "KL" "Bán kính")))
+    ( (not (member lab (list "Lý trình" "Dóng TK" "Khoảng cách X" "KL" "Bán kính")))
       (princ "\nChưa chọn tên. Danh sách giữ nguyên.") )
     ( (= lab "Lý trình")
-      (setq *LT-TEXT* (cp-ask-lays "\nChọn một layer chữ lý trình: ")) )
+      (setq got (cpg-pick "\nChọn chữ lý trình mẫu, cùng mặt cắt với dóng TK mẫu: " T))
+      (if got (setq *LT-TEXT* (list (car got)) *LT-TEXT-SAMPLE* (cadr got))) )
     ( (= lab "Dóng TK")
-      (setq *LT-DONG* (cp-ask-lays "\nChọn một layer dóng: ")) )
+      (setq got (cpg-pick "\nChọn dóng TK mẫu, cùng mặt cắt với chữ lý trình mẫu: " nil))
+      (if got (setq *LT-DONG* (list (car got)) *LT-DONG-SAMPLE* (cadr got))) )
+    ( (= lab "Khoảng cách X")
+      (princ "\nDòng chỉ đọc. Khoảng cách X tự đo từ cặp mẫu.") )
     ( (= lab "Bán kính")
       (cond
         ( (null *LT-TEXT*) (princ "\nChưa chọn layer chữ lý trình.") )
         ( (null *LT-DONG*) (princ "\nChưa chọn layer dóng.") )
+        ( (not (numberp (setq off (cpg-offset *LT-TEXT-SAMPLE* *LT-DONG-SAMPLE*))))
+          (princ "\nChọn lại chữ lý trình và dóng TK mẫu cùng mặt cắt để đo lệch X như PLD.") )
         ( T
           (setq xs nil dxs nil i 0)
           (setq sel (ssget "X" (list (cons 0 "TEXT,MTEXT") (cons 8 (bc-lay-str *LT-TEXT*)))))
           (if sel
             (while (< i (sslength sel))
               (setq it (vl-catch-all-apply 'bc-ent-box (list (ssname sel i))))
-              (if (not (vl-catch-all-error-p it))
-                (setq xs (cons (list (bc-mid it 0) (bc-mid it 1)) xs))
+              (setq dx (vl-catch-all-apply 'kg-text-x (list (ssname sel i))))
+              (if (and (not (vl-catch-all-error-p it))
+                       (not (vl-catch-all-error-p dx)) (numberp dx)
+                       (cpg-station-m (cdr (assoc 1 (entget (ssname sel i))))))
+                (setq xs (cons (list dx (bc-mid it 1)) xs))
               )
               (setq i (1+ i))
             )
           )
           (foreach it (bc-records *LT-DONG*)
-            (setq dx (vl-catch-all-apply 'bc-mid (list it 0)))
+            (setq dx (vl-catch-all-apply 'cpg-dong-x (list (car it))))
             (if (and (not (vl-catch-all-error-p dx)) (numberp dx))
               (setq dxs (cons dx dxs))
             )
           )
-          (setq pts (cpg-cens xs dxs))
+          (setq pts (cpg-cens xs dxs off))
           (setq pt (if pts (getpoint "\nBấm một điểm để lấy bán kính: ") nil))
           (setq best (if pt (cpg-tim-near (trans pt 1 0) pts) nil))
           (if best
             (setq *LT-RAD* (distance best (trans pt 1 0)))
-            (princ "\nKhông thấy chữ lý trình gần dóng TK.")
+            (princ "\nKhông thấy dóng TK khớp lệch X đã đo từ cặp mẫu.")
           ) ) ) )
     ( T
       (setq got nil)
@@ -3534,8 +3667,8 @@
   )
 )
 
-;; Tính asks for one zone window. The radius is only the horizontal reach.
-(defun lt-gui-run (/ p1 p2 box)
+;; Tính selects station anchors by zone; the radius limits KL around their centres.
+(defun lt-gui-run (/ p1 p2 box off)
   (cond
     ( (null *LT-TEXT*)
       (princ "\nChưa chọn layer chữ lý trình. Tính dừng, không ghi file.") )
@@ -3543,7 +3676,10 @@
       (princ "\nChưa chọn layer dóng. Tính dừng, không ghi file.") )
     ( (null *LT-KL*)
       (princ "\nChưa chọn layer KL. Tính dừng, không ghi file.") )
+    ( (not (numberp (setq off (cpg-offset *LT-TEXT-SAMPLE* *LT-DONG-SAMPLE*))))
+      (princ "\nChọn lại chữ lý trình và dóng TK mẫu cùng mặt cắt. Tính dừng, không ghi file.") )
     ( T
+      (princ (strcat "\nKhoảng cách X giữa chữ và dóng đã chọn: " (rtos off 2 3)))
       (setq p1 (getpoint "\nGóc thứ nhất của vùng quét: "))
       (cond
         ( (null p1)
@@ -3557,7 +3693,7 @@
               (setq box
                 (list (list (min (car p1) (car p2)) (min (cadr p1) (cadr p2)))
                       (list (max (car p1) (car p2)) (max (cadr p1) (cadr p2)))))
-              (cpg-export *LT-TEXT* *LT-DONG* *LT-KL* box *LT-RAD*)
+              (cpg-export *LT-TEXT* *LT-DONG* *LT-KL* box *LT-RAD* off)
             )
           ) )
       ) )
@@ -5608,13 +5744,14 @@
   )
 )
 
-;; cpg-cen is (dóng X, text Y) of the station text nearest this dóng.
-(defun cpg-cen (dx txs / best gap tx m)
+;; cpg-cen uses the same offset-adjusted text choice as the CSV row.
+(defun cpg-cen (dx txs off / best gap tx m)
   (foreach tx txs
-    (if (and (numberp dx) tx (numberp (cadr tx)) (numberp (cadddr tx)))
+    (if (and (numberp dx) (numberp off) tx (numberp (cadr tx)) (numberp (cadddr tx)))
       (progn
-        (setq m (abs (- (cadr tx) dx)))
-        (if (or (null gap) (< m gap))
+        (setq m (abs (- (+ (cadr tx) off) dx)))
+        (if (or (null gap) (< m gap)
+                (and (= m gap) (< (cadr tx) (cadr best))))
           (setq best tx gap m)
         )
       )
@@ -5660,19 +5797,29 @@
   )
 )
 
-;; cpg-cens is one point per station text: X of the nearest dóng, Y of the text.
-(defun cpg-cens (txs dxs / out tx dx)
+;; Radius and CSV use one centre per matched dong, with the same text choice.
+(defun cpg-cens (txs dxs off / out tx dx lanes texts keep)
   (foreach tx txs
     (if (and tx (numberp (car tx)) (numberp (cadr tx)))
       (progn
-        (setq dx (cpg-near (car tx) dxs))
+        (setq dx (cpg-dong (car tx) dxs off))
         (if (numberp dx)
-          (setq out (cons (list dx (cadr tx)) out))
+          (progn
+            (if (not (member dx lanes)) (setq lanes (cons dx lanes)))
+            (setq texts (cons (list dx (car tx) nil (cadr tx)) texts))
+          )
         )
       )
     )
   )
-  out
+  (foreach dx (vl-sort lanes '<)
+    (setq keep nil)
+    (foreach tx texts
+      (if (= (car tx) dx) (setq keep (cons tx keep)))
+    )
+    (setq out (cons (cpg-cen dx (reverse keep) off) out))
+  )
+  (reverse out)
 )
 
 ;; cpg-tim-near is the center closest to a picked point.
@@ -5699,13 +5846,13 @@
 )
 
 (defun cpg-disk-demo (/ pts hit)
-  (setq pts (cpg-cens (list (list 0.5 9.0) (list 20.5 3.0)) (list 0.0 20.0)))
+  (setq pts (cpg-cens (list (list 0.5 9.0) (list 20.5 3.0)) (list 0.0 20.0) -0.5))
   (setq hit (cpg-tim-near (list 1.0 0.0) pts))
   (if (or (not (cpg-disk (list "a" -1.0 -1.0 1.0 1.0) (list 0.0 0.0) 10.0))
           (cpg-disk (list "a" 11.0 0.0 12.0 1.0) (list 0.0 0.0) 10.0)
           (not (cpg-disk (list "a" 11.0 0.0 12.0 1.0) (list 0.0 0.0) nil))
           (not (cpg-disk (list "a" 9.0 0.0 12.0 1.0) (list 0.0 0.0) 10.0))
-          (cpg-cens nil (list 0.0))
+          (cpg-cens nil (list 0.0) 0.0)
           (null hit)
           (not (equal (car hit) 0.0 1e-6))
           (not (equal (cadr hit) 9.0 1e-6))
@@ -5714,7 +5861,7 @@
           (not (equal (cpg-own 190.0 (list 0.0 200.0) (list 0.0 200.0)) 200.0 1e-6))
           (cpg-own 9.0 nil (list 0.0))
           (not (equal (cadr (cpg-cen 0.0 (list (list "e" 0.4 "Km" 9.0)
-                                                (list "e" 20.0 "Km" 3.0)))) 9.0 1e-6))
+                                                (list "e" 20.0 "Km" 3.0)) 0.0)) 9.0 1e-6))
           (not (cpg-disk (list "a" 8.0 0.0 14.0 1.0) (list 0.0 9.0) 12.0))
           (cpg-disk (list "a" 8.0 0.0 14.0 1.0) (list 0.0 9.0) 10.0)
           (not (cpg-x-hit (list "a" 8.0 0.0 14.0 1.0) 0.0 12.0))
@@ -5857,11 +6004,11 @@
 ;; cpg-export writes one CSV for one station layer, one dong layer, and a KL
 ;; layer list. Read-only: it never edits or saves the drawing, never opens a
 ;; template, and never writes a workbook.
-(defun cpg-export (tlay dlay klays box rad / kl recs en ed lay obj a a1 dx cen m tx best
+(defun cpg-export (tlay dlay klays box rad off / kl recs en ed lay obj a a1 dx cen m tx best
                    bgap nbad nskip ndrop nreg n1 r rows keep prevr drops ins
                    unit ulab warn seps decs sep dec path fp nrow head notes it
                    sel i j txts tax txs drecs dall drows anchors areas cells iv0 ivs safe stop
-                   fields sects)
+                   fields sects cens lanes c)
   (vl-load-com)
   (setq nbad 0 nskip 0 ndrop 0 nreg 0 nrow 0 stop nil)
   ;; One entry per accepted KL layer, in pick order.
@@ -5878,6 +6025,8 @@
       (setq stop "\nChưa chọn layer dóng. Tính dừng, không ghi file.") )
     ( (null kl)
       (setq stop "\nChưa chọn layer KL. Tính dừng, không ghi file.") )
+    ( (not (numberp off))
+      (setq stop "\nChưa đo lệch X từ cặp chữ lý trình và dóng TK mẫu. Tính dừng, không ghi file.") )
   )
 
   ;; Station text: TEXT and MTEXT only. An ATTRIB lives inside a block.
@@ -5890,12 +6039,14 @@
           (setq en (ssname sel i))
           (setq ed (entget en))
           (setq it (vl-catch-all-apply 'bc-ent-box (list en)))
-          (if (not (vl-catch-all-error-p it))
+          (setq dx (vl-catch-all-apply 'kg-text-x (list en)))
+          (if (and (not (vl-catch-all-error-p it))
+                   (not (vl-catch-all-error-p dx)) (numberp dx))
             (progn
               (setq n1 (1+ n1))
-              (setq tax (cons (bc-mid it 0) tax))
+              (setq tax (cons dx tax))
               (if (or (null box) (bc-meet it box))
-                (setq txts (cons (list en (bc-mid it 0) (cdr (assoc 1 ed)) (bc-mid it 1)) txts))
+                (setq txts (cons (list en dx (cdr (assoc 1 ed)) (bc-mid it 1)) txts))
               )
             )
           )
@@ -5914,7 +6065,7 @@
     )
   )
 
-  ;; The dong passes through the centerline, so its box center is the section anchor.
+  ;; PLD uses the midpoint X of the open straight chain's end vertices.
   (if (null stop)
     (progn
       (setq drecs (bc-records dlay))
@@ -5939,7 +6090,7 @@
         ( T
           (setq drows nil dall nil)
           (foreach it drecs
-            (setq dx (vl-catch-all-apply 'bc-mid (list it 0)))
+            (setq dx (vl-catch-all-apply 'cpg-dong-x (list (car it))))
             (if (and (not (vl-catch-all-error-p dx)) (numberp dx))
               (progn
                 (setq dall (cons dx dall))
@@ -5973,6 +6124,32 @@
     )
   )
 
+  ;; Station centres for assignment: the dóng X that owns each parsed station
+  ;; text and the Y of that text. A dóng without a text owns no row.
+  (if (null stop)
+    (progn
+      (setq cens nil lanes nil txs nil)
+      (foreach tx txts
+        (if (cpg-station-m (caddr tx))
+          (progn
+            (setq m (cpg-dong (cadr tx) drows off))
+            (if (numberp m)
+              (setq txs (cons (list (cadr tx) (cadddr tx)) txs))
+              (princ (strcat "\nBỏ lý trình " (cpg-flat (caddr tx))
+                             ": không có dóng TK khớp lệch X của cặp mẫu."))
+            )
+          )
+        )
+      )
+      (setq cens (cpg-cens (reverse txs) drows off))
+      (foreach c cens (setq lanes (cons (car c) lanes)))
+      (setq lanes (reverse lanes))
+      (if (null cens)
+        (setq stop "\nKhông có dóng TK khớp lệch X đã đo. Tính dừng, không ghi file.")
+      )
+    )
+  )
+
   ;; Sum closed KL outlines on a scanned dóng. The box may miss the window.
   (if (null stop)
     (progn
@@ -5980,13 +6157,13 @@
       (setq areas nil)
       (setq anchors nil)
       (foreach m tax
-        (setq dx (cpg-near m dall))
+        (setq dx (cpg-dong m dall off))
         (if (numberp dx) (setq anchors (cons dx anchors)))
       )
       (setq sects (cpg-sects box tlay))
       (foreach it recs
         (setq dx (cpg-near (bc-mid it 0) drows))
-        (setq cen (cpg-cen dx txts))
+        (setq cen (cpg-cen dx txts off))
         (if (or (null box) (bc-meet it box) (cpg-own (bc-mid it 0) anchors drows)
                 (and (numberp rad) (> rad 0.0)
                      (or (cpg-x-hit it dx rad)
@@ -6001,8 +6178,24 @@
             (if (vl-catch-all-error-p a) (setq a nil))
             (if (and (tb-closed-p en) (numberp a) (> a 0.0))
               (progn
-                (setq dx (cpg-bind it drows sects))
-                (if (bc-lay-has lay kl)
+                ;; A radius makes the station circle authoritative. Without
+                ;; one, bind only to a dóng that owns a station text: an
+                ;; unlabelled dóng has no row and its area would be dropped.
+                (if (and (numberp rad) (> rad 0.0))
+                  (progn
+                    ;; Overlapping circles use the nearest XY centre, not scan order.
+                    (setq keep nil)
+                    (foreach c cens
+                      (if (cpg-disk it c rad)
+                        (setq keep (cons c keep))
+                      )
+                    )
+                    (setq cen (cpg-tim-near (list (bc-mid it 0) (bc-mid it 1)) (reverse keep)))
+                    (setq dx (if cen (car cen) nil))
+                  )
+                  (setq dx (cpg-bind it lanes sects))
+                )
+                (if (and dx (bc-lay-has lay kl))
                   (setq areas (cons (list dx lay a) areas))
                 )
               )
@@ -6027,8 +6220,12 @@
       (foreach tx txts
         (setq m (cpg-station-m (caddr tx)))
         (if m
-          (setq txs (cons (list (cpg-near (cadr tx) drows)
-                                (cpg-flat (caddr tx)) (cadr tx) m) txs))
+          (progn
+            (setq dx (cpg-dong (cadr tx) drows off))
+            (if (numberp dx)
+              (setq txs (cons (list dx (cpg-flat (caddr tx)) (cadr tx) m) txs))
+            )
+          )
           (setq nbad (1+ nbad))
         )
       )
@@ -6038,7 +6235,7 @@
         (foreach tx txs
           (if (= (car tx) dx)
             (progn
-              (setq m (abs (- (caddr tx) dx)))
+              (setq m (abs (- (+ (caddr tx) off) dx)))
               (cond
                 ( (null bgap) (setq best tx bgap m) )
                 ( (< m bgap)
@@ -6206,17 +6403,19 @@
   )
 )
 
-;; c:CPDGX prompts for the station text layer and the dong layer, then exports
-;; the two CPDG result layers. The tab passes its own KL list to cpg-export.
-(defun c:CPDGX ( / tlay dlay stop)
-  (setq tlay (cp-ask-lays "\nChọn một layer chữ lý trình: "))
-  (if tlay (setq dlay (cp-ask-lays "\nChọn một layer dóng: ")))
-  (cond
-    ( (null tlay) (setq stop "\nChưa chọn layer chữ lý trình. CPDGX dừng, không ghi file.") )
-    ( (null dlay) (setq stop "\nChưa chọn layer dóng. CPDGX dừng, không ghi file.") )
-  )
-  (if (null stop)
-    (cpg-export tlay dlay (list "566_CPDG_LDXKC" "566_CPDG_TC") nil nil)
+;; c:CPDGX measures the same sample-pair offset, then exports the default layers.
+;; The tab keeps its own samples and KL list.
+(defun c:CPDGX ( / txt dong off)
+  (setq txt (cpg-pick "\nChọn chữ lý trình mẫu: " T))
+  (if txt (setq dong (cpg-pick "\nChọn dóng TK mẫu cùng mặt cắt: " nil)))
+  (setq off (if (and txt dong) (cpg-offset (cadr txt) (cadr dong)) nil))
+  (if (numberp off)
+    (progn
+      (princ (strcat "\nKhoảng cách X giữa chữ và dóng đã chọn: " (rtos off 2 3)))
+      (cpg-export (list (car txt)) (list (car dong))
+                  (list "566_CPDG_LDXKC" "566_CPDG_TC") nil nil off)
+    )
+    (princ "\nChưa đo được lệch X của cặp mẫu. CPDGX dừng, không ghi file.")
   )
   (princ)
 )

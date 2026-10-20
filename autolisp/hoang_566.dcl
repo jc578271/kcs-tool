@@ -40,7 +40,7 @@
       }
       : toggle {
         key = "bienk98";
-        label = "biên k98";
+        label = "mở rộng đáy k98";
         value = "0";
       }
       : toggle {
