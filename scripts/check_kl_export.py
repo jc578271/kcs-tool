@@ -49,8 +49,13 @@ cpg-dup-x cpg-fixed cpg-cell cpg-to-m2 cpg-dq-l cpg-csv-f cpg-csv cpg-safe-lay
 cpg-dong-x cpg-dong cpg-offset cpg-pick cpg-cens cpg-disk-demo
 kg-text-x kg-chain kg-chain-x kg-low-end kg-sep kg-keep
 tb-pt tb-segs tb-lwverts tb-closed-p bc-mid bc-meet bc-lay-esc bc-lay-str bc-lay-has bc-records
+bc-keep-p bc-in bc-grow bc-union bc-area bc-cover bc-gather
+tb-v- tb-dot tb-len tb-at kb-clusters kb-bottom kb-inpt kb-k98-lays kb-out-sides
+cp-cen cp-u-pt cp-u-cell cp-near-tim cp-cell-tim cp-tim-gap cp-tim-on cp-tim-keep cp-tim-xs
+cp-st-cens cp-cens-box cp-k98-class cp-k98-buckets cp-k98-jobs cp-wall-drop
 lt-gui-rows lt-gui-stat lt-gui-bind lt-gui-run c:CPDGX
 gui-seed gui-stat gui-bind gui-dong-dx gui-src gui-fill tb-noi-lab gui-lay-get gui-lay-put
+gui-lay-add tb-lay-list tb-lay-share tb-lay-wild tb-pick-lays cp-gui-join
 """.split()
 
 
@@ -100,6 +105,8 @@ def drawing_host(drawing):
         picks=[],
         points=[],
         corners=[],
+        reals=[],
+        initgets=[],
         prompts=[],
         files=[],
         lists={},
@@ -112,6 +119,14 @@ def drawing_host(drawing):
         answers = getattr(out, kind)
         assert answers, f"unexpected {kind} prompt: {args}"
         return answers.pop(0)
+
+    def getreal(*args):
+        # Stub only, not native AutoCAD: native initget 6 re-prompts on zero or
+        # negative. This returns the queued value or raises a queued exception.
+        value = answer("reals", args)
+        if isinstance(value, BaseException):
+            raise value
+        return value
 
     def start_list(key, *_mode):
         active_list[0] = key
@@ -135,6 +150,8 @@ def drawing_host(drawing):
             return args[0]
         if fn == "vlax-curve-getarea":
             return drawing.area.get(args[0])
+        if fn in ("getvar", "setvar"):
+            return env[fn](*args)
         if fn in helpers:
             # A nil argument list means no arguments, as in AutoLISP.
             return ev.invoke(fn, list(args or []), env, helpers)
@@ -181,6 +198,16 @@ def drawing_host(drawing):
             "cons": lcons,
             "append": lambda *ls: [x for seq in ls for x in (seq or [])],
             "subst": lambda new, old, items: [new if x == old else x for x in (items or [])],
+            "cddr": lambda items: (
+                None if not items else (items[2] if isinstance(items, tuple) else items[2:])
+            ),
+            "eq": lambda a, b: a is b,
+            "sqrt": lambda value: value**0.5,
+            "vl-remove": lambda item, items: [x for x in (items or []) if x != item],
+            "vl-string-search": lambda what, text: (
+                text.find(what) if what in text else None
+            ),
+            "alert": lambda *args: out.notes.extend(args),
             "wcmatch": lambda text, pattern: fnmatch.fnmatchcase(text, pattern),
             "entsel": lambda *args: answer("picks", args),
             "start_list": start_list,
@@ -213,6 +240,8 @@ def drawing_host(drawing):
             "cp-gui-lay-of": lambda sel: drawing.ents.get(sel[0], {}).get("lay") if sel else None,
             "getpoint": lambda *args: answer("points", args),
             "getcorner": lambda *args: answer("corners", args),
+            "initget": lambda bits, *keywords: out.initgets.append(bits),
+            "getreal": getreal,
             "trans": lambda pt, _src, _dst: pt,
             "rtos": lambda value, _mode, places: f"{value:.{places}f}",
             "getfiled": lambda *args: out.files.append(args) or "OUT.csv",
@@ -234,9 +263,40 @@ def drawing_host(drawing):
                 "*lt-pick*",
                 "*lt-text-sample*",
                 "*lt-dong-sample*",
+                "*cpdg-rad*",
             )
         )
     )
+    env["*error*"] = None
+
+    # The bounded evaluator copies the environment for a helper call, so a
+    # global setq inside a defun would be lost. These two really do mutate
+    # *GUI-LAY*, so evaluate their bodies in place and restore their locals.
+    def global_defun(name):
+        form = helpers.pop(name)
+        params = form[2] if isinstance(form[2], list) else []
+        split = params.index("/") if "/" in params else len(params)
+        bound = params[:split] + params[split + 1 :]
+        missing = object()
+
+        def call(*values):
+            saved = {p: env.get(p, missing) for p in bound}
+            env.update(zip(params[:split], values, strict=True))
+            env.update(dict.fromkeys(params[split + 1 :]))
+            value = None
+            for expr in form[3:]:
+                value = ev.evaluate(expr, env, helpers)
+            for p in bound:
+                if saved[p] is missing:
+                    env.pop(p, None)
+                else:
+                    env[p] = saved[p]
+            return value
+
+        return call
+
+    for name in ("gui-lay-put", "gui-lay-add"):
+        env[name] = global_defun(name)
     return helpers, env, out
 
 
@@ -438,17 +498,65 @@ def main():
     )
     assert cells == ["Km35+100.00", "35100.000", "240.000"], cells
 
-    # Radius registration must use that same chosen text, not the extra label's Y.
+    # Radius entry is manual and independent of either station label's Y.
     helpers, env, out = drawing_host(labels)
     out.picks = [[Ename("chosen"), [100.0, 101.0]], [Ename("d"), [100.0, 0.0]]]
     for pick in ("Lý trình", "Dóng TK"):
         env["*lt-pick*"] = row_index(helpers, env, pick)
         run_body("lt-gui-bind", env, helpers)
     assert env["*lt-text-sample*"] == "chosen" and env["*lt-dong-sample*"] == "d"
+    # The radius is typed, never derived. This drawing has two station texts at
+    # nearly the same X and different Y, so a centre scan used to matter; now
+    # nothing may scan, pick, transform, or measure for Bán kính.
     env["*lt-pick*"] = row_index(helpers, env, "Bán kính")
-    out.points = [[100.0, 305.0]]
+    scans = []
+    traced = {name: env[name] for name in ("ssget", "getpoint", "trans", "distance")}
+    for name, helper in traced.items():
+        env[name] = lambda *args, _n=name, _f=helper: scans.append(_n) or _f(*args)
+    no_geometry = {
+        name: helper
+        for name, helper in helpers.items()
+        if name not in ("cpg-cens", "bc-records", "cpg-offset")
+    }
+    out.reals = [1700]
+    run_body("lt-gui-bind", env, no_geometry)
+    for name, helper in traced.items():
+        env[name] = helper
+    assert scans == [], scans
+    assert env["*lt-rad*"] == 1700, env["*lt-rad*"]
+    assert ev.invoke("lt-gui-stat", ["Bán kính"], env, helpers) == "1700.000"
+
+    # A later positive entry replaces it; Enter, zero, negative and cancel do not.
+    out.reals = [12.5]
     run_body("lt-gui-bind", env, helpers)
-    assert abs(env["*lt-rad*"] - 204.0) < 1e-6, env["*lt-rad*"]
+    assert env["*lt-rad*"] == 12.5
+    assert ev.invoke("lt-gui-stat", ["Bán kính"], env, helpers) == "12.500"
+    out.reals = [None]
+    run_body("lt-gui-bind", env, helpers)
+    assert env["*lt-rad*"] == 12.5
+    out.reals = [0, -7.5]
+    for _ in range(2):
+        run_body("lt-gui-bind", env, helpers)
+        assert env["*lt-rad*"] == 12.5
+    out.reals = [RuntimeError("cancel")]
+    try:
+        run_body("lt-gui-bind", env, helpers)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("cancel must escape the radius bind")
+    assert env["*lt-rad*"] == 12.5
+    assert out.initgets and set(out.initgets) == {6}, out.initgets
+
+    # Tính takes its usual checks and forwards the typed radius unchanged.
+    env["*lt-kl*"] = ["566_CPDG_TC"]
+    calls = []
+    env["cpg-export"] = lambda *args: calls.append(list(args))
+    out.points = [[80.0, 90.0]]
+    out.corners = [[140.0, 110.0]]
+    run_body("lt-gui-run", env, {k: v for k, v in helpers.items() if k != "cpg-export"})
+    assert len(calls) == 1 and calls[0][4] == 12.5, calls
+    env.pop("cpg-export", None)
 
     # A centre must not borrow the Y of a closer label assigned to another dong.
     cross = Drawing()
@@ -507,7 +615,7 @@ def main():
             shown = ev.invoke("lt-gui-stat", ["Khoảng cách X"], env, helpers)
             assert shown == f"{off:.3f}", (off, shown)
             env["*lt-pick*"] = row_index(helpers, env, "Bán kính")
-            out.points = [[110.0, 105.0]]
+            out.reals = [4.0]
             run_body("lt-gui-bind", env, helpers)
             assert env["*lt-rad*"] == 4.0, (off, env["*lt-rad*"])
             env["*lt-kl*"] = ["566_CPDG_TC"]
@@ -567,20 +675,29 @@ def main():
         run_body("lt-gui-bind", env, helpers)
         assert before == {key: value for key, value in env.items() if key.startswith("*lt-")}
 
-    # Missing/deleted calibration stops before a radius/zone/file prompt.
+    # Missing/deleted calibration stops Tính before any zone or file prompt.
     for sample in ("text", "right"):
         saved = pld.ents.pop(sample)
         assert ev.invoke("lt-gui-stat", ["Khoảng cách X"], env, helpers) == ""
-        for lab in (None, "Bán kính"):
-            out.prompts.clear()
-            out.files.clear()
-            out.lines.clear()
-            env["*lt-pick*"] = None if lab is None else row_index(helpers, env, lab)
-            run_body("lt-gui-run" if lab is None else "lt-gui-bind", env, helpers)
-            assert not out.prompts and not out.files and not out.lines
+        out.prompts.clear()
+        out.files.clear()
+        out.lines.clear()
+        run_body("lt-gui-run", env, helpers)
+        assert not out.prompts and not out.files and not out.lines
+        # Bán kính needs no calibration: it asks one number and never picks a
+        # point, even on this broken pair.
+        env["*lt-pick*"] = row_index(helpers, env, "Bán kính")
+        out.prompts.clear()
+        out.reals = [31.25]
+        run_body("lt-gui-bind", env, helpers)
+        assert [kind for kind, _args in out.prompts] == ["reals"], out.prompts
+        assert env["*lt-rad*"] == 31.25
         pld.ents[sample] = saved
     env["*lt-text-sample*"] = None
     assert ev.invoke("lt-gui-stat", ["Khoảng cách X"], env, helpers) == ""
+    out.prompts.clear()
+    out.files.clear()
+    out.lines.clear()
     run_body("lt-gui-run", env, helpers)
     assert not out.prompts and not out.files and not out.lines
 
@@ -599,25 +716,44 @@ def main():
     empty = run(d, ["LYTRINH"], ["DONG"], [], window, 40.0)
     assert empty == [], empty
 
-    # ---- PLD tab: Khoảng cách X is its own read-only status row. ----
-    # An empty session seeded twice keeps seven labels and one status row.
+    # A fresh session with nil *LT-* stores can still enter a radius, while
+    # Tính keeps refusing with no getpoint and no file.
+    helpers, env, out = drawing_host(Drawing())
+    env["*lt-pick*"] = row_index(helpers, env, "Bán kính")
+    out.reals = [1700]
+    run_body("lt-gui-bind", env, helpers)
+    assert env["*lt-rad*"] == 1700
+    assert ev.invoke("lt-gui-stat", ["Bán kính"], env, helpers) == "1700.000"
+    assert not out.points and not out.picks and not out.corners
+    out.prompts.clear()
+    run_body("lt-gui-run", env, helpers)
+    assert not out.prompts and not out.files and not out.lines
+
+    # ---- PLD tab: Khoảng cách X and Bán kính are separate PLD rows. ----
+    # A fresh nil session gets the seven rows in seed order, one status row.
     helpers, env, out = drawing_host(Drawing())
     env.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
-    for _ in range(2):
-        run_body("gui-seed", env, helpers)
+    run_body("gui-seed", env, helpers)
     labels = [row[0] for row in env["*gui-rows*"]]
     assert labels == [
         "Đường tự nhiên",
         "Nối nét thấp",
-        "K98 TC",
-        "K98 LDXKC",
+        "K98",
         "Dóng TK",
         "Khoảng cách X",
         "Lý trình",
+        "Bán kính",
     ], labels
+    # A second seed still keeps one K98, one status, and one radius row.
+    run_body("gui-seed", env, helpers)
+    labels = [row[0] for row in env["*gui-rows*"]]
+    assert len(labels) == 7, labels
     assert labels.count("Khoảng cách X") == 1
+    assert labels.count("K98") == 1
+    assert labels.count("Bán kính") == 1
 
-    # An already-loaded session keeps its samples and drops a stale status payload.
+    # An old session keeps its samples, folds both role layer lists onto K98,
+    # drops both role rows and still puts Khoảng cách X right after Dóng TK.
     helpers, env, out = drawing_host(Drawing())
     env.update(
         {
@@ -630,7 +766,10 @@ def main():
                 ["Lý trình", Ename("text")],
                 ["Khoảng cách X", Ename("area")],
             ],
-            "*gui-lay*": None,
+            "*gui-lay*": [
+                ("K98 LDXKC", "L"),
+                ("K98 TC", "T,L"),
+            ],
             "*gui-tick*": None,
         }
     )
@@ -639,16 +778,21 @@ def main():
     assert labels == [
         "Đường tự nhiên",
         "Nối nét thấp",
-        "K98 TC",
-        "K98 LDXKC",
         "Dóng TK",
         "Khoảng cách X",
         "Lý trình",
+        "K98",
+        "Bán kính",
     ], labels
+    assert labels.index("Khoảng cách X") == labels.index("Dóng TK") + 1, labels
     loaded_rows = {row[0]: list(row) for row in env["*gui-rows*"]}
     assert loaded_rows["Dóng TK"] == ["Dóng TK", Ename("right")]
     assert loaded_rows["Lý trình"] == ["Lý trình", Ename("text")]
     assert loaded_rows["Khoảng cách X"] == ["Khoảng cách X"]
+    assert ev.invoke("gui-lay-get", ["K98"], env, helpers) == "L,T"
+    for old in ("K98 TC", "K98 LDXKC"):
+        assert ev.invoke("gui-lay-get", [old], env, helpers) == "", old
+        assert not any(row[0] == old for row in env["*gui-rows*"]), old
 
     # Register the PLD sample pair through gui-bind's real entsel clause.
     for off, text_x, box_x in ((20.0, 90.0, 100.0), (-20.0, 130.0, 120.0), (0.0, 110.0, 120.0)):
@@ -731,16 +875,143 @@ def main():
     after = {key: value for key, value in env.items() if key.startswith(("*gui-", "*lt-"))}
     assert before == after
 
-    # An ordinary role still binds, and only that row gains the entity.
+    # The PLD Bán kính row stores only *CPDG-RAD*, never the Ly Trinh *LT-RAD*.
+    # Enter, zero, negative, and cancel leave the previous value.
+    env["*lt-rad*"] = 7.25
+    env["*gui-pick*"] = pld_index(env, "Bán kính")
+    bits = len(out.initgets)
+    out.reals = [12.5]
+    run_body("gui-bind", env, helpers)
+    assert env["*cpdg-rad*"] == 12.5 and env["*lt-rad*"] == 7.25
+    assert ev.invoke("gui-stat", [pld_row(env, "Bán kính")], env, helpers) == "12.500"
+    out.lists.clear()
+    run_body("gui-fill", env, helpers)
+    assert (
+        out.lists["lines"].index("Bán kính")
+        == out.lists["stat"].index("12.500")
+        == pld_index(env, "Bán kính")
+    )
+    run_body("gui-seed", env, helpers)
+    assert env["*cpdg-rad*"] == 12.5, "gui-seed must not clear the CPDG radius"
+    env["*gui-pick*"] = pld_index(env, "Bán kính")
+    for bad in (None, 0.0, -3.5):
+        out.reals = [bad]
+        run_body("gui-bind", env, helpers)
+        assert env["*cpdg-rad*"] == 12.5, bad
+    try:
+        out.reals = [RuntimeError("cancel")]
+        run_body("gui-bind", env, helpers)
+    except RuntimeError:
+        pass
+    assert env["*cpdg-rad*"] == 12.5
+    assert out.initgets[bits:] == [6] * 5, out.initgets[bits:]
+    assert ev.invoke("gui-stat", [pld_row(env, "Bán kính")], env, helpers) == "12.500"
+
+    # An ordinary entsel row still binds, and only that row gains the entity.
     before = {row[0]: tuple(row) for row in env["*gui-rows*"]}
-    env["*gui-pick*"] = pld_index(env, "K98 TC")
+    env["*gui-pick*"] = pld_index(env, "Đường tự nhiên")
     out.picks = [[Ename("ptext"), [80.0, 101.0]]]
     run_body("gui-bind", env, helpers)
     after = {row[0]: tuple(row) for row in env["*gui-rows*"]}
     for label in after:
-        if label != "K98 TC":
+        if label != "Đường tự nhiên":
             assert after[label] == before[label], label
-    assert after["K98 TC"] == ("K98 TC", Ename("ptext")), after["K98 TC"]
+    assert after["Đường tự nhiên"] == ("Đường tự nhiên", Ename("ptext")), after[
+        "Đường tự nhiên"
+    ]
+
+    # The one K98 row takes many layers. A repeat is dropped; the row stays nil
+    # and its comma list is the status. Lines and stat keep the same index.
+    live.add("ka", "LINE", "A", (0.0, 0.0, 1.0, 0.0))
+    live.add("kb", "LINE", "B", (2.0, 0.0, 3.0, 0.0))
+    before = {row[0]: tuple(row) for row in env["*gui-rows*"]}
+    env["*gui-pick*"] = pld_index(env, "K98")
+    out.picks = [[Ename("ka")], [Ename("kb")], [Ename("ka")], None]
+    run_body("gui-bind", env, helpers)
+    after = {row[0]: tuple(row) for row in env["*gui-rows*"]}
+    for label in after:
+        if label != "K98":
+            assert after[label] == before[label], label
+    assert after["K98"] == ("K98",), after["K98"]
+    assert ev.invoke("gui-lay-get", ["K98"], env, helpers) == "A,B"
+    assert ev.invoke("gui-stat", [pld_row(env, "K98")], env, helpers) == "A,B"
+    assert ev.invoke("kb-k98-lays", [], env, helpers) == ["A", "B"]
+    saved = env["*gui-lay*"]
+    env["*gui-lay*"] = [("Khác", "B")]
+    assert ev.invoke("kb-k98-lays", [], env, helpers) is None
+    env["*gui-lay*"] = saved
+    out.lists.clear()
+    run_body("gui-fill", env, helpers)
+    assert (
+        out.lists["lines"].index("K98")
+        == out.lists["stat"].index("A,B")
+        == pld_index(env, "K98")
+    )
+
+    # ---- Projection gap and per-station role ranking. ----
+    def box(label, x0, x1, y0=0.0, y1=1.0):
+        return [label, x0, y0, x1, y1]
+
+    # Gap is the distance to the X interval, so a crossing box is 0 even when
+    # its center is offset from the tim.
+    assert ev.invoke("cp-tim-gap", [box("wide", 0.0, 10.0), 0.2], env, helpers) == 0.0
+    assert ev.invoke("cp-tim-gap", [box("right", 2.0, 4.0), 0.0], env, helpers) == 2.0
+    assert ev.invoke("cp-tim-gap", [box("left", -4.0, -2.0), 0.0], env, helpers) == 2.0
+    assert ev.invoke("cp-tim-gap", [box("through", 0.0, 10.0), 5.0], env, helpers) == 0.0
+
+    # Four boxes with ascending centers but non-monotonic gaps: the two largest
+    # gaps are LDXKC, so the wide crossing box with the leftmost center is TC.
+    cross = box("A", -100.0, 0.5)
+    left = box("B", -10.0, -9.0)
+    near = box("C", 1.0, 2.0)
+    right = box("D", 5.0, 6.0)
+    roles = ev.invoke("cp-k98-class", [[cross, left, near, right], 0.0], env, helpers)
+    assert [pair[0] for pair in roles] == [
+        "566_CPDG_LDXKC",
+        "566_CPDG_LDXKC",
+        "566_CPDG_TC",
+        "566_CPDG_TC",
+    ], roles
+    assert [pair[1][0] for pair in roles] == ["B", "D", "C", "A"], roles
+
+    # Exactly two: both zero gap are TC, both positive are LDXKC, mixed by item.
+    both_zero = [box("z1", -1.0, 1.0), box("z2", -0.5, 2.0)]
+    assert [p[0] for p in ev.invoke("cp-k98-class", [both_zero, 0.0], env, helpers)] == [
+        "566_CPDG_TC",
+        "566_CPDG_TC",
+    ]
+    both_pos = [box("p1", -4.0, -3.0), box("p2", 3.0, 4.0)]
+    assert [p[0] for p in ev.invoke("cp-k98-class", [both_pos, 0.0], env, helpers)] == [
+        "566_CPDG_LDXKC",
+        "566_CPDG_LDXKC",
+    ]
+    mixed = [box("m1", -1.0, 1.0), box("m2", 3.0, 4.0)]
+    assert [p[0] for p in ev.invoke("cp-k98-class", [mixed, 0.0], env, helpers)] == [
+        "566_CPDG_TC",
+        "566_CPDG_LDXKC",
+    ]
+    assert [p[0] for p in ev.invoke("cp-k98-class", [[box("one", -2.0, -1.0)], 0.0], env, helpers)] == [
+        "566_CPDG_LDXKC"
+    ]
+    assert [p[0] for p in ev.invoke("cp-k98-class", [[box("one", -1.0, 1.0)], 0.0], env, helpers)] == [
+        "566_CPDG_TC"
+    ]
+
+    # Three equal gaps all survive the sort; the cut, not vl-sort, picks two.
+    equal = [
+        box("e1", -10.0, -5.0, 0.0, 1.0),
+        box("e2", 5.0, 10.0, 0.0, 1.0),
+        box("e3", -10.0, -5.0, 10.0, 11.0),
+    ]
+    ranked = ev.invoke("cp-k98-class", [equal, 0.0], env, helpers)
+    assert len(ranked) == 3, ranked
+    assert [p[0] for p in ranked].count("566_CPDG_LDXKC") == 2, ranked
+
+    # More than two zero-gap objects still follow >2, not the old all-TC rule.
+    zeros = [box("q1", -1.0, 1.0), box("q2", -2.0, 2.0), box("q3", -0.5, 3.0)]
+    ranked = ev.invoke("cp-k98-class", [zeros, 0.0], env, helpers)
+    assert len(ranked) == 3, ranked
+    assert [p[0] for p in ranked].count("566_CPDG_LDXKC") == 2, ranked
 
     # Missing, deleted and unsupported samples show a blank status.
     helpers, env, out = drawing_host(Drawing())
@@ -777,12 +1048,191 @@ def main():
         run_body("gui-bind", env, helpers)
     assert ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers) == ""
 
+    # ---- Station circles own candidates; outward ends follow center X. ----
+    helpers, env, _ = drawing_host(Drawing())
+
+    def bottom(label, x0, x1, y=0.0, y1=None):
+        # (cluster minx miny maxx maxy); the label rides on the one segment.
+        if y1 is None:
+            y1 = y
+        return [[[[x0, y], [x1, y], label]], min(x0, x1), y, max(x0, x1), y1]
+
+    def sides(pairs):
+        return sorted((pair[0][0][2], pair[1]) for pair in pairs)
+
+    one = [[0.0, 0.0]]
+    four = [
+        bottom("L1", -12.0, -8.0),
+        bottom("L2", -6.0, -4.0),
+        bottom("R1", 4.0, 6.0),
+        bottom("R2", 8.0, 12.0),
+    ]
+    assert sides(ev.invoke("kb-out-sides", [four, one, 100.0], env, helpers)) == [
+        ("L1", -1.0),
+        ("R2", 1.0),
+    ]
+
+    # Reversed vertex order still selects the geometric outer end.
+    rev = [bottom("L", -2.0, -12.0), bottom("R", 30.0, 20.0)]
+    assert sides(ev.invoke("kb-out-sides", [rev, one, 100.0], env, helpers)) == [
+        ("L", -1.0),
+        ("R", 1.0),
+    ]
+    left = ev.invoke("kb-bottom", [rev[0][0], -1.0], env, helpers)
+    right = ev.invoke("kb-bottom", [rev[1][0], 1.0], env, helpers)
+    # kb-inpt sits min(0.5, 0.25 * length) back from that outer endpoint.
+    assert ev.invoke("kb-inpt", [left[1], left[0]], env, helpers)[0] == -11.5
+    assert ev.invoke("kb-inpt", [right[1], right[0]], env, helpers)[0] == 29.5
+
+    # A TC bottom adds no end. No stations, or no positive radius, add none
+    # either and must not call cpg-disk.
+    both_tc = [bottom("A", -1.0, 1.0), bottom("B", -0.5, 0.5)]
+    assert ev.invoke("kb-out-sides", [both_tc, one, 100.0], env, helpers) is None
+    center_tc = [bottom("C", -1.0, 1.0)]
+    assert ev.invoke("kb-out-sides", [center_tc, one, 100.0], env, helpers) is None
+    assert ev.invoke("kb-out-sides", [four, None, 100.0], env, helpers) is None
+    saved_disk = helpers.pop("cpg-disk")
+    assert ev.invoke("kb-out-sides", [four, one, None], env, helpers) is None
+    assert ev.invoke("kb-out-sides", [four, one, 0.0], env, helpers) is None
+    helpers["cpg-disk"] = saved_disk
+
+    # One offset bottom gets exactly its own outward end.
+    assert sides(
+        ev.invoke("kb-out-sides", [[bottom("SL", -10.0, -2.0)], one, 100.0], env, helpers)
+    ) == [("SL", -1.0)]
+    assert sides(
+        ev.invoke("kb-out-sides", [[bottom("SR", 2.0, 10.0)], one, 100.0], env, helpers)
+    ) == [("SR", 1.0)]
+
+    # Two LDXKC on one side: only the farther center moves, never the inner one.
+    same_left = [bottom("LF", -12.0, -8.0), bottom("LN", -4.0, -1.0)]
+    assert sides(ev.invoke("kb-out-sides", [same_left, one, 100.0], env, helpers)) == [
+        ("LF", -1.0)
+    ]
+    same_right = [bottom("RN", 1.0, 4.0), bottom("RF", 8.0, 12.0)]
+    assert sides(ev.invoke("kb-out-sides", [same_right, one, 100.0], env, helpers)) == [
+        ("RF", 1.0)
+    ]
+
+    # Vertically separate stations sharing one tim X, and a second station X,
+    # stay independent. Each circle owns only the bottoms it touches.
+    up_l, up_r = bottom("UL", -10.0, -2.0, 20.0, 21.0), bottom("UR", 2.0, 10.0, 20.0, 21.0)
+    low_l, low_r = bottom("DL", -10.0, -2.0, 0.0, 1.0), bottom("DR", 2.0, 10.0, 0.0, 1.0)
+    far_l, far_r = bottom("FL", 90.0, 98.0, 40.0, 41.0), bottom("FR", 102.0, 110.0, 40.0, 41.0)
+    cens = [[0.0, 20.0], [0.0, 0.0], [100.0, 40.0]]
+    stacked = ev.invoke(
+        "kb-out-sides",
+        [[up_l, up_r, low_l, low_r, far_l, far_r], cens, 12.0],
+        env,
+        helpers,
+    )
+    assert sides(stacked) == sorted(
+        [
+            ("UL", -1.0),
+            ("UR", 1.0),
+            ("DL", -1.0),
+            ("DR", 1.0),
+            ("FL", -1.0),
+            ("FR", 1.0),
+        ]
+    )
+
+    # A long U whose bbox touches the circle but whose center is outside both
+    # the anchor window and the union rectangle is still a candidate.
+    edge = bottom("LONG", -20.0, -1.0, 0.0, 1.0)
+    edge_cens = [[0.0, 0.0]]
+    buckets = ev.invoke("cp-k98-buckets", [[edge], edge_cens, 5.0], env, helpers)
+    assert len(buckets) == 1 and len(buckets[0]) == 3, buckets
+    assert sides(ev.invoke("kb-out-sides", [[edge], edge_cens, 5.0], env, helpers)) == [
+        ("LONG", -1.0)
+    ]
+    assert (
+        ev.invoke(
+            "cp-k98-buckets",
+            [[bottom("FAR", -50.0, -40.0, 0.0, 1.0)], edge_cens, 5.0],
+            env,
+            helpers,
+        )
+        is None
+    )
+
+    # Two adjacent circles do not share an object: the nearest center owns it.
+    near_two = ev.invoke(
+        "cp-k98-buckets",
+        [[bottom("MID", 10.0, 14.0, 0.0, 1.0)], [[0.0, 0.0], [20.0, 0.0]], 12.0],
+        env,
+        helpers,
+    )
+    assert len(near_two) == 1 and near_two[0][0] == [20.0, 0.0], near_two
+
+    # ---- Station centres come from the PLD sample pair and parsed texts. ----
+    st = Drawing()
+    st.add("tdong", "LINE", "DONG", (100.0, 0.0, 100.0, 50.0))
+    st.add("t1", "TEXT", "LYTRINH", (99.4, 98.0, 100.6, 100.0), text="Km35+0.00")
+    st.add("t2", "TEXT", "LYTRINH", (99.4, 118.0, 100.6, 120.0), text="Km35+0.00")
+    helpers, env, _ = drawing_host(st)
+    env.update(
+        {
+            "*gui-rows*": [("Lý trình", Ename("t1")), ("Dóng TK", Ename("tdong"))],
+            "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG")],
+        }
+    )
+    window = [[0.0, 0.0], [300.0, 300.0]]
+    stations = ev.invoke("cp-st-cens", [window, ["LYTRINH"], ["DONG"]], env, helpers)
+    assert sorted(stations) == [[100.0, 99.0], [100.0, 119.0]], stations
+
+    # Missing labels and a non-measurable offset produce no group.
+    env["*gui-rows*"] = [("Lý trình", None), ("Dóng TK", None)]
+    assert ev.invoke("cp-st-cens", [window, ["LYTRINH"], ["DONG"]], env, helpers) is None
+    st.add("circle", "CIRCLE", "DONG", (100.0, 0.0, 100.0, 0.0))
+    env["*gui-rows*"] = [("Lý trình", Ename("t1")), ("Dóng TK", Ename("circle"))]
+    assert ev.invoke("cp-st-cens", [window, ["LYTRINH"], ["DONG"]], env, helpers) is None
+    env["*gui-rows*"] = [("Lý trình", Ename("t1")), ("Dóng TK", Ename("tdong"))]
+    assert ev.invoke("cp-st-cens", [window, ["LYTRINH"], ["DONG"]], env, helpers) == stations
+
+    # Both commands read only the one K98 list and classify every U. BIENK98
+    # wiring: one spec per outward pair, one kb-bottom call, one EXTEND loop.
+    body = load_source()
+    bien = body("c:BIENK98")
+    cpdg = body("c:CPDG")
+    params = ev.read_form(bien)[2]
+    assert "lay" in params[params.index("/") + 1 :]
+    params = ev.read_form(body("cp-k98-class"))[2]
+    assert "rec" in params[params.index("/") + 1 :]
+    # The window selects anchors, not source bottoms; circles filter the latter.
+    assert '(setq ss (ssget "X" flt))' in bien
+    assert '(ssget "C"' not in bien
+    assert "kb-k98-lays" in bien and "tb-pick-lays" in bien
+    assert "kb-k98-lays" in cpdg and "tb-pick-lays" in cpdg
+    assert "cp-k98-jobs" in cpdg and "cp-ask-lays" not in cpdg
+    assert "cp-st-cens box txtlay timlay" in cpdg
+    assert "(cp-role-items nil lays" in cpdg
+    assert "(cp-k98-jobs" in cpdg and "*CPDG-RAD*" in cpdg
+    assert "cpg-disk" not in cpdg and "cp-tim-xs" not in cpdg
+    assert "cp-st-cens box txtlay timlay" in bien
+    assert "(setq sides (kb-out-sides items cens *CPDG-RAD*))" in bien
+    assert "cpg-disk" not in bien
+    assert "(setq cl (car pr) sb (kb-bottom cl (cadr pr)))" in bien
+    assert bien.count("(kb-bottom ") == 1
+    assert "(kb-inpt (car sa) (cadr sa))" in bien
+    assert '(command "_.EXTEND" "")' in bien
+    assert "(command (list (car pr) (cadr pr)))" in bien
+    assert "(tb-cur-ed (if (and ed" in bien and "(entlast)" in bien
+    assert "cp-k98-demo" not in SRC.read_bytes().decode("utf-8")
+    for name in ("kb-k98-lays", "gui-bind", "gui-fill", "c:CPDG", "c:BIENK98"):
+        for old in ("K98 TC", "K98 LDXKC"):
+            assert old not in body(name), (name, old)
+
     print(
         "PASS: real LT/CPDGX defuns with host stubs: signed/zero PLD offsets,"
-        " TEXT/MTEXT alignment and sample guards, shared radius/CSV centres,"
+        " TEXT/MTEXT alignment and sample guards, canonical CSV centres,"
         " labelled-dong assignment, circle overlap/ties and closed-area guards,"
         " read-only calibrated X status; the PLD Khoảng cách X row sits after"
-        " Dóng TK, shows the signed distance, and ignores a status double-click"
+        " Dóng TK, shows the signed distance, and ignores a status double-click;"
+        " the KL radius is the typed positive number, kept on Enter/cancel/"
+        " zero/negative; one K98 multi-layer row feeds CPDG and BIENK98, the PLD"
+        " radius owns per-station circles, gap ranking picks LDXKC, and only an"
+        " outward end is extended"
     )
     print(
         "OFFLINE ONLY: bounded helper evaluation with host stubs; AutoCAD was not"
