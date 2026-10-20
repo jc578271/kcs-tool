@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-20T05:59:07.714Z"
+last_updated: "2026-10-20T11:11:13.309Z"
 last_activity: 2026-10-20
-last_activity_desc: "Quick task 261020-gf9: PLD tách Khoảng cách X thành dòng chỉ đọc; offline PASS, chưa thử AutoCAD"
-state_head: e91147fc2de7ed0c654ab46471962c3a2e5172be
+last_activity_desc: "Quick tasks 261020-jwp, 261020-krl, 261020-o8f committed in 75572d4; offline PASS, chưa thử AutoCAD"
+state_head: 75572d46794078ad2d72cab85195c28e1fbafdf8
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-20 - Completed quick task 261020-gf9 (source/offline only): PLD tách Khoảng cách X có dấu thành dòng chỉ đọc, bỏ kc inline; chưa thử AutoCAD.
+Last activity: 2026-10-20 - Committed quick tasks 261020-jwp, 261020-krl, and 261020-o8f in 75572d4 (source/offline only): KL typed radius, one K98 input, per-station CPDG radius and gap roles; chưa thử AutoCAD.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -524,6 +524,9 @@ None yet.
 | 49 | Một lý trình giữ KL gần dóng của nó hơn lý trình bên cạnh | 2026-10-20 | ed00dc7 | — |
 | 261020-fjs | H566 Ly Trinh: thêm status Khoảng cách X có dấu từ cặp mẫu; offline PASS, chưa thử AutoCAD | 2026-10-20 | this commit | [261020-fjs-h566-ly-trinh-show-calibrated-horizontal](./quick/261020-fjs-h566-ly-trinh-show-calibrated-horizontal/) |
 | 261020-gf9 | H566 PLD: tách Khoảng cách X có dấu thành dòng chỉ đọc, bỏ kc inline; offline PASS, chưa thử AutoCAD | 2026-10-20 | this commit | [261020-gf9-h566-pld-separate-calibrated-x-distance-](./quick/261020-gf9-h566-pld-separate-calibrated-x-distance-/) |
+| 261020-jwp | H566 KL: nhập bán kính dương bằng tay, bỏ đo từ điểm; offline PASS, chưa thử AutoCAD | 2026-10-20 | 75572d4 | [261020-jwp-h566-manual-numeric-kl-radius-instead-of](./quick/261020-jwp-h566-manual-numeric-kl-radius-instead-of/) |
+| 261020-krl | CPDG: một input K98 nhiều layer, phân loại hình học; đáy chỉ mở rộng biên LDXKC ra ngoài; offline PASS, chưa thử AutoCAD | 2026-10-20 | 75572d4 | [261020-krl-cpdg-one-multi-layer-k98-input-and-outwa](./quick/261020-krl-cpdg-one-multi-layer-k98-input-and-outwa/) |
+| 261020-o8f | CPDG: bán kính riêng từng lý trình, khoảng cách ngang tới tim và 3 nhánh phân loại; đáy chỉ mở ra ngoài; offline PASS, chưa thử AutoCAD | 2026-10-20 | 75572d4 | [261020-o8f-cpdg-station-radius-candidates-and-two-g](./quick/261020-o8f-cpdg-station-radius-candidates-and-two-g/) |
 
 ## Deferred Items
 
