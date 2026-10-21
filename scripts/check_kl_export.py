@@ -42,12 +42,24 @@ def load_source():
     return body
 
 
+def without_defun(text, name):
+    """Drop one defun defined inside a command body so the evaluator can run it.
+
+    c:DANHCAP installs its own *error* handler with an inner defun; that handler
+    clears transient execution flags, restores OSMODE/CMDECHO and the undo
+    group, and touches none of the settings this check persists.
+    """
+    code = ev.strip_lisp(text)
+    start, end = ev.defun_span(code, name)
+    return text[:start] + "nil" + text[end:]
+
+
 HELPERS = """
 cpg-ati cpg-at cpg-flat-l cpg-cut-k cpg-flat cpg-oknum cpg-allnum cpg-intlen
 cpg-num cpg-station-m cpg-near cpg-own cpg-cen cpg-bind cpg-disk cpg-x-hit cpg-tim-near
 cpg-dup-x cpg-fixed cpg-cell cpg-to-m2 cpg-dq-l cpg-csv-f cpg-csv cpg-safe-lay
-cpg-dong-x cpg-dong cpg-offset cpg-pick cpg-cens cpg-disk-demo
-kg-text-x kg-chain kg-chain-x kg-low-end kg-sep kg-keep
+cpg-dong-x cpg-dong cpg-offset cpg-off cpg-pick cpg-cens cpg-disk-demo
+kg-text-x kg-text-xs kg-chain kg-chain-x kg-low-end kg-sep kg-keep
 tb-pt tb-segs tb-lwverts tb-closed-p bc-mid bc-meet bc-lay-esc bc-lay-str bc-lay-has bc-records
 bc-keep-p bc-in bc-grow bc-union bc-area bc-cover bc-gather
 tb-v- tb-dot tb-len tb-at kb-clusters kb-bottom kb-inpt kb-k98-lays kb-out-sides
@@ -55,10 +67,12 @@ cp-cen cp-u-pt cp-u-cell cp-near-tim cp-cell-tim
 cp-under-p cp-lay-segs cp-st-cens cp-cens-box cp-k98-class cp-k98-buckets cp-k98-jobs cp-wall-drop
 cp-xy cp-flat cp-clip cp-item-box cp-union-flat cp-zoom-box cp-zoom-pt cp-zoom-back
 cp-cmd cp-view-get cp-view-put
-bc-tail-first bc-count bc-retag tb-drop cp-stage cp-bo-try
-lt-gui-rows lt-gui-stat lt-gui-bind lt-gui-run c:CPDGX
-gui-seed gui-stat gui-bind gui-dong-dx gui-src gui-fill tb-noi-lab gui-lay-get gui-lay-put
-gui-lay-add tb-lay-list tb-lay-share tb-lay-wild tb-pick-lays cp-gui-join
+bc-tail-first bc-count bc-retag tb-drop cp-stage cp-bo-try cp-undo-close
+lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-bind lt-gui-run c:CPDGX c:H566
+gui-seed gui-stat gui-stat-demo gui-bind gui-dong-dx gui-src gui-fill tb-noi-lab
+gui-snap-lay gui-snap-lt-ok gui-snap-save gui-snap-ok gui-snap-load gui-snap-once
+gui-lay-get gui-lay-put gui-lay-add tb-lay tb-lay-list tb-lay-share tb-lay-wild
+tb-pick-lays cp-gui-names cp-gui-join
 """.split()
 
 
@@ -70,11 +84,45 @@ class CatchError:
     """Synthetic vl-catch-all error object; non-nil in AutoLISP."""
 
 
+def lisp_print(value):
+    """prin1 text for the snapshot shapes; read back with the evaluator parser."""
+    if value is None:
+        return "nil"
+    if isinstance(value, str):
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    if isinstance(value, list):
+        return "(" + " ".join(lisp_print(item) for item in value) + ")"
+    return repr(value)
+
+
+def lisp_read(text):
+    """Decode the snapshot's data shapes, including native nil and string escapes."""
+    def data(value):
+        if isinstance(value, ev.Text):
+            return ev.Text(value.replace(r'\"', '"').replace(r"\\", "\\"))
+        if isinstance(value, list):
+            return [data(item) for item in value] or None
+        if value == "nil":
+            return None
+        if ev.is_number(value):
+            return value
+        raise ValueError("not a snapshot data atom")
+
+    return data(ev.read_form(text))
+
+
 def trans_point(out, pt, src, dst):
-    """DCS moves as the view pans; WCS and UCS stay fixed in these tests."""
+    """DCS moves as the view pans; WCS and UCS stay fixed in these tests.
+
+    VIEWCTR is a UCS point (AutoCAD system-variable reference), so a snapshot
+    needs UCS -> WCS (1 -> 0) and a restore WCS -> current UCS (0 -> 1). The
+    mock keeps that translation exact and makes any DCS read visibly wrong.
+    """
     if out.trans_fail:
         return CatchError()
     z = pt[2] if len(pt) > 2 else 0.0
+    if src == 1 and dst == 0:
+        return [pt[0] - out.ucs[0], pt[1] - out.ucs[1], z]
     if src == 2 and dst == 0:
         return [pt[0] + out.dcs[0], pt[1] + out.dcs[1], z]
     if src == 0 and dst == 1:
@@ -114,7 +162,7 @@ class Drawing:
         return True
 
 
-def drawing_host(drawing):
+def drawing_host(drawing, store=None):
     body = load_source()
     helpers = {name.lower(): ev.read_form(body(name)) for name in HELPERS + ["cpg-export"]}
     env = ev.environment()
@@ -136,8 +184,31 @@ def drawing_host(drawing):
         ucs=[0.0, 0.0],
         cmd_fail=False,
         trans_fail=False,
+        store_writes=[],
+        store_raises=[],
     )
+    # One store can be shared by two hosts to model a real AutoCAD restart.
+    store = {} if store is None else store
     active_list = [None]
+
+    def get_env(name):
+        if out.store_raises:
+            raise out.store_raises.pop(0)
+        return store.get(name)
+
+    def set_env(name, value):
+        if out.store_raises:
+            raise out.store_raises.pop(0)
+        store[name] = value
+        out.store_writes.append((name, value))
+        return value
+
+    def guarded(call):
+        # Native vl-catch-all-apply turns a failed storage call into a value.
+        try:
+            return call()
+        except (AssertionError, IndexError, RuntimeError, StopIteration, TypeError, ValueError):
+            return CatchError()
 
     def answer(kind, args):
         out.prompts.append((kind, args))
@@ -169,6 +240,13 @@ def drawing_host(drawing):
 
     def catch(fn, args):
         # Symbols are lowercased by the reader.
+        if fn == "getenv":
+            return guarded(lambda: get_env(args[0]))
+        if fn == "setenv":
+            return guarded(lambda: set_env(args[0], args[1]))
+        if fn == "read":
+            # Real read parses data only; text, lists and numbers, never eval.
+            return guarded(lambda: lisp_read(args[0]))
         if fn == "bc-ent-box":
             return ent_box(args[0])
         if fn == "vlax-ename->vla-object":
@@ -274,6 +352,7 @@ def drawing_host(drawing):
             "cp-esc": lambda: out.vars.__setitem__("CMDACTIVE", 0),
             "vl-registry-read": lambda *a: "." if "sDecimal" in a[-1] else ",",
             "tb-pick": lambda *args: answer("picks", args),
+            "vl-prin1-to-string": lisp_print,
             "cp-gui-lay-of": lambda sel: drawing.ents.get(sel[0], {}).get("lay") if sel else None,
             "getpoint": lambda *args: answer("points", args),
             "getcorner": lambda *args: answer("corners", args),
@@ -302,14 +381,19 @@ def drawing_host(drawing):
                 "*lt-dong-sample*",
                 "*cpdg-rad*",
                 "*cp-in-err*",
+                "*gui-page*",
+                "*h566-gui-loaded*",
             )
         )
     )
     env["*error*"] = None
+    # AutoLISP reads an unset global as nil; the bounded evaluator needs it bound.
+    env["*cpdg-off*"] = None
+    env["*gui-rows*"] = None
 
     # The bounded evaluator copies the environment for a helper call, so a
-    # global setq inside a defun would be lost. These two really do mutate
-    # *GUI-LAY*, so evaluate their bodies in place and restore their locals.
+    # global setq inside a defun would be lost. These really do mutate the
+    # session globals, so evaluate their bodies in place and restore their locals.
     def global_defun(name):
         form = helpers.pop(name)
         params = form[2] if isinstance(form[2], list) else []
@@ -333,7 +417,7 @@ def drawing_host(drawing):
 
         return call
 
-    for name in ("gui-lay-put", "gui-lay-add"):
+    for name in ("gui-lay-put", "gui-lay-add", "gui-snap-load", "gui-snap-once"):
         env[name] = global_defun(name)
     return helpers, env, out
 
@@ -358,10 +442,12 @@ def run_body(name, env, helpers):
     # The small shared evaluator otherwise copies the environment per defun call.
     form = helpers[name]
     params = form[2]
-    assert params[0] == "/", name
-    env.update(dict.fromkeys(params[1:]))
+    split = params.index("/") if "/" in params else len(params)
+    env.update(dict.fromkeys(params[split + 1 :]))
+    value = None
     for expr in form[3:]:
-        ev.evaluate(expr, env, helpers)
+        value = ev.evaluate(expr, env, helpers)
+    return value
 
 
 def run(drawing, tlay, dlay, klays, box, rad, off=0.0):
@@ -1373,6 +1459,9 @@ def main():
             }
         )
         o.vars.update(over)
+        # The drawing sits in a translated UCS; the DCS origin is a display
+        # artefact that must never reach the snapshot.
+        o.ucs = [30.0, -40.0]
         o.dcs = [10.0, -20.0]
         native_equal = e["="]
 
@@ -1394,21 +1483,26 @@ def main():
             assert ev.invoke("cp-view-put", [snap], e, h)
         return [cmd[:2] for cmd in o.commands]
 
-    # Snapshot is WCS at capture time: DCS shifts must not leak into the centre.
+    # Snapshot is physical WCS at capture time. VIEWCTR is a UCS point, so the
+    # centre moves by the UCS translation; a DCS origin must not touch it.
     helpers, env, out = view_host()
     snap = ev.invoke("cp-view-get", [], env, helpers)
-    assert snap == [[1010.0, 480.0, 0.0], 100.0, 1, 2], snap
+    assert snap == [[970.0, 540.0, 0.0], 100.0, 1, 2], snap
+    # A DCS origin can sit any distance from the geometry; it must never leak
+    # into the centre, or the restore lands in empty space.
+    out.dcs = [1.0e6, -1.0e6]
+    assert ev.invoke("cp-view-get", [], env, helpers) == snap, "DCS leaked into the snapshot"
 
     # 0/1/3 windows: no restore, then one ZOOM Center only after all windows.
     assert windows(helpers, env, out, 0, snap) == []
     out.commands.clear()
     got = windows(helpers, env, out, 1, snap)
     assert got == [["_.ZOOM", "_W"], ["_.ZOOM", "_C"]], got
-    assert out.commands[-1] == ["_.ZOOM", "_C", [1010.0, 480.0, 0.0], 100.0], out.commands[-1]
+    assert out.commands[-1] == ["_.ZOOM", "_C", [1000.0, 500.0, 0.0], 100.0], out.commands[-1]
     out.commands.clear()
     got = windows(helpers, env, out, 3, snap)
     assert got == [["_.ZOOM", "_W"]] * 3 + [["_.ZOOM", "_C"]], got
-    assert out.commands[-1][2] == [1010.0, 480.0, 0.0], out.commands[-1]
+    assert out.commands[-1][2] == [1000.0, 500.0, 0.0], out.commands[-1]
     assert out.dcs != [10.0, -20.0], out.dcs  # the DCS frame really moved
 
     # Unsupported snapshots fall back to legacy: nil, never a guessed view.
@@ -1463,11 +1557,15 @@ def main():
         saved = ev.invoke("cp-view-get", [], e, h)
         o.vars[name] = CatchError()
         assert not ev.invoke("cp-view-put", [saved], e, h) and not o.commands
+    # The captured centre is physical WCS, so a UCS change before the restore
+    # only changes how that same point is expressed for ZOOM Center.
     h, e, o = view_host()
     saved = ev.invoke("cp-view-get", [], e, h)
+    assert saved[0] == [970.0, 540.0, 0.0], saved
+    o.dcs = [-4000.0, 2500.0]
     o.ucs = [25.0, -15.0]
     assert ev.invoke("cp-view-put", [saved], e, h)
-    assert o.commands[-1] == ["_.ZOOM", "_C", [1035.0, 465.0, 0.0], 100.0]
+    assert o.commands[-1] == ["_.ZOOM", "_C", [995.0, 525.0, 0.0], 100.0], o.commands[-1]
 
     # Both commands read only the one K98 list and classify every U. BIENK98
     # wiring: one spec per outward pair, one kb-bottom call, one EXTEND loop.
@@ -1633,6 +1731,190 @@ def main():
     # can be rolled back when nothing else was created.
     assert "(and (numberp nnew) (< nnew 0))" in cpdg
 
+    # ---- Undo stays inside this run's owned, closed group. ----
+    # U is the only operation in the scan that can remove pre-existing entities,
+    # and it is sent only for a group this run opened, confirmed closed, and
+    # provably changed. Host calls are stubs: this checks dispatch, not native
+    # restoration.
+    def undo_run(owned, changed, discard, active, end_ok=True, end_effect=True):
+        state = {"ctl": 61, "active": active, "commands": []}
+
+        def undo_cmd(args):
+            state["commands"].append(list(args))
+            if args == ["_.UNDO", "_End"]:
+                if end_ok and end_effect:
+                    state["ctl"] &= ~8
+                return end_ok
+            assert args == ["_.U"], args
+            # A sent U is modelled as reverting the closed group only.
+            return True
+
+        undo_env = ev.environment()
+        undo_env.update(
+            {
+                "getvar": lambda name: state["ctl"] if name == "UNDOCTL" else state["active"],
+                "cp-cmd": undo_cmd,
+            }
+        )
+        # cp-cmd is a real helper in the default set; this sweep stubs it so the
+        # dispatch (not a second copy of cp-cmd) is what is under test.
+        result = ev.invoke(
+            "cp-undo-close",
+            [owned, changed, discard],
+            undo_env,
+            {key: value for key, value in helpers.items() if key != "cp-cmd"},
+        )
+        return ev.truth(result[1]), ev.truth(result[0]), state["commands"]
+
+    for owned, changed, discard, active, end_ok, end_effect, send in [
+        (True, True, True, 0, True, True, True),
+        (True, False, True, 0, True, True, False),
+        (False, True, True, 0, True, True, False),
+        (True, True, False, 0, True, True, False),
+        (True, True, True, 1, True, True, False),
+        (True, True, True, 0, False, True, False),
+        (True, True, True, 0, True, False, False),
+    ]:
+        sent, still_owned, commands = undo_run(
+            owned, changed, discard, active, end_ok, end_effect
+        )
+        assert sent == send, (owned, changed, discard, active, end_ok, end_effect, commands)
+        assert (["_.U"] in commands) == send, commands
+        if not owned or active:
+            assert not commands, commands
+        closed = active == 0 and end_ok and end_effect
+        assert still_owned == (owned and not closed), (owned, closed, commands)
+
+    # ---- A missing or dead tail marker means "no new output". ----
+    # A nil marker is the documented dangerous case: AutoLISP (entnext) with no
+    # argument starts at the FIRST entity of the drawing, so the old helper
+    # counted and retagged every pre-existing entity onto the output layer.
+    # A dead ename has no documented "next" here, so the stub fails the run if
+    # it is ever traversed; the entget guard must refuse the walk first. The
+    # fixture does not claim any native behaviour for a dead ename.
+    pre = Drawing()
+    pre_chain = ["old1", "old2", "old3"]
+    for name in pre_chain:
+        pre.add(name, "LWPOLYLINE", "SRC", (0.0, 0.0, 1.0, 1.0))
+        pre.ents[name]["pairs"].extend([(62, 7), (999, name)])
+    nil_helpers, nil_env, nil_out = drawing_host(pre)
+    nil_out.vars.update({"CMDACTIVE": 0, "OSMODE": 0})
+    nil_out.edmods = []
+
+    def walk_from(name=None):
+        if name is None:
+            return Ename(pre_chain[0])
+        if name == "gone":
+            raise AssertionError("a dead marker was traversed")
+        if name in pre_chain and pre_chain.index(name) + 1 < len(pre_chain):
+            return Ename(pre_chain[pre_chain.index(name) + 1])
+        return None
+
+    nil_env.update(
+        {
+            "entnext": walk_from,
+            "tblsearch": lambda *_args: None,
+            "tb-h566-lay": lambda lay: "H566_" + lay,
+            "entmod": lambda pairs: nil_out.edmods.append(
+                next(pair[1] for pair in pairs if pair[0] == 999)
+            ),
+        }
+    )
+    assert ev.invoke("bc-tail-first", [None], nil_env, nil_helpers) is None, (
+        "a nil marker walked from the drawing's first entity"
+    )
+    assert ev.invoke("bc-tail-first", ["gone"], nil_env, nil_helpers) is None, (
+        "a dead marker was not refused before the walk"
+    )
+    assert ev.invoke("bc-count", [None], nil_env, nil_helpers) == 0, (
+        "a nil marker counted the whole drawing as new output"
+    )
+    ev.invoke("bc-retag", [None], nil_env, nil_helpers)
+    assert nil_out.edmods == [], nil_out.edmods
+    # The boundary command is stubbed and appends nothing.
+    nil_env["entlast"] = lambda: None
+    assert ev.invoke("cp-bo-try", [[0.5, 0.5, 0.0], None, "566_CPDG_TC"], nil_env, nil_helpers) == 0
+    assert nil_out.edmods == [], nil_out.edmods
+    nil_env["entlast"] = lambda: Ename("gone")
+    assert ev.invoke("cp-bo-try", [[0.5, 0.5, 0.0], None, "566_CPDG_TC"], nil_env, nil_helpers) == 0
+    assert nil_out.edmods == [], nil_out.edmods
+
+    # In-memory mutation: the previous unanchored walk must fail these same
+    # assertions, so the nil/dead guard really bites. The dead marker stub
+    # raises when traversed; the old walk reaches it before any entget check.
+    dead = dict(nil_helpers)
+    dead["old-count"] = ev.read_form(
+        body("bc-count").replace("(bc-tail-first ent)", "(if ent (entnext ent) (entnext))")
+    )
+    dead["old-retag"] = ev.read_form(
+        body("bc-retag").replace(
+            "(setq e (bc-tail-first from))",
+            "(setq e (if from (entnext from) (entnext)))",
+        )
+    )
+    nil_out.edmods.clear()
+    assert ev.invoke("old-count", [None], nil_env, dead) == 3
+    ev.invoke("old-retag", [None], nil_env, dead)
+    assert nil_out.edmods == ["old1", "old2", "old3"], nil_out.edmods
+    try:
+        ev.invoke("old-count", ["gone"], nil_env, dead)
+    except AssertionError as exc:
+        assert "dead marker was traversed" in str(exc), exc
+    else:
+        raise AssertionError("the old walk did not touch the dead marker")
+
+    # A live marker names the real tail (old3). The stubbed boundary appends
+    # new1 and new2 DURING the call, so only those may be retagged; every
+    # original keeps its layer, colour and existence.
+    live = Drawing()
+    live_chain = ["old1", "old2", "old3"]
+    for name in live_chain:
+        live.add(name, "LWPOLYLINE", "SRC", (0.0, 0.0, 1.0, 1.0))
+        live.ents[name]["pairs"].extend([(62, 7), (999, name)])
+    live_helpers, live_env, live_out = drawing_host(live)
+    live_out.vars.update({"CMDACTIVE": 0, "OSMODE": 0})
+    live_out.edmods = []
+
+    def live_next(name=None):
+        if name is None:
+            return Ename(live_chain[0])
+        if name in live_chain and live_chain.index(name) + 1 < len(live_chain):
+            return Ename(live_chain[live_chain.index(name) + 1])
+        return None
+
+    def live_command(*args):
+        live_out.commands.append(list(args))
+        if list(args)[:1] == ["_.-BOUNDARY"]:
+            for new in ("new1", "new2"):
+                live.add(new, "LWPOLYLINE", "0", (0.0, 0.0, 1.0, 1.0))
+                live.ents[new]["pairs"].append((999, new))
+                live_chain.append(new)
+        return None
+
+    def live_edmod(pairs):
+        name = next(pair[1] for pair in pairs if pair[0] == 999)
+        live_out.edmods.append(name)
+        # Apply the write the way entmod would, minus the test sentinel.
+        live.ents[name]["pairs"] = [pair for pair in pairs if pair[0] != 999]
+
+    live_env.update(
+        {
+            "entlast": lambda: Ename("old3"),
+            "entnext": live_next,
+            "tblsearch": lambda *_args: None,
+            "command": live_command,
+            "entmod": live_edmod,
+        }
+    )
+    assert ev.invoke("cp-bo-try", [[0.5, 0.5, 0.0], None, "566_CPDG_TC"], live_env, live_helpers) == 2
+    assert live_out.edmods == ["new1", "new2"], live_out.edmods
+    for name in ("old1", "old2", "old3"):
+        pairs = live.ents[name]["pairs"]
+        assert name in live.ents and (8, "SRC") in pairs and (62, 7) in pairs, (name, pairs)
+    for name in ("new1", "new2"):
+        pairs = live.ents[name]["pairs"]
+        assert (8, "566_CPDG_TC") in pairs and (62, 7) in pairs, (name, pairs)
+
     # One capture attempt, pending marked before the zoom, and no per-U return
     # when a snapshot exists; the legacy return stays after its native bo.
     assert cpdg.count("(setq vget (cp-view-get))") == 1
@@ -1655,10 +1937,12 @@ def main():
     # One restore call site per exit, each guarded by the shared pending flag.
     assert cpdg.count("(cp-view-put vget)") == 2
     assert cpdg.count("(if vneed") == 2
-    # Capture is DCS->WCS now; restore is WCS->UCS with _C, never a final _P.
+    # VIEWCTR is a UCS point, so capture is UCS->WCS (1 0) and never DCS (2 0).
+    # Restore is WCS->current UCS (0 1) with _C, never a final _P.
     vget = body("cp-view-get")
     vput = body("cp-view-put")
-    assert "2 0)" in vget and "(list cen size tm cv)" in vget
+    assert "1 0)" in vget and "2 0)" not in vget, "VIEWCTR is UCS, not DCS"
+    assert "(list cen size tm cv)" in vget
     assert '"_C"' in vput and '"_P"' not in vput and "0 1)" in vput
     assert '(numberp (setq cur (vl-catch-all-apply \'getvar (list "CMDACTIVE"))))' in vput
     assert "cp-st-cens box txtlay timlay" in bien
@@ -1686,6 +1970,398 @@ def main():
     assert bien.index("Chưa chọn Lề GC") < bien.index("(kb-out-sides")
     assert bien.index("Chưa chọn Mặt đường") < bien.index("(kb-out-sides")
 
+    # ---- GUI settings survive a mocked restart through one native env var. ----
+    # The real save prints one data list; the real load reads that text back.
+    literals = [None, [], "Lề_GC", r"A\B", 'A"B', 12.5]
+    assert lisp_read(lisp_print(literals)) == [None, None, *literals[2:]]
+    store = {}
+    helpers, env, out = drawing_host(Drawing(), store)
+    env.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
+    run_body("gui-seed", env, helpers)
+    layer_sets = [
+        ("Đường tự nhiên", "HT"),
+        ("Nối nét thấp", "NOI"),
+        ("K98", "K98A,K98B"),
+        ("Lề GC", "LE"),
+        ("Mặt đường", "MD"),
+        ("Dóng TK", "DONG"),
+        ("Lý trình", "LYTRINH"),
+    ]
+    for label, layers in layer_sets:
+        env["gui-lay-put"](label, layers)
+    ticks = [("giuak98", "1"), ("bienk98", "0"), ("danhcap", "1"), ("cpdg", "0")]
+    env["*gui-tick*"] = list(ticks)
+    env["*cpdg-rad*"] = 12.5
+    env["*lt-rad*"] = 7.5
+    env["*lt-text*"] = ["LYTRINH"]
+    env["*lt-dong*"] = ["DONG"]
+    env["*lt-kl*"] = ["566_CPDG_TC", "566_CPDG_LDXKC"]
+    env["*gui-page*"] = "lt"
+    ev.invoke("gui-snap-save", [], env, helpers)
+    saved = store["H566_GUI_SETTINGS_V1"]
+    assert saved.startswith("(") and '"lt"' in saved, saved
+
+    # A second host starts with fresh globals and shares only the native store.
+    helpers2, env2, out2 = drawing_host(Drawing(), store)
+    env2["gui-snap-load"]()
+    assert env2["*gui-lay*"] == layer_sets, env2["*gui-lay*"]
+    assert env2["*gui-tick*"] == ticks, env2["*gui-tick*"]
+    assert env2["*cpdg-rad*"] == 12.5
+    assert env2["*lt-rad*"] == 7.5
+    assert env2["*lt-text*"] == ["LYTRINH"]
+    assert env2["*lt-dong*"] == ["DONG"]
+    assert env2["*lt-kl*"] == ["566_CPDG_TC", "566_CPDG_LDXKC"]
+    assert env2["*gui-page*"] == "lt"
+
+    # A PLD-only setup must also round-trip while all LT lists are still nil.
+    partial_store = {}
+    ph, pe, _ = drawing_host(Drawing(), partial_store)
+    pe.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
+    run_body("gui-seed", pe, ph)
+    pe["gui-lay-put"]("K98", "K98A,K98B")
+    pe.update({"*gui-page*": "pld", "*cpdg-rad*": 12.5})
+    ev.invoke("gui-snap-save", [], pe, ph)
+    _, fresh, _ = drawing_host(Drawing(), partial_store)
+    fresh["gui-snap-once"]()
+    assert fresh["*gui-page*"] == "pld" and fresh["*cpdg-rad*"] == 12.5
+    assert fresh["*gui-lay*"] == [("K98", "K98A,K98B")]
+    assert fresh["*gui-tick*"] == pe["*gui-tick*"]
+    assert all(fresh[key] is None for key in ("*lt-text*", "*lt-dong*", "*lt-kl*"))
+
+    # Opening the dialog seeds rows without dropping the restored values.
+    env2["*gui-rows*"] = None
+    run_body("gui-seed", env2, helpers2)
+    assert ev.invoke("gui-lay-get", ["K98"], env2, helpers2) == "K98A,K98B"
+    assert ev.invoke("gui-stat", [pld_row(env2, "K98")], env2, helpers2) == "K98A,K98B"
+    assert env2["*gui-tick*"] == ticks and env2["*cpdg-rad*"] == 12.5
+
+    def snapshot_state():
+        return {
+            key: value
+            for key, value in env2.items()
+            if key.startswith(("*gui-", "*lt-", "*cpdg-", "*h566-"))
+        }
+
+    # Missing, empty, non-list, unknown-key, ENAME, bad radius, over-long sample
+    # and bad tick each leave every global alone and raise nothing.
+    for bad in (
+        None,
+        "",
+        "not-a-list",
+        '(("unknown" "x"))',
+        '(("page" lt))',
+        '(("page" #<Entity name: 1>))',
+        '(("cpg-rad" 0.0))',
+        '(("cpg-off" "0.6"))',
+        '(("cpg-off" nil))',
+        '(("lt-text" ("A" "B")))',
+        '(("lt-kl" "566_CPDG_TC"))',
+        '(("giuak98" "2"))',
+        '(("page" "lt") ("page" "pld"))',
+    ):
+        before = snapshot_state()
+        store["H566_GUI_SETTINGS_V1"] = bad
+        env2["gui-snap-load"]()
+        assert snapshot_state() == before, bad
+
+    # A storage failure is one warning that names the env var, never silence.
+    before_store = dict(store)
+    out.store_raises.append(RuntimeError("native store down"))
+    out.notes.clear()
+    ev.invoke("gui-snap-save", [], env, helpers)
+    assert store == before_store, store
+    assert any("H566_GUI_SETTINGS_V1" in note for note in out.notes), out.notes
+    out2.store_raises.append(RuntimeError("native store down"))
+    before = snapshot_state()
+    env2["gui-snap-load"]()
+    assert snapshot_state() == before
+
+    # The APPLOAD demo keeps its temporary layer values in RAM and never writes.
+    demo_store = {}
+    dh, de, do = drawing_host(Drawing(), demo_store)
+    de.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
+    run_body("gui-seed", de, dh)
+    run_body("gui-stat-demo", de, dh)
+    assert demo_store == {}, demo_store
+
+    # One load per session: a warm APPLOAD keeps the value the user changed.
+    warm_store = {"H566_GUI_SETTINGS_V1": '(("page" "pld") ("lt-rad" 3.0))'}
+    dh2, de2, _ = drawing_host(Drawing(), warm_store)
+    assert de2["*h566-gui-loaded*"] is None
+    de2["gui-snap-once"]()
+    assert de2["*gui-page*"] == "pld" and de2["*lt-rad*"] == 3.0
+    de2["*gui-page*"] = "lt"
+    de2["*lt-rad*"] = 9.5
+    de2["gui-snap-once"]()
+    assert de2["*gui-page*"] == "lt" and de2["*lt-rad*"] == 9.5
+    assert de2["*h566-gui-loaded*"] is True
+
+    # c:H566 saves right after the dialog returns, before any scan can throw.
+    dlg_store = {}
+    helpers3, env3, out3 = drawing_host(Drawing(), dlg_store)
+    env3.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
+    run_body("gui-seed", env3, helpers3)
+    env3["*gui-lay*"] = [("Nối nét thấp", "NOI")]
+    env3["*gui-tick*"] = list(ticks)
+
+    def dialog(*rcs):
+        queue = [value if callable(value) else (lambda v=value: v) for value in rcs]
+
+        def show(*_args):
+            return queue.pop(0)()
+
+        env3["gui-show"] = show
+
+    def switch_page():
+        env3["*gui-page*"] = "lt"
+        return 4
+
+    dialog(0)
+    run_body("c:h566", env3, helpers3)
+    assert len(out3.store_writes) == 1 and "H566_GUI_SETTINGS_V1" in dlg_store
+
+    writes = len(out3.store_writes)
+    dialog(switch_page, 0)
+    run_body("c:h566", env3, helpers3)
+    assert len(out3.store_writes) == writes + 2, out3.store_writes
+    assert '"lt"' in dlg_store["H566_GUI_SETTINGS_V1"]
+
+    # A scan error after the return cannot lose the snapshot already written.
+    env3["*gui-page*"] = "pld"
+
+    def boom(*_args):
+        raise RuntimeError("scan")
+
+    writes = len(out3.store_writes)
+    env3["gui-show"] = lambda *_args: 2
+    env3["gui-add"] = boom
+    try:
+        run_body("c:h566", env3, helpers3)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("the queued scan error must escape")
+    assert len(out3.store_writes) == writes + 1, "snapshot before the scan"
+
+    # A refused registration adds no write; an accepted one writes once more.
+    env3["*gui-page*"] = "pld"
+    pld_helpers = {k: v for k, v in helpers3.items() if k != "gui-bind"}
+    writes = len(out3.store_writes)
+    env3["gui-bind"] = lambda *_args: None
+    dialog(3, 0)
+    run_body("c:h566", env3, pld_helpers)
+    assert len(out3.store_writes) == writes + 2, "cancel adds no write"
+    writes = len(out3.store_writes)
+    env3["gui-bind"] = lambda *_args: True
+    dialog(3, 0)
+    run_body("c:h566", env3, pld_helpers)
+    assert len(out3.store_writes) == writes + 3, "accepted registration writes"
+    env3["*gui-page*"] = "lt"
+    lt_helpers = {k: v for k, v in helpers3.items() if k != "lt-gui-bind"}
+    writes = len(out3.store_writes)
+    env3["lt-gui-bind"] = lambda *_args: True
+    dialog(3, 0)
+    run_body("c:h566", env3, lt_helpers)
+    assert len(out3.store_writes) == writes + 3, "accepted LT registration writes"
+
+    # The real binds return T only for an accepted change, nil for a refusal.
+    bd = Drawing()
+    bd.add("bd", "LINE", "SOME", (0.0, 0.0, 1.0, 1.0))
+    bh, be, bo = drawing_host(bd)
+    be.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
+    run_body("gui-seed", be, bh)
+    be["*gui-pick*"] = None
+    assert not run_body("gui-bind", be, bh)
+    be["*gui-pick*"] = pld_index(be, "Khoảng cách X")
+    assert not run_body("gui-bind", be, bh)
+    be["*gui-pick*"] = pld_index(be, "Đường tự nhiên")
+    bo.picks = [[Ename("bd")]]
+    assert run_body("gui-bind", be, bh) is True
+    bo.picks = [None]
+    assert not run_body("gui-bind", be, bh)
+    be["*gui-pick*"] = pld_index(be, "Bán kính")
+    bo.reals = [5.0]
+    assert run_body("gui-bind", be, bh) is True
+    bo.reals = [None]
+    assert not run_body("gui-bind", be, bh)
+    be["*lt-pick*"] = row_index(bh, be, "Bán kính")
+    bo.reals = [4.0]
+    assert run_body("lt-gui-bind", be, bh) is True
+    bo.reals = [None]
+    assert not run_body("lt-gui-bind", be, bh)
+    be["*lt-pick*"] = None
+    assert not run_body("lt-gui-bind", be, bh)
+
+    # c:DANHCAP persists its accepted layer list; an early stop writes nothing.
+    dan_store = {}
+    dan_drawing = Drawing()
+    dan_drawing.add("nl", "LINE", "NOI", (0.0, 0.0, 10.0, 0.0))
+    dh3, de3, do3 = drawing_host(dan_drawing, dan_store)
+    # Mutate the host's own helper table so vl-catch-all-apply sees the same one.
+    dan_helpers = dh3
+    dan_helpers.pop("bc-lay-str", None)
+    dan_helpers["c:dancap"] = ev.read_form(without_defun(body("c:DANHCAP"), "*error*"))
+    dan_helpers["tb-low-paths"] = ev.read_form("(defun tb-low-paths (items fuzz) nil)")
+    de3.update(
+        {
+            "*gui-lay*": [("Nối nét thấp", "NOI")],
+            "*gui-tick*": None,
+            "*gui-from*": True,
+            "*gui-win*": None,
+            "tb-lays-wild": lambda _lays: None,
+            "tb-lays-blocked": lambda *_args: None,
+            "tb-blocked-p": lambda _ent: None,
+            "tb-open-pts": lambda _ent: [[0.0, 0.0], [10.0, 0.0]],
+            "tb-prefer-ed": lambda _ents, _lay: [(0, "LINE"), (8, "NOI")],
+            "tb-red-poly": lambda _ed, _pts, _col: True,
+            "tb-lay-col": lambda _lay: 1,
+            "bc-lay-str": lambda _lays: "NOI",
+        }
+    )
+    run_body("c:dancap", de3, dan_helpers)
+    assert "H566_GUI_SETTINGS_V1" in dan_store, dan_store
+    assert ev.invoke("gui-lay-get", ["Nối nét thấp"], de3, dan_helpers) == "NOI"
+    writes = len(do3.store_writes)
+    de3["*gui-lay*"] = None
+    run_body("c:dancap", de3, dan_helpers)
+    assert len(do3.store_writes) == writes, "an early stop must not write"
+
+    # ---- A restart keeps the CPDG calibration without any saved ENAME. ----
+    # The sample rows are intentionally not persisted. CPDG only needs the
+    # signed X calibration, and a reused value must still match a current
+    # text/dóng pair before it is trusted.
+    for expected_off in (-0.6, 0.0, 0.6):
+        rdraw = Drawing()
+        rdraw.add("rdong", "LINE", "DONG", (100.0, 0.0, 100.0, 50.0))
+        text_x = 100.0 - expected_off
+        rdraw.add(
+            "rtext", "TEXT", "LYTRINH", (text_x, 98.0, text_x + 1.2, 100.0),
+            text="Km35+0.00", text_x=text_x,
+        )
+        rstore = {}
+        rh, re, ro = drawing_host(rdraw, rstore)
+        re.update(
+            {
+                "*gui-rows*": [("Lý trình", Ename("rtext")), ("Dóng TK", Ename("rdong"))],
+                "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG")],
+                "*gui-tick*": [("cpdg", "1")],
+                "*cpdg-rad*": 12.5,
+                "*lt-text*": ["LYTRINH"],
+                "*lt-dong*": ["DONG"],
+                "*lt-kl*": ["566_CPDG_TC"],
+            }
+        )
+        ev.invoke("gui-snap-save", [], re, rh)
+        saved = rstore["H566_GUI_SETTINGS_V1"]
+        assert '"cpg-off"' in saved, saved
+
+        # A fresh APPLOAD shares only the store; zero and either sign work.
+        fh, fe, fo = drawing_host(rdraw, rstore)
+        fe["gui-snap-once"]()
+        window = [[0.0, 0.0], [300.0, 300.0]]
+        assert ev.invoke("gui-src", ["Lý trình"], fe, fh) is None
+        assert ev.invoke("gui-src", ["Dóng TK"], fe, fh) is None
+        assert abs(fe["*cpdg-off*"] - expected_off) < 1e-9, fe["*cpdg-off*"]
+        stations = ev.invoke("cp-st-cens", [window, ["LYTRINH"], ["DONG"]], fe, fh)
+        assert stations == [[100.0, 99.0]], stations
+
+    # A value without a current text/dóng pair at exactly that offset must
+    # yield no calibration; matching coordinates are not a drawing identity.
+    fe["*cpdg-off*"] = 5.0
+    assert ev.invoke("cpg-off", [], fe, fh) is None
+    assert ev.invoke("cp-st-cens", [window, ["LYTRINH"], ["DONG"]], fe, fh) is None
+    fe["*cpdg-off*"] = 0.6
+    fe["*gui-lay*"] = [("Lý trình", "LYTRINH"), ("Dóng TK", "MISSING")]
+    assert ev.invoke("cpg-off", [], fe, fh) is None
+    fe["*gui-lay*"] = [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG")]
+
+    # A save after the restart must keep the remembered value, not drop it.
+    ev.invoke("gui-snap-save", [], fe, fh)
+    assert '"cpg-off"' in rstore["H566_GUI_SETTINGS_V1"], rstore["H566_GUI_SETTINGS_V1"]
+
+    # Live samples still win over the remembered value.
+    lh, le, lo = drawing_host(rdraw, rstore)
+    le.update(
+        {
+            "*gui-rows*": [("Lý trình", Ename("rtext")), ("Dóng TK", Ename("rdong"))],
+            "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG")],
+            "*cpdg-off*": 5.0,
+        }
+    )
+    assert abs(ev.invoke("cpg-off", [], le, lh) - 0.6) < 1e-9
+    assert (
+        ev.invoke("cp-st-cens", [window, ["LYTRINH"], ["DONG"]], le, lh)
+        == stations
+    )
+
+    # Standalone GIUAK98 must measure the two explicit command-line picks,
+    # independent of any remembered calibration or GUI sample rows.
+    for remembered in (None, 5.0):
+        ch, ce, co = drawing_host(rdraw)
+        ch["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+        ch.pop("kg-text-xs")
+        ce.update(
+            {
+                "*cpdg-off*": remembered,
+                "*gui-from*": None,
+                "*gui-win*": None,
+                "*gui-rows*": None,
+                "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG")],
+                "tblsearch": lambda *_args: [(70, 0)],
+                # Stop after the measured offset, before any drawing command.
+                "kg-text-xs": lambda *_args: None,
+            }
+        )
+        co.picks = [[Ename("rdong"), [100.0, 0.0]], [Ename("rtext"), [99.4, 99.0]]]
+        co.points = [None]
+        run_body("c:giuak98", ce, ch)
+        assert any("Khoảng cách X" in str(note) and "0.600" in str(note) for note in co.notes), (
+            remembered, co.notes
+        )
+        assert not co.picks and not co.points and not co.commands, co.commands
+
+    # The PLD status displays the saved setting without pretending the LT
+    # page has fresh samples, and displaying it must not write the store.
+    writes = list(fo.store_writes)
+    assert ev.invoke("gui-stat", [["Khoảng cách X", None]], fe, fh) == "0.600"
+    assert fo.store_writes == writes and fe["*lt-text-sample*"] is None
+    assert fe["*lt-dong-sample*"] is None
+
+    # A mismatching drawing must fail closed without trying every text/dong
+    # combination. Count the real provider's three-argument offset comparisons.
+    grid = Drawing()
+    count = 24
+    for i in range(count):
+        x = float(i * 100)
+        grid.add(f"t{i}", "TEXT", "LYTRINH", (x, 98.0, x + 1.0, 100.0),
+                 text=f"Km35+{i}.00", text_x=x)
+        grid.add(f"d{i}", "LINE", "DONG", (x + 50.0, 0.0, x + 50.0, 50.0))
+    gh, ge, go = drawing_host(grid)
+    ge.update({"*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG")],
+               "*cpdg-off*": 0.6})
+    minus, comparisons = ge["-"], []
+
+    def counted_minus(*args):
+        if len(args) == 3 and args[2] == 0.6:
+            comparisons.append(args)
+        return minus(*args)
+
+    ge["-"] = counted_minus
+    assert ev.invoke("cpg-off", [], ge, gh) is None
+    assert len(comparisons) <= 2 * count, len(comparisons)
+
+    # One calibration provider for every GUI scan command. Explicit command-line
+    # picks still win, and LT keeps its own fresh per-session sample pair.
+    for name in ("c:CPDG", "c:BIENK98", "c:GIUAK98", "cp-st-cens"):
+        assert "(cpg-off)" in body(name), name
+    for name in ("c:CPDG", "c:BIENK98"):
+        assert '(gui-src "Lý trình")' not in body(name), name
+        assert '(gui-src "Dóng TK")' not in body(name), name
+    for name in ("gui-snap-save", "gui-snap-ok", "gui-snap-load"):
+        assert "cpg-off" in body(name), name
+    assert "(cpg-off)" not in body("lt-gui-run")
+    assert "*LT-TEXT-SAMPLE*" in body("lt-gui-run")
+
     print(
         "PASS: real LT/CPDGX defuns with host stubs: signed/zero PLD offsets,"
         " TEXT/MTEXT alignment and sample guards, canonical CSV centres,"
@@ -1697,7 +2373,11 @@ def main():
         " Lề GC and Mặt đường surfaces above each center pick LDXKC or TC, the"
         " station top scopes the search only, and only an outward end is"
         " extended; one WCS view snapshot replaces the per-U"
-        " previous-view zoom and restores once with ZOOM Center"
+        " previous-view zoom and restores once with ZOOM Center; the safe GUI"
+        " settings survive a mocked restart through H566_GUI_SETTINGS_V1 and the"
+        " measured X calibration is reused only when current geometry confirms it,"
+        " a missing or erased tail marker counts and retags nothing, so only"
+        " entities after a live marker become output"
     )
     print(
         "OFFLINE ONLY: bounded helper evaluation with host stubs; AutoCAD was not"

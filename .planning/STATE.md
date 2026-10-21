@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-20T16:11:13.576Z"
-last_activity: 2026-10-20
-last_activity_desc: "Commit all: CPDG theo Lề GC/Mặt đường, an toàn entity-tail và hủy bo; checker và 602 tests PASS; người dùng báo chạy xong; chưa nghiệm thu hình học/UNDO; không push."
-state_head: 46af01fdbc17e90ca0a6879c87d891aabb5bc85a
+last_updated: "2026-10-21T08:37:41.085Z"
+last_activity: 2026-10-21
+last_activity_desc: "Debug H566 restart: lưu độ lệch X, kiểm tra hình học trước khi dùng và giữ mẫu CLI/LT độc lập; checker và 603 tests PASS (12 warnings); chưa UAT AutoCAD, chưa commit/push."
+state_head: 1ac34ec24b00a435be3b4fea6db7c799cb52773f
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-20 - Commit all: CPDG theo Lề GC/Mặt đường, an toàn entity-tail và hủy bo; checker và 602 tests PASS; người dùng báo chạy xong; chưa nghiệm thu hình học/UNDO; không push.
+Last activity: 2026-10-21 - Debug H566 restart: lưu độ lệch X, kiểm tra hình học trước khi dùng và giữ mẫu CLI/LT độc lập; checker và 603 tests PASS (12 warnings); chưa UAT AutoCAD, chưa commit/push.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -439,6 +439,11 @@ None yet.
 
 ### Blockers/Concerns
 
+**AutoLISP CPDG (2026-10-21, chờ kiểm tra thật):**
+
+- ⚠️ Người dùng báo Quét/CPDG làm mất toàn bộ bản vẽ. Đã sửa hai lỗi nguồn: marker nil có thể retag entity cũ và VIEWCTR bị đổi nhầm DCS thay vì UCS. Checker offline và 603 tests PASS (8 deselected, 12 warnings); chưa xác nhận nguyên nhân của lần lỗi thật, số entity, lịch sử UNDO hay phục hồi DWG. Chỉ kiểm tra bản sửa trên bản sao; không lưu đè nguồn. GUI persistence quick 261020-wld được giữ nguyên, chưa commit/push. Xem [phiên debug CPDG](./debug/cpdg-scan-erases-drawing.md).
+- ⚠️ Sau restart, người dùng báo H566/CPDG dừng vì thiếu mẫu lý trình/dóng TK. Đã bổ sung lưu độ lệch X có dấu và kiểm tra khớp tọa độ hiện tại, giữ mẫu CLI/LT độc lập; checker và 603 tests PASS (8 deselected, 12 warnings). Cấu hình cũ chưa lưu X nên cần đăng ký lại hai mẫu một lần sau khi nạp bản sửa. Chưa UAT AutoCAD; log lỗi mới không phải nghiệm thu bản sửa mất bản vẽ. Xem [phiên debug restart](./debug/h566-cpdg-restart-samples.md).
+
 **v1.1 blockers (hiện hành):**
 
 - ~~D-16/UAT-01 chưa có duyệt nghiệp vụ của kỹ sư (CARRY-01)~~: Đã giải quyết cho Phase 08 qua human override ("bỏ qua human_needed" 2026-09-09) kết hợp bộ bằng chứng kỹ thuật Km30+660 (`plot-30660.pdf`, `areas.json`, làm rõ K95 608.26 m²).
@@ -531,6 +536,7 @@ None yet.
 | 261020-r62 | CPDG: nghiên cứu Boundary Set New dùng tập lọc; chỉ tài liệu, checker offline PASS; prompt, độ đầy đủ của grp và tốc độ chưa thử AutoCAD | 2026-10-20 | be485fd | [261020-r62-research-filtered-boundary-set-optimizat](./quick/261020-r62-research-filtered-boundary-set-optimizat/) |
 | 261020-t07 | CPDG: GUI Lề GC/Mặt đường nhiều layer, bỏ khoảng cách ngang tới tim; checker và 602 tests PASS; người dùng báo chạy xong, chưa nghiệm thu hình học/UNDO | 2026-10-20 | this commit | [261020-t07-h566-cpdg-under-shoulder-road](./quick/261020-t07-h566-cpdg-under-shoulder-road/) |
 | 58 | Commit all: CPDG theo Lề GC/Mặt đường, an toàn entity-tail và hủy bo; checker và 602 tests PASS; người dùng báo chạy xong; chưa nghiệm thu hình học/UNDO; không push | 2026-10-20 | this commit | — |
+| 261020-wld | H566: lưu cấu hình hai tab qua restart; checker offline và 603 tests PASS (12 warnings); chưa UAT AutoCAD, chưa commit/push | 2026-10-21 | uncommitted | [261020-wld-persist-autolisp-gui-settings-across-aut](./quick/261020-wld-persist-autolisp-gui-settings-across-aut/) |
 
 ## Deferred Items
 

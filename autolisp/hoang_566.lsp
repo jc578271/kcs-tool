@@ -1546,6 +1546,7 @@
                 )
               )
               (gui-lay-put (tb-noi-lab) (cp-gui-join picked))
+              (gui-snap-save)
 
               (command "_.UNDO" "_End")
               (setq uopen nil)
@@ -1844,9 +1845,7 @@
     ( (progn
         (setq txtlay (tb-lay-list (gui-lay-get "Lý trình")))
         (setq timlay (tb-lay-list (gui-lay-get "Dóng TK")))
-        (or (null txtlay) (null timlay)
-            (null (gui-src "Lý trình")) (null (gui-src "Dóng TK"))
-            (not (numberp (cpg-offset (gui-src "Lý trình") (gui-src "Dóng TK"))))))
+        (or (null txtlay) (null timlay) (not (numberp (cpg-off)))))
       (princ "\nChưa chọn đủ chữ lý trình và dóng TK mẫu. mở rộng đáy k98 dừng.") )
 
     ;; The role is read from these two surfaces, so an empty row means no role.
@@ -2336,8 +2335,11 @@
 ;; last main entity, so a heavy POLYLINE's VERTEX/SEQEND records (and an
 ;; INSERT's ATTRIB) still follow it in the chain and predate the command.
 ;; Skip only leading subentities, not a new main entity or its own subentities.
+;; A missing or already-erased marker means there is no tail at all: a bare
+;; (entnext) starts at the drawing's first entity, so an unanchored walk would
+;; count and retag every pre-existing entity. Never walk from a nil or dead one.
 (defun bc-tail-first (from / e typ)
-  (setq e (if from (entnext from) (entnext)))
+  (setq e (if (and from (entget from)) (entnext from) nil))
   (while (and e (member (setq typ (cdr (assoc 0 (entget e)))) '("VERTEX" "SEQEND" "ATTRIB")))
     (setq e (entnext e))
   )
@@ -2906,15 +2908,21 @@
     (princ)
   )
 
+  ;; A live sample still wins. After a restart the remembered sample layers
+  ;; plus the validated cpg-off are enough for the GUI scan; the command line
+  ;; keeps its explicit picks.
+  (setq ent (car (if *GUI-FROM*
+                     (gui-picked "Dóng TK")
+                     (tb-pick "\nChọn một dóng TK (dóng với tim tuyến): "))))
+  (setq ed (if ent (entget ent) nil))
+  (setq etyp (if ed (cdr (assoc 0 ed)) ""))
+  (setq lay (if ed (cdr (assoc 8 ed))
+              (if *GUI-FROM* (car (tb-lay-list (gui-lay-get "Dóng TK"))))))
+
   (cond
-    ( (not (setq ent (car (if *GUI-FROM*
-                             (gui-picked "Dóng TK")
-                             (tb-pick "\nChọn một dóng TK (dóng với tim tuyến): ")))))
+    ( (or (null lay) (and (null *GUI-FROM*) (null ent)))
       (princ "\nChưa chọn dóng TK. dóng TK dừng.") )
-    ( (progn
-        (setq ed (entget ent))
-        (setq etyp (cdr (assoc 0 ed)) lay (cdr (assoc 8 ed)))
-        (= etyp "INSERT"))
+    ( (and ed (= etyp "INSERT"))
       (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. dóng TK dừng.") )
     ( (progn
         (setq badch nil)
@@ -2938,34 +2946,29 @@
                      "\nhoặc không thấy layer trong bản vẽ."
                      "\ndóng TK dừng.")) )
     ( T
-      (setq tent (if *GUI-FROM*
-                   (gui-picked "Lý trình")
-                   (tb-pick "\nChọn một chữ lý trình: ")))
-      (setq tent (if tent (car tent) nil))
+      (setq tent (car (if *GUI-FROM*
+                          (gui-picked "Lý trình")
+                          (tb-pick "\nChọn một chữ lý trình: "))))
       (setq ted (if tent (entget tent) nil))
       (setq ttyp (if ted (cdr (assoc 0 ted)) ""))
-      (setq tlay (if ted (cdr (assoc 8 ted)) ""))
+      (setq tlay (if ted (cdr (assoc 8 ted))
+                  (if *GUI-FROM* (car (tb-lay-list (gui-lay-get "Lý trình"))))))
       (setq badch nil)
       (foreach wc (list "|" "," "*" "?" "`")
         (if (and tlay (vl-string-search wc tlay)) (setq badch wc))
       )
       (cond
-        ( (null tent)
+        ( (or (null tlay) (and (null *GUI-FROM*) (null tent)))
           (princ "\nChưa chọn chữ lý trình. dóng TK dừng.") )
-        ( (not (member ttyp (list "TEXT" "MTEXT")))
+        ( (and ted (not (member ttyp (list "TEXT" "MTEXT"))))
           (princ "\nĐối tượng chọn không phải chữ lý trình. dóng TK dừng.") )
         ( badch
           (alert (strcat "Tên layer chữ chứa ký tự đặc biệt mà ssget hiểu là wildcard."
                          "\ndóng TK dừng.")) )
-        ( (progn
-            (setq sg (tb-segs ent))
-            (setq pts (if sg (kg-chain sg) nil))
-            (setq sdx (if (and pts (cdr pts)) (kg-chain-x pts) nil))
-            (setq stx (kg-text-x tent))
-            (or (null sdx) (null stx)))
+        ( (not (numberp (setq off (if *GUI-FROM* (cpg-off)
+                                              (cpg-offset tent ent)))))
           (princ "\nKhông đo được lệch X giữa chữ lý trình và dóng TK. dóng TK dừng.") )
         ( T
-      (setq off (- sdx stx))
       (princ (strcat "\nKhoảng cách X giữa chữ và dóng đã chọn: " (rtos off 2 3)))
       (if *GUI-FROM*
         (setq p1 (car *GUI-WIN*) p2 (cadr *GUI-WIN*))
@@ -3318,6 +3321,7 @@
   (cond
     ( (= (car row) "Khoảng cách X")
       (setq dx (vl-catch-all-apply 'gui-dong-dx nil))
+      (if (not (numberp dx)) (setq dx *CPDG-OFF*))
       (setq txt (if (and (not (vl-catch-all-error-p dx)) (numberp dx))
                   (rtos dx 2 3)
                   "")) )
@@ -3500,9 +3504,11 @@
 
 (defun gui-bind (/ sel row ed lay got)
   (setq row (if (numberp *GUI-PICK*) (nth *GUI-PICK* *GUI-ROWS*) nil))
+  ;; Only an accepted change returns T; a refusal returns nil so the caller
+  ;; never writes a fresh snapshot for it.
   (cond
     ( (null row)
-      (princ "\nChưa chọn tên. Danh sách giữ nguyên.") )
+      (princ "\nChưa chọn tên. Danh sách giữ nguyên.") nil )
     ( (or (= (car row) (tb-noi-lab)) (= (car row) "K98")
           (= (car row) "Lề GC") (= (car row) "Mặt đường"))
       (setq got (tb-pick-lays (strcat "\nChọn một layer " (car row) " (Enter để xong): ")))
@@ -3510,25 +3516,33 @@
         (progn
           (gui-lay-put (car row) (cp-gui-join got))
           (setq *GUI-ROWS* (subst (cons (car row) nil) row *GUI-ROWS*))
+          T
         )
-        (princ "\nChưa chọn layer. Danh sách giữ nguyên.")
+        (progn
+          (princ "\nChưa chọn layer. Danh sách giữ nguyên.")
+          nil
+        )
       ) )
     ( (= (car row) "Khoảng cách X")
-      (princ "\nDòng chỉ đọc. Khoảng cách X tự đo từ cặp mẫu.") )
+      (princ "\nDòng chỉ đọc. Khoảng cách X tự đo từ cặp mẫu.") nil )
     ( (= (car row) "Bán kính")
       (initget 6)
       (setq got (getreal "\nNhập bán kính CPDG dương. Enter giữ nguyên: "))
       (if (and (numberp got) (> got 0))
-        (setq *CPDG-RAD* got) ) )
+        (progn (setq *CPDG-RAD* got) T) ) )
     ( T
       (setq sel (entsel (strcat "\nChọn nét cho " (car row) ": ")))
       (if (null sel)
-        (princ "\nChưa chọn nét. Danh sách giữ nguyên.")
+        (progn
+          (princ "\nChưa chọn nét. Danh sách giữ nguyên.")
+          nil
+        )
         (progn
           (setq *GUI-ROWS* (subst (cons (car row) (car sel)) row *GUI-ROWS*))
           (setq ed (entget (car sel)))
           (setq lay (if ed (cdr (assoc 8 ed)) nil))
           (if lay (gui-lay-put (car row) lay))
+          T
         )
       ) )
   )
@@ -3555,6 +3569,160 @@
     (setq out (if (= out "") s (strcat out "," s)))
   )
   out
+)
+
+;; ---------------------------------------------------------------------------
+;; GUI settings persist as one data-only env string, H566_GUI_SETTINGS_V1.
+;; Loading reads the text, never evaluates it, and accepts only named keys with
+;; their allowed shapes. APPLOAD loads once; a dialog return or an accepted
+;; registration saves. A missing or rejected snapshot leaves the session as is.
+;; ---------------------------------------------------------------------------
+
+;; gui-snap-lay normalizes one comma layer string, or nil when it is not safe.
+(defun gui-snap-lay (raw / names)
+  (setq names (if (= (type raw) 'STR) (cp-gui-names (tb-lay-list raw)) nil))
+  (if names (cp-gui-join names))
+)
+
+;; gui-snap-lt-ok accepts nil, or one or many non-empty layer names.
+(defun gui-snap-lt-ok (val one / names)
+  (cond
+    ( (null val) T )
+    ( T
+      (setq names (cp-gui-names val))
+      (if names (if one (= (length names) 1) T))
+    )
+  )
+)
+
+;; gui-snap-save stores only the safe GUI fields. A field that is not safe is
+;; left out, so a bad in-memory value can never become a stored instruction.
+(defun gui-snap-save (/ out key val res)
+  (setq out nil)
+  (foreach key (list "Đường tự nhiên" (tb-noi-lab) "K98" "Lề GC" "Mặt đường" "Dóng TK" "Lý trình")
+    (setq val (gui-snap-lay (gui-lay-get key)))
+    (if val (setq out (append out (list (list key val)))))
+  )
+  (foreach key (list "giuak98" "bienk98" "danhcap" "cpdg")
+    (setq val (cdr (assoc key *GUI-TICK*)))
+    (if (member val (list "0" "1"))
+      (setq out (append out (list (list key val))))
+    )
+  )
+  (if (and (numberp *CPDG-RAD*) (> *CPDG-RAD* 0))
+    (setq out (append out (list (list "cpg-rad" *CPDG-RAD*))))
+  )
+  ;; The X calibration is a scalar, never an ENAME. Without live samples the
+  ;; loaded value is kept, so a dialog return cannot erase it.
+  (setq val (vl-catch-all-apply 'gui-dong-dx nil))
+  (if (not (numberp val)) (setq val *CPDG-OFF*))
+  (if (numberp val) (setq out (append out (list (list "cpg-off" val)))))
+  (if (and (numberp *LT-RAD*) (> *LT-RAD* 0))
+    (setq out (append out (list (list "lt-rad" *LT-RAD*))))
+  )
+  (if (gui-snap-lt-ok *LT-TEXT* T)
+    (setq out (append out (list (list "lt-text" *LT-TEXT*))))
+  )
+  (if (gui-snap-lt-ok *LT-DONG* T)
+    (setq out (append out (list (list "lt-dong" *LT-DONG*))))
+  )
+  (if (gui-snap-lt-ok *LT-KL* nil)
+    (setq out (append out (list (list "lt-kl" *LT-KL*))))
+  )
+  (if (member *GUI-PAGE* (list "pld" "lt"))
+    (setq out (append out (list (list "page" *GUI-PAGE*))))
+  )
+  (setq res (vl-catch-all-apply 'setenv
+              (list "H566_GUI_SETTINGS_V1" (vl-prin1-to-string out))))
+  (if (or (vl-catch-all-error-p res) (null res))
+    (princ "\nKhông lưu được cài đặt GUI vào H566_GUI_SETTINGS_V1.")
+  )
+)
+
+;; gui-snap-ok accepts only the named keys with their allowed shapes.
+(defun gui-snap-ok (res / e key val ok seen)
+  (setq ok (and (listp res) res) seen nil)
+  (foreach e (if ok res nil)
+    (if ok
+      (if (or (not (listp e)) (null e) (not (listp (cdr e)))
+              (/= (length e) 2)
+              (not (= (type (car e)) 'STR)) (member (car e) seen))
+        (setq ok nil)
+        (progn
+          (setq key (car e) val (cadr e))
+          (setq seen (cons key seen))
+          (cond
+            ( (member key (list "Đường tự nhiên" (tb-noi-lab) "K98" "Lề GC"
+                                "Mặt đường" "Dóng TK" "Lý trình"))
+              (if (not (gui-snap-lay val)) (setq ok nil)) )
+            ( (member key (list "giuak98" "bienk98" "danhcap" "cpdg"))
+              (if (not (member val (list "0" "1"))) (setq ok nil)) )
+            ( (member key (list "cpg-rad" "lt-rad"))
+              (if (not (and (numberp val) (> val 0))) (setq ok nil)) )
+            ( (= key "cpg-off")
+              (if (not (numberp val)) (setq ok nil)) )
+            ( (member key (list "lt-text" "lt-dong"))
+              (if (not (gui-snap-lt-ok val T)) (setq ok nil)) )
+            ( (= key "lt-kl")
+              (if (not (gui-snap-lt-ok val nil)) (setq ok nil)) )
+            ( (= key "page")
+              (if (not (member val (list "pld" "lt"))) (setq ok nil)) )
+            ( T (setq ok nil) )
+          )
+        )
+      )
+    )
+  )
+  ok
+)
+
+;; gui-snap-load reads the stored text as data and replaces only safe globals.
+;; getenv, read, and validation are all guarded: a hostile value changes nothing.
+(defun gui-snap-load (/ raw res ok e key val lay tick)
+  (setq raw (vl-catch-all-apply 'getenv (list "H566_GUI_SETTINGS_V1")))
+  (if (and (not (vl-catch-all-error-p raw)) (= (type raw) 'STR) (/= raw ""))
+    (progn
+      (setq res (vl-catch-all-apply 'read (list raw)))
+      (setq ok (if (vl-catch-all-error-p res)
+                 nil
+                 (vl-catch-all-apply 'gui-snap-ok (list res))))
+      (if (and (not (vl-catch-all-error-p ok)) ok)
+        (progn
+          (setq lay nil tick nil)
+          (foreach e res
+            (setq key (car e) val (cadr e))
+            (cond
+              ( (member key (list "Đường tự nhiên" (tb-noi-lab) "K98" "Lề GC"
+                                  "Mặt đường" "Dóng TK" "Lý trình"))
+                (setq lay (append lay (list (cons key (gui-snap-lay val))))) )
+              ( (member key (list "giuak98" "bienk98" "danhcap" "cpdg"))
+                (setq tick (append tick (list (cons key val)))) )
+              ( (= key "cpg-rad") (setq *CPDG-RAD* val) )
+              ( (= key "cpg-off") (setq *CPDG-OFF* val) )
+              ( (= key "lt-rad") (setq *LT-RAD* val) )
+              ( (= key "lt-text") (setq *LT-TEXT* val) )
+              ( (= key "lt-dong") (setq *LT-DONG* val) )
+              ( (= key "lt-kl") (setq *LT-KL* val) )
+              ( (= key "page") (setq *GUI-PAGE* val) )
+            )
+          )
+          (if lay (setq *GUI-LAY* lay))
+          (if tick (setq *GUI-TICK* tick))
+        )
+      )
+    )
+  )
+)
+
+;; gui-snap-once loads one snapshot per session. A later APPLOAD sees the
+;; marker and keeps the values the user changed in this session.
+(defun gui-snap-once ()
+  (if (null *H566-GUI-LOADED*)
+    (progn
+      (gui-snap-load)
+      (setq *H566-GUI-LOADED* T)
+    )
+  )
 )
 
 ;; cp-role-pts keeps the box centers of one source layer, in record order.
@@ -3611,6 +3779,46 @@
   (if (and (not (vl-catch-all-error-p tx)) (numberp tx)
            (not (vl-catch-all-error-p dx)) (numberp dx))
     (- dx tx)
+  )
+)
+
+;; cpg-off is the one signed X calibration for the scan commands. A live sample
+;; pair is exact. Otherwise the remembered value is reused only when a current
+;; text on the Lý trình layer and a current dóng on the Dóng TK layer still sit
+;; exactly that far apart. Without a current match there is no calibration.
+(defun cpg-off (/ tent dent off tlays dlays tl txs dxs tx dx it ok)
+  (setq tent (gui-src "Lý trình") dent (gui-src "Dóng TK"))
+  (if (and tent dent) (setq off (cpg-offset tent dent)))
+  (if (numberp off)
+    off
+    (progn
+      (setq tlays (tb-lay-list (gui-lay-get "Lý trình")))
+      (setq dlays (tb-lay-list (gui-lay-get "Dóng TK")))
+      (if (and (numberp *CPDG-OFF*) tlays dlays)
+        (progn
+          (foreach tl tlays
+            (setq txs (append txs (kg-text-xs tl nil nil)))
+          )
+          (foreach it (bc-records dlays)
+            (setq dx (vl-catch-all-apply 'cpg-dong-x (list (car it))))
+            (if (and (not (vl-catch-all-error-p dx)) (numberp dx))
+              (setq dxs (cons dx dxs))
+            )
+          )
+          ;; Sorted walks avoid checking every text against every dong.
+          (setq txs (vl-sort txs '<) dxs (vl-sort dxs '<))
+          (while (and txs dxs (not ok))
+            (setq tx (- (car dxs) (car txs) *CPDG-OFF*))
+            (cond
+              ( (<= (abs tx) 1e-6) (setq ok T) )
+              ( (< tx 0.0) (setq dxs (cdr dxs)) )
+              ( T (setq txs (cdr txs)) )
+            )
+          )
+          (if ok *CPDG-OFF*)
+        )
+      )
+    )
   )
 )
 
@@ -3708,22 +3916,34 @@
 ;; looping, and a repeated layer name is not appended.
 (defun lt-gui-bind (/ lab got lay sel)
   (setq lab (if (numberp *LT-PICK*) (nth *LT-PICK* (lt-gui-rows)) nil))
+  ;; T only when a registration changed; Enter, cancel and a refused pick
+  ;; return nil and therefore never write a fresh snapshot.
   (cond
     ( (not (member lab (list "Lý trình" "Dóng TK" "Khoảng cách X" "KL" "Bán kính")))
-      (princ "\nChưa chọn tên. Danh sách giữ nguyên.") )
+      (princ "\nChưa chọn tên. Danh sách giữ nguyên.") nil )
     ( (= lab "Lý trình")
       (setq got (cpg-pick "\nChọn chữ lý trình mẫu, cùng mặt cắt với dóng TK mẫu: " T))
-      (if got (setq *LT-TEXT* (list (car got)) *LT-TEXT-SAMPLE* (cadr got))) )
+      (if got
+        (progn
+          (setq *LT-TEXT* (list (car got)) *LT-TEXT-SAMPLE* (cadr got))
+          T
+        )
+      ) )
     ( (= lab "Dóng TK")
       (setq got (cpg-pick "\nChọn dóng TK mẫu, cùng mặt cắt với chữ lý trình mẫu: " nil))
-      (if got (setq *LT-DONG* (list (car got)) *LT-DONG-SAMPLE* (cadr got))) )
+      (if got
+        (progn
+          (setq *LT-DONG* (list (car got)) *LT-DONG-SAMPLE* (cadr got))
+          T
+        )
+      ) )
     ( (= lab "Khoảng cách X")
-      (princ "\nDòng chỉ đọc. Khoảng cách X tự đo từ cặp mẫu.") )
+      (princ "\nDòng chỉ đọc. Khoảng cách X tự đo từ cặp mẫu.") nil )
     ( (= lab "Bán kính")
       (initget 6)
       (setq got (getreal "\nNhập bán kính dương. Enter giữ nguyên: "))
       (if (and (numberp got) (> got 0))
-        (setq *LT-RAD* got) ) )
+        (progn (setq *LT-RAD* got) T) ) )
     ( T
       (setq got nil)
       (while (setq sel (tb-pick "\nChọn một layer KL (Enter để xong): "))
@@ -3732,7 +3952,8 @@
           (setq got (append got (list lay)))
         )
       )
-      (if got (setq *LT-KL* got)) )
+      (if got
+        (progn (setq *LT-KL* got) T) ) )
   )
 )
 
@@ -3780,9 +4001,17 @@
   (setq rc 1)
   (while (and rc (/= rc 0))
     (setq rc (gui-show))
+    ;; Persist the dialog state before a scan, a registration, or a page switch
+    ;; can throw. A refused registration adds no second write.
+    (gui-snap-save)
     (cond
       ((= rc 2) (if (= *GUI-PAGE* "lt") (lt-gui-run) (gui-add)))
-      ((= rc 3) (if (= *GUI-PAGE* "lt") (lt-gui-bind) (gui-bind)))
+      ((= rc 3)
+        (if (= *GUI-PAGE* "lt")
+          (if (lt-gui-bind) (gui-snap-save))
+          (if (gui-bind) (gui-snap-save))
+        )
+      )
     )
   )
   (princ)
@@ -4679,8 +4908,9 @@
   )
 )
 
-;; cp-view-get snapshots the run's opening view once. VIEWCTR is DCS and that
-;; frame moves as the view pans, so convert to WCS now and keep the absolute
+;; cp-view-get snapshots the run's opening view once. VIEWCTR is a UCS point
+;; (AutoCAD system-variable reference), so convert UCS to WCS now: a DCS frame
+;; moves as the view pans and must never enter the snapshot. Keep the absolute
 ;; height for ZOOM Center later. Nil leaves the legacy previous-view path in charge.
 (defun cp-view-get (/ act size mode ctr tm cv cen)
   (if (and (numberp (setq act (vl-catch-all-apply 'getvar (list "CMDACTIVE"))))
@@ -4700,7 +4930,7 @@
       (setq cen (vl-catch-all-apply 'trans
                   (list (list (car ctr) (cadr ctr)
                               (if (numberp (caddr ctr)) (caddr ctr) 0.0))
-                        2 0)))
+                        1 0)))
       (if (and (listp cen) (numberp (car cen)) (numberp (cadr cen))
                (numberp (caddr cen)))
         (list cen size tm cv))
@@ -4975,11 +5205,10 @@
 )
 
 ;; cp-st-cens is one station centre per lý trình text: the matched dóng X and
-;; the text box mid Y. The PLD sample pair gives the offset; only identical XY
-;; are deduped, so two texts on one tim X with different Y are two stations.
-(defun cp-st-cens (box tlay dlay / tent dent off sel i en ed it tx m dx dxs out hit a)
-  (setq tent (gui-src "Lý trình") dent (gui-src "Dóng TK"))
-  (setq off (if (and tent dent) (cpg-offset tent dent) nil))
+;; the text box mid Y. cpg-off gives the offset; only identical XY are deduped,
+;; so two texts on one tim X with different Y are two stations.
+(defun cp-st-cens (box tlay dlay / off sel i en ed it tx m dx dxs out hit a)
+  (setq off (cpg-off))
   (if (and (numberp off) tlay dlay box)
     (progn
       (setq dxs nil)
@@ -5475,9 +5704,7 @@
           (princ "\nChưa nhập bán kính CPDG. CPDG dừng.") )
         ( (progn
             (setq txtlay (tb-lay-list (gui-lay-get "Lý trình")))
-            (or (null txtlay)
-                (null (gui-src "Lý trình")) (null (gui-src "Dóng TK"))
-                (not (numberp (cpg-offset (gui-src "Lý trình") (gui-src "Dóng TK"))))))
+            (or (null txtlay) (not (numberp (cpg-off)))))
           (princ "\nChưa chọn đủ chữ lý trình và dóng TK mẫu. CPDG dừng.") )
         ;; The role is read from these two surfaces, so an empty row means no role.
         ( (null (tb-lay-list (gui-lay-get "Lề GC")))
@@ -6579,3 +6806,5 @@
   )
   (princ)
 )
+
+(gui-snap-once)
