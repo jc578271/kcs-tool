@@ -1,61 +1,84 @@
-﻿kcs_gui : dialog {
-  label = "Nhấp đúp tên để đăng ký";
+﻿station_gui : dialog {
+  label = "H566 - Lý trình";
   : row {
     : button {
-      key = "tab_pld";
-      label = "PLD";
+      key = "tab_station";
+      label = "Ly trinh";
       is_enabled = false;
     }
     : button {
-      key = "tab_lt";
-      label = "Ly Trinh";
+      key = "tab_pld";
+      label = "Ve hinh";
+    }
+    : button {
+      key = "tab_kl";
+      label = "Tinh KL";
     }
   }
   : row {
-    : column {
-      : text {
-        label = "Line";
-      }
-      : list_box {
-        key = "lines";
-        width = 18;
-        height = 10;
-      }
+    : text {
+      label = "Lý trình";
+      width = 14;
     }
-    : column {
-      : text {
-        label = "Status";
-      }
-      : list_box {
-        key = "stat";
-        width = 22;
-        height = 10;
-      }
+    : text {
+      key = "v_lytrinh";
+      width = 28;
     }
-    : column {
-      : toggle {
-        key = "giuak98";
-        label = "dóng TK";
-        value = "0";
-      }
-      : toggle {
-        key = "bienk98";
-        label = "mở rộng đáy k98";
-        value = "0";
-      }
-      : toggle {
-        key = "danhcap";
-        label = "nối nét thấp";
-        value = "0";
-      }
-      : toggle {
-        key = "cpdg";
-        label = "cpdg";
-        value = "0";
-      }
+    : button {
+      key = "f_lytrinh";
+      label = "Chọn";
+      width = 10;
     }
   }
   : row {
+    : text {
+      label = "Dóng TK";
+      width = 14;
+    }
+    : text {
+      key = "v_dong";
+      width = 28;
+    }
+    : button {
+      key = "f_dong";
+      label = "Chọn";
+      width = 10;
+    }
+  }
+  : row {
+    : text {
+      label = "Bán kính";
+      width = 14;
+    }
+    : text {
+      key = "v_rad";
+      width = 28;
+    }
+    : button {
+      key = "f_rad";
+      label = "Nhập";
+      width = 10;
+    }
+  }
+  : row {
+    : text {
+      label = "Khoảng cách X";
+      width = 14;
+    }
+    : text {
+      key = "v_dx";
+      width = 28;
+    }
+    : text {
+      label = "chỉ đọc";
+      width = 10;
+    }
+  }
+  : row {
+    : button {
+      key = "clear_all";
+      label = "Xóa tất cả";
+    }
     : spacer {
     }
     : button {
@@ -63,49 +86,203 @@
       label = "Đóng";
       is_cancel = true;
     }
+  }
+}
+
+kcs_gui : dialog {
+  label = "H566 - Vẽ hình";
+  : row {
     : button {
-      key = "scan";
-      label = "Thêm quét";
+      key = "tab_station";
+      label = "Ly trinh";
+    }
+    : button {
+      key = "tab_pld";
+      label = "Ve hinh";
+      is_enabled = false;
+    }
+    : button {
+      key = "tab_kl";
+      label = "Tinh KL";
+    }
+  }
+  : row {
+    : text {
+      label = "Đường tự nhiên";
+      width = 16;
+    }
+    : text {
+      key = "v_tunhien";
+      width = 26;
+    }
+    : button {
+      key = "f_tunhien";
+      label = "Chọn";
+      width = 10;
+    }
+  }
+  : row {
+    : text {
+      label = "Nối nét thấp";
+      width = 16;
+    }
+    : button {
+      key = "f_noinet";
+      label = "0";
+      width = 8;
+    }
+    : text {
+      label = "layer";
+    }
+  }
+  : row {
+    : text {
+      label = "K98";
+      width = 16;
+    }
+    : button {
+      key = "f_k98";
+      label = "0";
+      width = 8;
+    }
+    : text {
+      label = "layer";
+    }
+  }
+  : row {
+    : text {
+      label = "Lề GC";
+      width = 16;
+    }
+    : button {
+      key = "f_legec";
+      label = "0";
+      width = 8;
+    }
+    : text {
+      label = "layer";
+    }
+  }
+  : row {
+    : text {
+      label = "Mặt đường";
+      width = 16;
+    }
+    : button {
+      key = "f_matduong";
+      label = "0";
+      width = 8;
+    }
+    : text {
+      label = "layer";
+    }
+  }
+  : row {
+    : button {
+      key = "op_giuak98";
+      label = "dóng TK";
+    }
+    : button {
+      key = "op_bienk98";
+      label = "mở rộng đáy k98";
+    }
+  }
+  : row {
+    : button {
+      key = "op_danhcap";
+      label = "nối nét thấp";
+    }
+    : button {
+      key = "op_cpdg";
+      label = "cpdg";
+    }
+  }
+  : row {
+    : button {
+      key = "clear_all";
+      label = "Xóa tất cả";
+    }
+    : spacer {
+    }
+    : button {
+      key = "close";
+      label = "Đóng";
+      is_cancel = true;
     }
   }
 }
 
 lt_gui : dialog {
-  label = "Nhấp đúp tên để đăng ký";
+  label = "H566 - Tính KL";
   : row {
     : button {
-      key = "tab_pld";
-      label = "PLD";
+      key = "tab_station";
+      label = "Ly trinh";
     }
     : button {
-      key = "tab_lt";
-      label = "Ly Trinh";
+      key = "tab_pld";
+      label = "Ve hinh";
+    }
+    : button {
+      key = "tab_kl";
+      label = "Tinh KL";
       is_enabled = false;
     }
   }
   : row {
-    : column {
-      : text {
-        label = "Mục";
-      }
-      : list_box {
-        key = "lines";
-        width = 18;
-        height = 10;
-      }
+    : text {
+      label = "KL";
+      width = 16;
     }
-    : column {
-      : text {
-        label = "Status";
-      }
-      : list_box {
-        key = "stat";
-        width = 36;
-        height = 10;
-      }
+    : button {
+      key = "f_kl";
+      label = "0";
+      width = 8;
+    }
+    : text {
+      label = "layer";
     }
   }
   : row {
+    : button {
+      key = "run";
+      label = "Tính";
+    }
+    : spacer {
+    }
+    : button {
+      key = "clear_all";
+      label = "Xóa tất cả";
+    }
+    : button {
+      key = "close";
+      label = "Đóng";
+      is_cancel = true;
+    }
+  }
+}
+
+layers_gui : dialog {
+  label = "Danh sách layer đã chọn";
+  : text {
+    key = "lay_title";
+    label = "Layer";
+  }
+  : list_box {
+    key = "layers";
+    width = 40;
+    height = 12;
+    multiple_select = false;
+  }
+  : row {
+    : button {
+      key = "add";
+      label = "Thêm";
+    }
+    : button {
+      key = "clear";
+      label = "Xóa trường";
+    }
     : spacer {
     }
     : button {
@@ -113,9 +290,39 @@ lt_gui : dialog {
       label = "Đóng";
       is_cancel = true;
     }
+  }
+}
+
+common_conflict : dialog {
+  label = "Chọn bộ lý trình";
+  : text {
+    label = "Bộ lý trình PLD và Ly trinh cũ khác nhau. Chọn một bộ.";
+  }
+  : text {
+    key = "c_pld";
+    label = "PLD:";
+    width = 60;
+  }
+  : text {
+    key = "c_lt";
+    label = "Ly trinh cu:";
+    width = 60;
+  }
+  : row {
     : button {
-      key = "run";
-      label = "Tính";
+      key = "use_pld";
+      label = "Dùng PLD";
+    }
+    : button {
+      key = "use_lt";
+      label = "Dùng Ly trinh cu";
+    }
+    : spacer {
+    }
+    : button {
+      key = "cancel";
+      label = "Hủy";
+      is_cancel = true;
     }
   }
 }

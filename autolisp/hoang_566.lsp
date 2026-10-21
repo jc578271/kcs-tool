@@ -3089,12 +3089,14 @@
 )
 
 ;; ---------------------------------------------------------------------------
-;; c:H566 opens one dialog from hoang_566.dcl in C:/h566.
-;; The left list is the line registry. The right side is one tick per output name. Ticks start off. Both stay in memory after the dialog closes.
+;; c:H566 opens one of three pages from hoang_566.dcl: Ly trinh, Ve hinh, Tinh KL.
+;; They share one station selection, radius and X distance; multi-layer fields
+;; show a count and open one modal layer list. Values stay in memory and in
+;; H566_GUI_SETTINGS_V1 after the dialog closes.
 ;; APPLOAD this file in a drawing you opened yourself, then run H566.
 ;; The command never opens a drawing and never writes a drawing to disk.
 ;; The dialog is C:/h566/hoang_566.dcl, else a findfile of the dcl name, or the lisp APPLOAD stored for this product.
-;; ponytail: rows and ticks live in globals until a later command binds them. This command draws nothing.
+;; ponytail: the three pages are three dialogs over the same globals. This command draws nothing.
 ;; ---------------------------------------------------------------------------
 
 (defun gui-path (/ lsp dcl key prof n raw hit)
@@ -3149,44 +3151,25 @@
 ;; tb-noi-lab is the nối nét thấp row. The string is the saved layer-list key.
 (defun tb-noi-lab () "Nối nét thấp")
 
-(defun gui-seed (/ seeds s keep row lab val old)
-  (setq seeds (list "Đường tự nhiên" (tb-noi-lab) "K98" "Lề GC" "Mặt đường"
-                    "Dóng TK" "Lý trình" "Bán kính"))
+(defun gui-common-keys ()
+  (list "Đường tự nhiên" (tb-noi-lab) "K98" "Lề GC" "Mặt đường" "Dóng TK" "Lý trình")
+)
+
+(defun gui-multi-keys ()
+  (list (tb-noi-lab) "K98" "Lề GC" "Mặt đường")
+)
+
+;; gui-seed folds the two old row names onto the canonical keys and drops unsafe
+;; payloads. It never creates a display row and never arms an operation.
+(defun gui-seed (/ keep old)
   (setq keep nil)
-  (foreach row *GUI-ROWS*
-    (setq lab (car row))
-    (setq val (cdr row))
-    (if (= lab "Tự nhiên")
-      (setq lab "Đường tự nhiên" row (cons lab val))
-    )
-    (if (or (= lab "Vết bùn") (= lab "Nối") (= lab "Nối đánh cấp (nét bị cắt trước)")
-            (= lab "Nối đánh cấp (nét bị cắt - nét chính - các nét nối)"))
-      (if (assoc (tb-noi-lab) *GUI-ROWS*)
-        (setq lab nil)
-        (setq lab (tb-noi-lab) row (cons (tb-noi-lab) val))
-      )
-    )
-    (if (or (= lab "Đánh cấp") (= lab "AoDuongCu") (= lab "K98")
-            (= lab "K98 TC") (= lab "K98 LDXKC"))
-      (setq lab nil)
-    )
-    (if (and
-          lab
-          (null (wcmatch lab "Quét*"))
-          (null (and
-            val
-            (listp val)
-            (listp (car val))
-            (car val)
-            (listp (cadr val))
-            (cadr val)
-            (null (caddr val))
-          ))
-        )
-      (setq keep (cons row keep))
+  (foreach pair *GUI-LAY*
+    (if (and (listp pair) (= (type (car pair)) 'STR)
+             (or (null (cdr pair)) (= (type (cdr pair)) 'STR)))
+      (setq keep (cons pair keep))
     )
   )
-  (setq *GUI-ROWS* (reverse keep))
+  (setq *GUI-LAY* (reverse keep))
   (foreach old (list "Vết bùn" "Nối" "Đánh cấp" "Nối đánh cấp (nét bị cắt trước)"
                      "Nối đánh cấp (nét bị cắt - nét chính - các nét nối)")
     (if (assoc old *GUI-LAY*)
@@ -3197,7 +3180,6 @@
     )
   )
   ;; The two old K98 role lists fold onto the one K98 list, LDXKC first.
-  ;; The strings stay in *GUI-LAY*; only a stale entity payload is dropped above.
   (foreach old (list "K98 LDXKC" "K98 TC")
     (if (assoc old *GUI-LAY*)
       (progn
@@ -3206,73 +3188,35 @@
       )
     )
   )
-  (foreach s seeds
-    (if (null (assoc s *GUI-ROWS*))
-      (setq *GUI-ROWS* (append *GUI-ROWS* (list (cons s nil))))
+)
+
+(defun gui-row-put (lab en / old)
+  (setq old (assoc lab *GUI-ROWS*))
+  (setq *GUI-ROWS*
+    (if old
+      (subst (cons lab en) old *GUI-ROWS*)
+      (append *GUI-ROWS* (list (cons lab en)))
     )
   )
-  ;; Khoảng cách X is read-only status, placed right after Dóng TK. Rebuild so an
-  ;; already-loaded session keeps one row and no stale payload.
-  (setq keep nil)
-  (foreach row *GUI-ROWS*
-    (if (/= (car row) "Khoảng cách X")
-      (progn
-        (setq keep (cons row keep))
-        (if (= (car row) "Dóng TK")
-          (setq keep (cons (cons "Khoảng cách X" nil) keep))
-        )
-      )
-    )
-  )
-  (setq *GUI-ROWS* (reverse keep))
-  (if (null (assoc "Dóng TK" *GUI-ROWS*))
-    (setq *GUI-ROWS* (append *GUI-ROWS* (list (cons "Khoảng cách X" nil))))
-  )
-  (setq keep nil)
-  (foreach row *GUI-TICK*
-    (if (and (member (car row) (list "danhcap" "giuak98" "bienk98" "cpdg"))
-             (null (assoc (car row) keep)))
-      (setq keep (cons row keep))
-    )
-  )
-  (if *GUI-TICK*
-    (setq *GUI-TICK* (reverse keep))
-  )
-  (if (null *GUI-TICK*)
-    (setq *GUI-TICK*
-      (list
-        (cons "giuak98" "0")
-        (cons "bienk98" "0")
-        (cons "danhcap" "0")
-        (cons "cpdg" "0")
-      )
-    )
-  )
-  (if (null (assoc "cpdg" *GUI-TICK*))
-    (setq *GUI-TICK* (append *GUI-TICK* (list (cons "cpdg" "0"))))
+  en
+)
+
+(defun gui-field-layers (lab)
+  (if (= lab "KL")
+    (cp-gui-names *LT-KL*)
+    (tb-lay-list (gui-lay-get lab))
   )
 )
 
-(defun gui-save (/ pair key val out)
-  (setq out nil)
-  (foreach pair *GUI-TICK*
-    (setq key (car pair))
-    (setq val (get_tile key))
-    (if val
-      (setq out (cons (cons key val) out))
-      (setq out (cons pair out))
-    )
-  )
-  (setq *GUI-TICK* (reverse out))
+;; A count is display only. The stored value stays the layer-name list.
+(defun gui-lay-count (lab)
+  (itoa (length (gui-field-layers lab)))
 )
 
-(defun gui-arm (/ raw)
-  (gui-save)
-  (setq raw (get_tile "lines"))
-  (if (and raw (/= raw ""))
-    (setq *GUI-PICK* (atoi raw))
-    (setq *GUI-PICK* nil)
-  )
+(defun gui-dx-text (/ dx)
+  (setq dx (vl-catch-all-apply 'gui-dong-dx nil))
+  (if (not (numberp dx)) (setq dx *CPDG-OFF*))
+  (if (numberp dx) (rtos dx 2 3) "")
 )
 
 (defun gui-lay-get (lab / pair)
@@ -3305,6 +3249,123 @@
   cur
 )
 
+;; A field pick is one transaction. Cancellation keeps the previous accepted
+;; value, and a new station/dóng pair invalidates the old calibration.
+(defun gui-field-pick (lab / got lay sel ed)
+  (cond
+    ( (member lab (list "Lý trình" "Dóng TK"))
+      (setq got (vl-catch-all-apply 'cpg-pick
+                  (list (strcat "\nChọn mẫu " lab ": ")
+                        (= lab "Lý trình"))))
+      (if (or (vl-catch-all-error-p got) (null got))
+        (progn (princ "\nHủy chọn. Giữ nguyên.") nil)
+        (progn
+          (setq lay (car got))
+          (gui-lay-put lab lay)
+          (gui-row-put lab (cadr got))
+          (setq *CPDG-OFF* nil)
+          T
+        )
+      ) )
+    ( (= lab "Bán kính")
+      (initget 6)
+      (setq got (vl-catch-all-apply 'getreal
+                  (list "\nNhập bán kính CPDG dương. Enter giữ nguyên: ")))
+      (if (or (vl-catch-all-error-p got) (not (numberp got)) (<= got 0))
+        (progn (princ "\nHủy nhập. Giữ nguyên.") nil)
+        (progn (setq *CPDG-RAD* got) T)
+      ) )
+    ( (member lab (gui-common-keys))
+      (setq sel (vl-catch-all-apply 'entsel (list (strcat "\nChọn nét cho " lab ": "))))
+      (if (or (vl-catch-all-error-p sel) (null sel))
+        (progn (princ "\nHủy chọn. Giữ nguyên.") nil)
+        (progn
+          (setq ed (entget (car sel)))
+          (setq lay (if ed (cdr (assoc 8 ed)) nil))
+          (if lay (gui-lay-put lab lay))
+          (gui-row-put lab (car sel))
+          T
+        )
+      ) )
+    ( T (princ "\nDòng không hỗ trợ. Giữ nguyên.") nil )
+  )
+)
+
+(defun gui-field-bind (lab)
+  (if (member lab (cons "Bán kính" (gui-common-keys)))
+    (gui-field-pick lab)
+    (progn (princ "\nDòng không hỗ trợ. Giữ nguyên.") nil)
+  )
+)
+
+;; Add is one transaction: candidates are local until Enter finishes the loop.
+;; An Esc raises out of the loop, so nothing from that Add is committed.
+(defun gui-lay-add-live (lab / cur sel lay done)
+  (setq cur (gui-field-layers lab) done nil)
+  (while (and (null done)
+              (not (vl-catch-all-error-p
+                     (setq sel (vl-catch-all-apply 'tb-pick
+                                 (list (strcat "\nChọn một layer " lab " (Enter để xong): ")))))))
+    (if (null sel)
+      (setq done T)
+      (progn
+        (setq lay (vl-catch-all-apply 'cp-gui-lay-of (list sel)))
+        (if (and (not (vl-catch-all-error-p lay)) lay
+                 (not (tb-lay-share (list lay) cur)))
+          (setq cur (append cur (list lay)))
+        )
+      )
+    )
+  )
+  (if done
+    (progn
+      (if cur
+        (if (= lab "KL")
+          (setq *LT-KL* cur)
+          (gui-lay-put lab (cp-gui-join cur))
+        )
+      )
+      T
+    )
+  )
+)
+
+;; A field clear removes that one value. The old value returns if the store
+;; write fails. A multi-layer count never becomes a layer name.
+(defun gui-clear-field (lab / old)
+  (if (= lab "KL")
+    (progn
+      (setq old *LT-KL* *LT-KL* nil)
+      (if (gui-snap-save)
+        T
+        (progn
+          (setq *LT-KL* old)
+          (princ "\nXóa trường KL thất bại: chưa ghi được cài đặt. Giữ nguyên.")
+          nil
+        )
+      )
+    )
+    (progn
+      (setq old (assoc lab *GUI-LAY*))
+      (setq *GUI-LAY* (vl-remove (assoc lab *GUI-LAY*) *GUI-LAY*))
+      (if (member lab (list "Lý trình" "Dóng TK"))
+        (progn
+          (setq *GUI-ROWS* (vl-remove (assoc lab *GUI-ROWS*) *GUI-ROWS*))
+          (setq *CPDG-OFF* nil)
+        )
+      )
+      (if (gui-snap-save)
+        T
+        (progn
+          (if old (setq *GUI-LAY* (append *GUI-LAY* (list old))))
+          (princ "\nXóa trường thất bại: chưa ghi được cài đặt. Giữ nguyên.")
+          nil
+        )
+      )
+    )
+  )
+)
+
 ;; gui-dong-dx is the picked dóng X minus the picked station-text X.
 ;; nil until both rows are registered.
 (defun gui-dong-dx (/ den ten sg pts sdx stx)
@@ -3317,52 +3378,29 @@
   (if (and (numberp sdx) (numberp stx)) (- sdx stx) nil)
 )
 
-(defun gui-stat (row / en ed lay txt dx kept)
+(defun gui-stat (row / lab)
+  (setq lab (car row))
   (cond
-    ( (= (car row) "Khoảng cách X")
-      (setq dx (vl-catch-all-apply 'gui-dong-dx nil))
-      (if (not (numberp dx)) (setq dx *CPDG-OFF*))
-      (setq txt (if (and (not (vl-catch-all-error-p dx)) (numberp dx))
-                  (rtos dx 2 3)
-                  "")) )
-    ( (= (car row) "Bán kính")
-      (setq txt (if (numberp *CPDG-RAD*) (rtos *CPDG-RAD* 2 3) "")) )
-    ( T
-      ;; A stored comma list is the row. One old entity must not collapse it.
-      (setq kept (and (= (car row) (tb-noi-lab))
-                      (/= (gui-lay-get (car row)) "")))
-      (if kept
-        (setq txt (gui-lay-get (car row)))
-        (progn
-          (setq en (cdr row) lay nil)
-          (if (and en (= (type en) 'ENAME))
-            (progn
-              (setq ed (entget en))
-              (setq lay (if ed (cdr (assoc 8 ed)) nil))
-            )
-          )
-          (setq txt (if (and lay (/= lay ""))
-                      (gui-lay-put (car row) lay)
-                      (gui-lay-get (car row))))
-        )
-      ) )
+    ( (= lab "Khoảng cách X") (gui-dx-text) )
+    ( (= lab "Bán kính") (if (numberp *CPDG-RAD*) (rtos *CPDG-RAD* 2 3) "") )
+    ( (= lab "KL") (gui-lay-count "KL") )
+    ( (member lab (gui-multi-keys)) (gui-lay-count lab) )
+    ( T (gui-lay-get lab) )
   )
-  txt
 )
 
 (defun gui-stat-demo (/ old)
   (setq old *GUI-LAY* *GUI-LAY* nil)
   (gui-lay-put (tb-noi-lab) "BUN")
   (gui-lay-put "K98" "CAP")
-  (if (or (/= (gui-stat (cons (tb-noi-lab) nil)) "BUN")
-          (/= (gui-stat (cons "K98" nil)) "CAP")
+  (if (or (/= (gui-stat (cons (tb-noi-lab) nil)) "1")
+          (/= (gui-stat (cons "K98" nil)) "1")
           (/= (tb-lay nil (tb-noi-lab)) "BUN")
-          (/= (tb-lay nil "K98") "CAP")
-          (= (tb-lay nil (tb-noi-lab)) (tb-lay nil "K98")))
+          (/= (tb-lay nil "K98") "CAP"))
     (princ "\ngui-stat-demo failed")
   )
-  (gui-lay-put (tb-noi-lab) "BUN,BUN2")
-  (if (/= (gui-stat (cons (tb-noi-lab) nil)) "BUN,BUN2")
+  (gui-lay-put "K98" "CAP,CAP2")
+  (if (/= (gui-stat (cons "K98" nil)) "2")
     (princ "\ngui-stat-demo failed")
   )
   (setq *GUI-LAY* old)
@@ -3372,41 +3410,72 @@
   (princ "\ngui-stat-demo failed")
 )
 
-(defun gui-actions (/ lp rp pair save act0 act2 act3 act4)
-  (setq lp (chr 40))
-  (setq rp (chr 41))
-  (setq save (strcat lp "gui-save" rp))
-  (setq act0 (strcat save lp "done_dialog 0" rp))
-  (setq act2 (strcat save lp "done_dialog 2" rp))
-  (setq act3 (strcat lp "gui-arm" rp lp "done_dialog 3" rp))
-  (setq act4 (strcat save lp "setq *GUI-PAGE* \"lt\"" rp lp "done_dialog 4" rp))
-  (foreach pair *GUI-TICK*
-    (action_tile (car pair) save)
-  )
-  (action_tile "close" act0)
-  (action_tile "scan" act2)
-  (action_tile "lines" act3)
-  (action_tile "tab_lt" act4)
+;; One literal request per callback keeps field names out of executable text.
+(defun gui-request (page field act)
+  (setq *GUI-REQ* (list page field act))
+  (done_dialog 5)
 )
 
-(defun gui-fill (/ row pair)
-  (start_list "lines" 3)
-  (foreach row *GUI-ROWS*
-    (add_list (car row))
+(defun gui-page (page)
+  (if (member page (list "station" "pld" "kl"))
+    (setq *GUI-PAGE* page)
   )
-  (end_list)
-  (start_list "stat" 3)
-  (foreach row *GUI-ROWS*
-    (add_list (gui-stat row))
-  )
-  (end_list)
-  (foreach pair *GUI-TICK*
-    (set_tile (car pair) (cdr pair))
-  )
+  (setq *GUI-REQ* nil)
+  (done_dialog 4)
+)
+
+(defun gui-tabs ()
+  (action_tile "tab_station" "(gui-page \"station\")")
+  (action_tile "tab_pld" "(gui-page \"pld\")")
+  (action_tile "tab_kl" "(gui-page \"kl\")")
+  (action_tile "clear_all" "(gui-request \"\" \"\" \"clear\")")
+  (action_tile "close" "(done_dialog 0)")
+)
+
+(defun gui-actions ()
+  (gui-tabs)
+  (action_tile "f_tunhien" "(gui-request \"pld\" \"Đường tự nhiên\" \"pick\")")
+  (action_tile "f_noinet" "(gui-request \"pld\" \"Nối nét thấp\" \"layers\")")
+  (action_tile "f_k98" "(gui-request \"pld\" \"K98\" \"layers\")")
+  (action_tile "f_legec" "(gui-request \"pld\" \"Lề GC\" \"layers\")")
+  (action_tile "f_matduong" "(gui-request \"pld\" \"Mặt đường\" \"layers\")")
+  (action_tile "op_giuak98" "(gui-request \"pld\" \"giuak98\" \"op\")")
+  (action_tile "op_bienk98" "(gui-request \"pld\" \"bienk98\" \"op\")")
+  (action_tile "op_danhcap" "(gui-request \"pld\" \"danhcap\" \"op\")")
+  (action_tile "op_cpdg" "(gui-request \"pld\" \"cpdg\" \"op\")")
+)
+
+(defun station-gui-actions ()
+  (gui-tabs)
+  (action_tile "f_lytrinh" "(gui-request \"station\" \"Lý trình\" \"pick\")")
+  (action_tile "f_dong" "(gui-request \"station\" \"Dóng TK\" \"pick\")")
+  (action_tile "f_rad" "(gui-request \"station\" \"Bán kính\" \"pick\")")
+)
+
+(defun lt-gui-actions ()
+  (gui-tabs)
+  (action_tile "f_kl" "(gui-request \"kl\" \"KL\" \"layers\")")
+  (action_tile "run" "(gui-request \"kl\" \"\" \"run\")")
+)
+
+(defun gui-fill ()
+  (set_tile "v_tunhien" (gui-lay-get "Đường tự nhiên"))
+  (set_tile "f_noinet" (gui-lay-count (tb-noi-lab)))
+  (set_tile "f_k98" (gui-lay-count "K98"))
+  (set_tile "f_legec" (gui-lay-count "Lề GC"))
+  (set_tile "f_matduong" (gui-lay-count "Mặt đường"))
+)
+
+(defun station-gui-fill ()
+  (set_tile "v_lytrinh" (gui-lay-get "Lý trình"))
+  (set_tile "v_dong" (gui-lay-get "Dóng TK"))
+  (set_tile "v_rad" (if (numberp *CPDG-RAD*) (rtos *CPDG-RAD* 2 3) ""))
+  (set_tile "v_dx" (gui-dx-text))
 )
 
 (defun gui-show (/ path id rc dlg)
   (gui-seed)
+  (gui-mig-classify)
   (setq path (gui-path))
   (if (null path)
     (progn
@@ -3421,7 +3490,10 @@
           0
         )
         (progn
-          (setq dlg (if (= *GUI-PAGE* "lt") "lt_gui" "kcs_gui"))
+          (setq dlg (cond
+                      ( (= *GUI-PAGE* "station") "station_gui" )
+                      ( (= *GUI-PAGE* "kl") "lt_gui" )
+                      ( T "kcs_gui" )))
           (if (not (new_dialog dlg id))
             (progn
               (unload_dialog id)
@@ -3429,9 +3501,10 @@
               0
             )
             (progn
-              (if (= *GUI-PAGE* "lt")
-                (progn (lt-gui-fill) (lt-gui-actions))
-                (progn (gui-fill) (gui-actions))
+              (cond
+                ( (= *GUI-PAGE* "station") (station-gui-fill) (station-gui-actions) )
+                ( (= *GUI-PAGE* "kl") (lt-gui-fill) (lt-gui-actions) )
+                ( T (gui-fill) (gui-actions) )
               )
               (setq rc (start_dialog))
               (unload_dialog id)
@@ -3458,42 +3531,80 @@
   (list (/ (+ (car a) (car b)) 2.0) (/ (+ (cadr a) (cadr b)) 2.0) 0.0)
 )
 
-(defun gui-on (key / pair)
-  (setq pair (assoc key *GUI-TICK*))
-  (and pair (= (cdr pair) "1"))
-)
-
-(defun gui-fire ()
-  (if (gui-on "giuak98") (c:GIUAK98))
-  (if (gui-on "bienk98") (c:BIENK98))
-  (if (gui-on "danhcap") (c:DANHCAP))
-  (if (gui-on "cpdg") (c:CPDG))
-)
-
-(defun gui-add (/ p1 p2 on pair err)
-  (setq on nil)
-  (foreach pair *GUI-TICK*
-    (if (= (cdr pair) "1") (setq on T))
-  )
-  (if (null on)
-    (princ "\nChưa tick đường nào. Không có gì để kẻ.")
+;; One button, one operation. The window is complete before the flags are set,
+;; so a cancelled pick cannot start a command on a half-built window.
+(defun gui-op (key / p1 p2 err)
+  (if (not (member key (list "giuak98" "bienk98" "danhcap" "cpdg")))
+    (princ "\nThao tác không hợp lệ. Không chạy lệnh.")
     (progn
-      (setq p1 (getpoint "\nGóc thứ nhất của vùng quét: "))
-      (if (null p1)
+      (setq p1 (vl-catch-all-apply 'getpoint
+                  (list "\nGóc thứ nhất của vùng quét: ")))
+      (if (or (vl-catch-all-error-p p1) (null p1))
         (princ "\nChưa chọn vùng. Không kẻ.")
         (progn
-          (setq p2 (getcorner p1 "\nGóc còn lại: "))
-          (if (null p2)
+          (setq p2 (vl-catch-all-apply 'getcorner (list p1 "\nGóc còn lại: ")))
+          (if (or (vl-catch-all-error-p p2) (null p2))
             (princ "\nChưa chọn góc thứ hai. Không kẻ.")
             (progn
               (setq *GUI-FROM* T)
               (setq *GUI-WIN* (list p1 p2))
-              (setq err (vl-catch-all-apply 'gui-fire nil))
+              (setq err (vl-catch-all-apply
+                          (cond
+                            ( (= key "giuak98") 'c:GIUAK98 )
+                            ( (= key "bienk98") 'c:BIENK98 )
+                            ( (= key "danhcap") 'c:DANHCAP )
+                            ( T 'c:CPDG ))
+                          nil))
+              (setq *GUI-FROM* nil)
+              (setq *GUI-WIN* nil)
               (if (vl-catch-all-error-p err)
                 (princ (strcat "\nQuét lỗi: " (vl-catch-all-error-message err)))
               )
-              (setq *GUI-FROM* nil)
-              (setq *GUI-WIN* nil)
+            )
+          )
+        )
+      )
+    )
+  )
+  (princ)
+)
+
+;; The layer subdialog reads one whitelisted field. Add and field-clear close
+;; it first; the caller then acts and reopens the same subdialog on the same page.
+(defun gui-lay-show (field / path id rc dlg x)
+  (setq path (gui-path))
+  (if (null path)
+    (progn
+      (princ "\nKhông thấy hoang_566.dcl. H566 dừng.")
+      0
+    )
+    (progn
+      (setq id (load_dialog path))
+      (if (or (null id) (not (numberp id)) (< id 1))
+        (progn
+          (princ "\nKhông mở được hộp thoại. H566 dừng.")
+          0
+        )
+        (progn
+          (if (not (new_dialog "layers_gui" id))
+            (progn
+              (unload_dialog id)
+              (princ "\nKhông mở được hộp thoại. H566 dừng.")
+              0
+            )
+            (progn
+              (set_tile "lay_title" (strcat "Layer: " field))
+              (start_list "layers" 3)
+              (foreach x (gui-field-layers field)
+                (add_list x)
+              )
+              (end_list)
+              (action_tile "add" "(done_dialog 1)")
+              (action_tile "clear" "(done_dialog 2)")
+              (action_tile "close" "(done_dialog 0)")
+              (setq rc (start_dialog))
+              (unload_dialog id)
+              rc
             )
           )
         )
@@ -3502,49 +3613,57 @@
   )
 )
 
-(defun gui-bind (/ sel row ed lay got)
-  (setq row (if (numberp *GUI-PICK*) (nth *GUI-PICK* *GUI-ROWS*) nil))
-  ;; Only an accepted change returns T; a refusal returns nil so the caller
-  ;; never writes a fresh snapshot for it.
-  (cond
-    ( (null row)
-      (princ "\nChưa chọn tên. Danh sách giữ nguyên.") nil )
-    ( (or (= (car row) (tb-noi-lab)) (= (car row) "K98")
-          (= (car row) "Lề GC") (= (car row) "Mặt đường"))
-      (setq got (tb-pick-lays (strcat "\nChọn một layer " (car row) " (Enter để xong): ")))
-      (if got
-        (progn
-          (gui-lay-put (car row) (cp-gui-join got))
-          (setq *GUI-ROWS* (subst (cons (car row) nil) row *GUI-ROWS*))
-          T
+(defun gui-lay-loop (req / field rc)
+  (setq field (cadr req))
+  (if (not (or (= field "KL") (member field (gui-multi-keys))))
+    (princ "\nDòng layer không hợp lệ.")
+    (progn
+      (setq rc 1)
+      (while (and rc (/= rc 0))
+        (setq rc (gui-lay-show field))
+        (cond
+          ( (= rc 1) (if (gui-lay-add-live field) (gui-snap-save)) )
+          ( (= rc 2) (gui-clear-field field) )
         )
-        (progn
-          (princ "\nChưa chọn layer. Danh sách giữ nguyên.")
-          nil
-        )
-      ) )
-    ( (= (car row) "Khoảng cách X")
-      (princ "\nDòng chỉ đọc. Khoảng cách X tự đo từ cặp mẫu.") nil )
-    ( (= (car row) "Bán kính")
-      (initget 6)
-      (setq got (getreal "\nNhập bán kính CPDG dương. Enter giữ nguyên: "))
-      (if (and (numberp got) (> got 0))
-        (progn (setq *CPDG-RAD* got) T) ) )
-    ( T
-      (setq sel (entsel (strcat "\nChọn nét cho " (car row) ": ")))
-      (if (null sel)
-        (progn
-          (princ "\nChưa chọn nét. Danh sách giữ nguyên.")
-          nil
-        )
-        (progn
-          (setq *GUI-ROWS* (subst (cons (car row) (car sel)) row *GUI-ROWS*))
-          (setq ed (entget (car sel)))
-          (setq lay (if ed (cdr (assoc 8 ed)) nil))
-          (if lay (gui-lay-put (car row) lay))
-          T
-        )
-      ) )
+      )
+    )
+  )
+  (if (member (car req) (list "station" "pld" "kl"))
+    (setq *GUI-PAGE* (car req))
+  )
+)
+
+;; Main Clear all is an input operation: no command, entity or file edge.
+(defun gui-clear-all (/ old page)
+  (setq old (list *GUI-LAY* *GUI-ROWS* *CPDG-RAD* *CPDG-OFF* *LT-KL*
+                  *LT-TEXT* *LT-DONG* *LT-RAD* *LT-TEXT-SAMPLE* *LT-DONG-SAMPLE*
+                  *GUI-PICK* *GUI-REQ* *GUI-FROM* *GUI-WIN* *GUI-TICK* *LT-PICK*
+                  *H566-MIG* *H566-GUI-VER*))
+  (setq page *GUI-PAGE*)
+  (setq *GUI-LAY* nil *GUI-ROWS* nil *CPDG-RAD* nil *CPDG-OFF* nil
+        *LT-KL* nil *LT-TEXT* nil *LT-DONG* nil *LT-RAD* nil
+        *LT-TEXT-SAMPLE* nil *LT-DONG-SAMPLE* nil
+        *GUI-PICK* nil *GUI-REQ* nil *GUI-FROM* nil *GUI-WIN* nil
+        *GUI-TICK* nil *LT-PICK* nil *H566-MIG* nil *H566-GUI-VER* 1)
+  (if (not (member page (list "station" "pld" "kl")))
+    (setq page "station")
+  )
+  (setq *GUI-PAGE* page)
+  (if (gui-snap-save)
+    T
+    (progn
+      (setq *GUI-LAY* (nth 0 old) *GUI-ROWS* (nth 1 old)
+            *CPDG-RAD* (nth 2 old) *CPDG-OFF* (nth 3 old)
+            *LT-KL* (nth 4 old) *LT-TEXT* (nth 5 old)
+            *LT-DONG* (nth 6 old) *LT-RAD* (nth 7 old)
+            *LT-TEXT-SAMPLE* (nth 8 old) *LT-DONG-SAMPLE* (nth 9 old)
+            *GUI-PICK* (nth 10 old) *GUI-REQ* (nth 11 old)
+            *GUI-FROM* (nth 12 old) *GUI-WIN* (nth 13 old)
+            *GUI-TICK* (nth 14 old) *LT-PICK* (nth 15 old)
+            *H566-MIG* (nth 16 old) *H566-GUI-VER* (nth 17 old))
+      (princ "\nXóa tất cả thất bại: chưa ghi được cài đặt. Đã giữ nguyên giá trị.")
+      nil
+    )
   )
 )
 
@@ -3595,51 +3714,148 @@
   )
 )
 
-;; gui-snap-save stores only the safe GUI fields. A field that is not safe is
-;; left out, so a bad in-memory value can never become a stored instruction.
-(defun gui-snap-save (/ out key val res)
-  (setq out nil)
-  (foreach key (list "Đường tự nhiên" (tb-noi-lab) "K98" "Lề GC" "Mặt đường" "Dóng TK" "Lý trình")
-    (setq val (gui-snap-lay (gui-lay-get key)))
-    (if val (setq out (append out (list (list key val)))))
-  )
-  (foreach key (list "giuak98" "bienk98" "danhcap" "cpdg")
-    (setq val (cdr (assoc key *GUI-TICK*)))
-    (if (member val (list "0" "1"))
-      (setq out (append out (list (list key val))))
-    )
-  )
-  (if (and (numberp *CPDG-RAD*) (> *CPDG-RAD* 0))
-    (setq out (append out (list (list "cpg-rad" *CPDG-RAD*))))
-  )
-  ;; The X calibration is a scalar, never an ENAME. Without live samples the
-  ;; loaded value is kept, so a dialog return cannot erase it.
-  (setq val (vl-catch-all-apply 'gui-dong-dx nil))
-  (if (not (numberp val)) (setq val *CPDG-OFF*))
-  (if (numberp val) (setq out (append out (list (list "cpg-off" val)))))
-  (if (and (numberp *LT-RAD*) (> *LT-RAD* 0))
-    (setq out (append out (list (list "lt-rad" *LT-RAD*))))
-  )
-  (if (gui-snap-lt-ok *LT-TEXT* T)
-    (setq out (append out (list (list "lt-text" *LT-TEXT*))))
-  )
-  (if (gui-snap-lt-ok *LT-DONG* T)
-    (setq out (append out (list (list "lt-dong" *LT-DONG*))))
-  )
-  (if (gui-snap-lt-ok *LT-KL* nil)
-    (setq out (append out (list (list "lt-kl" *LT-KL*))))
-  )
-  (if (member *GUI-PAGE* (list "pld" "lt"))
-    (setq out (append out (list (list "page" *GUI-PAGE*))))
-  )
-  (setq res (vl-catch-all-apply 'setenv
-              (list "H566_GUI_SETTINGS_V1" (vl-prin1-to-string out))))
-  (if (or (vl-catch-all-error-p res) (null res))
-    (princ "\nKhông lưu được cài đặt GUI vào H566_GUI_SETTINGS_V1.")
+;; gui-mig-classify normalizes the one old store without prompting. It sets the
+;; session-ready marker; a conflict keeps both complete candidate sets in
+;; *H566-MIG* until the user chooses in the product.
+(defun gui-mig-classify (/ t1 d1 r1 t2 d2 r2 same)
+  (if (null *H566-GUI-VER*)
+    (progn
+      (setq t1 (tb-lay-list (gui-lay-get "Lý trình")))
+      (setq d1 (tb-lay-list (gui-lay-get "Dóng TK")))
+      (setq t2 (cp-gui-names *LT-TEXT*))
+      (setq d2 (cp-gui-names *LT-DONG*))
+      (setq r1 (if (and (numberp *CPDG-RAD*) (> *CPDG-RAD* 0)) *CPDG-RAD* nil))
+      (setq r2 (if (and (numberp *LT-RAD*) (> *LT-RAD* 0)) *LT-RAD* nil))
+      (if (/= (length t1) 1) (setq t1 nil))
+      (if (/= (length d1) 1) (setq d1 nil))
+      (if (/= (length t2) 1) (setq t2 nil))
+      (if (/= (length d2) 1) (setq d2 nil))
+      (setq same
+        (and
+          (or (null t1) (null t2) (= (strcase (car t1)) (strcase (car t2))))
+          (or (null d1) (null d2) (= (strcase (car d1)) (strcase (car d2))))
+          (or (null r1) (null r2) (equal r1 r2))))
+      (if same
+        (progn
+          (if (null t1) (setq t1 t2))
+          (if (null d1) (setq d1 d2))
+          (if (null r1) (setq r1 r2))
+          (setq *GUI-LAY* (vl-remove (assoc "Lý trình" *GUI-LAY*) *GUI-LAY*))
+          (setq *GUI-LAY* (vl-remove (assoc "Dóng TK" *GUI-LAY*) *GUI-LAY*))
+          (if t1 (gui-lay-put "Lý trình" (car t1)))
+          (if d1 (gui-lay-put "Dóng TK" (car d1)))
+          (setq *CPDG-RAD* r1)
+          (setq *LT-TEXT* t1 *LT-DONG* d1 *LT-RAD* r1)
+          (setq *H566-MIG* nil))
+        (setq *H566-MIG* (list t1 d1 r1 t2 d2 r2))
+      )
+      (setq *H566-GUI-VER* 1))
   )
 )
 
-;; gui-snap-ok accepts only the named keys with their allowed shapes.
+(defun gui-mig-text (i / m)
+  (setq m *H566-MIG*)
+  (if m
+    (strcat "Ly trinh: " (if (nth i m) (car (nth i m)) "(trong)")
+            " / Dong TK: "
+            (if (nth (1+ i) m) (car (nth (1+ i) m)) "(trong)")
+            " / Ban kinh: "
+            (if (nth (+ i 2) m) (rtos (nth (+ i 2) m) 2 3) "(trong)"))
+  )
+)
+
+;; Apply the explicit choice; the store is written by the caller on success.
+(defun gui-mig-apply (side / m)
+  (setq m *H566-MIG*)
+  (if m
+    (progn
+      (if (= side "pld")
+        (progn
+          (setq *GUI-LAY* (vl-remove (assoc "Lý trình" *GUI-LAY*) *GUI-LAY*))
+          (setq *GUI-LAY* (vl-remove (assoc "Dóng TK" *GUI-LAY*) *GUI-LAY*))
+          (if (nth 0 m) (gui-lay-put "Lý trình" (car (nth 0 m))))
+          (if (nth 1 m) (gui-lay-put "Dóng TK" (car (nth 1 m))))
+          (setq *CPDG-RAD* (nth 2 m)))
+        (progn
+          (setq *GUI-LAY* (vl-remove (assoc "Lý trình" *GUI-LAY*) *GUI-LAY*))
+          (setq *GUI-LAY* (vl-remove (assoc "Dóng TK" *GUI-LAY*) *GUI-LAY*))
+          (if (nth 3 m) (gui-lay-put "Lý trình" (car (nth 3 m))))
+          (if (nth 4 m) (gui-lay-put "Dóng TK" (car (nth 4 m))))
+          (setq *CPDG-RAD* (nth 5 m))
+          ;; A remembered offset belongs only to the pair it was measured on.
+          (if (or (not (equal (nth 3 m) (nth 0 m)))
+                  (not (equal (nth 4 m) (nth 1 m))))
+            (setq *CPDG-OFF* nil))))
+      (setq *LT-TEXT* (tb-lay-list (gui-lay-get "Lý trình")))
+      (setq *LT-DONG* (tb-lay-list (gui-lay-get "Dóng TK")))
+      (setq *LT-RAD* *CPDG-RAD*)
+      (setq *H566-MIG* nil)
+      (setq *H566-GUI-VER* 1)
+      T)
+  )
+)
+
+(defun gui-conflict-show (/ path id rc)
+  (setq path (gui-path))
+  (if (null path)
+    0
+    (progn
+      (setq id (load_dialog path))
+      (if (or (null id) (not (numberp id)) (< id 1))
+        0
+        (progn
+          (if (not (new_dialog "common_conflict" id))
+            (progn (unload_dialog id) 0)
+            (progn
+              (set_tile "c_pld" (strcat "PLD: " (gui-mig-text 0)))
+              (set_tile "c_lt" (strcat "Ly trinh cu: " (gui-mig-text 3)))
+              (action_tile "use_pld" "(done_dialog 1)")
+              (action_tile "use_lt" "(done_dialog 2)")
+              (action_tile "cancel" "(done_dialog 0)")
+              (setq rc (start_dialog))
+              (unload_dialog id)
+              rc))))
+    )
+  )
+)
+
+;; gui-snap-save writes one canonical snapshot with explicit nil for cleared
+;; fields. T only follows a successful native store write.
+(defun gui-snap-save (/ out key val res)
+  (gui-mig-classify)
+  (if *H566-MIG*
+    (progn
+      (princ "\nCó lựa chọn lý trình cũ chưa giải quyết. Chưa ghi đè H566_GUI_SETTINGS_V1.")
+      nil
+    )
+    (progn
+      (setq out (list (list "h566-ver" 1)))
+      (foreach key (gui-common-keys)
+        (setq val (gui-snap-lay (gui-lay-get key)))
+        (setq out (append out (list (list key (if val val nil)))))
+      )
+      (setq out (append out (list (list "cpg-rad"
+        (if (and (numberp *CPDG-RAD*) (> *CPDG-RAD* 0)) *CPDG-RAD* nil)))))
+      ;; The X calibration is a scalar, never an ENAME.
+      (setq val (vl-catch-all-apply 'gui-dong-dx nil))
+      (if (not (numberp val)) (setq val *CPDG-OFF*))
+      (setq out (append out (list (list "cpg-off" (if (numberp val) val nil)))))
+      (setq out (append out (list (list "lt-kl"
+        (if (gui-snap-lt-ok *LT-KL* nil) *LT-KL* nil)))))
+      (setq out (append out (list (list "page" *GUI-PAGE*))))
+      (setq res (vl-catch-all-apply 'setenv
+                  (list "H566_GUI_SETTINGS_V1" (vl-prin1-to-string out))))
+      (if (or (vl-catch-all-error-p res) (null res))
+        (progn
+          (princ "\nKhông lưu được cài đặt GUI vào H566_GUI_SETTINGS_V1.")
+          nil)
+        T)
+    )
+  )
+)
+
+;; gui-snap-ok accepts only the named keys with their allowed shapes. nil is the
+;; canonical cleared value; a present invalid value rejects the whole snapshot.
 (defun gui-snap-ok (res / e key val ok seen)
   (setq ok (and (listp res) res) seen nil)
   (foreach e (if ok res nil)
@@ -3652,21 +3868,33 @@
           (setq key (car e) val (cadr e))
           (setq seen (cons key seen))
           (cond
+            ( (= key "h566-ver")
+              (if (not (equal val 1)) (setq ok nil)) )
+            ( (member key (list "Lý trình" "Dóng TK"))
+              (if (and (not (null val))
+                       (not (and (= (type val) 'STR)
+                                 (= (length (tb-lay-list val)) 1))))
+                (setq ok nil)) )
             ( (member key (list "Đường tự nhiên" (tb-noi-lab) "K98" "Lề GC"
-                                "Mặt đường" "Dóng TK" "Lý trình"))
-              (if (not (gui-snap-lay val)) (setq ok nil)) )
+                                "Mặt đường"))
+              (if (and (not (null val)) (not (gui-snap-lay val)))
+                (setq ok nil)) )
             ( (member key (list "giuak98" "bienk98" "danhcap" "cpdg"))
               (if (not (member val (list "0" "1"))) (setq ok nil)) )
             ( (member key (list "cpg-rad" "lt-rad"))
-              (if (not (and (numberp val) (> val 0))) (setq ok nil)) )
+              (if (and (not (null val))
+                       (not (and (numberp val) (> val 0))))
+                (setq ok nil)) )
             ( (= key "cpg-off")
-              (if (not (numberp val)) (setq ok nil)) )
+              (if (and (not (null val)) (not (numberp val))) (setq ok nil)) )
             ( (member key (list "lt-text" "lt-dong"))
               (if (not (gui-snap-lt-ok val T)) (setq ok nil)) )
             ( (= key "lt-kl")
               (if (not (gui-snap-lt-ok val nil)) (setq ok nil)) )
             ( (= key "page")
-              (if (not (member val (list "pld" "lt"))) (setq ok nil)) )
+              (if (not (or (null val)
+                           (member val (list "station" "pld" "kl" "lt"))))
+                (setq ok nil)) )
             ( T (setq ok nil) )
           )
         )
@@ -3677,8 +3905,9 @@
 )
 
 ;; gui-snap-load reads the stored text as data and replaces only safe globals.
-;; getenv, read, and validation are all guarded: a hostile value changes nothing.
-(defun gui-snap-load (/ raw res ok e key val lay tick)
+;; A canonical snapshot assigns every owned field, including nil. A legacy one
+;; is classified without prompting; a conflict waits for an explicit choice.
+(defun gui-snap-load (/ raw res ok e key val lay ver)
   (setq raw (vl-catch-all-apply 'getenv (list "H566_GUI_SETTINGS_V1")))
   (if (and (not (vl-catch-all-error-p raw)) (= (type raw) 'STR) (/= raw ""))
     (progn
@@ -3688,15 +3917,13 @@
                  (vl-catch-all-apply 'gui-snap-ok (list res))))
       (if (and (not (vl-catch-all-error-p ok)) ok)
         (progn
-          (setq lay nil tick nil)
+          (setq lay nil ver nil)
           (foreach e res
             (setq key (car e) val (cadr e))
             (cond
-              ( (member key (list "Đường tự nhiên" (tb-noi-lab) "K98" "Lề GC"
-                                  "Mặt đường" "Dóng TK" "Lý trình"))
+              ( (= key "h566-ver") (setq ver val) )
+              ( (member key (gui-common-keys))
                 (setq lay (append lay (list (cons key (gui-snap-lay val))))) )
-              ( (member key (list "giuak98" "bienk98" "danhcap" "cpdg"))
-                (setq tick (append tick (list (cons key val)))) )
               ( (= key "cpg-rad") (setq *CPDG-RAD* val) )
               ( (= key "cpg-off") (setq *CPDG-OFF* val) )
               ( (= key "lt-rad") (setq *LT-RAD* val) )
@@ -3706,8 +3933,26 @@
               ( (= key "page") (setq *GUI-PAGE* val) )
             )
           )
-          (if lay (setq *GUI-LAY* lay))
-          (if tick (setq *GUI-TICK* tick))
+          (setq *GUI-LAY* lay)
+          (setq *GUI-ROWS* nil)
+          (setq *GUI-PICK* nil *GUI-TICK* nil *LT-PICK* nil)
+          (if (= ver 1)
+            (progn
+              (setq *LT-TEXT* (tb-lay-list (gui-lay-get "Lý trình")))
+              (if (/= (length *LT-TEXT*) 1) (setq *LT-TEXT* nil))
+              (setq *LT-DONG* (tb-lay-list (gui-lay-get "Dóng TK")))
+              (if (/= (length *LT-DONG*) 1) (setq *LT-DONG* nil))
+              (setq *LT-RAD* *CPDG-RAD*)
+              (if (not (member *GUI-PAGE* (list "station" "pld" "kl")))
+                (setq *GUI-PAGE* "station"))
+              (setq *H566-MIG* nil)
+              (setq *H566-GUI-VER* 1))
+            (progn
+              (if (= *GUI-PAGE* "lt") (setq *GUI-PAGE* "kl"))
+              (if (not (member *GUI-PAGE* (list "station" "pld" "kl")))
+                (setq *GUI-PAGE* "station"))
+              (gui-mig-classify))
+          )
         )
       )
     )
@@ -3852,14 +4097,16 @@
   )
 )
 
-;; The Ly Trinh page keeps its own registrations. It never touches *GUI-ROWS*
-;; or the CPDG stores. A text or dong value is exactly one layer.
+;; The Tinh KL page stores only its own KL list. Lý trình, Dóng TK and Bán
+;; kính come from the one canonical common selection. *LT-* values are derived
+;; compatibility aliases for legacy callers, never a second editable source.
 (defun lt-gui-seed ()
-  (setq *LT-TEXT* (cp-gui-names *LT-TEXT*))
-  (setq *LT-DONG* (cp-gui-names *LT-DONG*))
-  (if (and *LT-TEXT* (/= (length *LT-TEXT*) 1)) (setq *LT-TEXT* nil))
-  (if (and *LT-DONG* (/= (length *LT-DONG*) 1)) (setq *LT-DONG* nil))
   (setq *LT-KL* (cp-gui-names *LT-KL*))
+  (setq *LT-TEXT* (tb-lay-list (gui-lay-get "Lý trình")))
+  (if (/= (length *LT-TEXT*) 1) (setq *LT-TEXT* nil))
+  (setq *LT-DONG* (tb-lay-list (gui-lay-get "Dóng TK")))
+  (if (/= (length *LT-DONG*) 1) (setq *LT-DONG* nil))
+  (setq *LT-RAD* *CPDG-RAD*)
   (setq *LT-PICK* nil)
 )
 
@@ -3867,123 +4114,54 @@
   (list "Lý trình" "Dóng TK" "Khoảng cách X" "KL" "Bán kính")
 )
 
-(defun lt-gui-stat (lab / off)
+(defun lt-gui-stat (lab)
   (cond
-    ( (= lab "Lý trình") (cp-gui-join *LT-TEXT*) )
-    ( (= lab "Dóng TK") (cp-gui-join *LT-DONG*) )
-    ( (= lab "Khoảng cách X")
-      (if (numberp (setq off (cpg-offset *LT-TEXT-SAMPLE* *LT-DONG-SAMPLE*)))
-        (rtos off 2 3)
-        "" ) )
-    ( (= lab "KL") (cp-gui-join *LT-KL*) )
-    ( (= lab "Bán kính") (if (numberp *LT-RAD*) (rtos *LT-RAD* 2 3) "") )
+    ( (= lab "Lý trình") (gui-lay-get "Lý trình") )
+    ( (= lab "Dóng TK") (gui-lay-get "Dóng TK") )
+    ( (= lab "Khoảng cách X") (gui-dx-text) )
+    ( (= lab "KL") (gui-lay-count "KL") )
+    ( (= lab "Bán kính") (if (numberp *CPDG-RAD*) (rtos *CPDG-RAD* 2 3) "") )
     ( T "" )
   )
 )
 
-(defun lt-gui-fill (/ lab)
-  (start_list "lines" 3)
-  (foreach lab (lt-gui-rows)
-    (add_list lab)
-  )
-  (end_list)
-  (start_list "stat" 3)
-  (foreach lab (lt-gui-rows)
-    (add_list (lt-gui-stat lab))
-  )
-  (end_list)
+(defun lt-gui-fill ()
+  (set_tile "f_kl" (gui-lay-count "KL"))
 )
 
-(defun lt-gui-arm (/ raw)
-  (setq raw (get_tile "lines"))
-  (setq *LT-PICK* (if (and raw (/= raw "")) (atoi raw) nil))
-)
-
-(defun lt-gui-actions (/ lp rp act0 act2 act3 act4)
-  (setq lp (chr 40))
-  (setq rp (chr 41))
-  (setq act0 (strcat lp "done_dialog 0" rp))
-  (setq act2 (strcat lp "done_dialog 2" rp))
-  (setq act3 (strcat lp "lt-gui-arm" rp lp "done_dialog 3" rp))
-  (setq act4 (strcat lp "setq *GUI-PAGE* \"pld\"" rp lp "done_dialog 4" rp))
-  (action_tile "close" act0)
-  (action_tile "run" act2)
-  (action_tile "tab_pld" act4)
-  (action_tile "lines" act3)
-)
-
-;; Double-click registers one row. KL loops until Enter; a refused pick keeps
-;; looping, and a repeated layer name is not appended.
-(defun lt-gui-bind (/ lab got lay sel)
-  (setq lab (if (numberp *LT-PICK*) (nth *LT-PICK* (lt-gui-rows)) nil))
-  ;; T only when a registration changed; Enter, cancel and a refused pick
-  ;; return nil and therefore never write a fresh snapshot.
+;; Tính reads the same common layers, radius and validated X as the geometry
+;; scans. The numerical exporter, cpg-export, is unchanged.
+(defun lt-gui-run (/ p1 p2 box off tlay dlay klays)
+  (setq tlay (tb-lay-list (gui-lay-get "Lý trình")))
+  (setq dlay (tb-lay-list (gui-lay-get "Dóng TK")))
+  (setq klays (cp-gui-names *LT-KL*))
+  (setq off (vl-catch-all-apply 'cpg-off nil))
   (cond
-    ( (not (member lab (list "Lý trình" "Dóng TK" "Khoảng cách X" "KL" "Bán kính")))
-      (princ "\nChưa chọn tên. Danh sách giữ nguyên.") nil )
-    ( (= lab "Lý trình")
-      (setq got (cpg-pick "\nChọn chữ lý trình mẫu, cùng mặt cắt với dóng TK mẫu: " T))
-      (if got
-        (progn
-          (setq *LT-TEXT* (list (car got)) *LT-TEXT-SAMPLE* (cadr got))
-          T
-        )
-      ) )
-    ( (= lab "Dóng TK")
-      (setq got (cpg-pick "\nChọn dóng TK mẫu, cùng mặt cắt với chữ lý trình mẫu: " nil))
-      (if got
-        (progn
-          (setq *LT-DONG* (list (car got)) *LT-DONG-SAMPLE* (cadr got))
-          T
-        )
-      ) )
-    ( (= lab "Khoảng cách X")
-      (princ "\nDòng chỉ đọc. Khoảng cách X tự đo từ cặp mẫu.") nil )
-    ( (= lab "Bán kính")
-      (initget 6)
-      (setq got (getreal "\nNhập bán kính dương. Enter giữ nguyên: "))
-      (if (and (numberp got) (> got 0))
-        (progn (setq *LT-RAD* got) T) ) )
-    ( T
-      (setq got nil)
-      (while (setq sel (tb-pick "\nChọn một layer KL (Enter để xong): "))
-        (setq lay (cp-gui-lay-of sel))
-        (if (and lay (not (member lay got)))
-          (setq got (append got (list lay)))
-        )
-      )
-      (if got
-        (progn (setq *LT-KL* got) T) ) )
-  )
-)
-
-;; Tính selects station anchors by zone; the radius limits KL around their centres.
-(defun lt-gui-run (/ p1 p2 box off)
-  (cond
-    ( (null *LT-TEXT*)
+    ( (null tlay)
       (princ "\nChưa chọn layer chữ lý trình. Tính dừng, không ghi file.") )
-    ( (null *LT-DONG*)
+    ( (null dlay)
       (princ "\nChưa chọn layer dóng. Tính dừng, không ghi file.") )
-    ( (null *LT-KL*)
+    ( (null klays)
       (princ "\nChưa chọn layer KL. Tính dừng, không ghi file.") )
-    ( (not (numberp (setq off (cpg-offset *LT-TEXT-SAMPLE* *LT-DONG-SAMPLE*))))
-      (princ "\nChọn lại chữ lý trình và dóng TK mẫu cùng mặt cắt. Tính dừng, không ghi file.") )
+    ( (or (vl-catch-all-error-p off) (not (numberp off)))
+      (princ "\nChưa xác nhận được khoảng cách X từ cặp mẫu hiện tại. Tính dừng, không ghi file.") )
     ( T
       (princ (strcat "\nKhoảng cách X giữa chữ và dóng đã chọn: " (rtos off 2 3)))
-      (setq p1 (getpoint "\nGóc thứ nhất của vùng quét: "))
+      (setq p1 (vl-catch-all-apply 'getpoint
+                  (list "\nGóc thứ nhất của vùng quét: ")))
       (cond
-        ( (null p1)
+        ( (or (vl-catch-all-error-p p1) (null p1))
           (princ "\nChưa chọn vùng. Tính dừng, không ghi file.") )
         ( T
-          (setq p2 (getcorner p1 "\nGóc còn lại: "))
-          (if (null p2)
+          (setq p2 (vl-catch-all-apply 'getcorner (list p1 "\nGóc còn lại: ")))
+          (if (or (vl-catch-all-error-p p2) (null p2))
             (princ "\nChưa chọn góc thứ hai. Tính dừng, không ghi file.")
             (progn
               (setq p1 (trans p1 1 0) p2 (trans p2 1 0))
               (setq box
                 (list (list (min (car p1) (car p2)) (min (cadr p1) (cadr p2)))
                       (list (max (car p1) (car p2)) (max (cadr p1) (cadr p2)))))
-              (cpg-export *LT-TEXT* *LT-DONG* *LT-KL* box *LT-RAD* off)
+              (cpg-export tlay dlay klays box *CPDG-RAD* off)
             )
           ) )
       ) )
@@ -3991,25 +4169,47 @@
   (princ)
 )
 
-(defun c:H566 (/ rc)
+(defun c:H566 (/ rc req)
   (gui-seed)
   (lt-gui-seed)
-  (if (not (member *GUI-PAGE* (list "pld" "lt")))
-    (setq *GUI-PAGE* "pld")
+  (gui-mig-classify)
+  ;; An unresolved legacy conflict is resolved here or this attempt closes.
+  ;; Cancelling loses neither candidate set and writes nothing.
+  (if *H566-MIG*
+    (progn
+      (setq rc (gui-conflict-show))
+      (cond
+        ( (= rc 1) (gui-mig-apply "pld") (gui-snap-save) )
+        ( (= rc 2) (gui-mig-apply "lt") (gui-snap-save) )
+        ( T (setq rc 0) )
+      )
+    )
   )
-  (princ "\nNhấp đúp tên bên trái để đăng ký nét. Thêm quét kẻ các đường đang tick trong vùng vừa chọn.")
+  (if (not (member *GUI-PAGE* (list "station" "pld" "kl")))
+    (setq *GUI-PAGE* "station")
+  )
+  (princ "\nBa trang Ly trinh / Ve hinh / Tinh KL dùng chung lý trình, dóng TK, bán kính và khoảng cách X.")
   (setq rc 1)
   (while (and rc (/= rc 0))
     (setq rc (gui-show))
-    ;; Persist the dialog state before a scan, a registration, or a page switch
-    ;; can throw. A refused registration adds no second write.
-    (gui-snap-save)
     (cond
-      ((= rc 2) (if (= *GUI-PAGE* "lt") (lt-gui-run) (gui-add)))
-      ((= rc 3)
-        (if (= *GUI-PAGE* "lt")
-          (if (lt-gui-bind) (gui-snap-save))
-          (if (gui-bind) (gui-snap-save))
+      ;; Close and an accepted page change persist; opening or a refused
+      ;; registration does not.
+      ( (= rc 0) (gui-snap-save) )
+      ( (= rc 4) (gui-snap-save) )
+      ( (= rc 5)
+        (setq req *GUI-REQ* *GUI-REQ* nil)
+        (if (and req (listp req) (= (length req) 3))
+          (cond
+            ( (= (caddr req) "pick")
+              (if (gui-field-bind (cadr req)) (gui-snap-save)) )
+            ( (= (caddr req) "layers") (gui-lay-loop req) )
+            ( (= (caddr req) "clear") (gui-clear-all) )
+            ;; Save accepted inputs before an operation can throw.
+            ( (= (caddr req) "op") (gui-snap-save) (gui-op (cadr req)) )
+            ( (= (caddr req) "run") (gui-snap-save) (lt-gui-run) )
+            ( T (princ "\nYêu cầu không hợp lệ. Bỏ qua.") )
+          )
         )
       )
     )

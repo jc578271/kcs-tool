@@ -68,8 +68,14 @@ cp-under-p cp-lay-segs cp-st-cens cp-cens-box cp-k98-class cp-k98-buckets cp-k98
 cp-xy cp-flat cp-clip cp-item-box cp-union-flat cp-zoom-box cp-zoom-pt cp-zoom-back
 cp-cmd cp-view-get cp-view-put
 bc-tail-first bc-count bc-retag tb-drop cp-stage cp-bo-try cp-undo-close
-lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-bind lt-gui-run c:CPDGX c:H566
-gui-seed gui-stat gui-stat-demo gui-bind gui-dong-dx gui-src gui-fill tb-noi-lab
+lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-run c:CPDGX c:H566
+lt-gui-actions lt-gui-fill
+gui-seed gui-stat gui-stat-demo gui-dong-dx gui-src gui-fill tb-noi-lab
+gui-common-keys gui-multi-keys gui-row-put gui-field-layers gui-lay-count
+gui-dx-text gui-field-pick gui-field-bind gui-lay-add-live gui-clear-field
+gui-request gui-page gui-tabs gui-actions station-gui-actions station-gui-fill
+gui-lay-show gui-lay-loop gui-clear-all gui-op gui-show
+gui-mig-classify gui-mig-apply gui-mig-text gui-conflict-show
 gui-snap-lay gui-snap-lt-ok gui-snap-save gui-snap-ok gui-snap-load gui-snap-once
 gui-lay-get gui-lay-put gui-lay-add tb-lay tb-lay-list tb-lay-share tb-lay-wild
 tb-pick-lays cp-gui-names cp-gui-join
@@ -186,6 +192,11 @@ def drawing_host(drawing, store=None):
         trans_fail=False,
         store_writes=[],
         store_raises=[],
+        dialog_id=0,
+        dialog_names=[],
+        tile_actions={},
+        scripts=[],
+        done=None,
     )
     # One store can be shared by two hosts to model a real AutoCAD restart.
     store = {} if store is None else store
@@ -216,6 +227,13 @@ def drawing_host(drawing, store=None):
         assert answers, f"unexpected {kind} prompt: {args}"
         return answers.pop(0)
 
+    def answer_call(kind, args):
+        # A queued exception models a native prompt cancelled with Esc.
+        value = answer(kind, args)
+        if isinstance(value, BaseException):
+            raise value
+        return value
+
     def getreal(*args):
         # Stub only, not native AutoCAD: native initget 6 re-prompts on zero or
         # negative. This returns the queued value or raises a queued exception.
@@ -233,6 +251,43 @@ def drawing_host(drawing, store=None):
 
     def end_list():
         active_list[0] = None
+
+    def action_tile(key, code):
+        out.tile_actions[key] = code
+        return None
+
+    def get_tile(key):
+        return out.tiles.get(key, "")
+
+    def load_dialog(path):
+        out.dialog_id += 1
+        return out.dialog_id
+
+    def unload_dialog(dlg):
+        return True
+
+    def new_dialog(name, dlg):
+        out.dialog_names.append(name)
+        out.tile_actions = {}
+        out.done = None
+        return 1
+
+    def done_dialog(rc=None):
+        out.done = 0 if rc is None else rc
+        return out.done
+
+    def start_dialog():
+        # Each queued script is one dialog session: a list of tile keys whose
+        # real registered callback text is evaluated through the bounded reader.
+        script = out.scripts.pop(0) if out.scripts else []
+        for key in script:
+            code = out.tile_actions.get(key)
+            assert code is not None, f"unregistered tile: {key}"
+            # The Lisp source escapes callback quotes; the reader takes the bare form.
+            ev.evaluate(ev.read_form(code.replace('\\"', '"')), env, helpers)
+            if out.done is not None:
+                break
+        return out.done if out.done is not None else 0
 
     def ent_box(name):
         x0, y0, x1, y1 = drawing.ents[name]["box"]
@@ -260,6 +315,8 @@ def drawing_host(drawing, store=None):
         if fn in helpers:
             # A nil argument list means no arguments, as in AutoLISP.
             return ev.invoke(fn, list(args or []), env, helpers)
+        if callable(env.get(fn)):
+            return guarded(lambda: env[fn](*(args or [])))
         raise AssertionError(f"unstubbed call: {fn}")
 
     def command(*args):
@@ -315,16 +372,26 @@ def drawing_host(drawing, store=None):
                 None if not items else (items[2] if isinstance(items, tuple) else items[2:])
             ),
             "eq": lambda a, b: a is b,
+            # AutoLISP listp is true for a dotted pair too; cons returns a tuple.
+            "listp": lambda value: value is None or isinstance(value, (list, tuple)),
             "sqrt": lambda value: value**0.5,
             "vl-remove": lambda item, items: [x for x in (items or []) if x != item],
             "vl-string-search": lambda what, text: text.find(what) if what in text else None,
             "alert": lambda *args: out.notes.extend(args),
             "wcmatch": lambda text, pattern: fnmatch.fnmatchcase(text, pattern),
-            "entsel": lambda *args: answer("picks", args),
+            "entsel": lambda *args: answer_call("picks", args),
             "start_list": start_list,
             "add_list": add_list,
             "end_list": end_list,
             "set_tile": lambda key, value: out.tiles.__setitem__(key, value),
+            "get_tile": get_tile,
+            "action_tile": action_tile,
+            "load_dialog": load_dialog,
+            "new_dialog": new_dialog,
+            "start_dialog": start_dialog,
+            "done_dialog": done_dialog,
+            "unload_dialog": unload_dialog,
+            "gui-path": lambda: "SYNTHETIC.dcl",
             "equal": lambda a, b, fuzz=None: (
                 abs(a - b) <= fuzz
                 if fuzz is not None and isinstance(a, (int, float)) and isinstance(b, (int, float))
@@ -351,11 +418,11 @@ def drawing_host(drawing, store=None):
             "atoms-family": lambda _flag: ["COMMAND-S"],
             "cp-esc": lambda: out.vars.__setitem__("CMDACTIVE", 0),
             "vl-registry-read": lambda *a: "." if "sDecimal" in a[-1] else ",",
-            "tb-pick": lambda *args: answer("picks", args),
+            "tb-pick": lambda *args: answer_call("picks", args),
             "vl-prin1-to-string": lisp_print,
             "cp-gui-lay-of": lambda sel: drawing.ents.get(sel[0], {}).get("lay") if sel else None,
-            "getpoint": lambda *args: answer("points", args),
-            "getcorner": lambda *args: answer("corners", args),
+            "getpoint": lambda *args: answer_call("points", args),
+            "getcorner": lambda *args: answer_call("corners", args),
             "initget": lambda bits, *keywords: out.initgets.append(bits),
             "getreal": getreal,
             "trans": lambda pt, src, dst: trans_point(out, pt, src, dst),
@@ -380,16 +447,23 @@ def drawing_host(drawing, store=None):
                 "*lt-text-sample*",
                 "*lt-dong-sample*",
                 "*cpdg-rad*",
+                "*cpdg-off*",
                 "*cp-in-err*",
                 "*gui-page*",
+                "*gui-lay*",
+                "*gui-rows*",
+                "*gui-tick*",
+                "*gui-pick*",
+                "*gui-req*",
+                "*gui-from*",
+                "*gui-win*",
                 "*h566-gui-loaded*",
+                "*h566-gui-ver*",
+                "*h566-mig*",
             )
         )
     )
     env["*error*"] = None
-    # AutoLISP reads an unset global as nil; the bounded evaluator needs it bound.
-    env["*cpdg-off*"] = None
-    env["*gui-rows*"] = None
 
     # The bounded evaluator copies the environment for a helper call, so a
     # global setq inside a defun would be lost. These really do mutate the
@@ -417,24 +491,31 @@ def drawing_host(drawing, store=None):
 
         return call
 
-    for name in ("gui-lay-put", "gui-lay-add", "gui-snap-load", "gui-snap-once"):
+    for name in (
+        "gui-lay-put",
+        "gui-lay-add",
+        "gui-row-put",
+        "gui-seed",
+        "lt-gui-seed",
+        "gui-request",
+        "gui-page",
+        "gui-field-pick",
+        "gui-field-bind",
+        "gui-lay-add-live",
+        "gui-clear-field",
+        "gui-clear-all",
+        "gui-op",
+        "gui-lay-loop",
+        "gui-show",
+        "lt-gui-run",
+        "gui-mig-classify",
+        "gui-mig-apply",
+        "gui-snap-save",
+        "gui-snap-load",
+        "gui-snap-once",
+    ):
         env[name] = global_defun(name)
     return helpers, env, out
-
-
-def row_index(helpers, env, label):
-    # Index from the real rows so a new status row cannot shift KL or radius.
-    return ev.invoke("lt-gui-rows", [], env, helpers).index(label)
-
-
-def pld_index(env, label):
-    # PLD rows come from gui-seed, so read the index from the live list.
-    return [row[0] for row in env["*gui-rows*"]].index(label)
-
-
-def pld_row(env, label):
-    # The status call needs the live row, including its registered entity.
-    return next(row for row in env["*gui-rows*"] if row[0] == label)
 
 
 def run_body(name, env, helpers):
@@ -622,65 +703,57 @@ def main():
     )
     assert cells == ["Km35+100.00", "35100.000", "240.000"], cells
 
-    # Radius entry is manual and independent of either station label's Y.
+    # ---- One canonical station selection feeds both consumers. ----
     helpers, env, out = drawing_host(labels)
     out.picks = [[Ename("chosen"), [100.0, 101.0]], [Ename("d"), [100.0, 0.0]]]
-    for pick in ("Lý trình", "Dóng TK"):
-        env["*lt-pick*"] = row_index(helpers, env, pick)
-        run_body("lt-gui-bind", env, helpers)
-    assert env["*lt-text-sample*"] == "chosen" and env["*lt-dong-sample*"] == "d"
-    # The radius is typed, never derived. This drawing has two station texts at
-    # nearly the same X and different Y, so a centre scan used to matter; now
-    # nothing may scan, pick, transform, or measure for Bán kính.
-    env["*lt-pick*"] = row_index(helpers, env, "Bán kính")
+    assert env["gui-field-bind"]("Lý trình") is True
+    assert env["gui-field-bind"]("Dóng TK") is True
+    assert ev.invoke("gui-lay-get", ["Lý trình"], env, helpers) == "LYTRINH"
+    assert ev.invoke("gui-lay-get", ["Dóng TK"], env, helpers) == "DONG"
+    assert ev.invoke("gui-dx-text", [], env, helpers) == "0.000"
+
+    # Bán kính is typed. It never scans, picks, transforms or measures.
     scans = []
     traced = {name: env[name] for name in ("ssget", "getpoint", "trans", "distance")}
     for name, helper in traced.items():
         env[name] = lambda *args, _n=name, _f=helper: scans.append(_n) or _f(*args)
-    no_geometry = {
-        name: helper
-        for name, helper in helpers.items()
-        if name not in ("cpg-cens", "bc-records", "cpg-offset")
-    }
     out.reals = [1700]
-    run_body("lt-gui-bind", env, no_geometry)
+    assert env["gui-field-bind"]("Bán kính") is True
     for name, helper in traced.items():
         env[name] = helper
     assert scans == [], scans
-    assert env["*lt-rad*"] == 1700, env["*lt-rad*"]
+    assert env["*cpdg-rad*"] == 1700
     assert ev.invoke("lt-gui-stat", ["Bán kính"], env, helpers) == "1700.000"
 
-    # A later positive entry replaces it; Enter, zero, negative and cancel do not.
-    out.reals = [12.5]
-    run_body("lt-gui-bind", env, helpers)
-    assert env["*lt-rad*"] == 12.5
-    assert ev.invoke("lt-gui-stat", ["Bán kính"], env, helpers) == "12.500"
-    out.reals = [None]
-    run_body("lt-gui-bind", env, helpers)
-    assert env["*lt-rad*"] == 12.5
-    out.reals = [0, -7.5]
-    for _ in range(2):
-        run_body("lt-gui-bind", env, helpers)
-        assert env["*lt-rad*"] == 12.5
+    # Enter, zero, negative and a cancelled prompt keep the accepted radius.
+    for bad in (None, 0, -7.5):
+        out.reals = [bad]
+        assert not env["gui-field-bind"]("Bán kính")
+        assert env["*cpdg-rad*"] == 1700
     out.reals = [RuntimeError("cancel")]
-    try:
-        run_body("lt-gui-bind", env, helpers)
-    except RuntimeError:
-        pass
-    else:
-        raise AssertionError("cancel must escape the radius bind")
-    assert env["*lt-rad*"] == 12.5
-    assert out.initgets and set(out.initgets) == {6}, out.initgets
+    assert not env["gui-field-bind"]("Bán kính")
+    assert env["*cpdg-rad*"] == 1700
 
-    # Tính takes its usual checks and forwards the typed radius unchanged.
+    # Quantity and geometry read the same layers, radius and validated X.
+    env["*cpdg-rad*"] = 40.0
     env["*lt-kl*"] = ["566_CPDG_TC"]
     calls = []
+    saved_export = helpers.pop("cpg-export")
     env["cpg-export"] = lambda *args: calls.append(list(args))
-    out.points = [[80.0, 90.0]]
-    out.corners = [[140.0, 110.0]]
-    run_body("lt-gui-run", env, {k: v for k, v in helpers.items() if k != "cpg-export"})
-    assert len(calls) == 1 and calls[0][4] == 12.5, calls
+    out.points = [[90.0, 0.0]]
+    out.corners = [[110.0, 400.0]]
+    env["lt-gui-run"]()
+    helpers["cpg-export"] = saved_export
     env.pop("cpg-export", None)
+    assert calls == [
+        [["LYTRINH"], ["DONG"], ["566_CPDG_TC"], [[90.0, 0.0], [110.0, 400.0]], 40.0, 0.0]
+    ], calls
+    out.lines.clear()
+    out.points = [[90.0, 0.0]]
+    out.corners = [[110.0, 400.0]]
+    env["lt-gui-run"]()
+    assert row(out.lines) == ["Km35+100.00", "35100.000", "240.000"], out.lines
+    assert ev.invoke("cpg-off", [], env, helpers) == 0.0
 
     # A centre must not borrow the Y of a closer label assigned to another dong.
     cross = Drawing()
@@ -703,8 +776,8 @@ def main():
     )
     assert cells == ["Km35+100.00", "35100.000", "240.000"], cells
 
-    # Like PLD: the sample pair selects dong 110, not the nearer wrong dong.
-    # Exercise registration, radius and export for each sign and text alignment.
+    # The common pair selects dong 110, not the nearer wrong dong, for every
+    # sign and text alignment. The quantity path receives the same choice.
     for off, text_x, box_x in ((20.0, 90.0, 100.0), (-20.0, 130.0, 120.0), (0.0, 110.0, 120.0)):
         for typ, h, v in (("TEXT", 0, 0), ("TEXT", 1, 0), ("TEXT", 0, 2), ("MTEXT", 0, 0)):
             pld = Drawing()
@@ -730,55 +803,53 @@ def main():
             )
             helpers, env, out = drawing_host(pld)
             out.picks = [[Ename("text"), [box_x, 101.0]], [Ename("right"), [110.0, 0.0]]]
-            for pick in ("Lý trình", "Dóng TK"):
-                env["*lt-pick*"] = row_index(helpers, env, pick)
-                run_body("lt-gui-bind", env, helpers)
-            samples = [env["*lt-text-sample*"], env["*lt-dong-sample*"]]
-            measured = ev.invoke("cpg-offset", samples, env, helpers)
-            assert measured == off, (typ, h, v, off, measured)
-            shown = ev.invoke("lt-gui-stat", ["Khoảng cách X"], env, helpers)
-            assert shown == f"{off:.3f}", (off, shown)
-            env["*lt-pick*"] = row_index(helpers, env, "Bán kính")
+            assert env["gui-field-bind"]("Lý trình") is True
+            assert env["gui-field-bind"]("Dóng TK") is True
+            assert ev.invoke("cpg-off", [], env, helpers) == off, (typ, h, v, off)
+            assert ev.invoke("lt-gui-stat", ["Khoảng cách X"], env, helpers) == f"{off:.3f}"
             out.reals = [4.0]
-            run_body("lt-gui-bind", env, helpers)
-            assert env["*lt-rad*"] == 4.0, (off, env["*lt-rad*"])
+            assert env["gui-field-bind"]("Bán kính") is True
+            assert env["*cpdg-rad*"] == 4.0
             env["*lt-kl*"] = ["566_CPDG_TC"]
             out.points = [[80.0, 90.0]]
             out.corners = [[140.0, 110.0]]
-            run_body("lt-gui-run", env, helpers)
+            env["lt-gui-run"]()
             assert row(out.lines) == ["Km35+0.00", "35000.000", "4.000"], (off, out.lines)
 
-            # CPDGX must pass that measured offset and leave LT untouched.
-            before = {key: value for key, value in env.items() if key.startswith("*lt-")}
+            # CPDGX keeps its explicit command-line picks and leaves the shared
+            # selection untouched.
+            before = {
+                key: value
+                for key, value in env.items()
+                if key.startswith(("*gui-", "*cpdg-", "*lt-"))
+            }
             calls = []
+            saved_export = helpers.pop("cpg-export")
             env["cpg-export"] = lambda *args: calls.append(list(args))
             out.picks = [[Ename("text"), [box_x, 101.0]], [Ename("right"), [110.0, 0.0]]]
-            run_body("c:cpdgx", env, {k: v for k, v in helpers.items() if k != "cpg-export"})
+            run_body("c:cpdgx", env, helpers)
+            helpers["cpg-export"] = saved_export
+            env.pop("cpg-export", None)
             assert calls == [
                 [["LYTRINH"], ["DONG"], ["566_CPDG_LDXKC", "566_CPDG_TC"], None, None, off]
             ], calls
-            assert before == {key: value for key, value in env.items() if key.startswith("*lt-")}
+            after = {
+                key: value
+                for key, value in env.items()
+                if key.startswith(("*gui-", "*cpdg-", "*lt-"))
+            }
+            assert before == after
 
-    # The distance row is status only: a double-click asks nothing and writes nothing.
-    env["*lt-pick*"] = row_index(helpers, env, "Khoảng cách X")
+    # The distance row is status only: it asks nothing and writes nothing.
     before = {key: value for key, value in env.items() if key.startswith("*lt-")}
     out.prompts.clear()
     out.files.clear()
     out.lines.clear()
-    run_body("lt-gui-bind", env, helpers)
+    assert ev.invoke("lt-gui-stat", ["Khoảng cách X"], env, helpers) == f"{off:.3f}"
     assert not out.prompts and not out.files and not out.lines
     assert before == {key: value for key, value in env.items() if key.startswith("*lt-")}
 
-    # KL still registers its own row and leaves the radius alone.
-    env["*lt-kl*"] = None
-    env["*lt-pick*"] = row_index(helpers, env, "KL")
-    rad = env["*lt-rad*"]
-    out.picks = [[Ename("area")], None]
-    run_body("lt-gui-bind", env, helpers)
-    assert env["*lt-kl*"] == ["566_CPDG_TC"], env["*lt-kl*"]
-    assert env["*lt-rad*"] == rad
-
-    # Also exercise CPDGX against the actual exporter, not only its call arguments.
+    # Also exercise CPDGX against the actual exporter, not only its arguments.
     out.lines.clear()
     out.picks = [[Ename("text"), [120.0, 101.0]], [Ename("right"), [110.0, 0.0]]]
     run_body("c:cpdgx", env, helpers)
@@ -793,11 +864,19 @@ def main():
         ("Lý trình", "wrong"),
         ("Dóng TK", "area"),
     ):
-        env["*lt-pick*"] = row_index(helpers, env, pick)
-        before = {key: value for key, value in env.items() if key.startswith("*lt-")}
+        before = {
+            key: value
+            for key, value in env.items()
+            if key.startswith(("*gui-", "*cpdg-", "*lt-"))
+        }
         out.picks = [None if name is None else [Ename(name), [0.0, 0.0]]]
-        run_body("lt-gui-bind", env, helpers)
-        assert before == {key: value for key, value in env.items() if key.startswith("*lt-")}
+        assert not env[ "gui-field-bind"](pick)
+        after = {
+            key: value
+            for key, value in env.items()
+            if key.startswith(("*gui-", "*cpdg-", "*lt-"))
+        }
+        assert before == after
 
     # Missing/deleted calibration stops Tính before any zone or file prompt.
     for sample in ("text", "right"):
@@ -806,23 +885,22 @@ def main():
         out.prompts.clear()
         out.files.clear()
         out.lines.clear()
-        run_body("lt-gui-run", env, helpers)
+        env["lt-gui-run"]()
         assert not out.prompts and not out.files and not out.lines
-        # Bán kính needs no calibration: it asks one number and never picks a
-        # point, even on this broken pair.
-        env["*lt-pick*"] = row_index(helpers, env, "Bán kính")
+        # Bán kính needs no calibration: it asks one number and never picks.
         out.prompts.clear()
         out.reals = [31.25]
-        run_body("lt-gui-bind", env, helpers)
+        assert env["gui-field-bind"]("Bán kính") is True
         assert [kind for kind, _args in out.prompts] == ["reals"], out.prompts
-        assert env["*lt-rad*"] == 31.25
+        assert env["*cpdg-rad*"] == 31.25
         pld.ents[sample] = saved
-    env["*lt-text-sample*"] = None
+    env["*gui-rows*"] = None
+    env["*cpdg-off*"] = None
     assert ev.invoke("lt-gui-stat", ["Khoảng cách X"], env, helpers) == ""
     out.prompts.clear()
     out.files.clear()
     out.lines.clear()
-    run_body("lt-gui-run", env, helpers)
+    env["lt-gui-run"]()
     assert not out.prompts and not out.files and not out.lines
 
     # No calibrated match must never fall back to the closest arbitrary dong.
@@ -840,268 +918,235 @@ def main():
     empty = run(d, ["LYTRINH"], ["DONG"], [], window, 40.0)
     assert empty == [], empty
 
-    # A fresh session with nil *LT-* stores can still enter a radius, while
-    # Tính keeps refusing with no getpoint and no file.
+    # A fresh session can still enter the common radius; Tính refuses with no
+    # getpoint and no file until the common layers and calibration exist.
     helpers, env, out = drawing_host(Drawing())
-    env["*lt-pick*"] = row_index(helpers, env, "Bán kính")
     out.reals = [1700]
-    run_body("lt-gui-bind", env, helpers)
-    assert env["*lt-rad*"] == 1700
+    assert env["gui-field-bind"]("Bán kính") is True
+    assert env["*cpdg-rad*"] == 1700
     assert ev.invoke("lt-gui-stat", ["Bán kính"], env, helpers) == "1700.000"
     assert not out.points and not out.picks and not out.corners
     out.prompts.clear()
-    run_body("lt-gui-run", env, helpers)
+    env["lt-gui-run"]()
     assert not out.prompts and not out.files and not out.lines
 
-    # ---- PLD tab: Khoảng cách X and Bán kính are separate PLD rows. ----
-    # A fresh nil session gets the nine rows in seed order, one status row.
+    # ---- Three pages, count-only multi-layer values and a layer subdialog. ----
+    # gui-seed folds old names onto canonical keys and creates no display row.
     helpers, env, out = drawing_host(Drawing())
     env.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
-    run_body("gui-seed", env, helpers)
-    labels = [row[0] for row in env["*gui-rows*"]]
-    assert labels == [
-        "Đường tự nhiên",
-        "Nối nét thấp",
-        "K98",
-        "Lề GC",
-        "Mặt đường",
-        "Dóng TK",
-        "Khoảng cách X",
-        "Lý trình",
-        "Bán kính",
-    ], labels
-    # A second seed still keeps one K98, one status, and one radius row.
-    run_body("gui-seed", env, helpers)
-    labels = [row[0] for row in env["*gui-rows*"]]
-    assert len(labels) == 9, labels
-    assert labels.count("Khoảng cách X") == 1
-    assert labels.count("K98") == 1
-    assert labels.count("Lề GC") == 1
-    assert labels.count("Mặt đường") == 1
-    assert labels.count("Bán kính") == 1
-
-    # An old session keeps its samples, folds both role layer lists onto K98,
-    # drops both role rows and still puts Khoảng cách X right after Dóng TK.
-    helpers, env, out = drawing_host(Drawing())
-    env.update(
-        {
-            "*gui-rows*": [
-                ["Đường tự nhiên"],
-                ["Nối nét thấp"],
-                ["K98 TC"],
-                ["K98 LDXKC"],
-                ["Dóng TK", Ename("right")],
-                ["Lý trình", Ename("text")],
-                ["Khoảng cách X", Ename("area")],
-            ],
-            "*gui-lay*": [
-                ("K98 LDXKC", "L"),
-                ("K98 TC", "T,L"),
-            ],
-            "*gui-tick*": None,
-        }
-    )
-    run_body("gui-seed", env, helpers)
-    labels = [row[0] for row in env["*gui-rows*"]]
-    assert labels == [
-        "Đường tự nhiên",
-        "Nối nét thấp",
-        "Dóng TK",
-        "Khoảng cách X",
-        "Lý trình",
-        "K98",
-        "Lề GC",
-        "Mặt đường",
-        "Bán kính",
-    ], labels
-    assert labels.index("Khoảng cách X") == labels.index("Dóng TK") + 1, labels
-    loaded_rows = {row[0]: list(row) for row in env["*gui-rows*"]}
-    assert loaded_rows["Dóng TK"] == ["Dóng TK", Ename("right")]
-    assert loaded_rows["Lý trình"] == ["Lý trình", Ename("text")]
-    assert loaded_rows["Khoảng cách X"] == ["Khoảng cách X"]
+    env["gui-seed"]()
+    assert env["*gui-rows*"] is None and env["*gui-tick*"] is None
+    env["*gui-lay*"] = [("K98 LDXKC", "L"), ("K98 TC", "T,L"), ("Vết bùn", "B")]
+    env["gui-seed"]()
     assert ev.invoke("gui-lay-get", ["K98"], env, helpers) == "L,T"
-    for old in ("K98 TC", "K98 LDXKC"):
+    assert ev.invoke("gui-lay-get", ["Nối nét thấp"], env, helpers) == "B"
+    for old in ("K98 TC", "K98 LDXKC", "Vết bùn"):
         assert ev.invoke("gui-lay-get", [old], env, helpers) == "", old
-        assert not any(row[0] == old for row in env["*gui-rows*"]), old
 
-    # Register the PLD sample pair through gui-bind's real entsel clause.
-    for off, text_x, box_x in ((20.0, 90.0, 100.0), (-20.0, 130.0, 120.0), (0.0, 110.0, 120.0)):
-        for typ, h, v in (("TEXT", 0, 0), ("TEXT", 1, 0), ("TEXT", 0, 2), ("MTEXT", 0, 0)):
-            pld = Drawing()
-            pld.add(
-                "text",
-                typ,
-                "LYTRINH",
-                (box_x - 0.6, 100.0, box_x + 0.6, 102.0),
-                text="Km35+0.00",
-                text_x=box_x if h or v else text_x,
-            )
-            if h or v:
-                pld.ents["text"]["pairs"].extend([(72, h), (73, v), (11, [text_x, 101.0, 0.0])])
-            pld.add("right", "LINE", "DONG", (110.0, 0.0, 110.0, 200.0))
-            helpers, env, out = drawing_host(pld)
-            env.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
-            run_body("gui-seed", env, helpers)
-            out.picks = [[Ename("text"), [box_x, 101.0]], [Ename("right"), [110.0, 0.0]]]
-            for pick in ("Lý trình", "Dóng TK"):
-                env["*gui-pick*"] = pld_index(env, pick)
-                run_body("gui-bind", env, helpers)
-            assert env["*gui-rows*"][pld_index(env, "Dóng TK")][1] == Ename("right")
-            assert ev.invoke("gui-dong-dx", [], env, helpers) == off, (typ, h, v, off)
-            shown = ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers)
-            assert shown == f"{off:.3f}", (typ, h, v, shown)
-            for label, lay in (("Dóng TK", "DONG"), ("Lý trình", "LYTRINH")):
-                text = ev.invoke("gui-stat", [pld_row(env, label)], env, helpers)
-                assert text == lay, (label, text)
-                assert "kc=" not in text
-            # The status path never reaches a layer get or put.
-            strict = {k: v for k, v in helpers.items() if k not in ("gui-lay-get", "gui-lay-put")}
-            assert (
-                ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, strict) == f"{off:.3f}"
-            )
+    # A count is the only main value; the stored layer string never changes.
+    env["*gui-lay*"] = [
+        ("Đường tự nhiên", "HT"),
+        ("Nối nét thấp", "NOI"),
+        ("K98", "A,B"),
+        ("Lề GC", "LE"),
+        ("Mặt đường", "MD1,MD2,MD3"),
+        ("Dóng TK", "DONG"),
+        ("Lý trình", "LYTRINH"),
+    ]
+    env["*lt-kl*"] = ["KL1"]
+    env["*cpdg-off*"] = 0.6
+    out.tiles.clear()
+    run_body("gui-fill", env, helpers)
+    assert out.tiles == {
+        "v_tunhien": "HT",
+        "f_noinet": "1",
+        "f_k98": "2",
+        "f_legec": "1",
+        "f_matduong": "3",
+    }, out.tiles
+    out.tiles.clear()
+    run_body("lt-gui-fill", env, helpers)
+    assert out.tiles == {"f_kl": "1"}, out.tiles
+    out.tiles.clear()
+    run_body("station-gui-fill", env, helpers)
+    assert out.tiles == {
+        "v_lytrinh": "LYTRINH",
+        "v_dong": "DONG",
+        "v_rad": "",
+        "v_dx": "0.600",
+    }, out.tiles
+    assert ev.invoke("gui-lay-count", ["K98"], env, helpers) == "2"
+    assert ev.invoke("gui-lay-count", ["Lề GC"], env, helpers) == "1"
+    assert ev.invoke("gui-lay-count", ["KL"], env, helpers) == "1"
+    env["*lt-kl*"] = None
+    assert ev.invoke("gui-lay-count", ["KL"], env, helpers) == "0"
+    assert ev.invoke("gui-lay-get", ["Mặt đường"], env, helpers) == "MD1,MD2,MD3"
 
-    # An open polyline dóng uses the endpoint-average X, not its bbox centre.
+    # Each page projects only its own inputs; a page switch keeps every value.
+    out.dialog_names.clear()
+    for page, dlg in (("station", "station_gui"), ("pld", "kcs_gui"), ("kl", "lt_gui")):
+        env["*gui-page*"] = page
+        out.scripts = [[]]
+        assert env["gui-show"]() == 0
+    assert out.dialog_names == ["station_gui", "kcs_gui", "lt_gui"], out.dialog_names
+    env["*gui-page*"] = "station"
+    out.scripts = [["tab_pld"]]
+    assert env["gui-show"]() == 4 and env["*gui-page*"] == "pld"
+    out.scripts = [["tab_kl"]]
+    assert env["gui-show"]() == 4 and env["*gui-page*"] == "kl"
+    out.scripts = [["tab_station"]]
+    assert env["gui-show"]() == 4 and env["*gui-page*"] == "station"
+    assert ev.invoke("gui-lay-get", ["K98"], env, helpers) == "A,B"
+    assert ev.invoke("gui-lay-get", ["Lý trình"], env, helpers) == "LYTRINH"
+
+    # The real count callback opens layers_gui; Add commits on Enter, de-duplicates
+    # case-insensitively and keeps the selection order.
     live = Drawing()
-    live.add("poly", "LWPOLYLINE", "DONG", (80.0, 0.0, 1000.0, 200.0), closed=False)
-    live.ents["poly"]["pairs"].extend(
-        [(10, [80.0, 0.0]), (10, [1000.0, 100.0]), (10, [120.0, 200.0])]
-    )
-    live.add("ptext", "TEXT", "LYTRINH", (79.4, 100.0, 80.6, 102.0), text="Km35+0.00")
-    helpers, env, out = drawing_host(live)
-    env.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
-    run_body("gui-seed", env, helpers)
-    out.picks = [[Ename("ptext"), [80.0, 101.0]], [Ename("poly"), [540.0, 100.0]]]
-    for pick in ("Lý trình", "Dóng TK"):
-        env["*gui-pick*"] = pld_index(env, pick)
-        run_body("gui-bind", env, helpers)
-    assert ev.invoke("gui-dong-dx", [], env, helpers) == 20.0
-    assert ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers) == "20.000"
-
-    # No stored distance: moving the alignment changes the next shown value.
-    for i, pair in enumerate(live.ents["ptext"]["pairs"]):
-        if pair[0] == 10:
-            live.ents["ptext"]["pairs"][i] = (10, [100.0, 101.0, 0.0])
-    assert ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers) == "0.000"
-
-    # gui-fill emits the same rows, and no sample row carries a kc= suffix.
-    out.lists.clear()
-    run_body("gui-fill", env, helpers)
-    filled = out.lists["lines"]
-    status = out.lists["stat"]
-    assert filled == [row[0] for row in env["*gui-rows*"]]
-    assert status[filled.index("Khoảng cách X")] == "0.000"
-    assert status[filled.index("Dóng TK")] == "DONG"
-    assert status[filled.index("Lý trình")] == "LYTRINH"
-    assert all("kc=" not in item for item in status)
-
-    # A status double-click asks nothing and changes no registration.
-    env["*gui-pick*"] = pld_index(env, "Khoảng cách X")
-    before = {key: value for key, value in env.items() if key.startswith(("*gui-", "*lt-"))}
-    out.prompts.clear()
-    out.notes.clear()
-    run_body("gui-bind", env, helpers)
-    assert not out.prompts and not out.lines and not out.files
-    assert out.notes == ["\\nDòng chỉ đọc. Khoảng cách X tự đo từ cặp mẫu."], out.notes
-    after = {key: value for key, value in env.items() if key.startswith(("*gui-", "*lt-"))}
-    assert before == after
-
-    # The PLD Bán kính row stores only *CPDG-RAD*, never the Ly Trinh *LT-RAD*.
-    # Enter, zero, negative, and cancel leave the previous value.
-    env["*lt-rad*"] = 7.25
-    env["*gui-pick*"] = pld_index(env, "Bán kính")
-    bits = len(out.initgets)
-    out.reals = [12.5]
-    run_body("gui-bind", env, helpers)
-    assert env["*cpdg-rad*"] == 12.5 and env["*lt-rad*"] == 7.25
-    assert ev.invoke("gui-stat", [pld_row(env, "Bán kính")], env, helpers) == "12.500"
-    out.lists.clear()
-    run_body("gui-fill", env, helpers)
-    assert (
-        out.lists["lines"].index("Bán kính")
-        == out.lists["stat"].index("12.500")
-        == pld_index(env, "Bán kính")
-    )
-    run_body("gui-seed", env, helpers)
-    assert env["*cpdg-rad*"] == 12.5, "gui-seed must not clear the CPDG radius"
-    env["*gui-pick*"] = pld_index(env, "Bán kính")
-    for bad in (None, 0.0, -3.5):
-        out.reals = [bad]
-        run_body("gui-bind", env, helpers)
-        assert env["*cpdg-rad*"] == 12.5, bad
-    try:
-        out.reals = [RuntimeError("cancel")]
-        run_body("gui-bind", env, helpers)
-    except RuntimeError:
-        pass
-    assert env["*cpdg-rad*"] == 12.5
-    assert out.initgets[bits:] == [6] * 5, out.initgets[bits:]
-    assert ev.invoke("gui-stat", [pld_row(env, "Bán kính")], env, helpers) == "12.500"
-
-    # An ordinary entsel row still binds, and only that row gains the entity.
-    before = {row[0]: tuple(row) for row in env["*gui-rows*"]}
-    env["*gui-pick*"] = pld_index(env, "Đường tự nhiên")
-    out.picks = [[Ename("ptext"), [80.0, 101.0]]]
-    run_body("gui-bind", env, helpers)
-    after = {row[0]: tuple(row) for row in env["*gui-rows*"]}
-    for label in after:
-        if label != "Đường tự nhiên":
-            assert after[label] == before[label], label
-    assert after["Đường tự nhiên"] == ("Đường tự nhiên", Ename("ptext")), after["Đường tự nhiên"]
-
-    # The one K98 row takes many layers. A repeat is dropped; the row stays nil
-    # and its comma list is the status. Lines and stat keep the same index.
     live.add("ka", "LINE", "A", (0.0, 0.0, 1.0, 0.0))
     live.add("kb", "LINE", "B", (2.0, 0.0, 3.0, 0.0))
-    before = {row[0]: tuple(row) for row in env["*gui-rows*"]}
-    env["*gui-pick*"] = pld_index(env, "K98")
+    store = {}
+    helpers, env, out = drawing_host(live, store)
+    env.update({"*gui-lay*": None, "*gui-rows*": None, "*gui-page*": "pld"})
+    env["*gui-lay*"] = [("Lề GC", "LE")]
+    out.scripts = [["f_k98"], ["add"], ["close"], []]
     out.picks = [[Ename("ka")], [Ename("kb")], [Ename("ka")], None]
-    run_body("gui-bind", env, helpers)
-    after = {row[0]: tuple(row) for row in env["*gui-rows*"]}
-    for label in after:
-        if label != "K98":
-            assert after[label] == before[label], label
-    assert after["K98"] == ("K98",), after["K98"]
+    run_body("c:h566", env, helpers)
     assert ev.invoke("gui-lay-get", ["K98"], env, helpers) == "A,B"
-    assert ev.invoke("gui-stat", [pld_row(env, "K98")], env, helpers) == "A,B"
-    assert ev.invoke("kb-k98-lays", [], env, helpers) == ["A", "B"]
-    saved = env["*gui-lay*"]
-    env["*gui-lay*"] = [("Khác", "B")]
-    assert ev.invoke("kb-k98-lays", [], env, helpers) is None
-    env["*gui-lay*"] = saved
-    out.lists.clear()
-    run_body("gui-fill", env, helpers)
-    assert (
-        out.lists["lines"].index("K98") == out.lists["stat"].index("A,B") == pld_index(env, "K98")
+    assert ev.invoke("gui-lay-get", ["Lề GC"], env, helpers) == "LE"
+    assert out.dialog_names == ["kcs_gui", "layers_gui", "layers_gui", "kcs_gui"], (
+        out.dialog_names
     )
+    assert '"K98"' in store["H566_GUI_SETTINGS_V1"]
 
-    # Lề GC and Mặt đường take many layers the same way: a repeat is dropped,
-    # the row stays nil, and lines and stat keep the same index.
-    live.add("lc", "LINE", "C", (4.0, 0.0, 5.0, 0.0))
-    live.add("lc2", "LINE", "D", (6.0, 0.0, 7.0, 0.0))
-    live.add("md", "LINE", "E", (8.0, 0.0, 9.0, 0.0))
-    live.add("md2", "LINE", "F", (10.0, 0.0, 11.0, 0.0))
-    for label, first, second, layers in (
-        ("Lề GC", Ename("lc"), Ename("lc2"), "C,D"),
-        ("Mặt đường", Ename("md"), Ename("md2"), "E,F"),
+    # Esc after one tentative pick rolls the whole Add back and returns to the
+    # recorded origin; the previous accepted list and the store are unchanged.
+    writes = len(out.store_writes)
+    out.scripts = [["f_k98"], ["add"], ["close"], []]
+    out.picks = [[Ename("ka")], RuntimeError("esc")]
+    run_body("c:h566", env, helpers)
+    assert ev.invoke("gui-lay-get", ["K98"], env, helpers) == "A,B"
+    assert ev.invoke("gui-lay-get", ["Lề GC"], env, helpers) == "LE"
+    assert len(out.store_writes) == writes + 1, out.store_writes
+    assert env["*gui-page*"] == "pld"
+
+    # Field Clear all empties only that field and persists the explicit nil.
+    out.scripts = [["f_k98"], ["clear"], ["close"], []]
+    run_body("c:h566", env, helpers)
+    assert ev.invoke("gui-lay-get", ["K98"], env, helpers) == ""
+    assert ev.invoke("gui-lay-get", ["Lề GC"], env, helpers) == "LE"
+    saved = store["H566_GUI_SETTINGS_V1"]
+    assert '("K98" nil)' in saved, saved
+    assert ev.invoke("gui-lay-count", ["K98"], env, helpers) == "0"
+
+    # A failed store write restores only that field and says so.
+    env["*gui-lay*"] = [("K98", "A,B"), ("Lề GC", "LE")]
+    out.scripts = [["f_k98"], ["clear"], ["close"], []]
+    out.store_raises.append(RuntimeError("native store down"))
+    out.notes.clear()
+    run_body("c:h566", env, helpers)
+    assert ev.invoke("gui-lay-get", ["K98"], env, helpers) == "A,B"
+    assert ev.invoke("gui-lay-get", ["Lề GC"], env, helpers) == "LE"
+    assert any("Xóa trường" in str(note) for note in out.notes), out.notes
+
+    # The KL field uses the same subdialog but keeps its own list.
+    env["*gui-page*"] = "kl"
+    env["*lt-kl*"] = ["KL1"]
+    out.scripts = [["f_kl"], ["add"], ["close"], []]
+    out.picks = [[Ename("ka")], None]
+    run_body("c:h566", env, helpers)
+    assert env["*lt-kl*"] == ["KL1", "A"], env["*lt-kl*"]
+
+    # Main Clear all empties every page, keeps the page and persists it.
+    env["*gui-lay*"] = [("K98", "A,B"), ("Lý trình", "LYTRINH")]
+    env["*gui-rows*"] = [("Lý trình", Ename("ka"))]
+    env["*cpdg-rad*"] = 12.5
+    env["*cpdg-off*"] = 0.6
+    env["*lt-kl*"] = ["KL1"]
+    env["*gui-tick*"] = [("cpdg", "1")]
+    env["*gui-page*"] = "pld"
+    out.scripts = [["clear_all"], []]
+    run_body("c:h566", env, helpers)
+    assert env["*gui-lay*"] is None and env["*gui-rows*"] is None
+    assert env["*cpdg-rad*"] is None and env["*cpdg-off*"] is None
+    assert env["*lt-kl*"] is None and env["*gui-tick*"] is None
+    assert env["*gui-page*"] == "pld"
+    cleared = store["H566_GUI_SETTINGS_V1"]
+    assert '("K98" nil)' in cleared and '("lt-kl" nil)' in cleared, cleared
+    assert set(store) == {"H566_GUI_SETTINGS_V1"}, store
+
+    # A fresh session sharing only the store resurrects no cleared value, and
+    # Tính fails closed before a window or file prompt.
+    ch, ce, _ = drawing_host(Drawing(), store)
+    ce["gui-snap-once"]()
+    ce["gui-seed"]()
+    assert ev.invoke("gui-lay-get", ["K98"], ce, ch) == ""
+    assert len(ce["*gui-lay*"]) == 7
+    assert ce["*cpdg-rad*"] is None and ce["*cpdg-off*"] is None
+    assert ce["*lt-kl*"] is None and ce["*gui-tick*"] is None
+    out.prompts.clear()
+    out.files.clear()
+    out.lines.clear()
+    ce["lt-gui-run"]()
+    assert not out.prompts and not out.files and not out.lines
+
+    # A failed store write restores every value and reports the failure.
+    env["*gui-lay*"] = [("K98", "A,B")]
+    env["*cpdg-rad*"] = 12.5
+    out.store_raises.append(RuntimeError("native store down"))
+    out.notes.clear()
+    out.scripts = [["clear_all"], []]
+    run_body("c:h566", env, helpers)
+    assert ev.invoke("gui-lay-get", ["K98"], env, helpers) == "A,B"
+    assert env["*cpdg-rad*"] == 12.5
+    assert any("Xóa tất cả" in str(note) for note in out.notes), out.notes
+
+    # ---- One button runs exactly one existing operation. ----
+    for key in ("giuak98", "bienk98", "danhcap", "cpdg"):
+        calls = []
+        env["c:" + key] = lambda *args, _calls=calls: _calls.append(list(args))
+        env["*gui-tick*"] = [("cpdg", "1"), ("danhcap", "1")]
+        out.points = [[0.0, 0.0]]
+        out.corners = [[10.0, 10.0]]
+        env["gui-op"](key)
+        assert calls == [[]], (key, calls)
+        assert env["*gui-from*"] is None and env["*gui-win*"] is None
+
+    # An unknown key and a cancelled window fail closed: no command, no flags.
+    for key, points, corners in (
+        ("tick", [], []),
+        ("giuak98", [RuntimeError("esc")], []),
+        ("cpdg", [[0.0, 0.0]], [RuntimeError("esc")]),
+        ("cpdg", [None], []),
+        ("cpdg", [[0.0, 0.0]], [None]),
     ):
-        before = {row[0]: tuple(row) for row in env["*gui-rows*"]}
-        env["*gui-pick*"] = pld_index(env, label)
-        out.picks = [[first], [second], [first], None]
-        run_body("gui-bind", env, helpers)
-        after = {row[0]: tuple(row) for row in env["*gui-rows*"]}
-        for other in after:
-            if other != label:
-                assert after[other] == before[other], other
-        assert after[label] == (label,), after[label]
-        assert ev.invoke("gui-lay-get", [label], env, helpers) == layers
-        assert ev.invoke("gui-stat", [pld_row(env, label)], env, helpers) == layers
-        out.lists.clear()
-        run_body("gui-fill", env, helpers)
-        assert (
-            out.lists["lines"].index(label)
-            == out.lists["stat"].index(layers)
-            == pld_index(env, label)
+        calls = []
+        env["c:" + ("cpdg" if key == "tick" else key)] = lambda *args, _calls=calls: (
+            _calls.append(list(args))
         )
+        out.points = list(points)
+        out.corners = list(corners)
+        out.notes.clear()
+        env["gui-op"](key)
+        assert calls == [], (key, calls)
+        assert env["*gui-from*"] is None and env["*gui-win*"] is None
+
+    # Every main dialog exposes the same three literal page keys.
+    dcl = (ROOT / "autolisp" / "hoang_566.dcl").read_bytes()
+    assert dcl.startswith(b"\xef\xbb\xbf") and dcl.count(b"\xef\xbb\xbf") == 1, "one DCL BOM"
+    assert dcl.count(b"\n") == dcl.count(b"\r\n"), "DCL CRLF only"
+    dtext = dcl[3:].decode("utf-8")
+    for dialog in ("station_gui : dialog", "kcs_gui : dialog", "lt_gui : dialog",
+                   "layers_gui : dialog", "common_conflict : dialog"):
+        assert dtext.count(dialog) == 1, dialog
+    for key in ("tab_station", "tab_pld", "tab_kl"):
+        assert dtext.count('key = "%s"' % key) == 3, key
+    assert dtext.count("is_enabled = false") == 3
+    for key in ("f_tunhien", "f_noinet", "f_k98", "f_legec", "f_matduong",
+                "f_lytrinh", "f_dong", "f_rad", "f_kl", "clear_all",
+                "op_giuak98", "op_bienk98", "op_danhcap", "op_cpdg"):
+        assert 'key = "%s"' % key in dtext, key
+    assert "tick" not in dtext.lower(), "no tick controls remain"
+    assert "scan" not in dtext, "the old main Add scan control is gone"
 
     # ---- Role is the surface directly above the object center X. ----
     def box(label, x0, x1, y0=0.0, y1=1.0):
@@ -1239,27 +1284,26 @@ def main():
     jobs = job_host(2.0)
     assert len(jobs) == 1 and jobs[0][0] == "566_CPDG_LDXKC", jobs
 
-    # Missing, deleted and unsupported samples show a blank status.
+    # Missing, deleted and unsupported samples leave the read-only X blank.
     helpers, env, out = drawing_host(Drawing())
     env.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
-    run_body("gui-seed", env, helpers)
-    assert ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers) == ""
+    env["gui-seed"]()
+    assert ev.invoke("gui-dx-text", [], env, helpers) == ""
 
     blank = Drawing()
     blank.add("dtxt", "TEXT", "LYTRINH", (99.4, 100.0, 100.6, 102.0), text="Km35+0.00")
     blank.add("ddong", "LINE", "DONG", (100.0, 0.0, 100.0, 200.0))
     helpers, env, out = drawing_host(blank)
     env.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
-    run_body("gui-seed", env, helpers)
+    env["gui-seed"]()
     out.picks = [[Ename("dtxt"), [100.0, 101.0]], [Ename("ddong"), [100.0, 0.0]]]
-    for pick in ("Lý trình", "Dóng TK"):
-        env["*gui-pick*"] = pld_index(env, pick)
-        run_body("gui-bind", env, helpers)
-    assert ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers) == "0.000"
+    for lab in ("Lý trình", "Dóng TK"):
+        assert env["gui-field-bind"](lab) is True
+    assert ev.invoke("gui-dx-text", [], env, helpers) == "0.000"
     saved = blank.ents.pop("dtxt")
-    assert ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers) == ""
+    assert ev.invoke("gui-dx-text", [], env, helpers) == ""
     blank.ents["dtxt"] = saved
-    assert ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers) == "0.000"
+    assert ev.invoke("gui-dx-text", [], env, helpers) == "0.000"
 
     # A circle dóng and a non-text station sample are not measurable.
     bad = Drawing()
@@ -1267,12 +1311,11 @@ def main():
     bad.add("line", "LINE", "LYTRINH", (99.0, 100.0, 101.0, 100.0))
     helpers, env, out = drawing_host(bad)
     env.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
-    run_body("gui-seed", env, helpers)
+    env["gui-seed"]()
     out.picks = [[Ename("line"), [100.0, 100.0]], [Ename("circle"), [100.0, 0.0]]]
-    for pick in ("Lý trình", "Dóng TK"):
-        env["*gui-pick*"] = pld_index(env, pick)
-        run_body("gui-bind", env, helpers)
-    assert ev.invoke("gui-stat", [pld_row(env, "Khoảng cách X")], env, helpers) == ""
+    for lab in ("Lý trình", "Dóng TK"):
+        assert not env["gui-field-bind"](lab)
+    assert ev.invoke("gui-dx-text", [], env, helpers) == ""
 
     # ---- Station circles own candidates; outward ends follow LDXKC class. ----
     helpers, env, _ = drawing_host(Drawing())
@@ -1955,7 +1998,8 @@ def main():
     assert "(command (list (car pr) (cadr pr)))" in bien
     assert "(tb-cur-ed (if (and ed" in bien and "(entlast)" in bien
     assert "cp-k98-demo" not in SRC.read_bytes().decode("utf-8")
-    for name in ("kb-k98-lays", "gui-bind", "gui-fill", "c:CPDG", "c:BIENK98"):
+    for name in ("kb-k98-lays", "gui-field-bind", "gui-field-pick", "gui-fill",
+                 "c:CPDG", "c:BIENK98"):
         for old in ("K98 TC", "K98 LDXKC"):
             assert old not in body(name), (name, old)
 
@@ -1970,14 +2014,14 @@ def main():
     assert bien.index("Chưa chọn Lề GC") < bien.index("(kb-out-sides")
     assert bien.index("Chưa chọn Mặt đường") < bien.index("(kb-out-sides")
 
-    # ---- GUI settings survive a mocked restart through one native env var. ----
+    # ---- One canonical settings snapshot survives a mocked restart. ----
     # The real save prints one data list; the real load reads that text back.
     literals = [None, [], "Lề_GC", r"A\B", 'A"B', 12.5]
     assert lisp_read(lisp_print(literals)) == [None, None, *literals[2:]]
     store = {}
     helpers, env, out = drawing_host(Drawing(), store)
     env.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
-    run_body("gui-seed", env, helpers)
+    env["gui-seed"]()
     layer_sets = [
         ("Đường tự nhiên", "HT"),
         ("Nối nét thấp", "NOI"),
@@ -1989,51 +2033,63 @@ def main():
     ]
     for label, layers in layer_sets:
         env["gui-lay-put"](label, layers)
-    ticks = [("giuak98", "1"), ("bienk98", "0"), ("danhcap", "1"), ("cpdg", "0")]
-    env["*gui-tick*"] = list(ticks)
     env["*cpdg-rad*"] = 12.5
-    env["*lt-rad*"] = 7.5
-    env["*lt-text*"] = ["LYTRINH"]
-    env["*lt-dong*"] = ["DONG"]
+    env["*cpdg-off*"] = 0.6
     env["*lt-kl*"] = ["566_CPDG_TC", "566_CPDG_LDXKC"]
-    env["*gui-page*"] = "lt"
-    ev.invoke("gui-snap-save", [], env, helpers)
+    env["*gui-page*"] = "kl"
+    assert env["gui-snap-save"]() is True
     saved = store["H566_GUI_SETTINGS_V1"]
-    assert saved.startswith("(") and '"lt"' in saved, saved
+    assert saved.startswith("(") and '("h566-ver" 1)' in saved, saved
+    assert '("page" "kl")' in saved, saved
+    assert '("lt-kl" ("566_CPDG_TC" "566_CPDG_LDXKC"))' in saved, saved
+    for label, _ in layer_sets:
+        assert f'("{label}"' in saved, label
 
     # A second host starts with fresh globals and shares only the native store.
     helpers2, env2, out2 = drawing_host(Drawing(), store)
     env2["gui-snap-load"]()
-    assert env2["*gui-lay*"] == layer_sets, env2["*gui-lay*"]
-    assert env2["*gui-tick*"] == ticks, env2["*gui-tick*"]
-    assert env2["*cpdg-rad*"] == 12.5
-    assert env2["*lt-rad*"] == 7.5
-    assert env2["*lt-text*"] == ["LYTRINH"]
-    assert env2["*lt-dong*"] == ["DONG"]
+    for label, layers in layer_sets:
+        assert ev.invoke("gui-lay-get", [label], env2, helpers2) == layers, label
+    assert len(env2["*gui-lay*"]) == 7
+    assert env2["*gui-rows*"] is None and env2["*gui-tick*"] is None
+    assert env2["*cpdg-rad*"] == 12.5 and env2["*cpdg-off*"] == 0.6
     assert env2["*lt-kl*"] == ["566_CPDG_TC", "566_CPDG_LDXKC"]
-    assert env2["*gui-page*"] == "lt"
+    assert env2["*lt-text*"] == ["LYTRINH"] and env2["*lt-dong*"] == ["DONG"]
+    assert env2["*lt-rad*"] == 12.5
+    assert env2["*gui-page*"] == "kl" and env2["*h566-mig*"] is None
 
-    # A PLD-only setup must also round-trip while all LT lists are still nil.
+    # A cleared field is one explicit nil in the snapshot and returns cleared.
+    assert env2["gui-clear-field"]("Đường tự nhiên") is True
+    saved = store["H566_GUI_SETTINGS_V1"]
+    assert '("Đường tự nhiên" nil)' in saved, saved
+    dh, de, _ = drawing_host(Drawing(), store)
+    de["gui-snap-load"]()
+    assert ev.invoke("gui-lay-get", ["Đường tự nhiên"], de, dh) == ""
+    assert ev.invoke("gui-lay-get", ["K98"], de, dh) == "K98A,K98B"
+
+    # A partial setup round-trips; every other field is an explicit nil.
     partial_store = {}
     ph, pe, _ = drawing_host(Drawing(), partial_store)
     pe.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
-    run_body("gui-seed", pe, ph)
+    pe["gui-seed"]()
     pe["gui-lay-put"]("K98", "K98A,K98B")
     pe.update({"*gui-page*": "pld", "*cpdg-rad*": 12.5})
-    ev.invoke("gui-snap-save", [], pe, ph)
-    _, fresh, _ = drawing_host(Drawing(), partial_store)
+    assert pe["gui-snap-save"]() is True
+    partial = partial_store["H566_GUI_SETTINGS_V1"]
+    assert '("Đường tự nhiên" nil)' in partial and '("lt-kl" nil)' in partial, partial
+    fh, fresh, _ = drawing_host(Drawing(), partial_store)
     fresh["gui-snap-once"]()
     assert fresh["*gui-page*"] == "pld" and fresh["*cpdg-rad*"] == 12.5
-    assert fresh["*gui-lay*"] == [("K98", "K98A,K98B")]
-    assert fresh["*gui-tick*"] == pe["*gui-tick*"]
+    assert ev.invoke("gui-lay-get", ["K98"], fresh, fh) == "K98A,K98B"
+    assert len(fresh["*gui-lay*"]) == 7
     assert all(fresh[key] is None for key in ("*lt-text*", "*lt-dong*", "*lt-kl*"))
 
-    # Opening the dialog seeds rows without dropping the restored values.
-    env2["*gui-rows*"] = None
-    run_body("gui-seed", env2, helpers2)
-    assert ev.invoke("gui-lay-get", ["K98"], env2, helpers2) == "K98A,K98B"
-    assert ev.invoke("gui-stat", [pld_row(env2, "K98")], env2, helpers2) == "K98A,K98B"
-    assert env2["*gui-tick*"] == ticks and env2["*cpdg-rad*"] == 12.5
+    # Opening the dialog seeds the count without dropping the restored values.
+    fresh["*gui-rows*"] = None
+    fresh["gui-seed"]()
+    assert ev.invoke("gui-lay-get", ["K98"], fresh, fh) == "K98A,K98B"
+    assert ev.invoke("gui-lay-count", ["K98"], fresh, fh) == "2"
+    assert fresh["*gui-tick*"] is None and fresh["*cpdg-rad*"] == 12.5
 
     def snapshot_state():
         return {
@@ -2042,8 +2098,8 @@ def main():
             if key.startswith(("*gui-", "*lt-", "*cpdg-", "*h566-"))
         }
 
-    # Missing, empty, non-list, unknown-key, ENAME, bad radius, over-long sample
-    # and bad tick each leave every global alone and raise nothing.
+    # Missing, empty, non-list, unknown-key, ENAME, bad radius/sample and a
+    # duplicate or unknown page each leave every global alone and raise nothing.
     for bad in (
         None,
         "",
@@ -2053,10 +2109,11 @@ def main():
         '(("page" #<Entity name: 1>))',
         '(("cpg-rad" 0.0))',
         '(("cpg-off" "0.6"))',
-        '(("cpg-off" nil))',
         '(("lt-text" ("A" "B")))',
         '(("lt-kl" "566_CPDG_TC"))',
         '(("giuak98" "2"))',
+        '(("Lý trình" "A,B") ("cpg-rad" 1.0))',
+        '(("K98" "A,B") ("h566-ver" 2))',
         '(("page" "lt") ("page" "pld"))',
     ):
         before = snapshot_state()
@@ -2080,29 +2137,28 @@ def main():
     demo_store = {}
     dh, de, do = drawing_host(Drawing(), demo_store)
     de.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
-    run_body("gui-seed", de, dh)
+    de["gui-seed"]()
     run_body("gui-stat-demo", de, dh)
     assert demo_store == {}, demo_store
 
     # One load per session: a warm APPLOAD keeps the value the user changed.
-    warm_store = {"H566_GUI_SETTINGS_V1": '(("page" "pld") ("lt-rad" 3.0))'}
+    warm_store = {"H566_GUI_SETTINGS_V1": '(("h566-ver" 1) ("page" "pld") ("cpg-rad" 3.0))'}
     dh2, de2, _ = drawing_host(Drawing(), warm_store)
     assert de2["*h566-gui-loaded*"] is None
     de2["gui-snap-once"]()
-    assert de2["*gui-page*"] == "pld" and de2["*lt-rad*"] == 3.0
-    de2["*gui-page*"] = "lt"
-    de2["*lt-rad*"] = 9.5
+    assert de2["*gui-page*"] == "pld" and de2["*cpdg-rad*"] == 3.0
+    de2["*gui-page*"] = "kl"
+    de2["*cpdg-rad*"] = 9.5
     de2["gui-snap-once"]()
-    assert de2["*gui-page*"] == "lt" and de2["*lt-rad*"] == 9.5
+    assert de2["*gui-page*"] == "kl" and de2["*cpdg-rad*"] == 9.5
     assert de2["*h566-gui-loaded*"] is True
 
-    # c:H566 saves right after the dialog returns, before any scan can throw.
+    # c:H566 writes the canonical snapshot on close and on a page switch.
     dlg_store = {}
     helpers3, env3, out3 = drawing_host(Drawing(), dlg_store)
     env3.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
-    run_body("gui-seed", env3, helpers3)
+    env3["gui-seed"]()
     env3["*gui-lay*"] = [("Nối nét thấp", "NOI")]
-    env3["*gui-tick*"] = list(ticks)
 
     def dialog(*rcs):
         queue = [value if callable(value) else (lambda v=value: v) for value in rcs]
@@ -2113,7 +2169,7 @@ def main():
         env3["gui-show"] = show
 
     def switch_page():
-        env3["*gui-page*"] = "lt"
+        env3["*gui-page*"] = "kl"
         return 4
 
     dialog(0)
@@ -2124,73 +2180,68 @@ def main():
     dialog(switch_page, 0)
     run_body("c:h566", env3, helpers3)
     assert len(out3.store_writes) == writes + 2, out3.store_writes
-    assert '"lt"' in dlg_store["H566_GUI_SETTINGS_V1"]
+    assert '("page" "kl")' in dlg_store["H566_GUI_SETTINGS_V1"]
 
-    # A scan error after the return cannot lose the snapshot already written.
+    # An accepted operation saves before it can throw.
     env3["*gui-page*"] = "pld"
 
     def boom(*_args):
         raise RuntimeError("scan")
 
+    env3["*gui-req*"] = ["pld", "giuak98", "op"]
+    env3["gui-op"] = boom
     writes = len(out3.store_writes)
-    env3["gui-show"] = lambda *_args: 2
-    env3["gui-add"] = boom
+    dialog(5, 0)
     try:
         run_body("c:h566", env3, helpers3)
     except RuntimeError:
         pass
     else:
-        raise AssertionError("the queued scan error must escape")
-    assert len(out3.store_writes) == writes + 1, "snapshot before the scan"
+        raise AssertionError("the operation error must escape")
+    assert len(out3.store_writes) == writes + 1, "save before the operation"
 
-    # A refused registration adds no write; an accepted one writes once more.
-    env3["*gui-page*"] = "pld"
-    pld_helpers = {k: v for k, v in helpers3.items() if k != "gui-bind"}
+    # Tính is saved before the exporter can throw.
+    env3["*gui-req*"] = ["kl", "", "run"]
+    env3["lt-gui-run"] = boom
     writes = len(out3.store_writes)
-    env3["gui-bind"] = lambda *_args: None
-    dialog(3, 0)
-    run_body("c:h566", env3, pld_helpers)
-    assert len(out3.store_writes) == writes + 2, "cancel adds no write"
-    writes = len(out3.store_writes)
-    env3["gui-bind"] = lambda *_args: True
-    dialog(3, 0)
-    run_body("c:h566", env3, pld_helpers)
-    assert len(out3.store_writes) == writes + 3, "accepted registration writes"
-    env3["*gui-page*"] = "lt"
-    lt_helpers = {k: v for k, v in helpers3.items() if k != "lt-gui-bind"}
-    writes = len(out3.store_writes)
-    env3["lt-gui-bind"] = lambda *_args: True
-    dialog(3, 0)
-    run_body("c:h566", env3, lt_helpers)
-    assert len(out3.store_writes) == writes + 3, "accepted LT registration writes"
+    dialog(5)
+    try:
+        run_body("c:h566", env3, helpers3)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("the run error must escape")
+    assert len(out3.store_writes) == writes + 1, "save before Tính"
 
-    # The real binds return T only for an accepted change, nil for a refusal.
+    # Clear all stays an input operation: no command, no file, no extra save.
+    calls = []
+    env3["gui-clear-all"] = lambda: calls.append("clear")
+    env3["*gui-req*"] = ["", "", "clear"]
+    out3.commands.clear()
+    out3.files.clear()
+    writes = len(out3.store_writes)
+    dialog(5, 0)
+    run_body("c:h566", env3, helpers3)
+    assert calls == ["clear"] and not out3.commands and not out3.files
+    assert len(out3.store_writes) == writes + 1, "close still saves"
+
+    # A field bind accepts one object; an unsupported label is refused.
     bd = Drawing()
     bd.add("bd", "LINE", "SOME", (0.0, 0.0, 1.0, 1.0))
     bh, be, bo = drawing_host(bd)
     be.update({"*gui-rows*": None, "*gui-lay*": None, "*gui-tick*": None})
-    run_body("gui-seed", be, bh)
-    be["*gui-pick*"] = None
-    assert not run_body("gui-bind", be, bh)
-    be["*gui-pick*"] = pld_index(be, "Khoảng cách X")
-    assert not run_body("gui-bind", be, bh)
-    be["*gui-pick*"] = pld_index(be, "Đường tự nhiên")
+    be["gui-seed"]()
+    assert not be["gui-field-bind"]("Không có")
     bo.picks = [[Ename("bd")]]
-    assert run_body("gui-bind", be, bh) is True
+    assert be["gui-field-bind"]("Đường tự nhiên") is True
+    assert ev.invoke("gui-lay-get", ["Đường tự nhiên"], be, bh) == "SOME"
+    assert be["*gui-rows*"] == [("Đường tự nhiên", Ename("bd"))]
     bo.picks = [None]
-    assert not run_body("gui-bind", be, bh)
-    be["*gui-pick*"] = pld_index(be, "Bán kính")
+    assert not be["gui-field-bind"]("Đường tự nhiên")
     bo.reals = [5.0]
-    assert run_body("gui-bind", be, bh) is True
-    bo.reals = [None]
-    assert not run_body("gui-bind", be, bh)
-    be["*lt-pick*"] = row_index(bh, be, "Bán kính")
-    bo.reals = [4.0]
-    assert run_body("lt-gui-bind", be, bh) is True
-    bo.reals = [None]
-    assert not run_body("lt-gui-bind", be, bh)
-    be["*lt-pick*"] = None
-    assert not run_body("lt-gui-bind", be, bh)
+    assert be["gui-field-bind"]("Bán kính") is True and be["*cpdg-rad*"] == 5.0
+    bo.reals = [0.0]
+    assert not be["gui-field-bind"]("Bán kính") and be["*cpdg-rad*"] == 5.0
 
     # c:DANHCAP persists its accepted layer list; an early stop writes nothing.
     dan_store = {}
@@ -2251,7 +2302,7 @@ def main():
                 "*lt-kl*": ["566_CPDG_TC"],
             }
         )
-        ev.invoke("gui-snap-save", [], re, rh)
+        assert re["gui-snap-save"]() is True
         saved = rstore["H566_GUI_SETTINGS_V1"]
         assert '"cpg-off"' in saved, saved
 
@@ -2276,7 +2327,7 @@ def main():
     fe["*gui-lay*"] = [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG")]
 
     # A save after the restart must keep the remembered value, not drop it.
-    ev.invoke("gui-snap-save", [], fe, fh)
+    assert fe["gui-snap-save"]() is True
     assert '"cpg-off"' in rstore["H566_GUI_SETTINGS_V1"], rstore["H566_GUI_SETTINGS_V1"]
 
     # Live samples still win over the remembered value.
@@ -2320,12 +2371,10 @@ def main():
         )
         assert not co.picks and not co.points and not co.commands, co.commands
 
-    # The PLD status displays the saved setting without pretending the LT
-    # page has fresh samples, and displaying it must not write the store.
+    # The station page shows the saved setting and displaying it never writes.
     writes = list(fo.store_writes)
-    assert ev.invoke("gui-stat", [["Khoảng cách X", None]], fe, fh) == "0.600"
-    assert fo.store_writes == writes and fe["*lt-text-sample*"] is None
-    assert fe["*lt-dong-sample*"] is None
+    assert ev.invoke("gui-dx-text", [], fe, fh) == "0.600"
+    assert fo.store_writes == writes
 
     # A mismatching drawing must fail closed without trying every text/dong
     # combination. Count the real provider's three-argument offset comparisons.
@@ -2350,8 +2399,7 @@ def main():
     assert ev.invoke("cpg-off", [], ge, gh) is None
     assert len(comparisons) <= 2 * count, len(comparisons)
 
-    # One calibration provider for every GUI scan command. Explicit command-line
-    # picks still win, and LT keeps its own fresh per-session sample pair.
+    # One calibration provider and one common selection for every GUI consumer.
     for name in ("c:CPDG", "c:BIENK98", "c:GIUAK98", "cp-st-cens"):
         assert "(cpg-off)" in body(name), name
     for name in ("c:CPDG", "c:BIENK98"):
@@ -2359,25 +2407,31 @@ def main():
         assert '(gui-src "Dóng TK")' not in body(name), name
     for name in ("gui-snap-save", "gui-snap-ok", "gui-snap-load"):
         assert "cpg-off" in body(name), name
-    assert "(cpg-off)" not in body("lt-gui-run")
-    assert "*LT-TEXT-SAMPLE*" in body("lt-gui-run")
+    # Tính reads the same common layers, radius and validated X.
+    lt_run = body("lt-gui-run")
+    assert "'cpg-off" in lt_run and "(cpg-export" in lt_run
+    assert '(gui-lay-get "Lý trình")' in lt_run
+    assert '(gui-lay-get "Dóng TK")' in lt_run
+    assert "*LT-TEXT-SAMPLE*" not in lt_run and "*LT-TEXT*" not in lt_run
 
     print(
-        "PASS: real LT/CPDGX defuns with host stubs: signed/zero PLD offsets,"
+        "PASS: real LT/CPDGX defuns with host stubs: signed/zero station offsets,"
         " TEXT/MTEXT alignment and sample guards, canonical CSV centres,"
         " labelled-dong assignment, circle overlap/ties and closed-area guards,"
-        " read-only calibrated X status; the PLD Khoảng cách X row sits after"
-        " Dóng TK, shows the signed distance, and ignores a status double-click;"
-        " the KL radius is the typed positive number, kept on Enter/cancel/"
-        " zero/negative; one K98 multi-layer row feeds CPDG and BIENK98, the"
-        " Lề GC and Mặt đường surfaces above each center pick LDXKC or TC, the"
-        " station top scopes the search only, and only an outward end is"
-        " extended; one WCS view snapshot replaces the per-U"
-        " previous-view zoom and restores once with ZOOM Center; the safe GUI"
-        " settings survive a mocked restart through H566_GUI_SETTINGS_V1 and the"
-        " measured X calibration is reused only when current geometry confirms it,"
-        " a missing or erased tail marker counts and retags nothing, so only"
-        " entities after a live marker become output"
+        " read-only calibrated X; three pages share one station selection,"
+        " multi-layer fields show a count and open one layer list with"
+        " transactional Add and per-field clear, every operation button runs one"
+        " command and main Clear all empties all pages transactionally; the KL"
+        " radius is the typed positive number, kept on Enter/cancel/zero/negative;"
+        " one K98 multi-layer row feeds CPDG and BIENK98, the Lề GC and Mặt"
+        " đường surfaces above each center pick LDXKC or TC, the station top"
+        " scopes the search only, and only an outward end is extended; one WCS"
+        " view snapshot replaces the per-U previous-view zoom and restores once"
+        " with ZOOM Center; one canonical snapshot survives a mocked restart"
+        " through H566_GUI_SETTINGS_V1, and the measured X calibration is reused"
+        " only when current geometry confirms it; a missing or erased tail marker"
+        " counts and retags nothing, so only entities after a live marker become"
+        " output"
     )
     print(
         "OFFLINE ONLY: bounded helper evaluation with host stubs; AutoCAD was not"
