@@ -70,10 +70,6 @@ def same(got, want):
     )
 
 
-def rounded(points):
-    return [(round(point[0], 6), round(point[1], 6)) for point in points]
-
-
 def case_west_arrival(helpers, env):
     """Arrival westward at a left-only fork takes the upper (CCW) branch."""
     got = low_paths(
@@ -119,8 +115,18 @@ def case_direct_angles(helpers, env):
     # Incoming NW reverses to SE; east is 45 degrees CCW away, south 315.
     assert best(helpers, env, [east, south], [-1.0, 1.0])[4] == "east"
 
-    # Incoming east reverses to west (180 degrees). A heading just below 2*pi
-    # must normalize to 350, not win with a negative sweep.
+    # Incoming SW reverses to NE; north is 45 degrees away, east is 315.
+    # The reference ray must itself be normalized before subtracting headings.
+    north = [2, 3, [0.0, 0.0], [0.0, 1.0], "north"]
+    assert best(helpers, env, [east, north], [-1.0, -1.0])[4] == "north", (
+        "southwest arrival must not leave a negative sweep"
+    )
+    assert best(helpers, env, [east, north], [0.0, -1.0])[4] == "north", (
+        "south arrival must preserve the zero-angle north continuation"
+    )
+
+    # Incoming east reverses to west (180 degrees). A heading of 170 degrees
+    # must give a 350-degree sweep, not win with a negative sweep.
     def at(deg, name):
         rad = math.radians(deg)
         return [0, 1, [1.0, 0.0], [1.0 + math.cos(rad), math.sin(rad)], name]
@@ -132,6 +138,19 @@ def case_direct_angles(helpers, env):
     short = [0, 1, [0.0, 0.0], [0.0, -1.0], "short"]
     long = [1, 2, [0.0, 0.0], [0.0, -3.0], "long"]
     assert best(helpers, env, [short, long], [1.0, 0.0])[4] == "short"
+
+
+def case_south_arrival(helpers, env):
+    """A southward arrival reverses north; south precedes east in the CCW sweep."""
+    got = low_paths(helpers, env, [
+        ["main", [[-2.0, 2.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 0.0]]],
+        ["south", [[0.0, 0.0, 0.0], [0.0, -1.0, 0.0]]],
+        ["east", [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]],
+    ])
+    assert len(got) == 1, got
+    path, ids = got[0]
+    assert same(path[-1], [0.0, -1.0]), ("south arrival", path)
+    assert "south" in ids and "east" not in ids, ids
 
 
 def case_demo(helpers, env, out):
@@ -154,7 +173,9 @@ def case_permutations(helpers, env, reference):
         ],
     )
     assert len(permuted) == 1, permuted
-    assert rounded(permuted[0][0]) == rounded(reference), (permuted[0][0], reference)
+    path = permuted[0][0]
+    assert len(path) == len(reference), (path, reference)
+    assert all(same(a, b) for a, b in zip(path, reference)), (path, reference)
 
 
 def case_shapes(helpers, env):
@@ -215,6 +236,7 @@ def main():
     helpers, env, out = host()
     reference = case_west_arrival(helpers, env)
     case_east_arrival(helpers, env)
+    case_south_arrival(helpers, env)
     case_direct_angles(helpers, env)
     case_demo(helpers, env, out)
     case_permutations(helpers, env, reference)
@@ -222,7 +244,7 @@ def main():
     case_direction_resets(helpers, env)
     print(
         "PASS: real low-line defuns: reverse-ray CCW junction choice on "
-        "west/east/oblique arrivals and wraparound, deterministic equal-angle "
+        "west/east/south/oblique arrivals and wraparound, deterministic equal-angle "
         "tie, all six tb-low-demo cases, permutation/reversal invariance, and "
         "empty/degenerate/split/tolerance/loop/reset shapes"
     )

@@ -1131,7 +1131,7 @@
     )
   )
   (if (null fwd) (setq fwd cands))
-  (setq back (+ (angle '(0.0 0.0) dir) pi))
+  (setq back (angle dir '(0.0 0.0)))
   (setq best nil bsweep nil)
   (foreach b fwd
     (setq dx (- (car (cadddr b)) (car (caddr b)))
