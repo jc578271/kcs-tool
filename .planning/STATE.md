@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: context exhaustion at 76% (2026-10-21)
-last_updated: "2026-10-21T14:32:16.142Z"
+last_updated: "2026-10-21T15:26:08.312Z"
 last_activity: 2026-10-21
-last_activity_desc: "Quick 261021-s6y: K98 tự phân loại TC/LDXKC theo khoảng cách ngang tới dóng TK; bỏ Lề GC/Mặt đường; BOUNDARY dùng tập biên cục bộ, EXTEND giữ cặp chọn và UNDO riêng; checker offline PASS; đã commit, chưa UAT AutoCAD, không push."
-state_head: 9a891f4bdfd62da74fefce6dcc18741a2363d5d5
+last_activity_desc: "Quick 261021-ucw: nối nét thấp chọn nhánh đầu tiên CCW từ tia ngược 180 độ hướng đi tới; sửa wrap góc; checker low-line và KL PASS offline; CPDG checker FAIL sẵn (thiếu cp-gui-seed/cp-gui-rows); đã commit, chưa UAT AutoCAD, không push."
+state_head: c8a7c726526ca7a827cb33ab4e1d6e369b936aec
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-21 - Completed quick task 261021-s6y: K98 tự phân loại TC/LDXKC theo khoảng cách ngang tới dóng TK; bỏ Lề GC/Mặt đường; BOUNDARY dùng tập biên cục bộ, EXTEND giữ cặp chọn và UNDO riêng; checker offline PASS; đã commit, chưa UAT AutoCAD, không push.
+Last activity: 2026-10-21 - Completed quick task 261021-ucw: nối nét thấp chọn nhánh đầu tiên CCW từ tia ngược 180 độ hướng đi tới; sửa wrap góc; checker low-line và KL PASS offline; CPDG checker FAIL sẵn (thiếu cp-gui-seed/cp-gui-rows); đã commit, chưa UAT AutoCAD, không push.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -539,6 +539,7 @@ None yet.
 | 261020-wld | H566: lưu cấu hình hai tab qua restart; checker offline và 603 tests PASS (12 warnings); chưa UAT AutoCAD, chưa commit/push | 2026-10-21 | uncommitted | [261020-wld-persist-autolisp-gui-settings-across-aut](./quick/261020-wld-persist-autolisp-gui-settings-across-aut/) |
 | 261021-p5l | H566: 3 tab dùng chung lý trình; layer-count mở danh sách, Esc quay lại, nút quét trực tiếp và Xóa tất cả lưu qua restart; giữ DCL, bỏ kéo giãn theo lựa chọn người dùng; checker offline PASS, chưa UAT AutoCAD | 2026-10-21 | ce20a49 | [261021-p5l-improve-autolisp-gui-layer-inputs-select](./quick/261021-p5l-improve-autolisp-gui-layer-inputs-select/) |
 | 261021-s6y | K98: bỏ input Lề GC/Mặt đường; phân loại TC/LDXKC theo khoảng cách ngang tới dóng TK; giới hạn BOUNDARY, giữ cặp EXTEND và UNDO riêng; checker offline PASS, chưa UAT AutoCAD, không push | 2026-10-21 | 9a891f4 | [261021-s6y-fix-k98-drawing-hangs-and-detect-tc-ldxk](./quick/261021-s6y-fix-k98-drawing-hangs-and-detect-tc-ldxk/) |
+| 261021-ucw | Nối nét thấp: quét CCW từ tia ngược 180 độ hướng đi tới, chọn nhánh đầu tiên; sửa wrap góc; checker low-line và KL PASS offline, chưa UAT AutoCAD; CPDG checker vẫn FAIL sẵn, không push | 2026-10-21 | c8a7c72 | [261021-ucw-autolisp-low-line-joining-left-to-right-](./quick/261021-ucw-autolisp-low-line-joining-left-to-right-/) |
 
 ## Deferred Items
 
