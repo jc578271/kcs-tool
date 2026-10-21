@@ -3532,8 +3532,10 @@
 )
 
 ;; One button, one operation. The window is complete before the flags are set,
-;; so a cancelled pick cannot start a command on a half-built window.
-(defun gui-op (key / p1 p2 err)
+;; so a cancelled pick cannot start a command on a half-built window. Only the
+;; window prompts are guarded; the native command owns its own *error* cleanup,
+;; so a native failure propagates instead of being claimed as success here.
+(defun gui-op (key / p1 p2)
   (if (not (member key (list "giuak98" "bienk98" "danhcap" "cpdg")))
     (princ "\nThao tác không hợp lệ. Không chạy lệnh.")
     (progn
@@ -3548,18 +3550,14 @@
             (progn
               (setq *GUI-FROM* T)
               (setq *GUI-WIN* (list p1 p2))
-              (setq err (vl-catch-all-apply
-                          (cond
-                            ( (= key "giuak98") 'c:GIUAK98 )
-                            ( (= key "bienk98") 'c:BIENK98 )
-                            ( (= key "danhcap") 'c:DANHCAP )
-                            ( T 'c:CPDG ))
-                          nil))
+              (cond
+                ( (= key "giuak98") (c:GIUAK98) )
+                ( (= key "bienk98") (c:BIENK98) )
+                ( (= key "danhcap") (c:DANHCAP) )
+                ( T (c:CPDG) )
+              )
               (setq *GUI-FROM* nil)
               (setq *GUI-WIN* nil)
-              (if (vl-catch-all-error-p err)
-                (princ (strcat "\nQuét lỗi: " (vl-catch-all-error-message err)))
-              )
             )
           )
         )
@@ -4181,34 +4179,40 @@
       (cond
         ( (= rc 1) (gui-mig-apply "pld") (gui-snap-save) )
         ( (= rc 2) (gui-mig-apply "lt") (gui-snap-save) )
-        ( T (setq rc 0) )
       )
     )
   )
-  (if (not (member *GUI-PAGE* (list "station" "pld" "kl")))
-    (setq *GUI-PAGE* "station")
-  )
-  (princ "\nBa trang Ly trinh / Ve hinh / Tinh KL dùng chung lý trình, dóng TK, bán kính và khoảng cách X.")
-  (setq rc 1)
-  (while (and rc (/= rc 0))
-    (setq rc (gui-show))
-    (cond
-      ;; Close and an accepted page change persist; opening or a refused
-      ;; registration does not.
-      ( (= rc 0) (gui-snap-save) )
-      ( (= rc 4) (gui-snap-save) )
-      ( (= rc 5)
-        (setq req *GUI-REQ* *GUI-REQ* nil)
-        (if (and req (listp req) (= (length req) 3))
-          (cond
-            ( (= (caddr req) "pick")
-              (if (gui-field-bind (cadr req)) (gui-snap-save)) )
-            ( (= (caddr req) "layers") (gui-lay-loop req) )
-            ( (= (caddr req) "clear") (gui-clear-all) )
-            ;; Save accepted inputs before an operation can throw.
-            ( (= (caddr req) "op") (gui-snap-save) (gui-op (cadr req)) )
-            ( (= (caddr req) "run") (gui-snap-save) (lt-gui-run) )
-            ( T (princ "\nYêu cầu không hợp lệ. Bỏ qua.") )
+  ;; Cancel (or an unavailable conflict dialog) leaves the pending tuple and
+  ;; ends this attempt before any main dialog, operation or store write.
+  (if *H566-MIG*
+    nil
+    (progn
+      (if (not (member *GUI-PAGE* (list "station" "pld" "kl")))
+        (setq *GUI-PAGE* "station")
+      )
+      (princ "\nBa trang Ly trinh / Ve hinh / Tinh KL dùng chung lý trình, dóng TK, bán kính và khoảng cách X.")
+      (setq rc 1)
+      (while (and rc (/= rc 0))
+        (setq rc (gui-show))
+        (cond
+          ;; Close and an accepted page change persist; opening or a refused
+          ;; registration does not.
+          ( (= rc 0) (gui-snap-save) )
+          ( (= rc 4) (gui-snap-save) )
+          ( (= rc 5)
+            (setq req *GUI-REQ* *GUI-REQ* nil)
+            (if (and req (listp req) (= (length req) 3))
+              (cond
+                ( (= (caddr req) "pick")
+                  (if (gui-field-bind (cadr req)) (gui-snap-save)) )
+                ( (= (caddr req) "layers") (gui-lay-loop req) )
+                ( (= (caddr req) "clear") (gui-clear-all) )
+                ;; Save accepted inputs before an operation can throw.
+                ( (= (caddr req) "op") (gui-snap-save) (gui-op (cadr req)) )
+                ( (= (caddr req) "run") (gui-snap-save) (lt-gui-run) )
+                ( T (princ "\nYêu cầu không hợp lệ. Bỏ qua.") )
+              )
+            )
           )
         )
       )

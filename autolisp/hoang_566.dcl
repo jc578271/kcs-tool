@@ -3,16 +3,16 @@
   : row {
     : button {
       key = "tab_station";
-      label = "Ly trinh";
+      label = "Lý trình";
       is_enabled = false;
     }
     : button {
       key = "tab_pld";
-      label = "Ve hinh";
+      label = "Vẽ hình";
     }
     : button {
       key = "tab_kl";
-      label = "Tinh KL";
+      label = "Tính KL";
     }
   }
   : row {
@@ -94,16 +94,16 @@ kcs_gui : dialog {
   : row {
     : button {
       key = "tab_station";
-      label = "Ly trinh";
+      label = "Lý trình";
     }
     : button {
       key = "tab_pld";
-      label = "Ve hinh";
+      label = "Vẽ hình";
       is_enabled = false;
     }
     : button {
       key = "tab_kl";
-      label = "Tinh KL";
+      label = "Tính KL";
     }
   }
   : row {
@@ -217,15 +217,15 @@ lt_gui : dialog {
   : row {
     : button {
       key = "tab_station";
-      label = "Ly trinh";
+      label = "Lý trình";
     }
     : button {
       key = "tab_pld";
-      label = "Ve hinh";
+      label = "Vẽ hình";
     }
     : button {
       key = "tab_kl";
-      label = "Tinh KL";
+      label = "Tính KL";
       is_enabled = false;
     }
   }
@@ -281,7 +281,7 @@ layers_gui : dialog {
     }
     : button {
       key = "clear";
-      label = "Xóa trường";
+      label = "Xóa hết";
     }
     : spacer {
     }

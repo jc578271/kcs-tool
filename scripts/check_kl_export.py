@@ -1130,6 +1130,32 @@ def main():
         assert calls == [], (key, calls)
         assert env["*gui-from*"] is None and env["*gui-win*"] is None
 
+    # Only the two window prompts are guarded. The native command is dispatched
+    # directly, so its own *error* handler owns cleanup and a native failure is
+    # propagated rather than reported as GUI success.
+    op_body = load_source()("gui-op")
+    dispatch = op_body.index("(c:GIUAK98)")
+    assert "vl-catch-all-apply" not in op_body[dispatch:], "no catch around the command"
+    assert op_body.count("vl-catch-all-apply") == 2, "only the window prompts are guarded"
+    for call in ("(c:GIUAK98)", "(c:BIENK98)", "(c:DANHCAP)", "(c:CPDG)"):
+        assert call in op_body, call
+
+    def native_boom(*_args):
+        raise RuntimeError("native")
+
+    env["c:giuak98"] = native_boom
+    out.points = [[0.0, 0.0]]
+    out.corners = [[1.0, 1.0]]
+    try:
+        env["gui-op"]("giuak98")
+    except RuntimeError as exc:
+        assert str(exc) == "native"
+    else:
+        raise AssertionError("a native failure must not be swallowed")
+    # The native handler restores these on a real failure; reset the stub state.
+    env["*gui-from*"] = None
+    env["*gui-win*"] = None
+
     # Every main dialog exposes the same three literal page keys.
     dcl = (ROOT / "autolisp" / "hoang_566.dcl").read_bytes()
     assert dcl.startswith(b"\xef\xbb\xbf") and dcl.count(b"\xef\xbb\xbf") == 1, "one DCL BOM"
@@ -1141,6 +1167,10 @@ def main():
     for key in ("tab_station", "tab_pld", "tab_kl"):
         assert dtext.count('key = "%s"' % key) == 3, key
     assert dtext.count("is_enabled = false") == 3
+    for label in ("Lý trình", "Vẽ hình", "Tính KL"):
+        assert dtext.count('label = "%s"' % label) >= 3, label
+    assert 'label = "Xóa hết"' in dtext
+    assert "Xóa trường" not in dtext, "the list button clears the whole field"
     for key in ("f_tunhien", "f_noinet", "f_k98", "f_legec", "f_matduong",
                 "f_lytrinh", "f_dong", "f_rad", "f_kl", "clear_all",
                 "op_giuak98", "op_bienk98", "op_danhcap", "op_cpdg"):
@@ -2091,6 +2121,41 @@ def main():
     assert ev.invoke("gui-lay-count", ["K98"], fresh, fh) == "2"
     assert fresh["*gui-tick*"] is None and fresh["*cpdg-rad*"] == 12.5
 
+    # Cancelling the real conflict dialog ends that H566 attempt: no main
+    # dialog, no operation, no store write, and both candidate sets survive.
+    conflict_store = {
+        "H566_GUI_SETTINGS_V1": (
+            '(("Lý trình" "PLDT") ("Dóng TK" "PLDD") ("cpg-rad" 5.0)'
+            ' ("lt-text" ("OLDT")) ("lt-dong" ("OLDD")) ("lt-rad" 3.0)'
+            ' ("cpg-off" 0.6) ("page" "pld"))'
+        )
+    }
+    xh, xe, xo = drawing_host(Drawing(), conflict_store)
+    xe["gui-snap-load"]()
+    assert xe["*h566-mig*"] == [["PLDT"], ["PLDD"], 5.0, ["OLDT"], ["OLDD"], 3.0]
+    before = conflict_store["H566_GUI_SETTINGS_V1"]
+    xo.scripts = [["cancel"], ["op_giuak98"], []]
+    xo.points = [[0.0, 0.0]]
+    xo.corners = [[1.0, 1.0]]
+    run_body("c:h566", xe, xh)
+    assert xo.dialog_names == ["common_conflict"], xo.dialog_names
+    assert not xo.store_writes and conflict_store["H566_GUI_SETTINGS_V1"] == before
+    assert not xo.prompts and not xo.commands and not xo.files
+    assert xe["*h566-mig*"] == [["PLDT"], ["PLDD"], 5.0, ["OLDT"], ["OLDD"], 3.0]
+    assert ev.invoke("gui-lay-get", ["Lý trình"], xe, xh) == "PLDT"
+    assert ev.invoke("gui-lay-get", ["Dóng TK"], xe, xh) == "PLDD"
+
+    # Choosing a side resolves the tuple and the main dialog then opens.
+    side_store = dict(conflict_store)
+    yh, ye, yo = drawing_host(Drawing(), side_store)
+    ye["gui-snap-load"]()
+    yo.scripts = [["use_pld"], []]
+    run_body("c:h566", ye, yh)
+    assert yo.dialog_names == ["common_conflict", "kcs_gui"], yo.dialog_names
+    assert ye["*h566-mig*"] is None and ye["*h566-gui-ver*"] == 1
+    assert ye["*cpdg-rad*"] == 5.0 and ye["*lt-text*"] == ["PLDT"]
+    assert '("Dóng TK" "PLDD")' in side_store["H566_GUI_SETTINGS_V1"]
+
     def snapshot_state():
         return {
             key: value
@@ -2420,8 +2485,10 @@ def main():
         " labelled-dong assignment, circle overlap/ties and closed-area guards,"
         " read-only calibrated X; three pages share one station selection,"
         " multi-layer fields show a count and open one layer list with"
-        " transactional Add and per-field clear, every operation button runs one"
-        " command and main Clear all empties all pages transactionally; the KL"
+        " transactional Add and per-field clear, every operation button dispatches"
+        " one native command directly so its own handler owns failure cleanup, and"
+        " main Clear all empties all pages transactionally; cancelling a legacy"
+        " conflict ends the attempt with no dialog, operation or write; the KL"
         " radius is the typed positive number, kept on Enter/cancel/zero/negative;"
         " one K98 multi-layer row feeds CPDG and BIENK98, the Lề GC and Mặt"
         " đường surfaces above each center pick LDXKC or TC, the station top"
