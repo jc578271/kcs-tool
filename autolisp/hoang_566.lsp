@@ -3213,6 +3213,15 @@
   (itoa (length (gui-field-layers lab)))
 )
 
+;; The count is the single clickable item in its value list. Rebuilding the
+;; list unselected is what lets a later single click fire the f_* action again.
+(defun gui-lay-count-fill (key lab)
+  (start_list key)
+  (add_list (gui-lay-count lab))
+  (end_list)
+  (set_tile key "")
+)
+
 (defun gui-dx-text (/ dx)
   (setq dx (vl-catch-all-apply 'gui-dong-dx nil))
   (if (not (numberp dx)) (setq dx *CPDG-OFF*))
@@ -3460,10 +3469,10 @@
 
 (defun gui-fill ()
   (set_tile "v_tunhien" (gui-lay-get "Đường tự nhiên"))
-  (set_tile "f_noinet" (gui-lay-count (tb-noi-lab)))
-  (set_tile "f_k98" (gui-lay-count "K98"))
-  (set_tile "f_legec" (gui-lay-count "Lề GC"))
-  (set_tile "f_matduong" (gui-lay-count "Mặt đường"))
+  (gui-lay-count-fill "f_noinet" (tb-noi-lab))
+  (gui-lay-count-fill "f_k98" "K98")
+  (gui-lay-count-fill "f_legec" "Lề GC")
+  (gui-lay-count-fill "f_matduong" "Mặt đường")
 )
 
 (defun station-gui-fill ()
@@ -4124,7 +4133,7 @@
 )
 
 (defun lt-gui-fill ()
-  (set_tile "f_kl" (gui-lay-count "KL"))
+  (gui-lay-count-fill "f_kl" "KL")
 )
 
 ;; Tính reads the same common layers, radius and validated X as the geometry

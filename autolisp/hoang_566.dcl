@@ -126,10 +126,13 @@ kcs_gui : dialog {
       label = "Nối nét thấp";
       width = 16;
     }
-    : button {
+    : list_box {
       key = "f_noinet";
-      label = "0";
       width = 8;
+      height = 2;
+      fixed_width = true;
+      fixed_height = true;
+      multiple_select = false;
     }
     : text {
       label = "layer";
@@ -140,10 +143,13 @@ kcs_gui : dialog {
       label = "K98";
       width = 16;
     }
-    : button {
+    : list_box {
       key = "f_k98";
-      label = "0";
       width = 8;
+      height = 2;
+      fixed_width = true;
+      fixed_height = true;
+      multiple_select = false;
     }
     : text {
       label = "layer";
@@ -154,10 +160,13 @@ kcs_gui : dialog {
       label = "Lề GC";
       width = 16;
     }
-    : button {
+    : list_box {
       key = "f_legec";
-      label = "0";
       width = 8;
+      height = 2;
+      fixed_width = true;
+      fixed_height = true;
+      multiple_select = false;
     }
     : text {
       label = "layer";
@@ -168,10 +177,13 @@ kcs_gui : dialog {
       label = "Mặt đường";
       width = 16;
     }
-    : button {
+    : list_box {
       key = "f_matduong";
-      label = "0";
       width = 8;
+      height = 2;
+      fixed_width = true;
+      fixed_height = true;
+      multiple_select = false;
     }
     : text {
       label = "layer";
@@ -234,10 +246,13 @@ lt_gui : dialog {
       label = "KL";
       width = 16;
     }
-    : button {
+    : list_box {
       key = "f_kl";
-      label = "0";
       width = 8;
+      height = 2;
+      fixed_width = true;
+      fixed_height = true;
+      multiple_select = false;
     }
     : text {
       label = "layer";

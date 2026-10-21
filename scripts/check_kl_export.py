@@ -11,9 +11,44 @@ from pathlib import Path
 from types import SimpleNamespace
 import fnmatch
 import importlib.util
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def dcl_controls():
+    """Control type and declared attributes from the real DCL.
+
+    Native widget contracts, not mock conveniences: a :button paints its
+    declared label (it has no value attribute); a :list_box shows its items and
+    its tile value is the selected item index ("" clears the selection); a
+    :text paints the value set with set_tile.
+    """
+    text = (ROOT / "autolisp" / "hoang_566.dcl").read_bytes()
+    text = text[3:].decode("utf-8") if text.startswith(b"\xef\xbb\xbf") else text.decode("utf-8")
+    controls = {}
+    for kind in ("button", "text", "list_box"):
+        for block in re.findall(r":\s*%s\s*\{(.*?)\}" % kind, text, re.S):
+            key = re.search(r'key\s*=\s*"([^"]+)"', block)
+            if not key:
+                continue
+            control = {"type": kind}
+            for attr in ("label", "width", "height", "multiple_select",
+                         "fixed_width", "fixed_height"):
+                found = re.search(r'\b%s\s*=\s*"?([^";]*)"?' % attr, block)
+                if found:
+                    control[attr] = found.group(1).strip()
+            controls[key.group(1)] = control
+    return controls
+
+
+DCL_CONTROLS = dcl_controls()
+DCL_BUTTONS = {
+    key: control.get("label", "")
+    for key, control in DCL_CONTROLS.items()
+    if control["type"] == "button"
+}
 _spec = importlib.util.spec_from_file_location(
     "cpdg_check", ROOT / "scripts" / "check_cpdg_boundary.py"
 )
@@ -72,6 +107,7 @@ lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-run c:CPDGX c:H566
 lt-gui-actions lt-gui-fill
 gui-seed gui-stat gui-stat-demo gui-dong-dx gui-src gui-fill tb-noi-lab
 gui-common-keys gui-multi-keys gui-row-put gui-field-layers gui-lay-count
+gui-lay-count-fill
 gui-dx-text gui-field-pick gui-field-bind gui-lay-add-live gui-clear-field
 gui-request gui-page gui-tabs gui-actions station-gui-actions station-gui-fill
 gui-lay-show gui-lay-loop gui-clear-all gui-op gui-show
@@ -183,7 +219,9 @@ def drawing_host(drawing, store=None):
         prompts=[],
         files=[],
         lists={},
+        selected={},
         tiles={},
+        displayed={},
         commands=[],
         vars={},
         dcs=[0.0, 0.0],
@@ -255,6 +293,21 @@ def drawing_host(drawing, store=None):
     def action_tile(key, code):
         out.tile_actions[key] = code
         return None
+
+    def set_tile(key, value):
+        out.tiles[key] = value
+        control = DCL_CONTROLS.get(key, {})
+        if control.get("type") == "button":
+            # A button paints its declared label, never the tile value.
+            out.displayed[key] = control.get("label", "")
+        elif control.get("type") == "list_box":
+            # A list box shows its items; its value is the selected index and
+            # "" clears that selection (ddins2.lsp, shipped Autodesk).
+            out.selected[key] = None if value == "" else value
+            out.displayed[key] = list(out.lists.get(key, []))
+        else:
+            out.displayed[key] = value
+        return value
 
     def get_tile(key):
         return out.tiles.get(key, "")
@@ -383,7 +436,7 @@ def drawing_host(drawing, store=None):
             "start_list": start_list,
             "add_list": add_list,
             "end_list": end_list,
-            "set_tile": lambda key, value: out.tiles.__setitem__(key, value),
+            "set_tile": set_tile,
             "get_tile": get_tile,
             "action_tile": action_tile,
             "load_dialog": load_dialog,
@@ -955,18 +1008,33 @@ def main():
     ]
     env["*lt-kl*"] = ["KL1"]
     env["*cpdg-off*"] = 0.6
+    # h566-layer-count-zero: each multi-layer value is a single-item list_box
+    # under the original f_* key, so the digits themselves are clickable. A
+    # button would paint only its DCL label and could never show the count.
+    counts = {"f_noinet": "1", "f_k98": "2", "f_legec": "1", "f_matduong": "3"}
     out.tiles.clear()
+    out.displayed.clear()
+    out.lists.clear()
+    out.selected.clear()
     run_body("gui-fill", env, helpers)
-    assert out.tiles == {
-        "v_tunhien": "HT",
-        "f_noinet": "1",
-        "f_k98": "2",
-        "f_legec": "1",
-        "f_matduong": "3",
-    }, out.tiles
+    assert out.tiles == {"v_tunhien": "HT", **dict.fromkeys(counts, "")}, out.tiles
+    assert out.lists == {key: [want] for key, want in counts.items()}, out.lists
+    for key, want in counts.items():
+        assert out.lists[key] == [want] and out.lists[key][0].isdigit(), (key, out.lists)
+        # The rendered value is the count; tile value "" leaves it unselected
+        # so a single click on it still fires the registered f_* action.
+        assert out.displayed[key] == [want], out.displayed[key]
+        assert out.selected[key] is None, out.selected[key]
+        assert DCL_CONTROLS[key]["type"] == "list_box", key
     out.tiles.clear()
+    out.displayed.clear()
+    out.lists.clear()
+    out.selected.clear()
     run_body("lt-gui-fill", env, helpers)
-    assert out.tiles == {"f_kl": "1"}, out.tiles
+    assert out.tiles == {"f_kl": ""}, out.tiles
+    assert out.lists == {"f_kl": ["1"]}, out.lists
+    assert out.displayed == {"f_kl": ["1"]}, out.displayed
+    assert out.selected == {"f_kl": None}, out.selected
     out.tiles.clear()
     run_body("station-gui-fill", env, helpers)
     assert out.tiles == {
@@ -998,6 +1066,28 @@ def main():
     assert env["gui-show"]() == 4 and env["*gui-page*"] == "station"
     assert ev.invoke("gui-lay-get", ["K98"], env, helpers) == "A,B"
     assert ev.invoke("gui-lay-get", ["Lý trình"], env, helpers) == "LYTRINH"
+
+    # Clicking the numeric value itself opens the same field list, and every
+    # fill rebuilds the list unselected, so a later single click works again.
+    env["*gui-page*"] = "pld"
+    for step in (["f_noinet"], ["close"], ["f_noinet"]):
+        out.scripts = [step]
+        rc = env["gui-show"]()
+        if step == ["f_noinet"]:
+            assert rc == 5, rc
+            assert env["*gui-req*"] == ["pld", "Nối nét thấp", "layers"]
+            assert out.lists["f_noinet"] == ["1"], out.lists
+            assert out.selected["f_noinet"] is None, out.selected
+        else:
+            assert rc == 0, rc
+
+    # Empty input still shows 0 in the clickable value.
+    env["*gui-lay*"] = [pair for pair in env["*gui-lay*"] if pair[0] != "Nối nét thấp"]
+    out.scripts = [["f_noinet"]]
+    assert env["gui-show"]() == 5
+    assert out.lists["f_noinet"] == ["0"], out.lists
+    assert out.selected["f_noinet"] is None, out.selected
+    assert env["*gui-req*"] == ["pld", "Nối nét thấp", "layers"]
 
     # The real count callback opens layers_gui; Add commits on Enter, de-duplicates
     # case-insensitively and keeps the selection order.
@@ -1175,6 +1265,18 @@ def main():
                 "f_lytrinh", "f_dong", "f_rad", "f_kl", "clear_all",
                 "op_giuak98", "op_bienk98", "op_danhcap", "op_cpdg"):
         assert 'key = "%s"' % key in dtext, key
+    # The count is the clickable value itself: a compact single-item list_box
+    # under the original f_* key, never a static-zero button or a text tile.
+    assert dtext.count('label = "0"') == 0, "no static count label remains"
+    for key in ("f_noinet", "f_k98", "f_legec", "f_matduong", "f_kl"):
+        control = DCL_CONTROLS[key]
+        assert control["type"] == "list_box", (key, control)
+        assert control.get("multiple_select") == "false", (key, control)
+        assert control.get("height") == "2", (key, control)
+        assert control.get("fixed_width") == "true", (key, control)
+        assert control.get("fixed_height") == "true", (key, control)
+    for key in ("v_noinet", "v_k98", "v_legec", "v_matduong", "v_kl"):
+        assert 'key = "%s"' % key not in dtext, key
     assert "tick" not in dtext.lower(), "no tick controls remain"
     assert "scan" not in dtext, "the old main Add scan control is gone"
 
