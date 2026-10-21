@@ -1,7 +1,8 @@
 ﻿(vl-load-com)
 ;; ---------------------------------------------------------------------------
 ;; c:DANHCAP walks the picked lines and draws the lower path where they split.
-;; Pick order does not matter. At a fork the lower line is kept.
+;; Pick order does not matter. At a fork it sweeps counterclockwise from the
+;; reverse of the way it came in and keeps the first eligible branch.
 ;; Nothing is erased. The new polyline is drawn on top of the sources.
 ;; APPLOAD this file in a drawing you opened yourself, then run đánh cấp.
 ;; The command never opens a drawing and never writes a drawing to disk.
@@ -1113,9 +1114,10 @@
   )
 )
 
-;; tb-best keeps the lower forward branch. A branch that turns back left
-;; loses when another branch still runs right.
-(defun tb-best (cands tol / best b right fwd dx)
+;; tb-best takes the first branch met counterclockwise from the reverse of the
+;; actual incoming direction. A branch that turns back left loses when another
+;; branch still runs right. tb-low-p only breaks an equal-angle tie.
+(defun tb-best (cands dir tol / best bsweep b right fwd dx dy sweep back)
   (setq right nil)
   (foreach b cands
     (setq dx (- (car (cadddr b)) (car (caddr b))))
@@ -1129,9 +1131,20 @@
     )
   )
   (if (null fwd) (setq fwd cands))
-  (setq best nil)
+  (setq back (+ (angle '(0.0 0.0) dir) pi))
+  (setq best nil bsweep nil)
   (foreach b fwd
-    (if (or (null best) (tb-low-p b best tol)) (setq best b))
+    (setq dx (- (car (cadddr b)) (car (caddr b)))
+          dy (- (cadr (cadddr b)) (cadr (caddr b))))
+    (setq sweep (- (angle '(0.0 0.0) (list dx dy)) back))
+    ;; One wrap at most: sweep sits in (-2*pi, 2*pi).
+    (if (< sweep 0.0) (setq sweep (+ sweep (* 2.0 pi))))
+    (if (>= sweep (* 2.0 pi)) (setq sweep (- sweep (* 2.0 pi))))
+    (if (or (null best)
+            (< sweep bsweep)
+            (and (= sweep bsweep) (tb-low-p b best tol)))
+      (setq best b bsweep sweep)
+    )
   )
   best
 )
@@ -1192,8 +1205,10 @@
   (cadddr best)
 )
 
-(defun tb-walk (reps edges comp start tol / cur cands best path ids forked skip ph pt seen keep b)
+(defun tb-walk (reps edges comp start tol / cur cands best path ids forked skip ph pt seen keep b dir)
   (setq cur start path nil ids nil forked nil skip nil seen (list start))
+  ;; No incoming edge yet: +X gives the reverse -X ray at the start.
+  (setq dir (list 1.0 0.0))
   (setq cands (tb-out edges comp cur skip))
   (while cands
     (setq keep nil)
@@ -1205,8 +1220,9 @@
       (progn
         (setq cands keep)
         (if (> (length cands) 1) (setq forked T))
-        (setq best (tb-best cands tol))
+        (setq best (tb-best cands dir tol))
         (setq ph (caddr best) pt (cadddr best))
+        (setq dir (list (- (car pt) (car ph)) (- (cadr pt) (cadr ph))))
         (if (or (null path) (not (tb-hit-p (last path) ph tol)))
           (setq path (append path (list ph)))
         )
@@ -1227,7 +1243,8 @@
 )
 
 ;; tb-low-paths connects open chains. items are (id point-list).
-;; One path per touching group. A fork keeps the lower next segment.
+;; One path per touching group. A fork turns CCW from the reverse incoming
+;; segment and keeps the first eligible branch.
 ;; ponytail: pairwise split, no spatial index. Enough for one cross-section window.
 (defun tb-low-paths (items tol / raw it e p q s o u pt params lab segs p0 p1
                            reps got ia ib edges used live seed comp walk path ids forked out)
@@ -1490,7 +1507,8 @@
               (command "_.UNDO" "_Begin")
               (setq uopen T)
 
-              ;; ponytail: 0.05 joins ends. At a fork the lower segment wins.
+              ;; ponytail: 0.05 joins ends. At a fork the first branch CCW from
+              ;; the reverse incoming segment wins.
               ;; A wider gap stays open. Source lines are not deleted.
               (setq fuzz 0.05)
               (setq cnt-closed 0 cnt-skip 0 skip-typ nil cnt-join 0)
