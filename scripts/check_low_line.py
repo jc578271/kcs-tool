@@ -70,6 +70,10 @@ def same(got, want):
     )
 
 
+def rounded(points):
+    return [(round(point[0], 6), round(point[1], 6)) for point in points]
+
+
 def case_west_arrival(helpers, env):
     """Arrival westward at a left-only fork takes the upper (CCW) branch."""
     got = low_paths(
@@ -87,6 +91,7 @@ def case_west_arrival(helpers, env):
     assert same(path[0], [-4.0, 0.0]), path
     assert same(path[-1], [-1.0, 3.0]), path
     assert "upper" in ids and "lower" not in ids, ids
+    return path
 
 
 def case_east_arrival(helpers, env):
@@ -107,14 +112,119 @@ def case_east_arrival(helpers, env):
     assert "down" in ids and "straight" not in ids and "up" not in ids, ids
 
 
+def case_direct_angles(helpers, env):
+    """Exact rays: reverse-ray CCW ordering, oblique and wraparound."""
+    east = [0, 1, [0.0, 0.0], [1.0, 0.0], "east"]
+    south = [1, 2, [0.0, 0.0], [0.0, -1.0], "south"]
+    # Incoming NW reverses to SE; east is 45 degrees CCW away, south 315.
+    assert best(helpers, env, [east, south], [-1.0, 1.0])[4] == "east"
+
+    # Incoming east reverses to west (180 degrees). A heading just below 2*pi
+    # must normalize to 350, not win with a negative sweep.
+    def at(deg, name):
+        rad = math.radians(deg)
+        return [0, 1, [1.0, 0.0], [1.0 + math.cos(rad), math.sin(rad)], name]
+
+    assert best(helpers, env, [at(170.0, "nw"), at(185.0, "ssw")],
+                [1.0, 0.0])[4] == "ssw"
+
+    # Equal angle stays deterministic under the existing tb-low-p tie-break.
+    short = [0, 1, [0.0, 0.0], [0.0, -1.0], "short"]
+    long = [1, 2, [0.0, 0.0], [0.0, -3.0], "long"]
+    assert best(helpers, env, [short, long], [1.0, 0.0])[4] == "short"
+
+
+def case_demo(helpers, env, out):
+    """The six real tb-low-demo examples still pass (they only print failures)."""
+    ev.invoke("tb-low-demo", [], env, helpers)
+    failures = [note for note in out.notes if "failed" in str(note)]
+    assert not failures, failures
+
+
+def case_permutations(helpers, env, reference):
+    """Item order and point-list direction do not change the path."""
+    permuted = low_paths(
+        helpers,
+        env,
+        [
+            ["lower", [[-1.0, 1.0, 0.0], [0.0, 2.0, 0.0]]],
+            ["main", [[0.0, 2.0, 0.0], [2.0, 2.0, 0.0], [2.0, 4.0, 0.0],
+                      [-4.0, 4.0, 0.0], [-4.0, 0.0, 0.0]]],
+            ["upper", [[-1.0, 3.0, 0.0], [0.0, 2.0, 0.0]]],
+        ],
+    )
+    assert len(permuted) == 1, permuted
+    assert rounded(permuted[0][0]) == rounded(reference), (permuted[0][0], reference)
+
+
+def case_shapes(helpers, env):
+    """Empty, degenerate, split, tolerance and loop inputs keep their shape."""
+    assert low_paths(helpers, env, []) == []
+    assert low_paths(helpers, env, [["z", [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]]]) == []
+
+    split = low_paths(helpers, env, [
+        ["a", [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]],
+        ["b", [[10.0, 0.0, 0.0], [11.0, 0.0, 0.0]]],
+    ])
+    assert len(split) == 2, split
+    assert all(len(path) == 2 for path, _ids in split), split
+
+    near = low_paths(helpers, env, [
+        ["a", [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]],
+        ["b", [[1.03, 0.0, 0.0], [2.0, 0.0, 0.0]]],
+    ])
+    assert len(near) == 1, near
+    assert same(near[0][0][-1], [2.0, 0.0]), near
+
+    wide = low_paths(helpers, env, [
+        ["a", [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]],
+        ["b", [[1.2, 0.0, 0.0], [2.0, 0.0, 0.0]]],
+    ])
+    assert len(wide) == 2, wide
+
+    loop = low_paths(helpers, env, [
+        ["ab", [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]]],
+        ["bc", [[2.0, 0.0, 0.0], [1.0, 2.0, 0.0]]],
+        ["ca", [[1.0, 2.0, 0.0], [0.0, 0.0, 0.0]]],
+    ])
+    assert len(loop) == 1 and len(loop[0][0]) == 3, loop
+    assert same(loop[0][0][0], [0.0, 0.0]), loop
+
+
+def case_direction_resets(helpers, env):
+    """Each component starts again from +X, not the last direction walked.
+
+    The lead component ends heading south. The loop then starts at its leftmost
+    node: a leaked south heading would turn north first, +X turns east first.
+    """
+    got = low_paths(helpers, env, [
+        ["lead", [[5.0, 2.0, 0.0], [6.0, 2.0, 0.0], [6.0, 0.0, 0.0]]],
+        ["ab", [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]]],
+        ["bc", [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0]]],
+        ["ca", [[0.0, 2.0, 0.0], [0.0, 0.0, 0.0]]],
+    ])
+    assert len(got) == 2, got
+    lead = [path for path, _ids in got if same(path[0], [5.0, 2.0])]
+    loop = [path for path, _ids in got if same(path[0], [0.0, 0.0])]
+    assert len(lead) == 1 and len(loop) == 1, got
+    assert same(lead[0][-1], [6.0, 0.0]), lead[0]
+    assert same(loop[0][1], [2.0, 0.0]), loop[0]
+
+
 def main():
     helpers, env, out = host()
-    case_west_arrival(helpers, env)
+    reference = case_west_arrival(helpers, env)
     case_east_arrival(helpers, env)
+    case_direct_angles(helpers, env)
+    case_demo(helpers, env, out)
+    case_permutations(helpers, env, reference)
+    case_shapes(helpers, env)
+    case_direction_resets(helpers, env)
     print(
-        "PASS: real low-line defuns: a westward arrival at a left-only fork "
-        "takes the upper (CCW) branch and an eastward arrival takes the "
-        "downward branch, both through tb-low-paths -> tb-walk -> tb-best"
+        "PASS: real low-line defuns: reverse-ray CCW junction choice on "
+        "west/east/oblique arrivals and wraparound, deterministic equal-angle "
+        "tie, all six tb-low-demo cases, permutation/reversal invariance, and "
+        "empty/degenerate/split/tolerance/loop/reset shapes"
     )
     print(
         "OFFLINE ONLY: bounded helper evaluation with a local angle/last stub; "
