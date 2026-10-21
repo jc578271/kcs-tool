@@ -95,7 +95,7 @@ cpg-ati cpg-at cpg-flat-l cpg-cut-k cpg-flat cpg-oknum cpg-allnum cpg-intlen
 cpg-num cpg-station-m cpg-near cpg-own cpg-cen cpg-bind cpg-disk cpg-x-hit cpg-tim-near
 cpg-dup-x cpg-fixed cpg-cell cpg-to-m2 cpg-dq-l cpg-csv-f cpg-csv cpg-safe-lay
 cpg-dong-x cpg-dong cpg-offset cpg-off cpg-pick cpg-cens cpg-disk-demo
-kg-text-x kg-text-xs kg-chain kg-chain-x kg-low-end kg-sep kg-keep kg-segs
+kg-text-x kg-text-xs kg-chain kg-chain-x kg-low-end kg-sep kg-keep kg-hit kg-segs
 tb-pt tb-segs tb-lwverts tb-heavyverts tb-closed-p tb-keep tb-drop tb-h566-lay tb-ce-pairs tb-cur-ed tb-poly-data
 bc-lo bc-hi bc-mid bc-meet bc-lay-esc bc-lay-str bc-lay-has bc-records
 bc-keep-p bc-in bc-grow bc-union bc-area bc-cover bc-gather bc-cells
@@ -103,6 +103,7 @@ bc-widths bc-median bc-seed-span bc-axis-span bc-pack bc-has-wide bc-bands bc-pr
 tb-v- tb-dot tb-len tb-at kb-src-segs kb-bottom kb-inpt kb-k98-lays kb-out-sides
 cp-cen cp-u-pt cp-u-span cp-u-cell cp-near-tim cp-cell-tim cp-cell-rec
 cp-st-cens cp-cens-box cp-k98-class cp-k98-buckets cp-k98-jobs cp-wall-drop
+cp-k98-handle cp-k98-geom-before cp-k98-gap-before
 cp-k98-in-circles cp-k98-gap cp-k98-has cp-k98-pick cp-k98-ok
 cp-xy cp-flat cp-clip cp-item-box cp-union-flat cp-zoom-box cp-zoom-pt cp-zoom-back
 cp-role-items cp-curve-segs cp-seg-pairs cp-ray-at cp-pocket cp-grp-at
@@ -397,9 +398,22 @@ def drawing_host(drawing, store=None):
             out.dcs[1] -= 5.0
         return None
 
-    def ssget(mode, flt=None):
-        assert mode == "X", mode
-        got = [name for name in drawing.ents if drawing.match(name, flt)]
+    def ssget(mode, *args):
+        if mode == "X":
+            flt = args[0] if args else None
+            got = [name for name in drawing.ents if drawing.match(name, flt)]
+            return got or None
+        assert mode == "C", mode
+        p1, p2, flt = args
+        lo = (min(p1[0], p2[0]), min(p1[1], p2[1]))
+        hi = (max(p1[0], p2[0]), max(p1[1], p2[1]))
+        got = []
+        for name in drawing.ents:
+            if not drawing.match(name, flt):
+                continue
+            x0, y0, x1, y1 = drawing.ents[name]["box"]
+            if x0 <= hi[0] and x1 >= lo[0] and y0 <= hi[1] and y1 >= lo[1]:
+                got.append(name)
         return got or None
 
     def apply(fn, values):
@@ -414,7 +428,10 @@ def drawing_host(drawing, store=None):
 
     def vl_sort(items, cmp):
         if cmp == "<":
-            return sorted(items or [])
+            ordered = sorted(items or [])
+            # Native vl-sort drops an element equal to its sorted neighbour.
+            return [item for index, item in enumerate(ordered)
+                    if index == 0 or item != ordered[index - 1]]
         import functools
 
         def compare(a, b):
@@ -422,7 +439,13 @@ def drawing_host(drawing, store=None):
                 return -1
             return 1 if ev.truth(apply(cmp, [b, a])) else 0
 
-        return sorted(items or [], key=functools.cmp_to_key(compare))
+        kept = []
+        for item in sorted(items or [], key=functools.cmp_to_key(compare)):
+            if kept and not ev.truth(apply(cmp, [kept[-1], item])) \
+                    and not ev.truth(apply(cmp, [item, kept[-1]])):
+                continue
+            kept.append(item)
+        return kept
 
     def lcons(item, items):
         # AutoLISP dotted pair when the tail is an atom, list otherwise.
@@ -1502,6 +1525,58 @@ def main():
                           class_of(tracer_recs, 0.0, tracer)[2])
     assert sorted(role_names(rev_pairs)) == sorted(role_names(pairs)), rev_pairs
 
+    # Native vl-sort drops an element whose comparator calls it equal, so a
+    # bare gap sort loses one of two identical-gap objects. A complete order
+    # must keep every row: two 6-gap objects outrank one 0-gap object.
+    equal_gap, equal_gap_recs = u_case(
+        ("A", -10.0, -6.0, 0.0, 4.0),
+        ("BX", 6.0, 10.0, 0.0, 4.0),
+        ("CX", -3.0, 3.0, 0.0, 4.0),
+    )
+    equal_pairs = ev.invoke("cp-k98-class", [equal_gap_recs, 0.0],
+                            class_of(equal_gap_recs, 0.0, equal_gap)[1],
+                            class_of(equal_gap_recs, 0.0, equal_gap)[2])
+    assert role_names(equal_pairs) == [
+        ("566_CPDG_LDXKC", "A"),
+        ("566_CPDG_TC", "CX"),
+        ("566_CPDG_LDXKC", "BX"),
+    ], equal_pairs
+    # The same two exact zero gaps must both survive the order and stay TC;
+    # a dedup would leave one row and refuse as "it-hon-hai-object".
+    zero_pairs = ev.invoke("cp-k98-class", [two_zero_recs, 0.0],
+                           class_of(two_zero_recs, 0.0, two_zero)[1],
+                           class_of(two_zero_recs, 0.0, two_zero)[2])
+    assert role_names(zero_pairs) == [
+        ("566_CPDG_TC", "A"),
+        ("566_CPDG_TC", "B"),
+    ], zero_pairs
+    # Two objects with the same X extents are still two objects. The box order
+    # must compare the full box, not only minX/maxX.
+    equal_x, equal_x_recs = u_case(
+        ("LOW", -10.0, -6.0, 0.0, 4.0),
+        ("HIGH", -10.0, -6.0, 20.0, 24.0),
+    )
+    assert role_names(class_of(equal_x_recs, 0.0, equal_x)[0]) == [
+        ("566_CPDG_LDXKC", "LOW"),
+        ("566_CPDG_LDXKC", "HIGH"),
+    ]
+    # Even an identical box stays two rows: the source handle breaks the tie.
+    same_box, same_box_recs = u_case(
+        ("ONE", -10.0, -6.0, 0.0, 4.0),
+        ("TWO", -10.0, -6.0, 0.0, 4.0),
+    )
+    assert role_names(class_of(same_box_recs, 0.0, same_box)[0]) == [
+        ("566_CPDG_LDXKC", "ONE"),
+        ("566_CPDG_LDXKC", "TWO"),
+    ]
+    # Input enumeration cannot change which object is picked or its role.
+    for order in (equal_gap_recs, list(reversed(equal_gap_recs)),
+                  [equal_gap_recs[1], equal_gap_recs[2], equal_gap_recs[0]]):
+        assert role_names(ev.invoke("cp-k98-class", [order, 0.0],
+                                    class_of(equal_gap_recs, 0.0, equal_gap)[1],
+                                    class_of(equal_gap_recs, 0.0, equal_gap)[2])
+                            ) == role_names(equal_pairs), order
+
     # The gap helper itself: zero inside the extent, nearest end otherwise.
     assert ev.invoke("cp-k98-gap", [-10.0, -6.0, 0.0], env, helpers) == 6.0
     assert ev.invoke("cp-k98-gap", [-10.0, -6.0, -8.0], env, helpers) == 0.0
@@ -1563,6 +1638,43 @@ def main():
     refused = ev.invoke("cp-k98-jobs", [flat_recs, [[0.0, 5.0]], 20.0], flat_env, flat_helpers)
     assert refused is None and flat_env["*cp-k98-why*"] == "thieu-diem-u", (
         refused, flat_env["*cp-k98-why*"])
+
+    # One station's refusal is sticky: a later valid station must not clear the
+    # reason and leave partial jobs, in either enumeration order.
+    sticky_site, sticky_recs = u_case(
+        ("PA", -10.0, -6.0, 0.0, 4.0),
+        ("PB", 6.0, 10.0, 0.0, 4.0),
+        ("SOLO", 90.0, 94.0, 40.0, 44.0),
+    )
+    sticky_cens = [[0.0, 2.0], [100.0, 42.0]]
+    # SOLO is the only candidate of the second station; PA/PB are a valid pair.
+    for records, expected in (
+        ([sticky_recs[2], sticky_recs[0], sticky_recs[1]], "it-hon-hai-object"),
+        ([sticky_recs[0], sticky_recs[1], sticky_recs[2]], "it-hon-hai-object"),
+    ):
+        sh, se, so = drawing_host(sticky_site)
+        se["cp-cmd"] = lambda *_args: (_ for _ in ()).throw(
+            AssertionError("classification must not run a command"))
+        jobs_sticky = ev.invoke("cp-k98-jobs", [records, sticky_cens, 20.0], se, sh)
+        assert jobs_sticky is None, (records, jobs_sticky)
+        assert se["*cp-k98-why*"] == expected, (records, se["*cp-k98-why*"])
+        assert not so.created and not so.edmods and not so.commands, so
+        sides_sticky = ev.invoke("kb-out-sides", [records, sticky_cens, 20.0], se, sh)
+        assert sides_sticky is None, (records, sides_sticky)
+        assert se["*cp-k98-why*"] == expected, (records, se["*cp-k98-why*"])
+        assert not so.created and not so.edmods and not so.commands, so
+    # An ambiguous station owner refuses before any classification and the
+    # reason survives the rest of the request.
+    tie_site, tie_recs = u_case(
+        ("MID", 8.0, 12.0, 0.0, 4.0), ("SIDE", 20.0, 24.0, 0.0, 4.0))
+    tie_cens = [[0.0, 0.0], [20.0, 0.0]]
+    tie_h, tie_e, tie_o = drawing_host(tie_site)
+    tie_e["cp-cmd"] = lambda *_args: (_ for _ in ()).throw(
+        AssertionError("classification must not run a command"))
+    tie_jobs = ev.invoke("cp-k98-jobs", [tie_recs, tie_cens, 20.0], tie_e, tie_h)
+    assert tie_jobs is None, tie_jobs
+    assert tie_e["*cp-k98-why*"] == "so-huu-tram-khong-xac-dinh", tie_e["*cp-k98-why*"]
+    assert not tie_o.created and not tie_o.edmods and not tie_o.commands, tie_o
 
     # Missing, deleted and unsupported samples leave the read-only X blank.
     helpers, env, out = drawing_host(Drawing())
@@ -2239,12 +2351,32 @@ def main():
     tail = cpdg[cpdg.index("(foreach job jobs") :]
     assert tail.count("(if vneed") == 1
     assert "(cp-undo-close uopen chg (= nmade 0))" in tail[tail.index("(if vneed") :]
-    # Error restore follows cancellation and still precedes ending the group.
-    err = cpdg[cpdg.index("(defun *error* (msg)") : cpdg.index(";; Esc during -BOUNDARY")]
-    assert err.index("(cp-esc)") < err.index("(if vneed") < err.index("vla-EndUndoMark")
+    # Error handlers never cancel or restore host work while a command is busy:
+    # they only report, and view/undo work sits behind the idle guard.
+    def handler_text(name, source):
+        code = ev.strip_lisp(source)
+        start, end = ev.defun_span(code, "*error*")
+        return source[start:end]
+
+    for name in ("c:BIENK98", "c:GIUAK98", "c:CPDG"):
+        err = handler_text(name, body(name))
+        assert "cp-esc" not in err, name
+        assert "vla-EndUndoMark" not in err, name
+        assert "cp-undo-close" in err and "(getvar \"CMDACTIVE\") 0" in err, name
+    err = handler_text("c:CPDG", cpdg)
+    assert err.index("(if vneed") < err.index("cp-undo-close"), err
     # One restore call site per exit, each guarded by the shared pending flag.
     assert cpdg.count("(cp-view-put vget)") == 2
     assert cpdg.count("(if vneed") == 2
+    # Startup never ends a group it did not open; cp-undo-ready refuses instead.
+    assert "vla-EndUndoMark" not in cpdg
+    assert "(cp-undo-ready (getvar \"UNDOCTL\"))" in cpdg
+    # The classifier loop variable is its own; overwriting the caller's `it`
+    # would corrupt the enclosing job loops.
+    klass = body("cp-k98-class")
+    assert "(defun cp-k98-class (items tx / out seen rows gaps n cut picks r role it)" in klass
+    assert "(vl-sort rows 'cp-k98-gap-before)" in klass
+    assert "(mapcar 'cadr rows) 'cp-k98-geom-before" in klass
     # VIEWCTR is a UCS point, so capture is UCS->WCS (1 0) and never DCS (2 0).
     # Restore is WCS->current UCS (0 1) with _C, never a final _P.
     vget = body("cp-view-get")
@@ -2259,6 +2391,9 @@ def main():
     assert "(setq cl (car pr) sb (kb-bottom cl (cadr pr)))" in bien
     assert bien.count("(kb-bottom ") == 1
     assert "(kb-inpt (car sa) (cadr sa))" in bien
+    # EXTEND takes one (ename pick-point) selection pair per object in UCS,
+    # not an ename token followed by a separate point token.
+    assert "(list en (trans (kb-inpt (car sa) (cadr sa)) 0 1))" in bien
     # One complete EXTEND stream from the precomputed todo list, not one
     # incremental command per pick; the owned group wraps it.
     assert '(cp-cmd (append (list "_.EXTEND" "") todo (list "")))' in bien
@@ -2281,6 +2416,13 @@ def main():
             assert old not in body(name), (name, old)
     assert "(cp-k98-class (cddr b) tx)" in body("kb-out-sides")
     assert "cp-k98-class (cddr b) tx" in body("cp-k98-jobs")
+    # GIUAK98 feeds the same one-token-per-object EXTEND stream in UCS.
+    giuak = body("c:GIUAK98")
+    assert "(list en (trans (caddr pr) 0 1))" in giuak
+    assert '(cp-cmd (append (list "_.EXTEND" "") todo (list "")))' in giuak
+    # A later station never clears an earlier refusal and emits partial work.
+    assert "(if (null *CP-K98-WHY*)" in body("cp-k98-jobs")
+    assert "(if (null *CP-K98-WHY*)" in body("kb-out-sides")
 
     # ---- Retired inputs never return after a warm load or a fresh store. ----
     legacy_store = {
@@ -2838,6 +2980,8 @@ def main():
     before = frozen(site, sources)
     streams = []
     bh, be, bo = station_host(site)
+    # A nonidentity UCS: the pick token must be translated from WCS, not raw.
+    bo.ucs = [3.0, -2.0]
     be["cp-cmd"] = native_cmd(bo, site, streams)
     bh["c:bienk98"] = ev.read_form(without_defun(body("c:BIENK98"), "*error*"))
     run_body("c:bienk98", be, bh)
@@ -2855,10 +2999,13 @@ def main():
     assert len(extends) == 1, streams
     extend = extends[0]
     assert extend[0] == "_.EXTEND" and extend[1] == "" and extend[-1] == "", extend
-    pairs = list(zip(extend[2:-1:2], extend[3:-1:2]))
-    assert {str(pair[0]) for pair in pairs} == set(bo.created), pairs
-    assert sorted(tuple(pair[1]) for pair in pairs) == [
-        (-9.5, -19.0, 0.0), (15.5, -19.0, 0.0)], pairs
+    # One (ename pick-point) selection token per object, in UCS.
+    tokens = extend[2:-1]
+    assert len(tokens) == 2 and all(len(token) == 2 for token in tokens), tokens
+    assert {str(token[0]) for token in tokens} == set(bo.created), tokens
+    assert sorted(tuple(token[1]) for token in tokens) == [
+        (-6.5, -21.0, 0.0), (18.5, -21.0, 0.0)], tokens
+    assert bo.vars["UNDOCTL"] == 1, "BIENK98 left its owned undo group open"
     assert frozen(site, sources) == before, "a K98 source entity was modified"
 
     # The same station through CPDG: one explicit local wall set per job.
@@ -2897,7 +3044,99 @@ def main():
     assert sorted(mods) == ["566_CPDG_LDXKC", "566_CPDG_LDXKC",
                             "566_CPDG_TC", "566_CPDG_TC"], mods
     assert any("CPDG đã bo 4" in str(note) for note in co.notes), co.notes
+    assert co.vars["UNDOCTL"] == 1, "CPDG left its owned undo group open"
     assert frozen(site, sources) == before, "CPDG modified a K98 source entity"
+
+    # GIUAK98 copies each kept dóng and extends only its lower end. Native
+    # EXTEND wants one (ename pick-point) token per copy, in the current UCS.
+    gsite = Drawing()
+    gsite.add("gt1", "TEXT", "LYTRINH", (99.4, 98.0, 100.6, 100.0),
+              text="Km35+0.00", text_x=100.0)
+    gsite.add("gt2", "TEXT", "LYTRINH", (299.4, 98.0, 300.6, 100.0),
+              text="Km35+0.00", text_x=300.0)
+    gsite.add("gd1", "LINE", "DONG", (100.0, 0.0, 100.0, 50.0))
+    gsite.add("gd2", "LINE", "DONG", (300.0, 0.0, 300.0, 50.0))
+    gsources = ("gt1", "gt2", "gd1", "gd2")
+    gbefore = frozen(gsite, gsources)
+    gstreams = []
+    gh_, ge_, go_ = drawing_host(gsite)
+    gh_.pop("cp-cmd")
+    ge_["cp-cmd"] = native_cmd(go_, gsite, gstreams)
+    ge_.update({"*gui-from*": None, "*gui-win*": None})
+    go_.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0, "CMDECHO": 1,
+                     "TRIMEXTENDMODE": 0, "CECOLOR": "BYLAYER"})
+    # A nonidentity UCS: the WCS lower-end pick must be transformed per token.
+    go_.ucs = [-4.0, 7.0]
+    go_.picks = [[Ename("gd1"), [100.0, 0.0]], [Ename("gt1"), [100.0, 99.0]]]
+    go_.points = [None]
+    gh_["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    run_body("c:giuak98", ge_, gh_)
+    assert len(go_.created) == 2, (go_.created, go_.notes)
+    gxtends = [args for args in gstreams if str(args[0]).upper() == "_.EXTEND"]
+    assert len(gxtends) == 1, gstreams
+    gtokens = gxtends[0][2:-1]
+    assert len(gtokens) == 2 and all(len(tok) == 2 for tok in gtokens), gtokens
+    assert {str(tok[0]) for tok in gtokens} == set(go_.created), gtokens
+    assert sorted(tuple(tok[1]) for tok in gtokens) == [
+        (96.0, 7.5, 0.0), (296.0, 7.5, 0.0)], gtokens
+    assert go_.vars["UNDOCTL"] == 1, "GIUAK98 left its owned undo group open"
+    # Only the copied plines are extended; every source dóng and text is intact.
+    assert frozen(gsite, gsources) == gbefore, "GIUAK98 modified a source entity"
+
+    # ---- Error handlers never run host work while a command is busy. ----
+    def run_error(name, values):
+        text = body(name)
+        code = ev.strip_lisp(text)
+        start, end = ev.defun_span(code, "*error*")
+        form = ev.read_form(text[start:end])
+        h, e, o = drawing_host(Drawing())
+        o.vars.update({"CMDACTIVE": 1, "UNDOCTL": 9, "OSMODE": 0, "CMDECHO": 1,
+                       "TRIMEXTENDMODE": 2})
+
+        def reject(what):
+            def no(*_args, **_kwargs):
+                raise AssertionError(f"{what} ran while the host was busy")
+            return no
+
+        for name_ in ("command", "command-s", "entmake", "entmod", "tblsearch"):
+            e[name_] = reject(name_)
+        for name_ in ("cp-cmd", "cp-esc", "cp-undo-close", "cp-view-put", "cp-zoom-back"):
+            h[name_] = reject(name_)
+        local = dict(e)
+        local.update(values)
+        for expr in form[3:]:
+            ev.evaluate(expr, local, h)
+        return o
+
+    for name, note in (("c:BIENK98", "lệnh còn bận"),
+                       ("c:GIUAK98", "lệnh còn bận"),
+                       ("c:CPDG", "CPDG còn bận")):
+        busy = run_error(
+            name,
+            {"msg": "boom", "olderr": None, "mode": None, "uopen": True,
+             "oldgap": 0.2, "vneed": True, "vget": ["w"], "chg": True,
+             "nmade": 3, "newlays": ["566_CPDG_TC"], "clay": "0",
+             "osmd": 0, "cmdch": 1},
+        )
+        assert any(note in str(line) for line in busy.notes), (name, busy.notes)
+        assert not busy.created and not busy.edmods and not busy.commands, (name, busy)
+        # The host mode is left for manual recovery, not restored from the hook.
+        assert busy.vars.get("TRIMEXTENDMODE") == 2, (name, busy.vars)
+
+    # CPDG never closes a group it did not open: it refuses before any geometry
+    # read or write and leaves the open group to its owner.
+    refuse_h, refuse_e, refuse_o = drawing_host(Drawing())
+    refuse_e.update(
+        {"*gui-from*": True, "*gui-win*": [[-50.0, -100.0], [50.0, 100.0]],
+         "kb-k98-lays": lambda *_args: (_ for _ in ()).throw(
+             AssertionError("refused CPDG must not read layers"))}
+    )
+    refuse_o.vars.update({"UNDOCTL": 9, "CMDACTIVE": 0, "OSMODE": 0, "CMDECHO": 1})
+    refuse_h["c:cpdg"] = ev.read_form(without_defun(body("c:CPDG"), "*error*"))
+    run_body("c:cpdg", refuse_e, refuse_h)
+    assert any("CPDG cần UNDO All" in str(line) for line in refuse_o.notes), (
+        refuse_o.notes)
+    assert not refuse_o.created and not refuse_o.edmods and not refuse_o.commands, refuse_o
 
     # Off-station K98 geometry does not add detailed geometry work. The one
     # bounded bbox pass grows, but every source read after it stays fixed.

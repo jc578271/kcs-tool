@@ -1694,21 +1694,27 @@
 (defun kb-out-sides (items cens rad / out b ldx it tx x0 x1)
   (setq out nil *CP-K98-WHY* nil)
   (foreach b (cp-k98-buckets items cens rad)
-    (setq ldx nil tx (cadr b))
-    (foreach it (cp-k98-class (cddr b) tx)
-      (if (= (car it) "566_CPDG_LDXKC")
-        (setq ldx (append ldx (list it)))
-      )
-    )
+    ;; One refusal refuses the whole request: a later station must never clear
+    ;; the reason and leave partial outward sides behind.
     (if (null *CP-K98-WHY*)
-      (foreach it ldx
-        (setq x0 (nth 1 (cdr it)) x1 (nth 3 (cdr it)))
-        (cond
-          ( (<= x1 (+ tx 1e-6))
-            (setq out (cons (list (kb-src-segs (cdr it)) -1.0) out)) )
-          ( (>= x0 (- tx 1e-6))
-            (setq out (cons (list (kb-src-segs (cdr it)) 1.0) out)) )
-          ( T (setq *CP-K98-WHY* "ldxkc-khong-huong-ra-ngoai") )
+      (progn
+        (setq ldx nil tx (cadr b))
+        (foreach it (cp-k98-class (cddr b) tx)
+          (if (= (car it) "566_CPDG_LDXKC")
+            (setq ldx (append ldx (list it)))
+          )
+        )
+        (if (null *CP-K98-WHY*)
+          (foreach it ldx
+            (setq x0 (nth 1 (cdr it)) x1 (nth 3 (cdr it)))
+            (cond
+              ( (<= x1 (+ tx 1e-6))
+                (setq out (cons (list (kb-src-segs (cdr it)) -1.0) out)) )
+              ( (>= x0 (- tx 1e-6))
+                (setq out (cons (list (kb-src-segs (cdr it)) 1.0) out)) )
+              ( T (setq *CP-K98-WHY* "ldxkc-khong-huong-ra-ngoai") )
+            )
+          )
         )
       )
     )
@@ -1731,18 +1737,22 @@
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
       (princ (strcat "\nmở rộng đáy k98 dừng vì lỗi: " msg))
     )
+    ;; A busy host is reported, not cancelled from an error handler: no
+    ;; command, entity, view or undo work runs until the host is idle.
     (if (/= (getvar "CMDACTIVE") 0)
-      (cp-esc)
-    )
-    (if (numberp mode)
-      (vl-catch-all-apply 'setvar (list "TRIMEXTENDMODE" mode))
-    )
-    ;; Only a group this run opened, and only once the host is idle.
-    (if (and uopen (= (getvar "CMDACTIVE") 0))
+      (princ "\nlệnh còn bận; chưa tự hủy. Kiểm tra bản sao trước khi tiếp tục.")
       (progn
-        (setq ustate (cp-undo-close uopen T nil) uopen (car ustate))
+        (if (numberp mode)
+          (vl-catch-all-apply 'setvar (list "TRIMEXTENDMODE" mode))
+        )
+        ;; Only a group this run opened, and only once the host is idle.
         (if uopen
-          (princ "\nChưa xác nhận đóng nhóm hoàn tác của lệnh; kiểm tra bản sao."))
+          (progn
+            (setq ustate (cp-undo-close uopen T nil) uopen (car ustate))
+            (if uopen
+              (princ "\nChưa xác nhận đóng nhóm hoàn tác của lệnh; kiểm tra bản sao."))
+          )
+        )
       )
     )
     (if (numberp osmd) (setvar "OSMODE" osmd))
@@ -1909,8 +1919,11 @@
                                        (cadr pr) nil))
                           (progn
                             (setq en (entlast) cnt-draw (1+ cnt-draw))
+                            ;; EXTEND takes one (ename pick-point) selection pair
+                            ;; per object; the WCS pick becomes a UCS token here.
                             (foreach sa (cddr pr)
-                              (setq todo (append todo (list en (kb-inpt (car sa) (cadr sa)))))
+                              (setq todo (append todo
+                                (list (list en (trans (kb-inpt (car sa) (cadr sa)) 0 1)))))
                             )
                           )
                         )
@@ -2799,18 +2812,22 @@
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
       (princ (strcat "\ndóng TK dừng vì lỗi: " msg))
     )
+    ;; A busy host is reported, not cancelled from an error handler: no
+    ;; command, entity, view or undo work runs until the host is idle.
     (if (/= (getvar "CMDACTIVE") 0)
-      (cp-esc)
-    )
-    (if (numberp mode)
-      (vl-catch-all-apply 'setvar (list "TRIMEXTENDMODE" mode))
-    )
-    ;; Only a group this run opened, and only once the host is idle.
-    (if (and uopen (= (getvar "CMDACTIVE") 0))
+      (princ "\nlệnh còn bận; chưa tự hủy. Kiểm tra bản sao trước khi tiếp tục.")
       (progn
-        (setq ustate (cp-undo-close uopen T nil) uopen (car ustate))
+        (if (numberp mode)
+          (vl-catch-all-apply 'setvar (list "TRIMEXTENDMODE" mode))
+        )
+        ;; Only a group this run opened, and only once the host is idle.
         (if uopen
-          (princ "\nChưa xác nhận đóng nhóm hoàn tác của lệnh; kiểm tra bản sao."))
+          (progn
+            (setq ustate (cp-undo-close uopen T nil) uopen (car ustate))
+            (if uopen
+              (princ "\nChưa xác nhận đóng nhóm hoàn tác của lệnh; kiểm tra bản sao."))
+          )
+        )
       )
     )
     (if (numberp osmd) (setvar "OSMODE" osmd))
@@ -2962,7 +2979,10 @@
                         (if (entmake (tb-poly-data (tb-cur-ed (car pr)) (cadr pr) nil))
                           (progn
                             (setq en (entlast) cnt-draw (1+ cnt-draw))
-                            (setq todo (append todo (list en (caddr pr))))
+                            ;; One (ename pick-point) selection pair per dóng;
+                            ;; the WCS pick becomes a UCS token here.
+                            (setq todo (append todo
+                              (list (list en (trans (caddr pr) 0 1)))))
                           )
                         )
                       )
@@ -5308,7 +5328,40 @@
 ;; Ties wholly inside that pair are kept; a tie across the 2nd/3rd cutoff refuses.
 ;; Exactly two objects: two positive gaps are both LDXKC, two zero gaps are both
 ;; TC, and a mixed pair is a refusal.
-(defun cp-k98-class (items tx / out seen rows gaps n cut picks r role)
+;; cp-k98-handle is a stable printable identity for the source entity. Entity
+;; names are not orderable, so a deterministic tiebreaker needs their text.
+(defun cp-k98-handle (it)
+  (vl-prin1-to-string (car it))
+)
+
+;; cp-k98-geom-before orders two records by their full box then source handle.
+;; Every distinct object compares unequal, so vl-sort cannot drop one.
+(defun cp-k98-geom-before (a b)
+  (cond
+    ( (< (nth 1 a) (nth 1 b)) T )
+    ( (> (nth 1 a) (nth 1 b)) nil )
+    ( (< (nth 3 a) (nth 3 b)) T )
+    ( (> (nth 3 a) (nth 3 b)) nil )
+    ( (< (nth 2 a) (nth 2 b)) T )
+    ( (> (nth 2 a) (nth 2 b)) nil )
+    ( (< (nth 4 a) (nth 4 b)) T )
+    ( (> (nth 4 a) (nth 4 b)) nil )
+    ( T (< (cp-k98-handle a) (cp-k98-handle b)) )
+  )
+)
+
+;; cp-k98-gap-before orders (gap . record) rows by larger gap, then geometry.
+;; A complete order keeps equal gaps as separate rows.
+(defun cp-k98-gap-before (a b / ga gb)
+  (setq ga (car a) gb (car b))
+  (cond
+    ( (> ga gb) T )
+    ( (< ga gb) nil )
+    ( T (cp-k98-geom-before (cadr a) (cadr b)) )
+  )
+)
+
+(defun cp-k98-class (items tx / out seen rows gaps n cut picks r role it)
   (setq *CP-K98-WHY* nil out nil seen nil rows nil)
   (cond
     ( (not (numberp tx))
@@ -5335,7 +5388,10 @@
         ( (null rows) (setq *CP-K98-WHY* "khong-co-object") nil )
         ( (< (length rows) 2) (setq *CP-K98-WHY* "it-hon-hai-object") nil )
         ( T
-          (setq gaps (vl-sort (mapcar 'car rows) '(lambda (a b) (> a b))))
+          ;; A complete order, not a bare numeric sort: vl-sort drops elements
+          ;; its comparison calls equal, and repeated gaps are real objects.
+          (setq rows (vl-sort rows 'cp-k98-gap-before))
+          (setq gaps (mapcar 'car rows))
           (cond
             ( (= (length rows) 2)
               (cond
@@ -5355,16 +5411,13 @@
                   (if (>= (car r) cut) (setq picks (cons (cadr r) picks)))
                 )
               )
-              ;; Stable geometry order: distinct equal-gap objects both survive.
-              (foreach r (vl-sort rows
-                                  '(lambda (a b)
-                                     (or (< (nth 1 (cadr a)) (nth 1 (cadr b)))
-                                         (and (= (nth 1 (cadr a)) (nth 1 (cadr b)))
-                                              (< (nth 3 (cadr a)) (nth 3 (cadr b)))))))
-                (setq role (if (and picks (cp-k98-pick (cadr r) picks))
+              ;; Stable geometry order: distinct objects with equal extents keep
+              ;; their own row through the full box and source-handle order.
+              (foreach r (vl-sort (mapcar 'cadr rows) 'cp-k98-geom-before)
+                (setq role (if (and picks (cp-k98-pick r picks))
                              "566_CPDG_LDXKC"
                              "566_CPDG_TC"))
-                (setq out (append out (list (cons role (cadr r)))))
+                (setq out (append out (list (cons role r))))
               )
               out
             )
@@ -5556,13 +5609,19 @@
   (if (null b)
     (if (null *CP-K98-WHY*) (setq jobs nil))
     (foreach b b
-      (setq tx (cadr b) pairs (cp-k98-class (cddr b) tx))
-      (if (null pairs)
-        (if (null *CP-K98-WHY*) (setq *CP-K98-WHY* "khong-phan-loai"))
-        (foreach pair pairs
-          (if (setq seed (cp-u-pt (cdr pair)))
-            (setq jobs (cons (list (car pair) seed (cdr pair)) jobs))
-            (setq *CP-K98-WHY* "thieu-diem-u")
+      ;; One refusal refuses the whole request: a later station must never
+      ;; clear the reason and leave partial jobs behind.
+      (if (null *CP-K98-WHY*)
+        (progn
+          (setq tx (cadr b) pairs (cp-k98-class (cddr b) tx))
+          (if (null pairs)
+            (if (null *CP-K98-WHY*) (setq *CP-K98-WHY* "khong-phan-loai"))
+            (foreach pair pairs
+              (if (setq seed (cp-u-pt (cdr pair)))
+                (setq jobs (cons (list (car pair) seed (cdr pair)) jobs))
+                (setq *CP-K98-WHY* "thieu-diem-u")
+              )
+            )
           )
         )
       )
@@ -5883,34 +5942,32 @@
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
       (princ (strcat "\nCPDG dừng vì lỗi: " msg))
     )
+    ;; A busy host is reported, not cancelled from an error handler: no
+    ;; command, entity, view or undo work runs until the host is idle.
     (if (/= (getvar "CMDACTIVE") 0)
-      (cp-esc)
-    )
-    (if (numberp oldgap)
-      (vl-catch-all-apply 'setvar (list "HPGAPTOL" oldgap))
-    )
-    (if vneed
+      (princ "\nCPDG còn bận; chưa tự hủy. Kiểm tra bản sao trước khi tiếp tục.")
       (progn
-        (setq vneed nil)
-        (if (not (if vget (cp-view-put vget) (cp-zoom-back)))
-          (princ "\nChưa xác nhận khôi phục khung nhìn ban đầu; kiểm tra bản vẽ."))
-      )
-    )
-    (if (and uopen (/= 0 (logand (getvar "UNDOCTL") 8)))
-      (progn
-        (vl-load-com)
-        (vl-catch-all-apply 'vla-EndUndoMark
-          (list (vla-get-ActiveDocument (vlax-get-acad-object))))
-        (if (= 0 (logand (getvar "UNDOCTL") 8)) (setq uopen nil))
-      )
-    )
-    (if uopen
-      (progn
-        (setq chg (or chg (and nmade (> nmade 0))
-                      (vl-some '(lambda (name) (tblsearch "LAYER" name)) newlays)))
-        (setq ustate (cp-undo-close uopen chg T) uopen (car ustate))
-        (if (or uopen (not (cadr ustate)))
-          (princ "\nChưa xác nhận hoàn tác nhóm CPDG; kiểm tra bản sao trước khi tiếp tục."))
+        (if (numberp oldgap)
+          (vl-catch-all-apply 'setvar (list "HPGAPTOL" oldgap))
+        )
+        (if vneed
+          (progn
+            (setq vneed nil)
+            (if (not (if vget (cp-view-put vget) (cp-zoom-back)))
+              (princ "\nChưa xác nhận khôi phục khung nhìn ban đầu; kiểm tra bản vẽ."))
+          )
+        )
+        ;; Only this run's own group is closed, through the guarded owned
+        ;; contract; another open group is never touched.
+        (if uopen
+          (progn
+            (setq chg (or chg (and nmade (> nmade 0))
+                          (vl-some '(lambda (name) (tblsearch "LAYER" name)) newlays)))
+            (setq ustate (cp-undo-close uopen chg T) uopen (car ustate))
+            (if (or uopen (not (cadr ustate)))
+              (princ "\nChưa xác nhận hoàn tác nhóm CPDG; kiểm tra bản sao trước khi tiếp tục."))
+          )
+        )
       )
     )
     (if (numberp osmd) (setvar "OSMODE" osmd))
@@ -5920,15 +5977,9 @@
     (princ)
   )
 
-  ;; Esc during -BOUNDARY leaves the mark open, so the next Run must close it.
-  (if (and (= 1 (logand (getvar "UNDOCTL") 3))
-           (/= 0 (logand (getvar "UNDOCTL") 8)))
-    (progn
-      (vl-load-com)
-      (vl-catch-all-apply 'vla-EndUndoMark
-        (list (vla-get-ActiveDocument (vlax-get-acad-object))))
-    )
-  )
+  ;; An already-open undo group may belong to another command. CPDG never closes
+  ;; it; cp-undo-ready below refuses this run instead.
+
 
   (cond
     ( (not (cp-undo-ready (getvar "UNDOCTL")))

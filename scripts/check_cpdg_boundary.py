@@ -182,7 +182,16 @@ def evaluate(form, env, helpers):
             def compare(a, b):
                 return -1 if truth(order(a, b)) else (1 if truth(order(b, a)) else 0)
 
-            return sorted(items, key=functools.cmp_to_key(compare))
+            # Native vl-sort drops an element its comparator calls equal to its
+            # neighbour; a bare-key sort silently loses real rows. Mirror that
+            # here so an incomplete order cannot pass offline.
+            kept = []
+            for item in sorted(items, key=functools.cmp_to_key(compare)):
+                if kept and not truth(order(kept[-1], item)) \
+                        and not truth(order(item, kept[-1])):
+                    continue
+                kept.append(item)
+            return kept
     values = [ev(expr) for expr in args]
     if op in helpers:
         definition = helpers[op]
