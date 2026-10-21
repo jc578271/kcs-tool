@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Phase 13 complete — all phases complete
-last_updated: "2026-10-21T08:37:41.085Z"
+last_updated: "2026-10-21T12:06:50.596Z"
 last_activity: 2026-10-21
-last_activity_desc: "Debug H566 restart: lưu độ lệch X, kiểm tra hình học trước khi dùng và giữ mẫu CLI/LT độc lập; checker và 603 tests PASS (12 warnings); chưa UAT AutoCAD, chưa commit/push."
-state_head: 1ac34ec24b00a435be3b4fea6db7c799cb52773f
+last_activity_desc: "Quick 261021-p5l: GUI H566 3 tab dùng chung lý trình, danh sách layer, Esc quay lại, quét trực tiếp và xóa input lưu qua restart; giữ DCL, bỏ kéo giãn theo lựa chọn người dùng; checker offline PASS; đã commit, chưa UAT AutoCAD, không push."
+state_head: ce20a498ea690c3194d86303463aa88911bfb0f1
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-21 - Debug H566 restart: lưu độ lệch X, kiểm tra hình học trước khi dùng và giữ mẫu CLI/LT độc lập; checker và 603 tests PASS (12 warnings); chưa UAT AutoCAD, chưa commit/push.
+Last activity: 2026-10-21 - Completed quick task 261021-p5l: GUI H566 3 tab dùng chung lý trình, danh sách layer, Esc quay lại, quét trực tiếp và xóa input lưu qua restart; giữ DCL, bỏ kéo giãn theo lựa chọn người dùng; checker offline PASS; đã commit, chưa UAT AutoCAD, không push.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -537,6 +537,7 @@ None yet.
 | 261020-t07 | CPDG: GUI Lề GC/Mặt đường nhiều layer, bỏ khoảng cách ngang tới tim; checker và 602 tests PASS; người dùng báo chạy xong, chưa nghiệm thu hình học/UNDO | 2026-10-20 | this commit | [261020-t07-h566-cpdg-under-shoulder-road](./quick/261020-t07-h566-cpdg-under-shoulder-road/) |
 | 58 | Commit all: CPDG theo Lề GC/Mặt đường, an toàn entity-tail và hủy bo; checker và 602 tests PASS; người dùng báo chạy xong; chưa nghiệm thu hình học/UNDO; không push | 2026-10-20 | this commit | — |
 | 261020-wld | H566: lưu cấu hình hai tab qua restart; checker offline và 603 tests PASS (12 warnings); chưa UAT AutoCAD, chưa commit/push | 2026-10-21 | uncommitted | [261020-wld-persist-autolisp-gui-settings-across-aut](./quick/261020-wld-persist-autolisp-gui-settings-across-aut/) |
+| 261021-p5l | H566: 3 tab dùng chung lý trình; layer-count mở danh sách, Esc quay lại, nút quét trực tiếp và Xóa tất cả lưu qua restart; giữ DCL, bỏ kéo giãn theo lựa chọn người dùng; checker offline PASS, chưa UAT AutoCAD | 2026-10-21 | ce20a49 | [261021-p5l-improve-autolisp-gui-layer-inputs-select](./quick/261021-p5l-improve-autolisp-gui-layer-inputs-select/) |
 
 ## Deferred Items
 
