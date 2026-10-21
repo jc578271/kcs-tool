@@ -156,40 +156,6 @@ kcs_gui : dialog {
     }
   }
   : row {
-    : text {
-      label = "Lề GC";
-      width = 16;
-    }
-    : list_box {
-      key = "f_legec";
-      width = 8;
-      height = 2;
-      fixed_width = true;
-      fixed_height = true;
-      multiple_select = false;
-    }
-    : text {
-      label = "layer";
-    }
-  }
-  : row {
-    : text {
-      label = "Mặt đường";
-      width = 16;
-    }
-    : list_box {
-      key = "f_matduong";
-      width = 8;
-      height = 2;
-      fixed_width = true;
-      fixed_height = true;
-      multiple_select = false;
-    }
-    : text {
-      label = "layer";
-    }
-  }
-  : row {
     : button {
       key = "op_giuak98";
       label = "dóng TK";

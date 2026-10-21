@@ -108,6 +108,9 @@ def evaluate(form, env, helpers):
 
     if op == "quote":
         return args[0]
+    if op == "function":
+        # #(...) is a quoted lambda for the caller's apply/mapcar; it is data.
+        return args[0]
     if op == "setq":
         value = None
         for name, expr in zip(args[::2], args[1::2], strict=True):
@@ -160,6 +163,26 @@ def evaluate(form, env, helpers):
             if truth(value):
                 return value
         return None
+    if op == "vl-sort" and len(args) == 2:
+        items = ev(args[0]) or []
+        cmp = ev(args[1])
+        if isinstance(cmp, list) and cmp and cmp[0] == "lambda":
+            # AutoLISP is dynamically scoped: a comparator lambda sees the
+            # caller's locals, which a copied helper environment would lose.
+            def order(a, b):
+                local = dict(env)
+                local.update(zip(cmp[1], [a, b], strict=True))
+                value = None
+                for expr in cmp[2:]:
+                    value = evaluate(expr, local, helpers)
+                return value
+
+            import functools
+
+            def compare(a, b):
+                return -1 if truth(order(a, b)) else (1 if truth(order(b, a)) else 0)
+
+            return sorted(items, key=functools.cmp_to_key(compare))
     values = [ev(expr) for expr in args]
     if op in helpers:
         definition = helpers[op]
