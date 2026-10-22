@@ -208,6 +208,12 @@ kcs_gui : dialog {
   }
   : row {
     : button {
+      key = "op_dongtk";
+      label = "Vẽ dóng TK";
+    }
+  }
+  : row {
+    : button {
       key = "clear_all";
       label = "Xóa tất cả";
     }

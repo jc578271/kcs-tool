@@ -6,11 +6,11 @@ current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
-stopped_at: H566 radius placement and registration matching corrected offline; native UAT pending (2026-10-22)
-last_updated: "2026-10-22T09:38:27.923Z"
+stopped_at: context exhaustion at 98% (2026-10-23)
+last_updated: "2026-10-22T17:30:38.673Z"
 last_activity: 2026-10-22
-last_activity_desc: "H566: khôi phục input bán kính duy nhất ở Lý trình, chỉ lọc object Vẽ hình/Tính KL. Sửa band nhận dạng bị lý trình cột khác làm hẹp; giữ signed ΔX Text TK, không dùng radius khi Đăng ký. Thêm log residual TK 7 chữ số, sửa nhánh báo lỗi truyền sai box. Parent chạy lại cả 3 checker PASS và diff --check sạch. Không đọc DWG/AutoCAD, chưa native UAT, chưa commit/push."
-state_head: b2c4a36aca19be682319faa4ccb14c37c6a97f83
+last_activity_desc: "H566: tâm vòng tròn tại mút trên dóng TK. Đăng ký giữ ở Lý trình, chỉ tạo hai chấm vàng và nhãn H566 nhỏ; Vẽ dóng TK mới ở Vẽ hình nối cặp chấm trên H566_<layer gốc>. Đã sửa kiểu trả về entmake/entlast, dọn ghi dở, chặn layer khóa và giữ riêng axis X khi xuất KL. Parent chạy lại cả 3 checker PASS, diff --check sạch; file CLI có sẵn không đổi. Không đọc DWG/AutoCAD, chưa native UAT, chưa commit/push. Quick 261022-o7o."
+state_head: ecacb541abf3ca7465e079b7c8902eb56d71e071
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-22 - H566 correction verified offline: one shared radius input on Lý trình only, radius-free registration, column-local station bands, safe rejection diagnostics and seven-decimal TK residuals. Parent reran KL, CPDG boundary and low-line checkers PASS; diff --check clean. See .planning/debug/h566-register-match.md. No DWG/host access or commit; native UAT pending.
+Last activity: 2026-10-22 - H566 Register zero-markers fix: secondary labels cannot split bands without calibrated X/TK evidence; straight frame interiors no longer block H566 tags, while real strokes/text/filled objects still do. Added per-branch refusal diagnostics, corrected closed-edge and boundary-contact checks; parent reran KL, CPDG boundary and low-line checkers PASS plus clean diff --check. Existing CLI change preserved. See .planning/debug/h566-register-zero-markers.md. No host/DWG access or commit; native UAT pending.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -544,6 +544,15 @@ None yet.
 | 261021-vj5 | H566 GUI: bỏ input Đường tự nhiên, thêm Xóa từng layer đơn và item danh sách, popup hai hàng, Tính cạnh KL; checker KL và low-line PASS offline; CPDG lỗi sẵn thiếu cp-gui-seed/cp-gui-rows; chưa UAT AutoCAD, chưa commit | 2026-10-21 | uncommitted | [261021-vj5-autolisp-gui-layer-clear-buttons-and-kl-](./quick/261021-vj5-autolisp-gui-layer-clear-buttons-and-kl-/) |
 | 261022-0sx | H566: thêm Text TK và độ lệch X riêng, nhận đúng dóng tim từng mặt cắt; Vẽ hình chỉ dùng giao zone đã chọn và bán kính; checker KL/low-line PASS offline; chưa UAT AutoCAD, chưa commit | 2026-10-22 | uncommitted | [261022-0sx-autolisp-text-tk-centerline-calibration-](./quick/261022-0sx-autolisp-text-tk-centerline-calibration-/) |
 | 261022-jlz | H566: Đăng ký và input bán kính duy nhất ở Lý trình; bán kính dùng chung nhưng chỉ lọc Vẽ hình/Tính KL; detect dóng mới H566REG. Sửa band nhận dạng bị lý trình cột khác làm hẹp; native UAT vẫn pending | 2026-10-22 | uncommitted | [261022-jlz-autolisp-station-registration-and-radius](./quick/261022-jlz-autolisp-station-registration-and-radius/) |
+| 261022-o7o | H566: tâm vòng tròn tại mút trên dóng TK; Đăng ký ở Lý trình tạo nhãn/chấm vàng; Vẽ dóng TK ở Vẽ hình nối cặp chấm. Ba checker offline PASS; chờ thử AutoCAD, chưa commit. | 2026-10-22 | — | [261022-o7o-move-tk-scan-center-to-top-endpoint-regi](./quick/261022-o7o-move-tk-scan-center-to-top-endpoint-regi/) |
+| debug h566 | H566 Đăng ký: band chỉ nhận lý trình có bằng chứng X/TK riêng (hai consumer dùng chung cp-st-resolve); khung thẳng bao quanh không còn chặn nhãn, nét/chữ/vùng tô vẫn chặn; log từng nhánh từ chối, offset 7 số lẻ. Regression RED trước sửa, ba checker offline PASS; native_uat pending, chưa commit. | 2026-10-22 | uncommitted | [h566-register-zero-markers](./debug/h566-register-zero-markers.md) |
+| 68 | H566 fast: thu nhỏ chấm vàng ở mỗi đầu dóng từ 30% xuống 4% chiều cao nhãn, giữ cặp điểm để vẽ dóng; 3 checker offline PASS, chưa thử AutoCAD, chưa commit. | 2026-10-22 | — | — |
+| 69 | H566 fast: text H566 và hai chấm dùng layer H566_lytrinh; vẫn đọc marker V2 ở layer cũ và thay sang layer mới khi đăng ký lại; giữ layer gốc trong XDATA, LINE vẫn H566_<layer gốc>. Ba checker offline PASS, chưa thử AutoCAD, chưa commit. | 2026-10-22 | — | — |
+| debug h566 | H566 nhiều mặt cắt: bỏ quét/đọc COM box lặp theo từng lý trình, cache chỉ trong lệnh và tự thu hồi khi lỗi/Esc; giữ hộp vật cản thật, kể cả nhãn khác cỡ, dọn box marker đã xóa. Offline 32 mặt cắt: đăng ký ssget_X 67→4, entget 3473→433, bbox 4752→320; xuất KL ssget_X 133→9, entget 10784→608, bbox 4160→160. Chưa đo thời gian AutoCAD hoặc chi phí layoff trong selection engine. Ba checker PASS, diff --check sạch, CLI giữ nguyên; native_uat pending, chưa commit. | 2026-10-22 | — | [h566-many-sections-slow](./debug/h566-many-sections-slow.md) |
+| 71 | H566 fast: theo yêu cầu mới, bỏ khôi phục dóng TK ẩn ngoài native zone; lọc layer off/frozen trước quét hình học Đăng ký và báo LAYON/THAW. Marker đã lưu vẫn dùng được khi ẩn nguồn. Test hidden-layer không có ssget_X/bbox, LAYON nhận lại; 3 checker offline PASS, chưa AutoCAD, chưa commit. | 2026-10-22 | — | — |
+| debug h566-hidden-source-scans | H566: rà đủ 10 ssget X và 9 entnext; chặn nguồn OFF/frozen/DXF60 trước hình học, giữ đọc layer khóa đang hiện và marker/XDATA/duyệt đầu ra. Ba checker và diff --check PASS; đối chứng defun gốc RED, bản sửa GREEN 3/3; native_uat pending, chưa commit. | 2026-10-22 | uncommitted | [h566-hidden-source-scans](./debug/h566-hidden-source-scans.md) |
+| debug h566-registered-center-reuse | H566: cp-reg-dongs thành projection của H566REG V2 (tâm = upper endpoint, axis riêng, handent handle nguồn); bỏ cpg-off/cpg-tk-off/cp-st-ev/cp-st-resolve khỏi Đánh cấp/K98/CPDG/Tính KL và CPDGX/export; nguồn TK OFF/frozen/deleted cho cùng kết quả. Ba checker + diff --check PASS; native_uat pending, chưa commit. | 2026-10-23 | uncommitted | [h566-registered-center-reuse](./debug/h566-registered-center-reuse.md) |
+| 74 | Commit all theo yêu cầu: H566 marker tại mút trên, layer H566_lytrinh, Vẽ dóng TK, lọc nguồn ẩn, cache theo lệnh và tái dùng tâm đã đăng ký; gồm checker, hồ sơ debug và CLI help. Ba checker offline + diff --check PASS; native UAT pending, không push. | 2026-10-23 | this commit | — |
 
 ## Deferred Items
 
@@ -558,6 +567,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-10-22T08:32:16.462Z
-Stopped at: context exhaustion at 85% (2026-10-22)
+Last session: 2026-10-22T17:08:36.944Z
+Stopped at: context exhaustion at 98% (2026-10-23)
 Resume file: None

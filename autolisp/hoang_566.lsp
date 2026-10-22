@@ -1422,7 +1422,7 @@
 
 (defun c:DANHCAP ( / olderr osmd cmdch picked work
                      p1 p2 flt ss i e ed lay all-lst
-                     txtlay timlay cens keep w1 w2
+                     txtlay cens keep w1 w2
                      uopen fuzz cnt-closed
                      cnt-skip skip-typ cnt-join
                      items pts path seen paths bad)
@@ -1455,8 +1455,8 @@
         (setq picked (if *GUI-FROM*
                        (tb-lay-list (gui-lay-get (tb-noi-lab)))
                        (tb-pick-lays "\nNối nét thấp (các nét, không cần thứ tự, Enter để xong): ")))
-        (setq work picked)
-        (null picked))
+        (setq work (cp-st-visible-lays picked))
+        (null work))
       (princ "\nChưa chọn layer nối. đánh cấp dừng.") )
     ( (tb-lays-wild work)
       (alert (strcat "Tên layer chứa ký tự đặc biệt mà ssget hiểu là wildcard."
@@ -1492,7 +1492,7 @@
           (if ss
             (while (< i (sslength ss))
               (setq e (ssname ss i))
-              (if (gui-zone-has e)
+              (if (and (gui-zone-has e) (cp-source-visible-p e))
                 (progn
                   (setq lay (cdr (assoc 8 (entget e))))
                   (if (bc-lay-has lay work)
@@ -1504,16 +1504,14 @@
             )
           )
 
-          ;; A GUI operation draws only from the captured zone and the station
-          ;; circles, and only after both calibrations and the radius are set.
+          ;; A GUI operation draws only from the captured zone and registered
+          ;; station circles with a positive radius; source calibration is not needed.
           (if (and *GUI-FROM* p1 p2)
             (progn
               (setq txtlay (tb-lay-list (gui-lay-get "Lý trình")))
-              (setq timlay (tb-lay-list (gui-lay-get "Dóng TK")))
               (setq w1 (trans p1 1 0) w2 (trans p2 1 0))
               (setq cens
-                (if (and txtlay timlay (numberp *CPDG-RAD*) (> *CPDG-RAD* 0.0)
-                         (numberp (cpg-off)) (numberp (cpg-tk-off)))
+                (if (and txtlay (numberp *CPDG-RAD*) (> *CPDG-RAD* 0.0))
                   (cp-reg-cens
                     (list (list (min (car w1) (car w2)) (min (cadr w1) (cadr w2)))
                           (list (max (car w1) (car w2)) (max (cadr w1) (cadr w2))))
@@ -1522,7 +1520,7 @@
               (if (null cens)
                 (progn
                   (setq all-lst nil)
-                  (princ "\nChưa đủ lý trình, dóng TK, Text TK và bán kính cho vùng chọn. đánh cấp dừng."))
+                  (princ "\nChưa đủ lý trình và bán kính cho vùng chọn. đánh cấp dừng."))
                 (progn
                   (setq keep nil)
                   (foreach e all-lst
@@ -1737,7 +1735,7 @@
   (setq ed (entget (car it)))
   (setq lay (if ed (cdr (assoc 8 ed)) nil))
   (setq out nil)
-  (foreach s (tb-segs (car it))
+  (foreach s (if (cp-source-visible-p (car it)) (tb-segs (car it)))
     (setq out (cons (list (car s) (cadr s) lay) out))
   )
   (reverse out)
@@ -1748,9 +1746,9 @@
 ;; A pair is (segment-list side): side -1.0 extends toward smaller X, +1.0 toward
 ;; larger X. Every LDXKC object is processed, so two on one side both extend.
 ;; An object that spans the tim X is not outward and refuses the request.
-(defun kb-out-sides (items cens rad / out b ldx it tx x0 x1)
+(defun kb-out-sides (items cens rad rows / out b ldx it tx x0 x1)
   (setq out nil *CP-K98-WHY* nil)
-  (foreach b (cp-k98-buckets items cens rad)
+  (foreach b (cp-k98-buckets items cens rad rows)
     ;; One refusal refuses the whole request: a later station must never clear
     ;; the reason and leave partial outward sides behind.
     (if (null *CP-K98-WHY*)
@@ -1781,7 +1779,7 @@
 
 (defun c:BIENK98 ( / olderr osmd cmdch uopen lay lays badch wc ltab f70
                      p1 p2 w1 w2 whole box cl sa
-                     items it txtlay timlay cens sides pr sb
+                     items it txtlay cens rrows sides pr sb
                      cnt-skip cnt-draw specs done
                      todo en mode ustate)
 
@@ -1871,16 +1869,15 @@
 
     ( (progn
         (setq txtlay (tb-lay-list (gui-lay-get "Lý trình")))
-        (setq timlay (tb-lay-list (gui-lay-get "Dóng TK")))
-        (or (null txtlay) (null timlay) (not (numberp (cpg-off)))))
-      (princ "\nChưa chọn đủ chữ lý trình và dóng TK mẫu. mở rộng đáy k98 dừng.") )
+        (null txtlay))
+      (princ "\nChưa chọn chữ lý trình. mở rộng đáy k98 dừng.") )
 
 
     ;; -----------------------------------------------------------------------
     ;; the edit
     ( T
-      (if (null timlay)
-        (princ "\nChưa chọn Dóng TK. mở rộng đáy k98 dừng.")
+      (if (null txtlay)
+        (princ "\nChưa chọn chữ lý trình. mở rộng đáy k98 dừng.")
         (progn
       (if *GUI-FROM*
         (setq p1 (car *GUI-WIN*) p2 (cadr *GUI-WIN*))
@@ -1913,7 +1910,9 @@
           ;; lý trình anchors are in play. Anchors come first so source objects
           ;; are filtered by circle (bounding box only) before any detailed work.
           (setq specs '() sides '() cnt-skip 0)
-          (if (null (setq cens (cp-reg-cens box txtlay)))
+          (setq rrows (cp-reg-dongs box txtlay))
+          (setq cens (if rrows (mapcar 'car rrows)))
+          (if (null cens)
             (princ "\nKhông thấy lý trình khớp dóng trong cửa sổ. mở rộng đáy k98 dừng.")
             (progn
               ;; One source entity is one object: no join, no pairwise scan.
@@ -1927,7 +1926,7 @@
               (if (null items)
                 (princ "\nVùng chọn không có nét đáy K98. mở rộng đáy k98 dừng.")
                 (progn
-                  (setq sides (kb-out-sides items cens *CPDG-RAD*))
+                  (setq sides (kb-out-sides items cens *CPDG-RAD* rrows))
                   (if (and (null sides) *CP-K98-WHY*)
                     (princ (strcat "\nKhông phân loại được đáy K98: " *CP-K98-WHY*
                                    ". mở rộng đáy k98 dừng, chưa sửa hình học."))
@@ -2357,7 +2356,7 @@
 ;; ponytail: a small box at each vertex. A line that misses every vertex is ignored.
 (defun bc-hit-lays (from / e lays news ss i en lay pts p tol it)
   (setq lays nil news nil)
-  (setq e (if from (entnext from) (entnext)))
+  (setq e (bc-tail-first from))
   (while e
     (setq news (cons e news))
     (setq e (entnext e))
@@ -2383,7 +2382,8 @@
             (while (< i (sslength ss))
               (setq en (ssname ss i))
               (setq lay (cdr (assoc 8 (entget en))))
-              (if (and lay (not (member en news)) (not (bc-lay-has lay lays)))
+              (if (and lay (cp-source-visible-p en)
+                       (not (member en news)) (not (bc-lay-has lay lays)))
                 (setq lays (cons lay lays))
               )
               (setq i (1+ i))
@@ -2400,15 +2400,16 @@
 (defun bc-gather (box lays / flt ss i e it items all ww wh)
   (setq ww (- (car (cadr box)) (car (car box))))
   (setq wh (- (cadr (cadr box)) (cadr (car box))))
-  (setq flt (list (cons 0 "LINE,LWPOLYLINE,POLYLINE,ARC,CIRCLE,ELLIPSE,SPLINE")))
-  (if lays (setq flt (append flt (list (cons 8 (bc-lay-str lays))))))
-  (setq ss (ssget "X" flt))
+  (setq lays (cp-st-visible-lays (if lays lays T)))
+  (setq flt (list (cons 0 "LINE,LWPOLYLINE,POLYLINE,ARC,CIRCLE,ELLIPSE,SPLINE")
+                  (cons 8 (bc-lay-str lays))))
+  (setq ss (if lays (ssget "X" flt)))
   (setq items nil all nil i 0)
   (if ss
     (while (< i (sslength ss))
       (setq e (ssname ss i))
       ;; The captured GUI zone is authoritative before any entget/box work.
-      (if (gui-zone-has e)
+      (if (and (gui-zone-has e) (cp-source-visible-p e))
         (progn
           (setq it (vl-catch-all-apply 'bc-ent-box (list e)))
           (if (vl-catch-all-error-p it) (setq it nil))
@@ -2431,6 +2432,7 @@
 ;; CPDG filters these records per cell instead of repeating ssget "X" and a
 ;; bounding box for every seed. A nil layer list returns nil, never every layer.
 (defun bc-records (lays / flt ss i e it out)
+  (setq lays (cp-st-visible-lays lays))
   (if lays
     (progn
       (setq flt (append (list (cons 0 "LINE,LWPOLYLINE,POLYLINE,ARC,CIRCLE,ELLIPSE,SPLINE"))
@@ -2440,7 +2442,7 @@
       (if ss
         (while (< i (sslength ss))
           (setq e (ssname ss i))
-          (if (gui-zone-has e)
+          (if (and (gui-zone-has e) (cp-source-visible-p e))
             (progn
               (setq it (vl-catch-all-apply 'bc-ent-box (list e)))
               (if (not (vl-catch-all-error-p it))
@@ -2458,7 +2460,7 @@
 
 ;; bc-loop-box is the tight box of a new boundary that contains the picked point.
 (defun bc-loop-box (from pt / e it box best area a)
-  (setq e (if from (entnext from) (entnext)) best nil area nil)
+  (setq e (bc-tail-first from) best nil area nil)
   (while e
     (setq it (vl-catch-all-apply 'bc-ent-box (list e)))
     (if (vl-catch-all-error-p it) (setq it nil))
@@ -2969,7 +2971,7 @@
 ;; kg-text-x is the alignment X. A long label must not move this point.
 ;; Justified TEXT uses group 11. Left TEXT and MTEXT use group 10.
 (defun kg-text-x (ent / ed typ h v p)
-  (setq ed (if (= (type ent) 'ENAME) (entget ent) nil))
+  (setq ed (if (and (= (type ent) 'ENAME) (cp-source-visible-p ent)) (entget ent) nil))
   (setq typ (if ed (cdr (assoc 0 ed)) ""))
   (cond
     ((= typ "MTEXT") (setq p (cdr (assoc 10 ed))))
@@ -2986,16 +2988,16 @@
 ;; kg-text-xs is the alignment X of each station text on lay inside the window.
 ;; p1 nil means the whole drawing.
 (defun kg-text-xs (lay p1 p2 / flt ss i e x xs)
-  (setq flt (list (cons 0 "TEXT,MTEXT") (cons 8 lay)))
-  (if p1
-    (setq ss (ssget "C" p1 p2 flt))
-    (setq ss (ssget "X" flt))
-  )
+  (setq flt (list (cons 0 "TEXT,MTEXT") (cons 8 (bc-lay-str (list lay)))))
+  (if (cp-lay-visible-p lay)
+    (if p1
+      (setq ss (ssget "C" p1 p2 flt))
+      (setq ss (ssget "X" flt))))
   (setq xs nil i 0)
   (if ss
     (while (< i (sslength ss))
       (setq e (ssname ss i))
-      (if (gui-zone-has e)
+      (if (and (gui-zone-has e) (cp-source-visible-p e))
         (progn
           (setq x (kg-text-x e))
           (if (numberp x) (setq xs (cons x xs)))
@@ -3016,24 +3018,549 @@
   T
 )
 
-;; cp-reg-xdata marks every guide copy Đăng ký draws. The marker lives on the
-;; copy itself, so Vẽ hình and Tính KL find only registered guides, and an undo
-;; that removes the copy removes its marker with it.
+;; cp-reg-xdata marks one owned output entity: the two endpoint dots, the H566
+;; tag and the optional drawn guide. The payload is the durable identity:
+;; schema, role, station/source handles (the pair key), original layer, station
+;; layer and text, both original endpoints and the calibrated axis X. A
+;; registered marker survives save/reopen because it is only XDATA on entities
+;; this tool owns.
 ;; One (-3 ...) pair, ready to be appended to an entmake list as one element.
-(defun cp-reg-xdata ()
-  (list (list -3 (list "H566REG" (cons 1000 "TK"))))
+(defun cp-reg-xdata (role stag sguide olay tlay ident top bot axis)
+  (list (list -3 (list "H566REG"
+                       (cons 1000 "V2")
+                       (cons 1000 role)
+                       (cons 1000 stag)
+                       (cons 1000 sguide)
+                       (cons 1000 olay)
+                       (cons 1000 tlay)
+                       (cons 1000 ident)
+                       (cons 1010 top)
+                       (cons 1010 bot)
+                       (cons 1040 axis))))
+)
+
+;; cp-reg-app-of returns the H566REG xdata list of one entity, or nil. Native
+;; entget wraps the app list one level deeper than the entmake data does.
+(defun cp-reg-app-of (ed / xd apps hit a)
+  (setq xd (assoc -3 ed))
+  (if (and xd (listp (cdr xd)))
+    (progn
+      (setq apps (if (= (type (car (cdr xd))) 'STR)
+                     (list (cdr xd))
+                     (cdr xd)))
+      (foreach a apps
+        (if (and (listp a) (= (car a) "H566REG")) (setq hit a))
+      )
+    )
+  )
+  hit
+)
+
+;; cp-reg-fld reads one fixed payload field by its position.
+(defun cp-reg-fld (app i / pair)
+  (setq pair (nth i app))
+  (if pair (cdr pair))
+)
+
+;; cp-reg-pt-p is a finite XY point from XDATA.
+(defun cp-reg-pt-p (p)
+  (and (listp p) (numberp (car p)) (numberp (cadr p)))
+)
+
+;; cp-reg-xy drops Z from a stored endpoint.
+(defun cp-reg-xy (p)
+  (list (car p) (cadr p))
+)
+
+;; Record accessors. A record is:
+;; (top-dot minx miny maxx maxy top bot axis olay tlay stag sguide ident
+;;  tag bottom-dot guide-line)
+(defun cp-reg-top (r) (nth 5 r))
+(defun cp-reg-bot (r) (nth 6 r))
+(defun cp-reg-axis (r) (nth 7 r))
+(defun cp-reg-olay (r) (nth 8 r))
+(defun cp-reg-tlay (r) (nth 9 r))
+(defun cp-reg-stag (r) (nth 10 r))
+(defun cp-reg-sguide (r) (nth 11 r))
+(defun cp-reg-tag (r) (nth 13 r))
+(defun cp-reg-tdot (r) (nth 14 r))
+(defun cp-reg-bdot (r) (nth 15 r))
+(defun cp-reg-gl (r) (nth 16 r))
+
+;; cp-reg-marks decodes every V2 marker in the drawing. Legacy TK-only copies
+;; carry no schema version and are not eligible.
+(defun cp-reg-marks (/ ss i en ed app role stag sguide olay tlay ident top bot axis out layer etyp)
+  (setq ss (ssget "X" (list (cons 0 "TEXT,SOLID,LINE")
+                            (list -3 (list "H566REG")))))
+  (setq i 0)
+  (if ss
+    (while (< i (sslength ss))
+      (setq en (ssname ss i))
+      (setq ed (entget en '("H566REG")))
+      (setq app (cp-reg-app-of ed))
+      (if (and app (= (cp-reg-fld app 1) "V2"))
+        (progn
+          (setq role (cp-reg-fld app 2)
+                stag (cp-reg-fld app 3)
+                sguide (cp-reg-fld app 4)
+                olay (cp-reg-fld app 5)
+                tlay (cp-reg-fld app 6)
+                ident (cp-reg-fld app 7)
+                top (cp-reg-fld app 8)
+                bot (cp-reg-fld app 9)
+                axis (cp-reg-fld app 10))
+          (setq layer (if (and (= (type olay) 'STR) (/= olay ""))
+                        (if (= (strcase (substr olay 1 5)) "H566_")
+                          olay (strcat "H566_" olay))))
+          (setq etyp (cdr (assoc 0 ed)))
+          (if (and (member role (list "TOP" "BOTTOM" "TAG" "GUIDE"))
+                   (= etyp (cond ((= role "TAG") "TEXT")
+                                 ((= role "GUIDE") "LINE") (T "SOLID")))
+                   (= (type stag) 'STR) (/= stag "")
+                   (= (type sguide) 'STR) (/= sguide "")
+                   (= (type tlay) 'STR) (= (type ident) 'STR)
+                   layer
+                   ;; Old V2 markers remain readable until re-registration.
+                   (or (equal (strcase (cdr (assoc 8 ed))) (strcase layer))
+                       (and (/= role "GUIDE")
+                            (= (strcase (cdr (assoc 8 ed))) "H566_LYTRINH")))
+                   (cp-reg-pt-p top) (cp-reg-pt-p bot)
+                   (> (- (cadr top) (cadr bot)) 1e-8) (numberp axis))
+            (setq out (cons (list (strcat stag "|" sguide) role en
+                                  stag sguide olay tlay ident top bot axis)
+                            out))
+          )
+        )
+      )
+      (setq i (1+ i))
+    )
+  )
+  (reverse out)
+)
+
+;; cp-reg-owned-of selects one pair key's owned markers from a scan that was
+;; already decoded. A batch reuses one cp-reg-marks result instead of rescanning
+;; the whole database per station.
+(defun cp-reg-owned-of (marks key role / out m)
+  (foreach m marks
+    (if (and (= (car m) key) (or (null role) (= role (cadr m))))
+      (setq out (cons (caddr m) out))
+    )
+  )
+  out
+)
+
+;; cp-reg-owned is every owned marker for one pair key, optionally one role.
+(defun cp-reg-owned (key role)
+  (cp-reg-owned-of (cp-reg-marks) key role)
+)
+
+;; cp-reg-marks-set applies one successful registration to a live marker index:
+;; the retired entities leave and the three new ones enter with the same record
+;; shape cp-reg-marks decodes. It is the batch equivalent of a full rescan.
+(defun cp-reg-marks-set (marks drop key stag sguide olay tlay ident top bot axis
+                         dt db tg / out m)
+  (foreach m marks
+    (if (not (member (caddr m) drop)) (setq out (cons m out)))
+  )
+  (if dt (setq out (cons (list key "TOP" dt stag sguide olay tlay ident
+                              top bot axis) out)))
+  (if db (setq out (cons (list key "BOTTOM" db stag sguide olay tlay ident
+                              top bot axis) out)))
+  (if tg (setq out (cons (list key "TAG" tg stag sguide olay tlay ident
+                              top bot axis) out)))
+  (reverse out)
+)
+
+;; cp-reg-pt-eq compares two stored endpoints on XY.
+(defun cp-reg-pt-eq (a b)
+  (and (cp-reg-pt-p a) (cp-reg-pt-p b)
+       (equal (car a) (car b) 1e-9) (equal (cadr a) (cadr b) 1e-9))
+)
+
+;; cp-reg-pt-in is T when a 2d point is inside or on the box.
+(defun cp-reg-pt-in (p x0 y0 x1 y1)
+  (and (listp p) (numberp (car p)) (numberp (cadr p))
+       (>= (car p) x0) (<= (car p) x1)
+       (>= (cadr p) y0) (<= (cadr p) y1))
+)
+
+;; cp-reg-seg-cross is T when two 2d segments intersect or touch. No division.
+(defun cp-reg-seg-cross (a b c d / d1 d2 d3 d4)
+  (setq d1 (- (* (- (car b) (car a)) (- (cadr c) (cadr a)))
+               (* (- (cadr b) (cadr a)) (- (car c) (car a))))
+        d2 (- (* (- (car b) (car a)) (- (cadr d) (cadr a)))
+               (* (- (cadr b) (cadr a)) (- (car d) (car a))))
+        d3 (- (* (- (car d) (car c)) (- (cadr a) (cadr c)))
+               (* (- (cadr d) (cadr c)) (- (car a) (car c))))
+        d4 (- (* (- (car d) (car c)) (- (cadr b) (cadr c)))
+               (* (- (cadr d) (cadr c)) (- (car b) (car c)))))
+  (and (<= (min (car a) (car b)) (max (car c) (car d)))
+       (<= (min (car c) (car d)) (max (car a) (car b)))
+       (<= (min (cadr a) (cadr b)) (max (cadr c) (cadr d)))
+       (<= (min (cadr c) (cadr d)) (max (cadr a) (cadr b)))
+       (or (and (>= d1 0.0) (<= d2 0.0)) (and (<= d1 0.0) (>= d2 0.0)))
+       (or (and (>= d3 0.0) (<= d4 0.0)) (and (<= d3 0.0) (>= d4 0.0))))
+)
+
+;; cp-reg-seg-box-hit is T when a 2d segment meets the padded tag box.
+(defun cp-reg-seg-box-hit (a b x0 y0 x1 y1)
+  (if (or (cp-reg-pt-in a x0 y0 x1 y1) (cp-reg-pt-in b x0 y0 x1 y1))
+    T
+    (or (cp-reg-seg-cross a b (list x0 y0) (list x1 y0))
+        (cp-reg-seg-cross a b (list x1 y0) (list x1 y1))
+        (cp-reg-seg-cross a b (list x1 y1) (list x0 y1))
+        (cp-reg-seg-cross a b (list x0 y1) (list x0 y0)))
+  )
+)
+
+;; cp-reg-item-name names one observed object for a refusal log.
+(defun cp-reg-item-name (it / ent ed)
+  (setq ent (car it))
+  (setq ed (if (= (type ent) 'ENAME) (entget ent) nil))
+  (strcat (if ed (cdr (assoc 5 ed)) "?")
+          "/" (if ed (cdr (assoc 0 ed)) "?")
+          " layer " (if ed (cdr (assoc 8 ed)) "?"))
+)
+
+;; cp-reg-say prints one reason-coded refusal for one station/source pair.
+;; A native retry then names a branch instead of reporting only zero successes.
+(defun cp-reg-say (why sguide stag txt)
+  (princ (strcat "\nBỏ qua đăng ký dóng "
+                 (if (= (type sguide) 'STR) sguide "?")
+                 " / lý trình "
+                 (if (= (type stag) 'STR) stag "?")
+                 (if (and (= (type txt) 'STR) (/= txt ""))
+                   (strcat " (" txt ")") "")
+                 ": " why))
+)
+
+;; cp-reg-obst-p is T when one observed object really blocks the padded tag
+;; box. A straight LINE or straight open/closed polyline is only its own
+;; strokes: the empty interior of a sheet frame or border does not block, but a
+;; stroke crossing the box does. Text, filled areas, arcs, blocks and any
+;; geometry that is not a straight chain keep the whole box as conservative
+;; evidence. Size or mere containment never waives an unsupported object.
+(defun cp-reg-obst-p (it box pad / x0 y0 x1 y1 ent ed typ segs hit a)
+  (setq x0 (- (nth 1 box) pad) y0 (- (nth 2 box) pad)
+        x1 (+ (nth 3 box) pad) y1 (+ (nth 4 box) pad))
+  (if (not (and (listp it) (>= (length it) 5)
+                (<= (nth 1 it) x1) (>= (nth 3 it) x0)
+                (<= (nth 2 it) y1) (>= (nth 4 it) y0)))
+    nil
+    (progn
+      (setq ent (car it))
+      (setq ed (if (= (type ent) 'ENAME) (entget ent) nil))
+      (setq typ (if ed (cdr (assoc 0 ed)) ""))
+      (setq segs (if (member typ (list "LINE" "LWPOLYLINE" "POLYLINE"))
+                     (vl-catch-all-apply 'tb-segs (list ent))
+                     nil))
+      (if (or (null segs) (vl-catch-all-error-p segs))
+        T
+        (progn
+          (setq hit nil)
+          (foreach a segs
+            (if (cp-reg-seg-box-hit (car a) (cadr a) x0 y0 x1 y1)
+              (setq hit T))
+          )
+          ;; A closed straight outline includes its closing edge.
+          (if (and (not hit) (cdr segs) (/= typ "LINE") (tb-closed-p ent))
+            (if (cp-reg-seg-box-hit (cadr (car (reverse segs)))
+                                    (car (car segs)) x0 y0 x1 y1)
+              (setq hit T))
+          )
+          hit
+        )
+      )
+    )
+  )
+)
+
+;; cp-reg-blocker is the first observed object that blocks a tag box, or nil.
+(defun cp-reg-blocker (box obs pad / hit it)
+  (foreach it obs
+    (if (and (null hit) (cp-reg-obst-p it box pad))
+      (setq hit it))
+  )
+  hit
+)
+
+;; cp-reg-dot draws one yellow SOLID dot centred on an original endpoint.
+(defun cp-reg-dot (layer pt half stag sguide olay tlay ident top bot axis role
+                  / x y en)
+  (setq x (car pt) y (cadr pt))
+  (if (entmake (append
+        (list (cons 0 "SOLID") (cons 8 layer) (cons 62 2)
+              (cons 10 (list (- x half) (- y half) 0.0))
+              (cons 11 (list (+ x half) (- y half) 0.0))
+              (cons 12 (list (- x half) (+ y half) 0.0))
+              (cons 13 (list (+ x half) (+ y half) 0.0)))
+        (cp-reg-xdata role stag sguide olay tlay ident top bot axis)))
+    (progn
+      (setq en (entlast))
+      ;; A dot whose V2 payload cannot be read back has no durable identity.
+      (if (cp-reg-app-of (entget en '("H566REG")))
+        en
+        (progn (entdel en) nil))
+    )
+  )
+)
+
+;; cp-reg-tag-put places the small yellow H566 tag above/right of the upper
+;; endpoint. The box is measured after creation and must clear local objects
+;; (padded by a quarter height) or it is removed and the next diagonal step is
+;; tried. At most 32 steps; no tag rather than an overlapping one. A refusal
+;; names the failed branch and, when blocked, the first blocker.
+(defun cp-reg-tag-put (layer top tagh obs stag sguide olay tlay ident bot axis txt
+                       / k x y en box ok blk first bad)
+  (setq k 0 ok nil bad 0)
+  (while (and (< k 32) (not ok))
+    (setq x (+ (car top) (* (1+ k) tagh))
+          y (+ (cadr top) (* (1+ k) tagh)))
+    (setq en (if (entmake (append
+      (list (cons 0 "TEXT") (cons 8 layer) (cons 62 2)
+            (cons 40 tagh) (cons 1 "H566")
+            (cons 10 (list x y 0.0)))
+      (cp-reg-xdata "TAG" stag sguide olay tlay ident top bot axis)))
+      (entlast)))
+    (if en
+      (progn
+        (setq box (vl-catch-all-apply 'bc-ent-box (list en)) blk nil)
+        (if (and (not (vl-catch-all-error-p box)) (listp box)
+                 (not (setq blk (cp-reg-blocker box obs (* 0.25 tagh)))))
+          (setq ok T)
+          (progn
+            (if (and blk (null first)) (setq first blk))
+            (entdel en)
+          )
+        )
+      )
+      (setq bad (1+ bad))
+    )
+    (setq k (1+ k))
+  )
+  (if ok
+    en
+    (progn
+      (cp-reg-say
+        (cond
+          ( (>= bad 32) "entmake nhãn H566 thất bại ở cả 32 vị trí" )
+          ( first (strcat "32 vị trí nhãn H566 đều bị chắn; vật cản đầu tiên "
+                           (cp-reg-item-name first)) )
+          ( T "không đo được hộp nhãn H566 ở cả 32 vị trí" )
+        )
+        sguide stag txt)
+      nil)
+  )
+)
+
+;; cp-reg-one replaces one station's marker set. It reads the original guide's
+;; first/last endpoints only, orders them by Y, and refuses a degenerate or
+;; non-unique-upper guide. New dots and tag are created before the previous
+;; valid set for the same pair key is retired; a failed attempt removes only
+;; its own entities. No source entity is modified. Every refusal prints one
+;; reason-coded line with the pair handles, so a native retry names the branch.
+(defun cp-reg-one (guide station / ed ted segs pts a b top bot axis olay tlay
+                   stag sguide ident hb it layer key old obs ss i en made
+                   tagh dhalf dt db tg done m txt marks o)
+  (setq ed (entget guide '("H566REG")))
+  (setq ted (if (= (type station) 'ENAME) (entget station) nil))
+  (setq txt (if ted (cdr (assoc 1 ted))))
+  (setq segs (if (and (cp-source-visible-p guide) (cp-source-visible-p station)
+                      (not (cp-reg-app-of ed))) (tb-segs guide)))
+  (setq pts (if segs (kg-chain segs)))
+  (if (or (null pts) (null (cdr pts)))
+    (progn
+      (cp-reg-say "gốc dóng không có chuỗi thẳng hai đầu (block, cung hoặc đa giác cong)"
+                  (cdr (assoc 5 ed)) (if ted (cdr (assoc 5 ted))) txt)
+      nil)
+    (progn
+      (setq a (car pts) b (car (reverse pts)))
+      (if (> (cadr a) (cadr b)) (setq top a bot b) (setq top b bot a))
+      (setq axis (kg-chain-x pts))
+      (setq olay (cdr (assoc 8 ed))
+            tlay (cdr (assoc 8 ted))
+            stag (cdr (assoc 5 ted))
+            sguide (cdr (assoc 5 ed))
+            ident (cdr (assoc 1 ted)))
+      (if (or (null olay) (null tlay)
+              (null stag) (null sguide)
+              (not (= (type stag) 'STR)) (not (= (type sguide) 'STR))
+              (not (numberp axis))
+              (<= (abs (- (cadr top) (cadr bot))) 1e-8)
+              (<= (distance (cp-reg-xy top) (cp-reg-xy bot)) 1e-8))
+        (progn
+          (cp-reg-say "thiếu handle/X trục hoặc dóng trùng đầu"
+                      sguide stag txt)
+          nil)
+        (progn
+          ;; Tag height follows the station text: half its positive DXF 40,
+          ;; else half its box height, else half TEXTSIZE (2.5 fallback).
+          (setq hb (cdr (assoc 40 ted)))
+          (if (not (and (numberp hb) (> hb 0.0)))
+            (progn
+              (setq it (vl-catch-all-apply 'bc-ent-box (list station)))
+              (if (and (not (vl-catch-all-error-p it)) (listp it))
+                (setq hb (- (nth 4 it) (nth 2 it))))
+            )
+          )
+          (if (not (and (numberp hb) (> hb 0.0)))
+            (setq hb (getvar "TEXTSIZE")))
+          (if (not (and (numberp hb) (> hb 0.0))) (setq hb 2.5))
+          (setq tagh (/ hb 2.0) dhalf (* 0.02 tagh))
+          (setq layer (tb-h566-lay "lytrinh"))
+          (setq key (strcat stag "|" sguide))
+          ;; One decoded marker scan per row, or the batch index when the
+          ;; command already owns one. The scan is the expensive database read,
+          ;; so it must not happen twice here or once per row in a batch.
+          (setq marks (if *REG-BATCH* *REG-MARKS* (cp-reg-marks)))
+          (setq old (cp-reg-owned-of marks key nil))
+          ;; Reuse measured boxes, but keep the real blocker test: text styles
+          ;; and neighbouring tags can be wider/taller than this tag's height.
+          (setq obs nil)
+          (if *GUI-FROM*
+            (if (and *REG-BATCH* *GUI-ZONE*)
+              (foreach o *REG-OBS*
+                (setq en (car o) it (cdr o))
+                (if (and (/= en guide) (not (member en old)))
+                  (setq obs (cons it obs))
+                )
+              )
+              (if *GUI-ZONE*
+                (progn
+                  (setq i 0)
+                  (while (< i (sslength *GUI-ZONE*))
+                    (setq en (ssname *GUI-ZONE* i))
+                    (if (and (/= en guide) (not (member en old)) (cp-source-visible-p en))
+                      (progn
+                        (setq it (vl-catch-all-apply 'bc-ent-box (list en)))
+                        (if (and (not (vl-catch-all-error-p it)) (listp it))
+                          (setq obs (cons it obs)))
+                      )
+                    )
+                    (setq i (1+ i))
+                  )
+                )
+                (setq ss (ssget "C"
+                  (list (- (car top) (* 4.0 tagh)) (- (cadr top) (* 4.0 tagh)))
+                  (list (+ (car top) (* 4.0 tagh)) (+ (cadr top) (* 4.0 tagh)))))
+              )
+            )
+            (setq ss (ssget "C"
+              (list (- (car top) (* 4.0 tagh)) (- (cadr top) (* 4.0 tagh)))
+              (list (+ (car top) (* 4.0 tagh)) (+ (cadr top) (* 4.0 tagh)))))
+          )
+          (if (and (null *GUI-FROM*) ss)
+            (progn
+              (setq i 0)
+              (while (< i (sslength ss))
+                (setq en (ssname ss i))
+                (if (and (/= en guide) (not (member en old)) (cp-source-visible-p en))
+                  (progn
+                    (setq it (vl-catch-all-apply 'bc-ent-box (list en)))
+                    (if (and (not (vl-catch-all-error-p it)) (listp it))
+                      (setq obs (cons it obs)))
+                  )
+                )
+                (setq i (1+ i))
+              )
+            )
+          )
+          ;; Tags outside the captured selection also block. Cache their real
+          ;; boxes once; an endpoint-distance shortcut misses mixed-size tags.
+          (foreach m marks
+            (if (and (= (cadr m) "TAG") (not (member (caddr m) old)))
+              (progn
+                (setq it (if *REG-BATCH* (cdr (assoc (caddr m) *REG-OBS*))))
+                (if (null it)
+                  (progn
+                    (setq it (vl-catch-all-apply 'bc-ent-box (list (caddr m))))
+                    (if (and *REG-BATCH* (not (vl-catch-all-error-p it)) (listp it))
+                      (setq *REG-OBS* (cons (cons (caddr m) it) *REG-OBS*)))
+                  )
+                )
+                (if (and (not (vl-catch-all-error-p it)) (listp it))
+                  (setq obs (cons it obs)))
+              )
+            )
+          )
+          ;; Create the replacement set first.
+          (setq made nil done (not (cp-lay-bad layer)))
+          (if (not done)
+            (cp-reg-say
+              (strcat "layer đầu ra không dùng được (khóa/đóng băng/không có): "
+                      (if (= (type layer) 'STR) layer "nil"))
+              sguide stag txt)
+          )
+          (if done
+            (progn
+              (setq dt (cp-reg-dot layer top dhalf stag sguide olay tlay ident
+                                   top bot axis "TOP"))
+              (if dt (setq made (cons dt made)))
+              (setq db (cp-reg-dot layer bot dhalf stag sguide olay tlay ident
+                                   top bot axis "BOTTOM"))
+              (if db (setq made (cons db made)))
+              (setq done (and dt db))
+              (if (not done)
+                (cp-reg-say
+                  (strcat "entmake/XDATA chấm "
+                          (if (null dt) "trên" "dưới") " thất bại")
+                  sguide stag txt)
+              )
+            )
+          )
+          (if done
+            (progn
+              (setq tg (cp-reg-tag-put layer top tagh obs stag sguide olay tlay
+                                       ident bot axis txt))
+              (if tg (setq made (cons tg made)) (setq done nil))
+            )
+          )
+          (if done
+            (progn
+              ;; Retire only this key's previous owned set, and only now.
+              (foreach en old
+                (if (and (entget en) (not (member en made))) (entdel en))
+              )
+              ;; A batch keeps its one index current with the set just written,
+              ;; so the next row does not rescan the whole database.
+              (if *REG-BATCH*
+                (progn
+                  (setq *REG-MARKS* (cp-reg-marks-set *REG-MARKS* old key
+                                       stag sguide olay tlay ident top bot axis
+                                       dt db tg))
+                  ;; Retired boxes must not block later stations in this batch.
+                  (setq obs nil)
+                  (foreach o *REG-OBS*
+                    (if (not (member (car o) old)) (setq obs (cons o obs))))
+                  (setq it (vl-catch-all-apply 'bc-ent-box (list tg)))
+                  (if (and (not (vl-catch-all-error-p it)) (listp it))
+                    (setq obs (cons (cons tg it) obs)))
+                  (setq *REG-OBS* (reverse obs))
+                )
+              )
+              T)
+            (progn
+              (foreach en made (if (entget en) (entdel en)))
+              nil)
+          )
+        )
+      )
+    )
+  )
 )
 
 (defun c:GIUAK98 ( / olderr osmd cmdch uopen ent ed etyp lay badch wc ltab f70
-                     p1 p2 flt ss i e sg pts ends specs pr cnt-ns cnt-skip
-                     cnt-off cnt-draw todo done en mode ustate tent ted ttyp tlay txs dx
-                     off sdx stx it rows keep row srows w1 w2
-                     brecs srcs rec typ yrow band bset tok edge)
+                     p1 p2 flt ss i e sg pts ends cnt-ns cnt-skip
+                     cnt-off cnt-draw done en ustate tent ted ttyp tlay txs dx
+                     off rows keep row srows w1 w2 ob
+                     *REG-OBS* *REG-BATCH* *REG-MARKS*)
 
   (setq olderr *error*)
-  (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil mode nil)
+  (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
   (defun *error* (msg)
     (setq *GUI-FROM* nil *GUI-WIN* nil *GUI-ZONE* nil)
+    (setq *REG-OBS* nil *REG-BATCH* nil *REG-MARKS* nil)
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
       (princ (strcat "\ndóng TK dừng vì lỗi: " msg))
@@ -3041,20 +3568,14 @@
     ;; A busy host is reported, not cancelled from an error handler: no
     ;; command, entity, view or undo work runs until the host is idle.
     (if (/= (getvar "CMDACTIVE") 0)
-      (princ "\nlệnh còn bận; chưa tự hủy. Kiểm tra bản sao trước khi tiếp tục.")
+      (princ "\nlệnh còn bận; chưa tự hủy. Kiểm tra marker trước khi tiếp tục.")
       (progn
-        (if (numberp mode)
-          (vl-catch-all-apply 'setvar (list "TRIMEXTENDMODE" mode))
-        )
-        (if (numberp edge)
-          (vl-catch-all-apply 'setvar (list "EDGEMODE" edge))
-        )
         ;; Only a group this run opened, and only once the host is idle.
         (if uopen
           (progn
             (setq ustate (cp-undo-close uopen T nil) uopen (car ustate))
             (if uopen
-              (princ "\nChưa xác nhận đóng nhóm hoàn tác của lệnh; kiểm tra bản sao."))
+              (princ "\nChưa xác nhận đóng nhóm hoàn tác của lệnh; kiểm tra marker."))
           )
         )
       )
@@ -3078,6 +3599,8 @@
   (cond
     ( (or (null lay) (and (null *GUI-FROM*) (null ent)))
       (princ "\nChưa chọn dóng TK. dóng TK dừng.") )
+    ( (null (cp-st-visible-lays (list lay)))
+      (princ "\nLayer dóng TK đang tắt/đóng băng hoặc không có. Hãy LAYON/THAW trước khi Đăng ký.") )
     ( (and ed (= etyp "INSERT"))
       (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. dóng TK dừng.") )
     ( (progn
@@ -3125,7 +3648,9 @@
                                               (cpg-offset tent ent)))))
           (princ "\nKhông đo được lệch X giữa chữ lý trình và dóng TK. dóng TK dừng.") )
         ( T
-      (princ (strcat "\nKhoảng cách X giữa chữ và dóng đã chọn: " (rtos off 2 3)))
+      ;; Seven decimals: the calibration test is exact to 1e-6, so a 3-decimal
+      ;; print hides the near-miss a retry needs to see.
+      (princ (strcat "\nKhoảng cách X giữa chữ và dóng đã chọn: " (rtos off 2 7)))
       (if *GUI-FROM*
         (setq p1 (car *GUI-WIN*) p2 (cadr *GUI-WIN*))
         (progn
@@ -3136,146 +3661,84 @@
       (if (and p1 (not p2))
         (princ "\nChưa chọn góc thứ hai. dóng TK dừng.")
         (progn
-          (setq specs '() cnt-skip 0 cnt-ns 0 cnt-off 0)
+          (setq srows '() cnt-skip 0 cnt-ns 0 cnt-off 0)
           (if *GUI-FROM*
-            ;; GUI: copy only the guides this zone and radius resolve. Both
-            ;; calibrations must be current before any geometry is created.
+            ;; GUI: resolve only the guides this zone owns. No radius is read;
+            ;; registration creates markers, never geometry.
             (progn
+              (setq w1 (trans p1 1 0) w2 (trans p2 1 0))
               (setq srows
-                (progn
-                  (setq w1 (trans p1 1 0) w2 (trans p2 1 0))
-                  (cp-st-dongs
-                    (list (list (min (car w1) (car w2)) (min (cadr w1) (cadr w2)))
-                          (list (max (car w1) (car w2)) (max (cadr w1) (cadr w2))))
-                    (if tlay (list tlay)) (list lay))))
+                (cp-st-dongs
+                  (list (list (min (car w1) (car w2)) (min (cadr w1) (cadr w2)))
+                        (list (max (car w1) (car w2)) (max (cadr w1) (cadr w2))))
+                  (if tlay (list tlay)) (list lay)))
               (if (null srows)
-                (princ "\nKhông xác định được dóng tim trong vùng chọn. dóng TK dừng.")
-                (progn
-                ;; Boundary candidates are the captured zone's pre-existing
-                ;; curves, read once. A station's Extend set is a local subset
-                ;; of these, never this run's copies.
-                (setq i 0)
-                (while (< i (sslength *GUI-ZONE*))
-                  (setq en (ssname *GUI-ZONE* i))
-                  (setq typ (cdr (assoc 0 (entget en))))
-                  (if (member typ '("LINE" "LWPOLYLINE" "POLYLINE" "ARC"
-                                    "CIRCLE" "ELLIPSE" "SPLINE"))
-                    (progn
-                      (setq rec (vl-catch-all-apply 'bc-ent-box (list en)))
-                      (if (and (not (vl-catch-all-error-p rec)) (listp rec))
-                        (setq brecs (cons rec brecs))
-                      )
-                    )
-                  )
-                  (setq i (1+ i))
-                )
-                (setq srcs (mapcar (function (lambda (r) (cadr r))) srows))
-                (foreach row srows
-                  (setq e (cadr row))
-                  (cond
-                    ((tb-closed-p e)
-                      (setq cnt-skip (1+ cnt-skip)))
-                    ((null (setq sg (tb-segs e)))
-                      (setq cnt-ns (1+ cnt-ns)))
-                    ((or (null (setq pts (kg-chain sg))) (null (cdr pts)))
-                      (setq cnt-ns (1+ cnt-ns)))
-                    (T
-                      ;; The copied guide stays inside its own station band: a
-                      ;; source that spans several lý trình rows is cut back to
-                      ;; this row's midpoints, so one section's guide cannot run
-                      ;; through the neighbouring labels. No radius is read here.
-                      ;; An open band side keeps that side of the source whole.
-                      (setq yrow (cadr (car row)))
-                      (setq band (kg-row-band (car row) nil srows))
-                      (setq pts (kg-clip-y pts
-                                  (if (car band) (car band) -1e12)
-                                  (if (cadr band) (cadr band) 1e12)))
-                      (setq ends (if (cdr pts) (kg-low-end pts)))
-                      (if (and ends (> (distance (car ends) (cadr ends)) 1e-8))
-                        (setq specs (cons (list (entget e) pts
-                                                (kb-inpt (car ends) (cadr ends))
-                                                (kg-bnd-set brecs band srcs)
-                                                band)
-                                          specs))
-                        (setq cnt-skip (1+ cnt-skip))
-                      ))
-                  )
-                )
-              )
-            )
+                (princ "\nKhông xác định được dóng tim trong vùng chọn. dóng TK dừng."))
             )
             ;; Command line keeps its explicit picks and drawing-wide scan.
             (progn
-          (setq txs (kg-text-xs tlay p1 p2))
-          (if (null txs)
-            (princ "\nVùng chọn không có chữ lý trình. dóng TK dừng.")
-            (progn
-          (setq flt (list (cons 0 "LINE,LWPOLYLINE,POLYLINE") (cons 8 lay)))
-          (if p1
-            (setq ss (ssget "C" p1 p2 flt))
-            (setq ss (ssget "X" flt))
-          )
-          (if (null ss)
-            (princ "\nVùng chọn không có dóng TK. dóng TK dừng.")
-            (progn
-              (setq rows '() i 0)
-              (while (< i (sslength ss))
-                (setq e (ssname ss i))
-                (cond
-                  ((tb-closed-p e)
-                    (setq cnt-skip (1+ cnt-skip)))
-                  ((null (setq sg (tb-segs e)))
-                    (setq cnt-ns (1+ cnt-ns)))
-                  ((or (null (setq pts (kg-chain sg))) (null (cdr pts)))
-                    (setq cnt-ns (1+ cnt-ns)))
-                  (T
-                    (setq dx (kg-chain-x pts))
-                    (setq ends (kg-low-end pts))
-                    (if (> (distance (car ends) (cadr ends)) 1e-8)
-                      (setq rows (cons (list dx (entget e) pts ends) rows))
-                      (setq cnt-skip (1+ cnt-skip))
-                    ))
+              (setq txs (kg-text-xs tlay p1 p2))
+              (if (null txs)
+                (princ "\nVùng chọn không có chữ lý trình. dóng TK dừng.")
+                (progn
+                  (setq flt (list (cons 0 "LINE,LWPOLYLINE,POLYLINE") (cons 8 lay)))
+                  (if p1
+                    (setq ss (ssget "C" p1 p2 flt))
+                    (setq ss (ssget "X" flt))
+                  )
+                  (if (null ss)
+                    (princ "\nVùng chọn không có dóng TK. dóng TK dừng.")
+                    (progn
+                      (setq rows '() i 0)
+                      (while (< i (sslength ss))
+                        (setq e (ssname ss i))
+                        (cond
+                          ((not (cp-source-visible-p e)) (setq cnt-skip (1+ cnt-skip)))
+                          ((tb-closed-p e)
+                            (setq cnt-skip (1+ cnt-skip)))
+                          ((null (setq sg (tb-segs e)))
+                            (setq cnt-ns (1+ cnt-ns)))
+                          ((or (null (setq pts (kg-chain sg))) (null (cdr pts)))
+                            (setq cnt-ns (1+ cnt-ns)))
+                          (T
+                            (setq dx (kg-chain-x pts))
+                            (setq ends (kg-low-end pts))
+                            (if (> (distance (car ends) (cadr ends)) 1e-8)
+                              (setq rows (cons (list dx e) rows))
+                              (setq cnt-skip (1+ cnt-skip))
+                            ))
+                        )
+                        (setq i (1+ i))
+                      )
+                      (setq keep (kg-keep (mapcar 'car rows) txs off))
+                      (foreach row rows
+                        (if (kg-hit (car row) keep)
+                          (setq srows (cons (list (list (car row) 0.0)
+                                                  (cadr row) tent)
+                                            srows))
+                          (setq cnt-off (1+ cnt-off))
+                        )
+                      )
+                    )
+                  )
                 )
-                (setq i (1+ i))
-              )
-              (setq keep (kg-keep (mapcar 'car rows) txs off))
-              (foreach row rows
-                (if (kg-hit (car row) keep)
-                  (setq specs (cons (list (cadr row) (caddr row)
-                                          (kb-inpt (car (cadddr row)) (cadr (cadddr row))))
-                                    specs))
-                  (setq cnt-off (1+ cnt-off))
-                )
-              )
-            )
-          )
             )
           )
         )
       )
-          (if (null specs)
+      )
+          (if (null srows)
                 (progn
                   (princ (strcat "\ndóng TK đọc " (itoa (if ss (sslength ss) 0))
                                  " nét, bỏ qua " (itoa cnt-off)
                                  " dóng lệch lý trình, bỏ qua " (itoa cnt-skip)
                                  " dóng không có đầu dưới, bỏ qua "
                                  (itoa cnt-ns) " nét không thẳng."))
-                  (princ "\nKhông có gì để vẽ. Không ghi bản vẽ ra đĩa.")
+                  (princ "\nKhông có gì để đăng ký. Không ghi bản vẽ ra đĩa.")
                 )
                 (progn
-                  (setvar "OSMODE" 0)
-                  (setvar "CMDECHO" 0)
-                  (setq mode (vl-catch-all-apply 'getvar (list "TRIMEXTENDMODE")))
-                  (if (numberp mode) (setvar "TRIMEXTENDMODE" 0))
-                  (if *GUI-FROM*
-                    (progn
-                      (setq edge (vl-catch-all-apply 'getvar (list "EDGEMODE")))
-                      (if (numberp edge) (setvar "EDGEMODE" 0))
-                    )
-                  )
-                  (setq cnt-draw 0 todo '() done nil)
-                  ;; Owned group and one complete EXTEND stream, both before
-                  ;; the first entity exists.
+                  (setq cnt-draw 0 done T)
+                  ;; One owned group around marker creation only.
                   (setq uopen (and (member "COMMAND-S" (atoms-family 1))
                                    (cp-undo-ready (getvar "UNDOCTL"))
                                    (= (getvar "CMDACTIVE") 0)
@@ -3283,95 +3746,63 @@
                                    (= (getvar "CMDACTIVE") 0)
                                    (= 8 (logand (getvar "UNDOCTL") 8))))
                   (if (null uopen)
-                    (princ "\nChưa mở được nhóm hoàn tác riêng. dóng TK dừng, chưa sửa hình học.")
+                    (princ "\nChưa mở được nhóm hoàn tác riêng. dóng TK dừng, chưa tạo marker.")
                     (progn
                       (cp-reg-app)
-                      (foreach pr specs
-                        (if (entmake (append (tb-poly-data (tb-cur-ed (car pr)) (cadr pr) nil)
-                                             (cp-reg-xdata)))
-                          (progn
-                            (setq en (entlast) cnt-draw (1+ cnt-draw))
-                            ;; One (ename pick-point) selection pair per dóng;
-                            ;; the WCS pick becomes a UCS token here. The GUI
-                            ;; branch also carries the local boundary set.
-                            (setq todo (append todo
-                              (list (list en (trans (caddr pr) 0 1)
-                                          (cadddr pr) (nth 4 pr)))))
+                      ;; One clearance read and one marker index for the whole
+                      ;; batch. Ownership and real tag-box tests stay unchanged.
+                      (setq *REG-OBS* nil)
+                      (if (and *GUI-FROM* *GUI-ZONE*)
+                        (progn
+                          (setq i 0)
+                          (while (< i (sslength *GUI-ZONE*))
+                            (setq en (ssname *GUI-ZONE* i))
+                            (setq ob (if (cp-source-visible-p en)
+                                       (vl-catch-all-apply 'bc-ent-box (list en))))
+                            (if (and (not (vl-catch-all-error-p ob)) (listp ob))
+                              (setq *REG-OBS* (cons (cons en ob) *REG-OBS*)))
+                            (setq i (1+ i))
                           )
                         )
                       )
-                      (setq done T)
-                      (if *GUI-FROM*
-                        ;; Each copy extends only against its own station's
-                        ;; pre-existing zone edges, so no copy can reach a
-                        ;; neighbouring section. No local edge means no extend.
-                        (foreach tok todo
-                          (if (and (caddr tok) (= (getvar "CMDACTIVE") 0)
-                                   (not (cp-cmd
-                                     (append (list "_.EXTEND" (caddr tok) "")
-                                             (list (list (car tok) (cadr tok)))
-                                             (list "")))))
-                            (setq done nil)
-                          )
-                          (if (= (getvar "CMDACTIVE") 0)
-                            (progn
-                              (setq rec (vl-catch-all-apply 'kg-limit-copy
-                                          (list (car tok) (cadddr tok))))
-                              (if (or (vl-catch-all-error-p rec) (null rec))
-                                (progn
-                                  (if (entget (car tok)) (entdel (car tok)))
-                                  (setq cnt-draw (1- cnt-draw) done nil)
-                                )
-                              )
-                            )
-                            (setq done nil)
-                          )
+                      (setq *REG-MARKS* (cp-reg-marks) *REG-BATCH* T)
+                      (foreach row srows
+                        (if (cp-reg-one (cadr row) (caddr row))
+                          (setq cnt-draw (1+ cnt-draw))
+                          (setq done nil)
                         )
-                        (setq done (if todo
-                                     (cp-cmd
-                                       (append
-                                         (list "_.EXTEND" "")
-                                         (mapcar
-                                           (function
-                                             (lambda (tok)
-                                               (list (car tok) (cadr tok))))
-                                           todo)
-                                         (list "")))))
                       )
+                      (setq *REG-OBS* nil *REG-BATCH* nil *REG-MARKS* nil)
                       (setq ustate (cp-undo-close uopen (> cnt-draw 0) nil))
                       (setq uopen (car ustate))
-                      (if (and todo (not done))
-                        (princ "\nExtend không xác nhận hoàn tất; kiểm tra các pline mới."))
+                      (if (not done)
+                        (princ "\nMột số dóng chưa đăng ký được; kiểm tra marker còn lại."))
                       (if uopen
-                        (princ "\nChưa xác nhận đóng nhóm hoàn tác; kiểm tra bản sao."))
+                        (princ "\nChưa xác nhận đóng nhóm hoàn tác; kiểm tra marker."))
                     )
                   )
-                  (if (numberp mode) (setvar "TRIMEXTENDMODE" mode))
-                  (setq mode nil)
-                  (if (numberp edge) (setvar "EDGEMODE" edge))
-                  (setq edge nil)
                   (setvar "OSMODE" osmd)
                   (setvar "CMDECHO" cmdch)
                   (setq *error* olderr)
-                  (princ (strcat "\ndóng TK đã đè " (itoa cnt-draw)
+                  (princ (strcat "\ndóng TK đã đăng ký " (itoa cnt-draw)
+                                 " mặt cắt: hai chấm vàng ở hai đầu gốc và một nhãn H566."
+                                 ;; The skip counters are only updated by the
+                                 ;; command-line scan. GUI mode prints them as
+                                 ;; not measured instead of a misleading zero.
                                  (if *GUI-FROM*
-                                   " pline theo từng mặt cắt, bỏ qua "
-                                   " pline lên dóng tim và Extend đầu dưới, bỏ qua ")
-                                 (itoa cnt-skip) " dóng không có đầu dưới, bỏ qua "
-                                 (itoa cnt-ns)
-                                 " nét không thẳng, bỏ qua "
-                                 (itoa cnt-off)
-                                 " dóng lệch lý trình. Nét mới nằm trên layer H566_ cộng layer nguồn, màu hiện hành. Một lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
+                                   " Xem từng dòng \"Bỏ qua ...\" ở trên cho lý trình bị từ chối;"
+                                   (strcat " Bỏ qua " (itoa cnt-skip)
+                                           " dóng không có đầu dưới, bỏ qua "
+                                           (itoa cnt-ns) " nét không thẳng, bỏ qua "
+                                           (itoa cnt-off) " dóng lệch lý trình;"))
+                                 " Không sửa hình nguồn, không Extend. Một lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
                 )
               )
         )
       )
         )
       )
-    )
-  )
   (setq *error* olderr)
-  (if (numberp mode) (setvar "TRIMEXTENDMODE" mode))
   (if (numberp osmd) (setvar "OSMODE" osmd))
   (if (numberp cmdch) (setvar "CMDECHO" cmdch))
   (princ)
@@ -3778,6 +4209,7 @@
   (action_tile "op_bienk98" "(gui-request \"pld\" \"bienk98\" \"op\")")
   (action_tile "op_danhcap" "(gui-request \"pld\" \"danhcap\" \"op\")")
   (action_tile "op_cpdg" "(gui-request \"pld\" \"cpdg\" \"op\")")
+  (action_tile "op_dongtk" "(gui-request \"pld\" \"dongtk\" \"op\")")
 )
 
 (defun station-gui-actions ()
@@ -3858,7 +4290,8 @@
 
 (defun gui-src (lab / row)
   (setq row (assoc lab *GUI-ROWS*))
-  (if (and row (= (type (cdr row)) 'ENAME)) (cdr row) nil)
+  (if (and row (= (type (cdr row)) 'ENAME) (cp-source-visible-p (cdr row)))
+    (cdr row) nil)
 )
 
 (defun gui-picked (lab / en)
@@ -3866,52 +4299,11 @@
   (if en (list en (list 0 0 0)) nil)
 )
 
-;; gui-zone-has keeps the captured selection authoritative for source geometry.
-;; Native Crossing omits off/frozen layers: only the configured TK reference
-;; may fall back to an actual segment/window crossing, in the same drawing
-;; space. Clip in the picked UCS, not an enlarged WCS bounding box. Empty zones
-;; still refuse everything; standalone scans and layer visibility are unchanged.
-(defun gui-zone-has (en / ed lay ltab flags color w1 w2 box segs seg pts hit)
-  (cond
-    ( (not *GUI-FROM*) T )
-    ( (and *GUI-ZONE* (> (sslength *GUI-ZONE*) 0) (= (type en) 'ENAME))
-      (if (ssmemb en *GUI-ZONE*)
-        T
-        (progn
-          (setq ed (entget en) lay (cdr (assoc 8 ed)))
-          (setq ltab (if lay (tblsearch "LAYER" lay) nil))
-          (setq flags (if ltab (cdr (assoc 70 ltab)) nil))
-          (setq color (if ltab (cdr (assoc 62 ltab)) nil))
-          (if (and *GUI-WIN* (bc-lay-has lay (tb-lay-list (gui-lay-get "Dóng TK")))
-                   (assoc 410 ed)
-                   (equal (cdr (assoc 410 ed))
-                          (cdr (assoc 410 (entget (ssname *GUI-ZONE* 0)))))
-                   (numberp flags)
-                   (or (/= 0 (logand 1 flags))
-                       (and (numberp color) (< color 0))))
-            (progn
-              (setq w1 (car *GUI-WIN*) w2 (cadr *GUI-WIN*))
-              (setq box (list (list (min (car w1) (car w2)) (min (cadr w1) (cadr w2)))
-                              (list (max (car w1) (car w2)) (max (cadr w1) (cadr w2)))))
-              (setq segs (vl-catch-all-apply 'tb-segs (list en)))
-              (if (not (vl-catch-all-error-p segs))
-                (foreach seg segs
-                  (setq pts (kg-clip-y (list (trans (car seg) 0 1) (trans (cadr seg) 0 1))
-                                      (cadr (car box)) (cadr (cadr box))))
-                  (if (and pts
-                           (<= (min (car (car pts)) (car (cadr pts))) (car (cadr box)))
-                           (>= (max (car (car pts)) (car (cadr pts))) (car (car box))))
-                    (setq hit T)
-                  )
-                )
-              )
-              hit
-            )
-          )
-        )
-      )
-    )
-  )
+;; Source geometry must belong to the captured visible selection. There is no
+;; database/window fallback for hidden TK guides; LAYON before registration.
+(defun gui-zone-has (en)
+  (or (not *GUI-FROM*)
+      (and *GUI-ZONE* (= (type en) 'ENAME) (ssmemb en *GUI-ZONE*)))
 )
 
 (defun gui-mid (a b)
@@ -3956,7 +4348,7 @@
 ;; window prompts are guarded; the native command owns its own *error* cleanup,
 ;; so a native failure propagates instead of being claimed as success here.
 (defun gui-op (key / p1 p2 zone *GUI-ZONE*)
-  (if (not (member key (list "giuak98" "bienk98" "danhcap" "cpdg")))
+  (if (not (member key (list "giuak98" "bienk98" "danhcap" "cpdg" "dongtk")))
     (princ "\nThao tác không hợp lệ. Không chạy lệnh.")
     (progn
       (setq p1 (vl-catch-all-apply 'getpoint
@@ -3983,6 +4375,7 @@
                     ( (= key "giuak98") (c:GIUAK98) )
                     ( (= key "bienk98") (c:BIENK98) )
                     ( (= key "danhcap") (c:DANHCAP) )
+                    ( (= key "dongtk") (c:H566DONGTK) )
                     ( T (c:CPDG) )
                   )
                   (setq *GUI-ZONE* nil)
@@ -4476,6 +4869,8 @@
           (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. CPDG dừng.") nil )
         ( (or (null lay) (= lay ""))
           (princ "\nĐối tượng không có layer. Không đăng ký.") nil )
+        ( (not (cp-source-visible-p (car sel)))
+          (princ "\nNguồn đang ẩn. Hãy LAYON/THAW trước khi chọn mẫu.") nil )
         ( (cp-lay-bad lay)
           (alert (strcat "Layer " lay " đang đóng băng hoặc đang khóa. CPDG dừng.")) nil )
         ( T lay )
@@ -4492,7 +4887,7 @@
 
 ;; Use the same finite, open, straight-chain reference X as PLD.
 (defun cpg-dong-x (ent / segs pts ends)
-  (if (and (= (type ent) 'ENAME) (entget ent) (not (tb-closed-p ent))
+  (if (and (= (type ent) 'ENAME) (cp-source-visible-p ent) (not (tb-closed-p ent))
            (setq segs (tb-segs ent)) (setq pts (kg-chain segs)) (cdr pts))
     (progn
       (setq ends (kg-low-end pts))
@@ -4502,8 +4897,9 @@
 )
 
 (defun cpg-offset (tent dent / tx dx)
-  (setq tx (vl-catch-all-apply 'kg-text-x (list tent)))
-  (setq dx (vl-catch-all-apply 'cpg-dong-x (list dent)))
+  (if (and (cp-source-visible-p tent) (cp-source-visible-p dent))
+    (setq tx (vl-catch-all-apply 'kg-text-x (list tent))
+          dx (vl-catch-all-apply 'cpg-dong-x (list dent))))
   (if (and (not (vl-catch-all-error-p tx)) (numberp tx)
            (not (vl-catch-all-error-p dx)) (numberp dx))
     (- dx tx)
@@ -4535,8 +4931,8 @@
   (if (numberp off)
     off
     (progn
-      (setq tlays (tb-lay-list (gui-lay-get "Lý trình")))
-      (setq dlays (tb-lay-list (gui-lay-get "Dóng TK")))
+      (setq tlays (cp-st-visible-lays (tb-lay-list (gui-lay-get "Lý trình"))))
+      (setq dlays (cp-st-visible-lays (tb-lay-list (gui-lay-get "Dóng TK"))))
       (if (and (numberp *CPDG-OFF*) tlays dlays)
         (progn
           (foreach tl tlays
@@ -4629,24 +5025,18 @@
   (gui-lay-count-fill "f_kl" "KL")
 )
 
-;; Tính reads the same common layers, radius and validated X as the geometry
-;; scans. The numerical exporter, cpg-export, is unchanged.
-(defun lt-gui-run (/ p1 p2 box off tlay dlay klays)
+;; Tính reads the same common station layers and radius as the geometry scans
+;; and binds each row to its persisted registration: no Dóng TK layer, sample
+;; pair or remembered calibration is consulted.
+(defun lt-gui-run (/ p1 p2 box tlay klays)
   (setq tlay (tb-lay-list (gui-lay-get "Lý trình")))
-  (setq dlay (tb-lay-list (gui-lay-get "Dóng TK")))
   (setq klays (cp-gui-names *LT-KL*))
-  (setq off (vl-catch-all-apply 'cpg-off nil))
   (cond
     ( (null tlay)
       (princ "\nChưa chọn layer chữ lý trình. Tính dừng, không ghi file.") )
-    ( (null dlay)
-      (princ "\nChưa chọn layer dóng. Tính dừng, không ghi file.") )
     ( (null klays)
       (princ "\nChưa chọn layer KL. Tính dừng, không ghi file.") )
-    ( (or (vl-catch-all-error-p off) (not (numberp off)))
-      (princ "\nChưa xác nhận được khoảng cách X từ cặp mẫu hiện tại. Tính dừng, không ghi file.") )
     ( T
-      (princ (strcat "\nKhoảng cách X giữa chữ và dóng đã chọn: " (rtos off 2 3)))
       (setq p1 (vl-catch-all-apply 'getpoint
                   (list "\nGóc thứ nhất của vùng quét: ")))
       (cond
@@ -4661,7 +5051,7 @@
               (setq box
                 (list (list (min (car p1) (car p2)) (min (cadr p1) (cadr p2)))
                       (list (max (car p1) (car p2)) (max (cadr p1) (cadr p2)))))
-              (cpg-export tlay klays box *CPDG-RAD* off)
+              (cpg-export tlay klays box *CPDG-RAD*)
             )
           ) )
       ) )
@@ -4805,7 +5195,10 @@
 )
 
 (defun cp-curve-segs (ent / segs a b i p0 p1 pts miss)
-  (if (and (listp ent) (listp (car ent)) (listp (caar ent)))
+  (if (or (and ent (listp ent) (listp (car ent)) (listp (caar ent)))
+          (cp-source-visible-p ent))
+    (progn
+  (if (and ent (listp ent) (listp (car ent)) (listp (caar ent)))
     (setq segs ent)
     (setq segs (kg-segs ent))
   )
@@ -4844,6 +5237,8 @@
         )
       )
     )
+  )
+)
   )
 )
 
@@ -5755,7 +6150,7 @@
         (setq ed (entget (car it)))
         (setq etyp (if ed (cdr (assoc 0 ed)) nil))
         (setq lay (if ed (cdr (assoc 8 ed)) nil))
-        (setq pt (if (and lay (bc-lay-has lay lays)
+        (setq pt (if (and lay (cp-source-visible-p (car it)) (bc-lay-has lay lays)
                           (member etyp (list "LWPOLYLINE" "POLYLINE"))
                           (not (tb-closed-p (car it)))
                           (cp-u-span (if (= etyp "LWPOLYLINE")
@@ -5873,6 +6268,8 @@
       (setq *CP-K98-WHY* "bien-object-khong-hop-le") nil )
     ( (or (> (nth 1 it) (nth 3 it)) (> (nth 2 it) (nth 4 it)))
       (setq *CP-K98-WHY* "bien-object-dao") nil )
+    ( (not (cp-source-visible-p (car it)))
+      (setq *CP-K98-WHY* "nguon-dang-an") nil )
     ( (null (setq segs (tb-segs (car it))))
       (setq *CP-K98-WHY* "hinh-hoc-khong-ho-tro") nil )
     ( (tb-closed-p (car it))
@@ -6088,35 +6485,27 @@
   gs
 )
 
-;; cp-st-resolve is one resolved station row per lý trình text: (center guide).
-;; center keeps the station-label box mid Y, never the TK text Y, and guide is
-;; the actual guide entity. A guide is a candidate for a text only inside that
-;; text's own row band; the band is section-local, split at the midpoints of the
-;; labels that share this label's column (their boxes always overlap on the
-;; alignment X), so a label in another column can never narrow it. The X slack
-;; is then half the distance to its nearest different guide X, so a remote tight
-;; pair never tightens this row. Every survivor must also be confirmed by the
-;; independent signed TK relationship; the TK label itself is an annotation and
-;; may sit outside the geometry. A station with no qualified guide is skipped;
-;; failed TK evidence or a tied ambiguity refuses the request instead of
-;; choosing by enumeration order. No radius is read here: Đăng ký, Vẽ hình and
-;; Tính KL share one resolver.
-(defun cp-st-resolve (box tlay gs / off tkoff tklay tks sel i en ed it tx y
-                        ys band col g d dx cand pre out hit amb tkbad nst lay a
-                        keep keep2 rowxs tab near tkres)
+;; cp-st-ev reads the resolver's evidence once: the Text TK anchors and the
+;; station-like labels inside the captured zone, each measured once. Both the
+;; window test and the zone test run here, so a drawing with many registered
+;; sections pays one broad TEXT scan instead of one per section. The result is
+;; (box tlay off tkoff tklay tks sts); sts keeps selection order and each station
+;; record is (en ed it tx).
+(defun cp-st-ev (box tlay / off tkoff tklay tks sts sel i en ed it tx lay)
+  (setq tlay (cp-st-visible-lays tlay))
   (setq off (cpg-off))
-  (setq tklay (tb-lay-list (gui-lay-get "Text TK")))
+  (setq tklay (cp-st-visible-lays (tb-lay-list (gui-lay-get "Text TK"))))
   (setq tkoff (cpg-tk-off))
   (if (and (numberp off) tlay tklay (numberp tkoff))
     (progn
       ;; Text TK anchors are local evidence only; they never become stations.
       (foreach lay tklay
-        (setq sel (ssget "X" (list (cons 0 "TEXT,MTEXT") (cons 8 lay))))
+        (setq sel (ssget "X" (list (cons 0 "TEXT,MTEXT") (cons 8 (bc-lay-str (list lay))))))
         (setq i 0)
         (if sel
           (while (< i (sslength sel))
             (setq en (ssname sel i))
-            (if (gui-zone-has en)
+            (if (and (gui-zone-has en) (cp-source-visible-p en))
               (progn
                 (setq tx (vl-catch-all-apply 'kg-text-x (list en)))
                 (setq it (vl-catch-all-apply 'bc-ent-box (list en)))
@@ -6132,44 +6521,82 @@
       )
       (setq sel (ssget "X" (list (cons 0 "TEXT,MTEXT")
                                  (cons 8 (bc-lay-str tlay)))))
-      ;; The station rows are read first: their Y midpoints split each column
-      ;; into its own row band. Keeping the whole label box is what lets the
-      ;; second pass tell a same-column label from one in another section.
-      (setq i 0 ys nil nst 0)
+      (setq i 0)
       (if sel
         (while (< i (sslength sel))
           (setq en (ssname sel i))
-          (if (gui-zone-has en)
+          (if (and (gui-zone-has en) (cp-source-visible-p en))
             (progn
               (setq ed (entget en))
               (setq it (vl-catch-all-apply 'bc-ent-box (list en)))
-              (if (and (not (vl-catch-all-error-p it))
+              (setq tx (vl-catch-all-apply 'kg-text-x (list en)))
+              (if (and (not (vl-catch-all-error-p it)) (listp it)
                        (or (null box) (bc-meet it box))
+                       (not (vl-catch-all-error-p tx)) (numberp tx)
                        (cpg-station-m (cdr (assoc 1 ed))))
-                (progn
-                  (setq nst (1+ nst))
-                  (setq ys (cons it ys))
-                )
+                (setq sts (cons (list en ed it tx) sts))
               )
             )
           )
           (setq i (1+ i))
         )
       )
-      (setq i 0 out nil amb nil tkbad 0)
-      (if sel
-        (while (< i (sslength sel))
-          (setq en (ssname sel i))
-          (if (gui-zone-has en)
-            (progn
-              (setq ed (entget en))
-              (setq it (vl-catch-all-apply 'bc-ent-box (list en)))
-              (setq tx (vl-catch-all-apply 'kg-text-x (list en)))
-              (if (and (not (vl-catch-all-error-p it))
-                       (or (null box) (bc-meet it box))
-                       (not (vl-catch-all-error-p tx)) (numberp tx)
-                       (cpg-station-m (cdr (assoc 1 ed))))
-                (progn
+    )
+  )
+  (list box tlay off tkoff tklay tks (reverse sts))
+)
+
+;; cp-st-resolve is one resolved station row per lý trình text: (center guide).
+;; center keeps the station-label box mid Y, never the TK text Y, and guide is
+;; the actual guide entity. A guide is a candidate for a text only inside that
+;; text's own row band; the band is section-local, split at the midpoints of the
+;; labels that share this label's column (their boxes always overlap on the
+;; alignment X), so a label in another column can never narrow it. The X slack
+;; is then half the distance to its nearest different guide X, so a remote tight
+;; pair never tightens this row. Every survivor must also be confirmed by the
+;; independent signed TK relationship; the TK label itself is an annotation and
+;; may sit outside the geometry. A station with no qualified guide is skipped;
+;; failed TK evidence or a tied ambiguity refuses the request instead of
+;; choosing by enumeration order. No radius is read here: Đăng ký, Vẽ hình and
+;; Tính KL share one resolver.
+(defun cp-st-resolve (box tlay gs / off tkoff tklay tks ev sts mrec y
+                        ys band col g d dx cand pre out hit amb tkbad nst lay a
+                        keep keep2 rowxs tab near tkres gtab tkx en ed it tx)
+  ;; Evidence is built once per command by cp-reg-dongs, or here for a single
+  ;; resolve. A reused cache must describe the same window and layer set.
+  (setq ev (if (and *ST-EV* (equal box (car *ST-EV*)) (equal tlay (cadr *ST-EV*)))
+             *ST-EV*
+             (cp-st-ev box tlay)))
+  (setq off (nth 2 ev) tkoff (nth 3 ev) tklay (nth 4 ev)
+        tks (nth 5 ev) sts (nth 6 ev))
+  (if (and (numberp off) tlay tklay (numberp tkoff))
+    (progn
+      ;; The station rows are read first: their Y midpoints split each column
+      ;; into its own row band. Only a label that carries its own calibrated X
+      ;; and TK evidence may split the column: a frontage/canal label with no
+      ;; guide of its own must not evict a neighbouring row. Keeping the whole
+      ;; label box is what lets the second pass tell a same-column label from
+      ;; one in another section.
+      (setq gtab (kg-near-tab (mapcar 'car gs)))
+      (setq ys nil nst (length sts))
+      (foreach mrec sts
+        (setq it (caddr mrec) tx (cadddr mrec) hit nil)
+        (foreach g gs
+          (if (and (not hit)
+                   (kg-near (car g) gtab tx off)
+                   (cp-st-tk-hit (car g) tkoff tks))
+            (setq hit T)
+          )
+        )
+        (if hit (setq ys (cons it ys)))
+      )
+      ;; When no label has ownership evidence at all, keep the old banding so
+      ;; a rejected label still reports its own row instead of a global scan.
+      (if (and (null ys) sts) (setq ys (mapcar 'caddr sts)))
+      (setq out nil amb nil tkbad 0)
+      (foreach mrec sts
+        (setq en (car mrec) ed (cadr mrec) it (caddr mrec) tx (cadddr mrec))
+        (progn
                   ;; Column membership is horizontal box overlap: labels of one
                   ;; section share the alignment X, so their boxes always meet
                   ;; there, while another section's label never does. Only this
@@ -6209,7 +6636,8 @@
                       )
                       (princ (strcat "\nBỏ qua lý trình " (cdr (assoc 1 ed))
                         (if near
-                          (strcat ": dóng gần nhất lệch X " (rtos (car near) 2 3)
+                          (strcat ": dóng gần nhất lệch X " (rtos (car near) 2 7)
+                            ", cần X " (rtos (+ tx off) 2 7)
                             (if (kg-band-meet (cadr near) band)
                               ", khớp dải Y nhưng khác X."
                               ", ngoài dải Y của mặt cắt."))
@@ -6236,12 +6664,12 @@
                           ;; tell a wrong sample from a missing label.
                           (if *GUI-FROM*
                             (progn
-                              (setq tkres nil)
+                              (setq tkres nil tkx nil)
                               (foreach g pre
                                 (foreach a tks
                                   (setq d (abs (- (- (car g) (car a)) tkoff)))
                                   (if (or (null tkres) (< d tkres))
-                                    (setq tkres d)
+                                    (setq tkres d tkx (car a))
                                   )
                                 )
                               )
@@ -6252,7 +6680,9 @@
                                 ;; for exactly the near-miss this message is for.
                                 (if (numberp tkres)
                                   (strcat ": lệch X Text TK gần nhất "
-                                          (rtos tkres 2 7) ".")
+                                          (rtos tkres 2 7)
+                                          " (mẫu tkoff " (rtos tkoff 2 7)
+                                          ", Text TK X " (rtos tkx 2 7) ").")
                                   ": không có chữ Text TK trong vùng chọn.")))
                             )
                           )
@@ -6307,17 +6737,14 @@
                         )
                       )
                       (if (not hit)
-                        (setq out (cons (list (list dx y) (car (cadr g))) out))
+                        ;; Keep the matched station text with the row: Đăng ký
+                        ;; persists it as the durable half of the pair key.
+                        (setq out (cons (list (list dx y) (car (cadr g)) en) out))
                       )
                     )
                   )
                 )
-              )
-            )
-          )
-          (setq i (1+ i))
         )
-      )
       (cond
         ( amb
           (if *GUI-FROM* (princ "\nNhiều dóng cùng khớp lý trình và Text TK."))
@@ -6348,48 +6775,315 @@
   )
 )
 
-;; cp-st-dongs is Đăng ký's own scan of the source Dóng TK layer: one row per
-;; lý trình text with the actual source guide, so c:GIUAK98 can copy it.
-(defun cp-st-dongs (box tlay dlay / gs)
-  (setq gs (cp-st-gs (bc-records dlay)))
-  (cp-st-resolve box tlay gs)
+;; Source visibility is not editability: a visible LOCKED layer is readable.
+;; Never change layer state, and never apply this gate to H566REG metadata.
+(defun cp-lay-visible-p (lay / rec flags color)
+  (setq rec (if lay (tblsearch "LAYER" lay))
+        flags (cdr (assoc 70 rec)) color (cdr (assoc 62 rec)))
+  (and rec (numberp flags) (= 0 (logand 1 flags))
+       (or (null color) (and (numberp color) (>= color 0))))
 )
 
-;; cp-reg-recs is every guide Đăng ký already copied, marked with H566REG. The
-;; source Dóng TK layer is never read again, so it may be layed off. The marker
-;; lives on the copy and disappears with it.
-(defun cp-reg-recs (/ ss i en it out)
-  (setq ss (ssget "X" (list (cons 0 "LWPOLYLINE")
-                            (list -3 (list "H566REG")))))
-  (setq i 0)
-  (if ss
-    (while (< i (sslength ss))
-      (setq en (ssname ss i))
-      (if (gui-zone-has en)
-        (progn
-          (setq it (vl-catch-all-apply 'bc-ent-box (list en)))
-          (if (and (not (vl-catch-all-error-p it)) (listp it))
-            (setq out (cons it out))
+(defun cp-source-visible-p (en / ed)
+  (and en (setq ed (entget en))
+       (or (null (assoc 60 ed)) (= 0 (cdr (assoc 60 ed))))
+       (cp-lay-visible-p (cdr (assoc 8 ed))))
+)
+
+;; Filter layer lists before ssget X. T means all current visible layer names;
+;; nil stays empty so a refused source list never widens to the whole drawing.
+(defun cp-st-visible-lays (lays / out lay rec)
+  (if (eq lays T)
+    (progn
+      (setq lays nil rec (tblnext "LAYER" T))
+      (while rec
+        (setq lays (cons (cdr (assoc 2 rec)) lays) rec (tblnext "LAYER")))
+      (setq lays (reverse lays)))
+  )
+  (foreach lay lays
+    (if (cp-lay-visible-p lay) (setq out (cons lay out))))
+  (reverse out)
+)
+
+;; cp-st-dongs is Đăng ký's own scan of visible source Dóng TK layers.
+(defun cp-st-dongs (box tlay dlay / gs *ST-EV*)
+  (setq *ST-EV* nil tlay (cp-st-visible-lays tlay) dlay (cp-st-visible-lays dlay))
+  (if dlay
+    (progn
+      (setq gs (cp-st-gs (bc-records dlay)))
+      (cp-st-resolve box tlay gs))
+  )
+)
+
+;; cp-reg-recs decodes one validated registration per station/source key. Both
+;; endpoint dots must carry the same V2 payload and correct roles; a duplicate,
+;; missing or mismatched role invalidates that key, never another one. Legacy
+;; TK-only copies carry no schema version and are ignored. The source Dóng TK
+;; layer is never read, so it may be layed off. A registration is admitted when
+;; either endpoint lies in the captured zone: the counterpart is recovered from
+;; the drawing, which never widens source selection.
+(defun cp-reg-recs (/ marks seen key grp m role top bot tag gl n bad
+                      stag sguide olay tlay ident axis en
+                      x0 y0 x1 y1 out)
+  (setq marks (cp-reg-marks) seen nil out nil)
+  (foreach m marks
+    (if (not (member (car m) seen))
+      (progn
+        (setq key (car m) seen (cons key seen) grp nil)
+        (foreach n marks
+          (if (= (car n) key) (setq grp (cons n grp)))
+        )
+        (setq top nil bot nil tag nil gl nil bad nil)
+        ;; cp-reg-marks already refused a role whose entity type is wrong, so
+        ;; one entity read per marker here would only repeat that check.
+        (foreach n grp
+          (setq role (cadr n))
+          (cond
+            ( (= role "TOP") (if top (setq bad T) (setq top n)) )
+            ( (= role "BOTTOM") (if bot (setq bad T) (setq bot n)) )
+            ( (= role "TAG") (if tag (setq bad T) (setq tag n)) )
+            ( (= role "GUIDE") (if gl (setq bad T) (setq gl n)) )
+            ( T (setq bad T) )
+          )
+        )
+        (if (and (not bad) top bot)
+          (progn
+            (setq stag (nth 3 top) sguide (nth 4 top)
+                  olay (nth 5 top) tlay (nth 6 top) ident (nth 7 top)
+                  axis (nth 10 top))
+            ;; Both dots must agree on every identity field.
+            (if (or (not (equal stag (nth 3 bot)))
+                    (not (equal sguide (nth 4 bot)))
+                    (not (equal olay (nth 5 bot)))
+                    (not (equal tlay (nth 6 bot)))
+                    (not (equal ident (nth 7 bot)))
+                    (not (equal axis (nth 10 bot) 1e-9))
+                    (not (cp-reg-pt-eq (nth 8 top) (nth 8 bot)))
+                    (not (cp-reg-pt-eq (nth 9 top) (nth 9 bot))))
+              (setq bad T)
+            )
+            (if (not bad)
+              (progn
+                (setq en (caddr top))
+                (if (or (gui-zone-has en) (gui-zone-has (caddr bot)))
+                  (progn
+                    (setq x0 (min axis (car (nth 8 top)) (car (nth 9 top)))
+                          x1 (max axis (car (nth 8 top)) (car (nth 9 top)))
+                          y0 (min (cadr (nth 8 top)) (cadr (nth 9 top)))
+                          y1 (max (cadr (nth 8 top)) (cadr (nth 9 top))))
+                    (setq out (cons (list en x0 y0 x1 y1
+                                          (nth 8 top) (nth 9 top) axis
+                                          olay tlay stag sguide ident
+                                          (if tag (caddr tag))
+                                          (caddr top) (caddr bot)
+                                          (if gl (caddr gl)))
+                                    out))
+                  )
+                )
+              )
+            )
           )
         )
       )
-      (setq i (1+ i))
     )
   )
   (reverse out)
 )
 
-;; cp-reg-dongs resolves the registered guides only: the station rows that Vẽ
-;; hình and Tính KL may use. box nil means the whole drawing.
-(defun cp-reg-dongs (box tlay / gs)
-  (setq gs (cp-st-gs (cp-reg-recs)))
-  (cp-st-resolve box tlay gs)
+;; cp-reg-dongs projects validated persisted registrations into consumer rows:
+;; centre at the original upper endpoint, the durable source station handle
+;; while it still exists and the calibrated axis X kept separately. Nothing
+;; here reads source Dóng TK, station geometry, a remembered sample or the
+;; resolver: registration is the only place that discovers and calibrates TK.
+;; Each registration is projected on its own, so two station texts on one guide
+;; stay two identities instead of an ambiguous duplicate. box nil means the
+;; whole drawing; tlay filters by registered station-layer identity, never by
+;; the current layer state, and nil tlay refuses rather than widening.
+(defun cp-reg-dongs (box tlay / out rec c)
+  (if tlay
+    (foreach rec (cp-reg-recs)
+      (setq c (cp-reg-xy (cp-reg-top rec)))
+      (if (and (or (eq tlay T)
+                   (member (strcase (cp-reg-tlay rec))
+                           (mapcar 'strcase tlay)))
+               (or (null box)
+                   (cp-reg-pt-in c
+                                 (car (car box)) (cadr (car box))
+                                 (car (cadr box)) (cadr (cadr box)))))
+        (setq out (cons (list c rec (handent (cp-reg-stag rec))
+                              (cp-reg-axis rec))
+                        out))
+      )
+    )
+  )
+  (reverse out)
 )
 
-;; cp-reg-cens projects only the centres, one per registered row.
-(defun cp-reg-cens (box tlay / rows)
+;; cp-reg-cens projects only the upper-endpoint centres. Two station texts on
+;; one guide share one circle, so a repeated centre is listed once.
+(defun cp-reg-cens (box tlay / rows out r)
   (setq rows (cp-reg-dongs box tlay))
-  (if rows (mapcar 'car rows))
+  (foreach r rows
+    (if (not (member (car r) out)) (setq out (cons (car r) out)))
+  )
+  (reverse out)
+)
+
+;; cp-reg-axis-at resolves a circle centre to its calibrated axis X. The same
+;; centre with two different axes is a conflict, never an enumeration choice.
+(defun cp-reg-axis-at (rows c / hit a bad r)
+  (foreach r rows
+    (if (equal (car r) c)
+      (progn
+        (setq a (nth 3 r))
+        (if hit
+          (if (not (equal hit a 1e-9)) (setq bad T))
+          (setq hit a)
+        )
+      )
+    )
+  )
+  (if bad nil hit)
+)
+
+;; cp-reg-cen-at is the registered upper-endpoint centre whose axis is dx and
+;; whose Y is nearest pt. Export rows stay one per axis X.
+(defun cp-reg-cen-at (rrows dx pt / best bd d c r)
+  (foreach r rrows
+    (if (equal (nth 3 r) dx 1e-9)
+      (progn
+        (setq c (car r) d (distance c pt))
+        (if (or (null bd) (< d bd)) (setq bd d best c))
+      )
+    )
+  )
+  best
+)
+
+;; cp-reg-same-space requires both endpoints in one drawing space.
+(defun cp-reg-same-space (a b)
+  (equal (cdr (assoc 410 (entget a))) (cdr (assoc 410 (entget b))))
+)
+
+;; cp-reg-in-zone is the captured window (GUI) or crossing set (command line).
+(defun cp-reg-in-zone (en zone)
+  (if *GUI-FROM*
+    (gui-zone-has en)
+    (and zone (ssmemb en zone))
+  )
+)
+
+;; c:H566DONGTK draws one LINE between each selected registered endpoint pair.
+;; It reads only persisted markers: no source scan, no guide rediscovery and no
+;; extension. Both dots must be selected in one drawing space. Repeating the
+;; command replaces that key's owned GUIDE instead of duplicating it.
+(defun c:H566DONGTK (/ olderr osmd cmdch uopen p1 p2 zone recs n done made
+                        old en key ustate keys marks m layer)
+  (setq olderr *error*)
+  (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
+  (defun *error* (msg)
+    (setq *GUI-FROM* nil *GUI-WIN* nil *GUI-ZONE* nil)
+    (setq *error* olderr)
+    (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
+      (princ (strcat "\nVẽ dóng TK dừng vì lỗi: " msg)))
+    (if (/= (getvar "CMDACTIVE") 0)
+      (princ "\nlệnh còn bận; chưa tự hủy.")
+      (if uopen
+        (progn
+          (setq ustate (cp-undo-close uopen T nil) uopen (car ustate))
+          (if uopen
+            (princ "\nChưa xác nhận đóng nhóm hoàn tác; kiểm tra nét mới.")))))
+    (if (numberp osmd) (setvar "OSMODE" osmd))
+    (if (numberp cmdch) (setvar "CMDECHO" cmdch))
+    (princ)
+  )
+  (if *GUI-FROM*
+    (setq p1 (car *GUI-WIN*) p2 (cadr *GUI-WIN*))
+    (progn
+      (setq p1 (getpoint "\nGóc thứ nhất của vùng vẽ dóng TK: "))
+      (if p1 (setq p2 (getcorner p1 "\nGóc còn lại: ")))
+    )
+  )
+  (cond
+    ( (or (null p1) (null p2))
+      (princ "\nChưa chọn vùng. Vẽ dóng TK dừng.") )
+    ( T
+      (if (not *GUI-FROM*) (setq zone (ssget "C" p1 p2)))
+      (setq recs (cp-reg-recs))
+      ;; A lone dot or tag is not a pair; diagnose instead of pairing by
+      ;; proximity. Only complete V2 keys become lines. One decoded scan serves
+      ;; both this diagnostic and every key's previous guide lookup below.
+      (setq keys nil marks (cp-reg-marks))
+      (foreach m marks
+        (if (and (cp-reg-in-zone (caddr m) zone)
+                 (not (member (car m) keys)))
+          (setq keys (cons (car m) keys))))
+      (if (< (length recs) (length keys))
+        (princ (strcat "\nBỏ qua " (itoa (- (length keys) (length recs)))
+                       " marker thiếu cặp hoặc trùng vai.")))
+      (cond
+        ( (null recs)
+          (princ "\nKhông thấy marker đăng ký hợp lệ. Vẽ dóng TK dừng.") )
+        ( T
+          (setq made 0 done T)
+          (setq uopen (and (member "COMMAND-S" (atoms-family 1))
+                           (cp-undo-ready (getvar "UNDOCTL"))
+                           (= (getvar "CMDACTIVE") 0)
+                           (cp-cmd (list "_.UNDO" "_Begin"))
+                           (= (getvar "CMDACTIVE") 0)
+                           (= 8 (logand (getvar "UNDOCTL") 8))))
+          (if (null uopen)
+            (princ "\nChưa mở được nhóm hoàn tác riêng. Vẽ dóng TK dừng, chưa tạo nét.")
+            (progn
+              (cp-reg-app)
+              (foreach en recs
+                (if (and (cp-reg-in-zone (cp-reg-tdot en) zone)
+                         (cp-reg-in-zone (cp-reg-bdot en) zone)
+                         (cp-reg-same-space (cp-reg-tdot en) (cp-reg-bdot en)))
+                  (progn
+                    (setq key (strcat (cp-reg-stag en) "|" (cp-reg-sguide en)))
+                    (setq old (cp-reg-owned-of marks key "GUIDE"))
+                    (setq layer (tb-h566-lay (cp-reg-olay en)))
+                    (if (and (not (cp-lay-bad layer)) (entmake
+                          (append
+                            (tb-line-data (list (cons 8 (cp-reg-olay en)))
+                                          (cp-reg-top en) (cp-reg-bot en))
+                            (cp-reg-xdata "GUIDE" (cp-reg-stag en)
+                                          (cp-reg-sguide en) (cp-reg-olay en)
+                                          (nth 9 en) (nth 12 en)
+                                          (cp-reg-top en) (cp-reg-bot en)
+                                          (cp-reg-axis en)))))
+                      (progn
+                        (setq made (1+ made))
+                        (foreach n old
+                          (if (and (entget n) (/= n (entlast))) (entdel n)))
+                      )
+                      (setq done nil)
+                    )
+                  )
+                )
+              )
+              (setq ustate (cp-undo-close uopen (> made 0) nil))
+              (setq uopen (car ustate))
+              (if (not done)
+                (princ "\nMột số cặp marker không vẽ được; kiểm tra nét còn lại."))
+              (if uopen
+                (princ "\nChưa xác nhận đóng nhóm hoàn tác; kiểm tra nét mới."))
+            )
+          )
+          (setvar "OSMODE" osmd)
+          (setvar "CMDECHO" cmdch)
+          (setq *error* olderr)
+          (princ (strcat "\nVẽ dóng TK đã kẻ " (itoa made)
+                         " nét trên layer H566_ cộng layer gốc, chỉ từ marker đã Đăng ký. Không đọc lại hình nguồn, không Extend. Một lệnh U hoàn tác cả nhóm."))
+        )
+      )
+    )
+  )
+  (setq *error* olderr)
+  (if (numberp osmd) (setvar "OSMODE" osmd))
+  (if (numberp cmdch) (setvar "CMDECHO" cmdch))
+  (princ)
 )
 
 ;; cp-cens-box is the union of the selected station circles, grown for the
@@ -6410,7 +7104,7 @@
 ;; called. Two circles equally near one object refuse the whole request rather
 ;; than letting enumeration order own it. A bucket is (centre tx it ...):
 ;; centre is (x y), tx the dóng X.
-(defun cp-k98-buckets (items cens rad / groups it keep seen c g hit out bd d near best)
+(defun cp-k98-buckets (items cens rad rows / groups it keep seen c g hit out bd d near best tx)
   (setq *CP-K98-WHY* nil)
   (if (and (numberp rad) (> rad 0.0) cens)
     (progn
@@ -6445,19 +7139,30 @@
                 )
                 (cond
                   ( (= near 1)
-                    (setq c best hit nil out nil)
-                    (foreach g groups
-                      (if (equal (car g) c 1e-6)
-                        (progn
-                          (setq hit T)
-                          (setq out (cons (cons (car g)
-                                                (cons (cadr g) (append (cddr g) (list it))))
-                                          out))
+                    (setq c best)
+                    ;; The centre is the original upper endpoint; classification
+                    ;; and outward sides use the calibrated axis X, never it.
+                    (setq tx (if rows (cp-reg-axis-at rows c) (car c)))
+                    (if (and rows (not (numberp tx)))
+                      (if (null *CP-K98-WHY*)
+                        (setq *CP-K98-WHY* "so-huu-tram-khong-xac-dinh"))
+                      (progn
+                        (setq hit nil out nil)
+                        (foreach g groups
+                          (if (equal (car g) c 1e-6)
+                            (progn
+                              (setq hit T)
+                              (setq out (cons (cons (car g)
+                                                    (cons (cadr g) (append (cddr g) (list it))))
+                                              out))
+                            )
+                            (setq out (cons g out))
+                          )
                         )
-                        (setq out (cons g out))
+                        (setq groups (if hit out (cons (list c tx it) groups)))
                       )
                     )
-                    (setq groups (if hit out (cons (list c (car c) it) groups))) )
+                  )
                   ( (> near 1)
                     (setq *CP-K98-WHY* "so-huu-tram-khong-xac-dinh") )
                 )
@@ -6474,9 +7179,9 @@
 ;; cp-k98-jobs is CPDG's half of the one role contract. The role comes from the
 ;; bucket's calibrated TK X; a classified object with no U seed refuses the run
 ;; instead of being silently dropped from a smaller population.
-(defun cp-k98-jobs (items cens rad / b seed jobs pair tx pairs)
+(defun cp-k98-jobs (items cens rad rows / b seed jobs pair tx pairs)
   (setq jobs nil *CP-K98-WHY* nil)
-  (setq b (cp-k98-buckets items cens rad))
+  (setq b (cp-k98-buckets items cens rad rows))
   (if (null b)
     (if (null *CP-K98-WHY*) (setq jobs nil))
     (foreach b b
@@ -6795,7 +7500,7 @@
 )
 
 (defun c:CPDG ( / olderr osmd cmdch uopen hang cap
-                  outlay lays timlay txtlay cens notim cwin
+                  outlay lays txtlay cens rrows notim cwin
                   p1 p2 box i lay
                   gather inrecs recs cells old-out jobs job it
                   nmiss nleft nmade njob njobs
@@ -6860,7 +7565,6 @@
         (setq lays (kb-k98-lays))
         (setq lays (tb-pick-lays "\nChọn layer K98 (Enter để xong): "))
       )
-      (setq timlay (tb-lay-list (gui-lay-get "Dóng TK")))
       (cond
         ( (null lays)
           (princ "\nChưa có layer nào. CPDG dừng.") )
@@ -6875,14 +7579,12 @@
                 (setq bad T)))
             bad)
           (alert "Layer kết quả đang đóng băng hoặc đang khóa. CPDG dừng.") )
-        ( (null timlay)
-          (princ "\nChưa chọn Dóng TK. CPDG dừng.") )
         ( (or (not (numberp *CPDG-RAD*)) (<= *CPDG-RAD* 0.0))
           (princ "\nChưa nhập bán kính CPDG. CPDG dừng.") )
         ( (progn
             (setq txtlay (tb-lay-list (gui-lay-get "Lý trình")))
-            (or (null txtlay) (not (numberp (cpg-off)))))
-          (princ "\nChưa chọn đủ chữ lý trình và dóng TK mẫu. CPDG dừng.") )
+            (null txtlay))
+          (princ "\nChưa chọn chữ lý trình. CPDG dừng.") )
         ( T
             (progn
           (if *GUI-FROM*
@@ -6915,7 +7617,8 @@
           (if box
             (progn
               (cp-stage "đọc nét mặt cắt")
-              (setq cens (cp-reg-cens box txtlay))
+              (setq rrows (cp-reg-dongs box txtlay))
+              (setq cens (if rrows (mapcar 'car rrows)))
               (if (null cens)
                 (setq notim T)
                 (progn
@@ -6935,7 +7638,7 @@
                   (cp-stage "đọc U")
                   (setq jobs (cp-k98-jobs
                                (cp-role-items nil lays inrecs)
-                               cens *CPDG-RAD*))
+                               cens *CPDG-RAD* rrows))
                 )
               )
               (if (> (length jobs) 2000)
@@ -7573,13 +8276,14 @@
 ;; Registered guides, not the source Dóng TK layer, own every row. Read-only: it
 ;; never edits or saves the drawing, never opens a template, and never writes a
 ;; workbook.
-(defun cpg-export (tlay klays box rad off / kl recs en ed lay obj a a1 dx cen m tx best
+(defun cpg-export (tlay klays box rad / kl recs en ed lay obj a a1 dx cen m tx best
                    bgap nbad nskip ndrop nreg n1 r rows keep prevr drops ins
                    unit ulab warn seps decs sep dec path fp nrow head notes it
-                   sel i j txts tax txs rrows dall drows anchors areas cells iv0 ivs safe stop
-                   fields sects cens lanes c)
+                   sel i j txts txs rrows drows anchors areas cells iv0 ivs safe stop
+                   fields sects cens lanes c aax ax)
   (vl-load-com)
   (setq nbad 0 nskip 0 ndrop 0 nreg 0 nrow 0 stop nil)
+  (setq tlay (cp-st-visible-lays tlay))
   ;; One entry per accepted KL layer, in pick order.
   (setq kl nil)
   (foreach lay klays
@@ -7592,28 +8296,40 @@
       (setq stop "\nChưa chọn layer chữ lý trình. Tính dừng, không ghi file.") )
     ( (null kl)
       (setq stop "\nChưa chọn layer KL. Tính dừng, không ghi file.") )
-    ( (not (numberp off))
-      (setq stop "\nChưa đo lệch X từ cặp chữ lý trình và dóng TK mẫu. Tính dừng, không ghi file.") )
+  )
+
+  ;; Reuse one validated registration scan for both labels and circle ownership.
+  ;; Station handle -> persisted axis X, without source Dóng TK or samples.
+  (setq rrows (if (null stop) (cp-reg-dongs box tlay)) aax nil)
+  (foreach it rrows
+    (setq rec (cadr it))
+    (if (numberp (cp-reg-axis rec))
+      (setq aax (cons (cons (cp-reg-stag rec) (cp-reg-axis rec)) aax))
+    )
   )
 
   ;; Station text: TEXT and MTEXT only. An ATTRIB lives inside a block.
   (if (null stop)
     (progn
       (setq sel (ssget "X" (list (cons 0 "TEXT,MTEXT") (cons 8 (bc-lay-str tlay)))))
-      (setq i 0 txts nil tax nil n1 0)
+      (setq i 0 txts nil anchors nil n1 0)
       (if sel
         (while (< i (sslength sel))
           (setq en (ssname sel i))
           (setq ed (entget en))
-          (setq it (vl-catch-all-apply 'bc-ent-box (list en)))
-          (setq dx (vl-catch-all-apply 'kg-text-x (list en)))
+          (setq ax (cdr (assoc (cdr (assoc 5 ed)) aax)))
+          (setq it nil dx nil)
+          (if (cp-source-visible-p en)
+            (setq it (vl-catch-all-apply 'bc-ent-box (list en))
+                  dx (vl-catch-all-apply 'kg-text-x (list en))))
           (if (and (not (vl-catch-all-error-p it))
                    (not (vl-catch-all-error-p dx)) (numberp dx))
             (progn
               (setq n1 (1+ n1))
-              (setq tax (cons dx tax))
+              (if (numberp ax) (setq anchors (cons ax anchors)))
               (if (or (null box) (bc-meet it box))
-                (setq txts (cons (list en dx (cdr (assoc 1 ed)) (bc-mid it 1)) txts))
+                (setq txts (cons (list en dx (cdr (assoc 1 ed))
+                                       (bc-mid it 1) ax) txts))
               )
             )
           )
@@ -7632,23 +8348,15 @@
     )
   )
 
-  ;; Registered guides replace the source Dóng TK scan: only a guide Đăng ký
-  ;; already resolved against a lý trình text may own a row. Each registered
-  ;; row keeps its own label Y, so cens is never merged across X. dall keeps
-  ;; every registered X in the drawing for the anchor test.
+  ;; Registered rows replace the source Dóng TK scan: only a station Đăng ký
+  ;; already resolved may own a row. The circle centre is the original upper
+  ;; endpoint; drows keeps the separate calibrated axis X.
   (if (null stop)
     (progn
-      (setq rrows (cp-reg-dongs box tlay))
       (setq cens (if rrows (mapcar 'car rrows)))
-      (setq drows nil dall nil)
-      (foreach it (cp-reg-recs)
-        (setq dx (vl-catch-all-apply 'cpg-dong-x (list (car it))))
-        (if (and (not (vl-catch-all-error-p dx)) (numberp dx))
-          (setq dall (cons dx dall))
-        )
-      )
+      (setq drows nil)
       (foreach a rrows
-        (setq drows (cons (car (car a)) drows))
+        (setq drows (cons (nth 3 a) drows))
       )
       (setq drows (vl-sort drows '<))
       (cond
@@ -7684,15 +8392,11 @@
     (progn
       (setq recs (bc-records kl))
       (setq areas nil)
-      (setq anchors nil)
-      (foreach m tax
-        (setq dx (cpg-dong m dall off))
-        (if (numberp dx) (setq anchors (cons dx anchors)))
-      )
       (setq sects (cpg-sects box tlay))
       (foreach it recs
         (setq dx (cpg-near (bc-mid it 0) drows))
-        (setq cen (cpg-cen dx txts off))
+        ;; The station's own upper endpoint, never a label-Y reconstruction.
+        (setq cen (cp-reg-cen-at rrows dx (list (bc-mid it 0) (bc-mid it 1))))
         (if (or (null box) (bc-meet it box) (cpg-own (bc-mid it 0) anchors drows)
                 (and (numberp rad) (> rad 0.0)
                      (or (cpg-x-hit it dx rad)
@@ -7720,7 +8424,7 @@
                       )
                     )
                     (setq cen (cpg-tim-near (list (bc-mid it 0) (bc-mid it 1)) (reverse keep)))
-                    (setq dx (if cen (car cen) nil))
+                    (setq dx (if cen (cp-reg-axis-at rrows cen)))
                   )
                   (setq dx (cpg-bind it lanes sects))
                 )
@@ -7733,8 +8437,13 @@
         )
       )
       ;; REGION entities are not polylines; name them instead of summing them.
-      (setq sel (ssget "X" (list (cons 0 "REGION") (cons 8 (bc-lay-str kl)))))
-      (setq nreg (if sel (sslength sel) 0))
+      (setq keep (cp-st-visible-lays kl))
+      (setq sel (if keep (ssget "X" (list (cons 0 "REGION") (cons 8 (bc-lay-str keep))))))
+      (setq nreg 0 i 0)
+      (if sel
+        (while (< i (sslength sel))
+          (if (cp-source-visible-p (ssname sel i)) (setq nreg (1+ nreg)))
+          (setq i (1+ i))))
       (if (> nreg 0)
         (princ (strcat "\nBỏ qua " (itoa nreg)
                        " REGION trên các layer KL; không cộng vào diện tích."))
@@ -7750,7 +8459,10 @@
         (setq m (cpg-station-m (caddr tx)))
         (if m
           (progn
-            (setq dx (cpg-dong (cadr tx) drows off))
+            ;; The text's own persisted axis must be one of the scanned rows:
+            ;; an unregistered label never borrows the nearest dóng.
+            (setq ax (nth 4 tx))
+            (setq dx (if (and (numberp ax) (member ax drows)) ax))
             (if (numberp dx)
               (setq txs (cons (list dx (cpg-flat (caddr tx)) (cadr tx) m) txs))
             )
@@ -7764,7 +8476,7 @@
         (foreach tx txs
           (if (= (car tx) dx)
             (progn
-              (setq m (abs (- (+ (caddr tx) off) dx)))
+              (setq m (abs (- (car tx) dx)))
               (cond
                 ( (null bgap) (setq best tx bgap m) )
                 ( (< m bgap)
@@ -7932,19 +8644,14 @@
   )
 )
 
-;; c:CPDGX measures the same sample-pair offset, then exports the default layers.
-;; The tab keeps its own samples and KL list.
-(defun c:CPDGX ( / txt dong off)
+;; c:CPDGX selects a station layer, then exports its registered default layers.
+;; It neither remeasures a source TK sample nor changes the shared GUI settings.
+(defun c:CPDGX ( / txt)
   (setq txt (cpg-pick "\nChọn chữ lý trình mẫu: " T))
-  (if txt (setq dong (cpg-pick "\nChọn dóng TK mẫu cùng mặt cắt: " nil)))
-  (setq off (if (and txt dong) (cpg-offset (cadr txt) (cadr dong)) nil))
-  (if (numberp off)
-    (progn
-      (princ (strcat "\nKhoảng cách X giữa chữ và dóng đã chọn: " (rtos off 2 3)))
-      (cpg-export (list (car txt))
-                  (list "566_CPDG_LDXKC" "566_CPDG_TC") nil nil off)
-    )
-    (princ "\nChưa đo được lệch X của cặp mẫu. CPDGX dừng, không ghi file.")
+  (if txt
+    (cpg-export (list (car txt))
+                (list "566_CPDG_LDXKC" "566_CPDG_TC") nil nil)
+    (princ "\nChưa chọn chữ lý trình. CPDGX dừng, không ghi file.")
   )
   (princ)
 )

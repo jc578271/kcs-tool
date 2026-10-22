@@ -13,6 +13,7 @@ Run: uv run --no-sync python -X utf8 scripts/check_low_line.py
 """
 
 from pathlib import Path
+import copy
 import importlib.util
 import math
 import sys
@@ -43,8 +44,8 @@ def lisp_angle(a, b):
     return math.atan2(b[1] - a[1], b[0] - a[0]) % (2.0 * math.pi)
 
 
-def host():
-    helpers, env, out = kl.drawing_host(kl.Drawing())
+def host(drawing=None):
+    helpers, env, out = kl.drawing_host(drawing if drawing is not None else kl.Drawing())
     body = kl.load_source()
     for name in LOW_HELPERS:
         helpers[name] = ev.read_form(body(name))
@@ -232,6 +233,98 @@ def case_direction_resets(helpers, env):
     assert same(loop[0][1], [2.0, 0.0]), loop[0]
 
 
+def case_registered_command():
+    """Real Đánh cấp draws from saved circles, never rediscovers source TK."""
+    body = kl.load_source()
+    base = kl.Drawing()
+    for x in (0.0, 100.0):
+        guide, station = f"guide{x}", f"station{x}"
+        base.add(guide, "LINE", "DONG", (x, -100.0, x, 0.0))
+        # Deliberately far below the registered upper endpoint.
+        base.add(station, "TEXT", "LYTRINH", (x - 1, -201.0, x + 1, -200.0),
+                 text=f"Km{35 + int(x)}+0.00", text_x=x)
+        assert kl.register_guide(base, guide, station)
+        base.add(f"left{x}", "LINE", "NOI", (x - 4, -2.0, x, -2.0))
+        base.add(f"right{x}", "LINE", "NOI", (x, -2.0, x + 4, -2.0))
+        base.add(f"secondary{x}", "TEXT", "LYTRINH",
+                 (x + 7, -201.0, x + 8, -200.0), text="Km122+003.48")
+    base.add("outside-circle", "LINE", "NOI", (30.0, -2.0, 34.0, -2.0))
+    base.add("circle-corner", "LINE", "NOI", (8.0, 8.0, 9.0, 8.0))
+    base.add("outside-zone", "LINE", "NOI", (-4.0, 3.0, 4.0, 3.0))
+    expected = [tuple((x + dx, -2.0) for dx in (-4, 0, 4)) for x in (0.0, 100.0)]
+
+    for state in ("visible", "off", "frozen", "deleted",
+                  "bad-radius", "missing-pair", "markers-outside-zone"):
+        drawing = copy.deepcopy(base)
+        if state in ("off", "frozen"):
+            drawing.lay_state["DONG"] = state
+        elif state == "deleted":
+            for name in tuple(drawing.ents):
+                if drawing.ents[name]["lay"] in ("DONG", "TEXTK"):
+                    drawing.ents.pop(name)
+        helpers, env, out = host(drawing)
+        for name in ("tb-open-pts tb-blocked-p tb-prefer-ed tb-lay-col tb-red-poly "
+                     "tb-lays-wild tb-lays-blocked").split():
+            helpers[name] = ev.read_form(body(name))
+        helpers["c:danhcap"] = ev.read_form(kl.without_defun(body("c:DANHCAP"), "*error*"))
+        if state == "missing-pair":
+            for mark in ev.invoke("cp-reg-marks", [], env, helpers):
+                if mark[1] == "BOTTOM":
+                    drawing.ents.pop(mark[2])
+        env.update({
+            "*gui-from*": True,
+            "*gui-win*": [[-20.0, -250.0], [140.0, 20.0]],
+            "*gui-lay*": [("Lý trình", "LYTRINH"), ("Nối nét thấp", "NOI")],
+            "*gui-rows*": None,
+            "*cpdg-off*": None,
+            "*cpdg-tk-off*": None,
+            "*cpdg-rad*": None if state == "bad-radius" else 10.0,
+        })
+        out.vars.update({"OSMODE": 16383, "CMDECHO": 1, "CMDACTIVE": 0})
+        zone = ev.invoke("ssget", ["C", *env["*gui-win*"]], env, helpers)
+        env["*gui-zone*"] = [kl.Ename(name) for name in zone
+                               if name != "outside-zone"
+                               and not (state == "markers-outside-zone"
+                                        and drawing.ents[name]["typ"] == "SOLID")]
+        before = copy.deepcopy(drawing.ents)
+        forbidden_calls = []
+
+        def forbidden(name):
+            def fail(*_args):
+                forbidden_calls.append(name)
+                raise AssertionError(f"registered Đánh cấp called {name}")
+            return fail
+
+        # Remove helper definitions too: evaluator dispatch prefers them to env.
+        for name in ("cp-st-ev cp-st-resolve cp-st-dongs cpg-off cpg-tk-off "
+                     "cpg-offset cpg-tk-offset cpg-dong-x").split():
+            helpers.pop(name, None)
+            env[name] = forbidden(name)
+        entget = env["entget"]
+
+        def registered_entget(name, *apps):
+            assert not str(name).startswith("guide"), "read source TK after registration"
+            return entget(name, *apps)
+
+        env["entget"] = registered_entget
+        kl.run_body("c:danhcap", env, helpers)
+        assert not forbidden_calls, (state, forbidden_calls)
+        assert all(drawing.ents[name] == ent for name, ent in before.items()), state
+        assert out.vars["OSMODE"] == 16383 and out.vars["CMDECHO"] == 1
+        valid = state in ("visible", "off", "frozen", "deleted")
+        got = []
+        for name in out.created:
+            ent = drawing.ents[name]
+            assert ent["typ"] == "LWPOLYLINE" and ent["lay"] == "H566_NOI", ent
+            got.append(tuple(tuple(p[1:3]) if len(p) > 2 else tuple(p[1][:2])
+                             for p in ent["pairs"] if p[0] == 10))
+        assert sorted(got) == (expected if valid else []), (state, got, out.notes)
+        assert not any("Bỏ qua lý trình" in str(note) for note in out.notes), out.notes
+        if valid:
+            assert any("đã vẽ 2 nét mới từ 4 nét thẳng" in str(note)
+                       for note in out.notes), out.notes
+
+
 def main():
     helpers, env, out = host()
     reference = case_west_arrival(helpers, env)
@@ -242,11 +335,14 @@ def main():
     case_permutations(helpers, env, reference)
     case_shapes(helpers, env)
     case_direction_resets(helpers, env)
+    case_registered_command()
     print(
         "PASS: real low-line defuns: reverse-ray CCW junction choice on "
         "west/east/south/oblique arrivals and wraparound, deterministic equal-angle "
         "tie, all six tb-low-demo cases, permutation/reversal invariance, and "
-        "empty/degenerate/split/tolerance/loop/reset shapes"
+        "empty/degenerate/split/tolerance/loop/reset shapes; real Đánh cấp uses "
+        "registered circles with source TK visible/off/frozen/deleted and rejects "
+        "invalid radius, partial pairs and markers outside the captured zone"
     )
     print(
         "OFFLINE ONLY: bounded helper evaluation with a local angle/last stub; "

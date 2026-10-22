@@ -1171,7 +1171,7 @@ def build_parser() -> argparse.ArgumentParser:
         "the loss allowance, the commercial stock length and the rounding read "
         "from the approved --kind purchase rule table. A missing decision field "
         "or a demand row that cannot be attributed to exactly one approved rule "
-        "stays pending and names why — nothing is defaulted to 0 %, to a bar "
+        "stays pending and names why — nothing is defaulted to 0 %%, to a bar "
         "length or to ROUNDUP, and there is no skip flag (D-05..D-08)",
     )
     culvert_action.add_argument(

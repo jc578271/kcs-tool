@@ -424,23 +424,54 @@ def main() -> None:
     assert 'key = "op_giuak98"' not in dcl_text, "old dóng TK button is gone"
     assert dcl_text.count('key = "v_rad"') == 1, "one shared radius input"
     assert dcl_text.count('key = "f_rad"') == 1, "one radius edit button"
+    # Register stays on Lý trình; only Draw joins Vẽ hình.
+    kcs_dcl = dcl_text.split("kcs_gui : dialog")[1].split("lt_gui : dialog")[0]
+    assert 'key = "op_dongtk"' in kcs_dcl, "Vẽ hình owns Draw TK"
+    assert 'label = "Vẽ dóng TK"' in kcs_dcl, "Draw TK label"
+    assert 'key = "op_dongtk"' not in station_dcl, "Register page has no Draw"
+    assert 'key = "op_dangky"' not in kcs_dcl, "Vẽ hình has no Register"
+    assert dcl_text.count('key = "op_dongtk"') == 1, "one Draw TK button"
+    assert dcl_text.count('key = "op_dangky"') == 1, "one Register button"
+    # Draw is wired through the same one-command dispatch as the other pages.
+    assert '(action_tile "op_dongtk" "(gui-request \\"pld\\" \\"dongtk\\" \\"op\\")")' \
+        in body("gui-actions")
+    op = body("gui-op")
+    assert '"dongtk"' in op and "(c:H566DONGTK)" in op, "whitelist and dispatch"
+    dong = body("c:H566DONGTK")
+    assert "cp-reg-recs" in dong and "tb-line-data" in dong
+    for gone in ("cp-st-dongs", "cp-st-resolve", "cpg-off", "bc-records",
+                 "_.EXTEND", "_.COPY"):
+        assert gone not in dong, "Draw must not rediscover the source: " + gone
 
     cpdg = body("c:CPDG")
     assert cpdg.count("(cp-undo-close ") >= 2, "all exits must share the guard"
     assert '"_.U"' not in cpdg and '(command "_.UNDO"' not in cpdg, "no unguarded undo"
     assert "cp-st-cens" not in text, "the radius-filtered scanner is gone"
-    # One resolver, two consumers: Đăng ký scans the source layer; Vẽ hình and
-    # Tính KL read only the H566REG-marked copies.
+    # One resolver, two consumers: Đăng ký scans the source layer and writes
+    # H566REG markers; Vẽ hình and Tính KL read only those markers.
     for name in ("cp-st-resolve", "cp-st-dongs", "cp-reg-recs",
                  "cp-reg-dongs", "cp-reg-cens", "cp-reg-xdata"):
         assert "defun %s " % name in text, name
     assert "(cp-st-gs (bc-records dlay))" in body("cp-st-dongs")
     assert "(cp-st-resolve box tlay gs)" in body("cp-st-dongs")
-    assert "cp-st-gs (cp-reg-recs)" in body("cp-reg-dongs")
-    assert "cp-reg-cens box txtlay" in cpdg
+    # The registered reader is a projection of validated V2 pairs, never a
+    # resolver replay: no source evidence, station scan or live calibration.
+    dongs = body("cp-reg-dongs")
+    assert "(cp-reg-recs)" in dongs and "cp-st-resolve" not in dongs
+    assert "cp-st-ev" not in dongs and "(cpg-off)" not in dongs
+    for name in ("c:CPDG", "c:BIENK98", "c:DANHCAP", "lt-gui-run"):
+        assert "(cpg-off)" not in body(name), name
+        assert "(cpg-tk-off)" not in body(name), name
+    reg = body("c:GIUAK98")
+    assert "(cp-reg-one (cadr row) (caddr row))" in reg, "Register writes markers"
+    for gone in ("_.EXTEND", "_.TRIM", "tb-poly-data", "tb-line-data",
+                 "(entmake", "(entmod"):
+        assert gone not in reg, "Register still manipulates geometry: " + gone
+    assert "cp-reg-dongs box txtlay" in cpdg, "CPDG reads markers"
     export = body("cpg-export")
     assert '"XLINE"' not in export and '"RAY"' not in export, "no ray scan"
-    assert "cp-reg-dongs box tlay" in export and "cp-reg-recs" in export
+    assert export.count("(cp-reg-dongs box tlay)") == 1
+    assert "(cp-reg-recs)" not in export, "reuse one registered-row scan"
     assert export.split(")")[0].count("dlay") == 0, "cpg-export dropped dlay"
 
     ask = body("cp-ask-lays")
@@ -704,13 +735,14 @@ def main() -> None:
     ok, direct, applied = run_cp_cmd(["_.U"], True, in_err=True)
     assert truth(ok) and not direct and applied == [("command-s", ["_.U"])]
 
-    # ---- CPDGX: two prompts, then the shared read-only CSV export. ----
+    # ---- CPDGX: one station-layer pick, then registered read-only CSV export. ----
     cpdgx = body("c:CPDGX")
     raw_x = cpdgx
     code_x = strip_lisp(cpdgx)
-    assert raw_x.count("(cpg-pick ") == 2, "CPDGX asks for a text/dong sample pair"
-    assert "(cpg-offset (cadr txt) (cadr dong))" in raw_x
-    assert "nil nil off)" in raw_x, "CPDGX passes its measured signed offset"
+    assert raw_x.count("(cpg-pick ") == 1, "CPDGX asks only for a station layer"
+    assert "cpg-offset" not in code_x and "cpg-off" not in code_x
+    assert '(list "566_CPDG_LDXKC" "566_CPDG_TC") nil nil)' in raw_x, \
+        "CPDGX exports registered rows without a live offset"
     assert '"566_CPDG_LDXKC"' in raw_x and '"566_CPDG_TC"' in raw_x
     assert "(cpg-export " in raw_x, "CPDGX passes its default result layers"
     assert "cpg-aea" in code, "the AEA volume step stays defined"
@@ -857,7 +889,8 @@ def main() -> None:
     for gone in ("lt-gui-bind", "cp-gui-actions"):
         assert "defun %s " % gone not in text, gone
     lt_run = body("lt-gui-run")
-    assert "(cpg-export tlay klays box *CPDG-RAD* off)" in lt_run, "5-arg export"
+    assert "(cpg-export tlay klays box *CPDG-RAD*)" in lt_run, "registered export"
+    assert "cpg-off" not in lt_run, "Tính KL reads no live calibration"
     assert "lt_gui" in body("gui-show")
     for page in ("station", "pld", "kl"):
         assert f'"{page}"' in body("gui-actions") + body("lt-gui-actions") + h566, page
@@ -868,7 +901,8 @@ def main() -> None:
     for token in (
         "bc-lay-str",
         "bc-records",
-        "(bc-lay-str kl",
+        "(cp-st-visible-lays kl)",
+        "(bc-lay-str keep",
         "(bc-records kl",
         "tb-closed-p",
         "vlax-curve-getArea",
@@ -877,7 +911,6 @@ def main() -> None:
         "bc-mid",
         "cpg-near",
         "cp-reg-dongs",
-        "cp-reg-recs",
         '(getvar "INSUNITS")',
         '(vl-registry-read "HKEY_CURRENT_USER\\\\Control Panel\\\\International" "sList")',
         '(vl-registry-read "HKEY_CURRENT_USER\\\\Control Panel\\\\International" "sDecimal")',
@@ -891,7 +924,9 @@ def main() -> None:
     ):
         assert token in export, token
     assert "XLINE" not in export and "RAY" not in export, "no ray scan"
-    assert "H566REG" in body("cp-reg-recs") and "H566REG" in body("cp-reg-xdata")
+    assert "cp-reg-marks" in body("cp-reg-recs"), "readers decode shared markers"
+    assert "H566REG" in body("cp-reg-app-of"), "one app-name reader"
+    assert "H566REG" in body("cp-reg-xdata")
     assert "bc-meet" in export, "a scan window keeps only what it meets"
     assert "(if stop (princ stop))" in export, "a refused export must say why"
     assert "(foreach t " not in export and " m t " not in export, "T cannot be a local"
