@@ -3839,15 +3839,51 @@
   (if en (list en (list 0 0 0)) nil)
 )
 
-;; gui-zone-has is the one native membership predicate. Outside a GUI operation
-;; it is unrestricted, so standalone commands keep scanning the whole drawing.
-;; During one it accepts only entities in the captured selection; an active but
-;; empty zone refuses everything rather than widening to the drawing.
-(defun gui-zone-has (en)
+;; gui-zone-has keeps the captured selection authoritative for source geometry.
+;; Native Crossing omits off/frozen layers: only the configured TK reference
+;; may fall back to an actual segment/window crossing, in the same drawing
+;; space. Clip in the picked UCS, not an enlarged WCS bounding box. Empty zones
+;; still refuse everything; standalone scans and layer visibility are unchanged.
+(defun gui-zone-has (en / ed lay ltab flags color w1 w2 box segs seg pts hit)
   (cond
     ( (not *GUI-FROM*) T )
-    ( (and *GUI-ZONE* (= (type en) 'ENAME))
-      (if (ssmemb en *GUI-ZONE*) T) )
+    ( (and *GUI-ZONE* (> (sslength *GUI-ZONE*) 0) (= (type en) 'ENAME))
+      (if (ssmemb en *GUI-ZONE*)
+        T
+        (progn
+          (setq ed (entget en) lay (cdr (assoc 8 ed)))
+          (setq ltab (if lay (tblsearch "LAYER" lay) nil))
+          (setq flags (if ltab (cdr (assoc 70 ltab)) nil))
+          (setq color (if ltab (cdr (assoc 62 ltab)) nil))
+          (if (and *GUI-WIN* (bc-lay-has lay (tb-lay-list (gui-lay-get "Dóng TK")))
+                   (assoc 410 ed)
+                   (equal (cdr (assoc 410 ed))
+                          (cdr (assoc 410 (entget (ssname *GUI-ZONE* 0)))))
+                   (numberp flags)
+                   (or (/= 0 (logand 1 flags))
+                       (and (numberp color) (< color 0))))
+            (progn
+              (setq w1 (car *GUI-WIN*) w2 (cadr *GUI-WIN*))
+              (setq box (list (list (min (car w1) (car w2)) (min (cadr w1) (cadr w2)))
+                              (list (max (car w1) (car w2)) (max (cadr w1) (cadr w2)))))
+              (setq segs (vl-catch-all-apply 'tb-segs (list en)))
+              (if (not (vl-catch-all-error-p segs))
+                (foreach seg segs
+                  (setq pts (kg-clip-y (list (trans (car seg) 0 1) (trans (cadr seg) 0 1))
+                                      (cadr (car box)) (cadr (cadr box))))
+                  (if (and pts
+                           (<= (min (car (car pts)) (car (cadr pts))) (car (cadr box)))
+                           (>= (max (car (car pts)) (car (cadr pts))) (car (car box))))
+                    (setq hit T)
+                  )
+                )
+              )
+              hit
+            )
+          )
+        )
+      )
+    )
   )
 )
 

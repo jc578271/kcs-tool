@@ -203,6 +203,9 @@ class Drawing:
     def __init__(self):
         self.ents = {}
         self.area = {}
+        # Native layer state. A native Crossing selection omits entities on an
+        # off or frozen layer; a database (X) scan still returns them.
+        self.lay_state = {}
 
     def add(self, name, typ, lay, box, closed=None, text=None, area=None, text_x=None):
         pairs = [(0, typ), (8, lay)]
@@ -435,6 +438,10 @@ def drawing_host(drawing, store=None):
         for name in drawing.ents:
             if not drawing.match(name, flt):
                 continue
+            # A native Crossing selection only picks geometry visible in the
+            # drawing area, so an off or frozen layer drops out of the set.
+            if drawing.lay_state.get(drawing.ents[name]["lay"]) in ("off", "frozen"):
+                continue
             x0, y0, x1, y1 = drawing.ents[name]["box"]
             if x0 <= hi[0] and x1 >= lo[0] and y0 <= hi[1] and y1 >= lo[1]:
                 got.append(name)
@@ -481,7 +488,14 @@ def drawing_host(drawing, store=None):
 
     def tblsearch(table, name):
         assert table == "LAYER", table
-        return [(70, 0)] if name in out.layers else None
+        if name not in out.layers:
+            return None
+        state = drawing.lay_state.get(name)
+        if state == "off":
+            return [(70, 0), (62, -7)]
+        if state == "frozen":
+            return [(70, 1), (62, 7)]
+        return [(70, 0)]
 
     def entmake(pairs):
         # Preserve dotted scalar DXF pairs: native cdr returns an atom, not [atom].
@@ -3390,6 +3404,30 @@ def main():
     assert co.vars["UNDOCTL"] == 1, "CPDG left its owned undo group open"
     assert frozen(site, sources) == before, "CPDG modified a K98 source entity"
 
+    # The same real CPDG body must bo with TK hidden: the guide resolves the
+    # station but is not silently turned into a visible BOUNDARY wall.
+    site = k98_site()
+    for ent in site.ents.values():
+        ent["pairs"].append((410, "Model"))
+    site.lay_state["DONG"] = "off"
+    before = frozen(site, tuple(site.ents))
+    streams = []
+    ch, ce, co = station_host(site)
+    zone = ev.invoke("ssget", ["C", *ce["*gui-win*"]], ce, ch)
+    assert "sdong" not in zone and "stext" in zone, zone
+    ce["*gui-zone*"] = [Ename(name) for name in zone]
+    ce["cp-cmd"] = native_cmd(co, site, streams)
+    ch["c:cpdg"] = ev.read_form(without_defun(body("c:CPDG"), "*error*"))
+    run_body("c:cpdg", ce, ch)
+    requests = [args for args in streams if args[0] == "_.-BOUNDARY"]
+    assert len(requests) == 4, (streams, co.notes)
+    assert sorted(tuple(round(value, 6) for value in request[7])
+                  for request in requests) == seeds
+    assert all("sdong" not in request[4] for request in requests), requests
+    assert site.lay_state == {"DONG": "off"}
+    assert frozen(site, tuple(before)) == before
+    assert co.vars["UNDOCTL"] == 1
+
     # The two K98 command bodies must intersect native membership AND radius.
     for command in ("c:CPDG", "c:BIENK98"):
         site = k98_site()
@@ -3678,6 +3716,76 @@ def main():
     ze4["*gui-zone*"] = tk_zone(None, ("s1", "k1", "g1"))
     assert ev.invoke("cp-st-dongs", [zbox, ["LYTRINH"], ["DONG"]],
                      ze4, zh4) == [[[100.0, 99.0], "g1"]]
+
+    # A native Crossing selection omits geometry on an off or frozen layer,
+    # but the same entity is still in the drawing database. Zone membership
+    # must not depend on layer visibility: a hidden dóng TK guide remains the
+    # geometric reference for its station, with no LAYON and no layer change.
+    hsite = Drawing()
+    hsite.add("hs", "TEXT", "LYTRINH", (99.4, 98.0, 100.6, 100.0),
+              text="Km35+0.00", text_x=100.0)
+    hsite.add("hk", "TEXT", "TEXTK", (95.4, 98.0, 96.6, 100.0),
+              text="TK", text_x=96.0)
+    hsite.add("hg", "LINE", "DONG", (100.0, 0.0, 100.0, 150.0))
+    hsite.add("hp", "LINE", "DONG", (100.0, 0.0, 100.0, 150.0))
+    hsite.add("hn", "LINE", "OTHER", (100.0, 0.0, 100.0, 150.0))
+    hsite.add("hd", "LINE", "DONG", (100.0, 0.0, 500.0, 100.0))
+    hsite.lay_state.update({"DONG": "off", "OTHER": "off"})
+    for name, ent in hsite.ents.items():
+        ent["pairs"].append((410, "Layout1" if name == "hp" else "Model"))
+    hh, he, _ = drawing_host(hsite)
+    he.update({"*gui-from*": True,
+               "*gui-win*": [[90.0, 95.0], [110.0, 105.0]],
+               "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                             ("Text TK", "TEXTK")],
+               "*cpdg-off*": 0.0, "*cpdg-tk-off*": 4.0, "*cpdg-rad*": 100.0})
+    hbox = [[90.0, 95.0], [110.0, 105.0]]
+    visible = ev.invoke("ssget", ["C", [90.0, 95.0], [110.0, 105.0]], he, hh)
+    assert "hs" in visible and "hg" not in visible, visible
+    assert "hg" in ev.invoke("ssget", ["X", None], he, hh)
+    he["*gui-zone*"] = [Ename(name) for name in visible]
+    assert ev.truth(ev.invoke("gui-zone-has", [Ename("hg")], he, hh)), \
+        "a guide on an off layer must stay in the selected zone"
+    assert not ev.truth(ev.invoke("gui-zone-has", [Ename("hp")], he, hh)), \
+        "a hidden guide in another drawing space must stay excluded"
+    assert not ev.truth(ev.invoke("gui-zone-has", [Ename("hn")], he, hh)), \
+        "hidden non-guide sources must not bypass the captured selection"
+    assert not ev.truth(ev.invoke("gui-zone-has", [Ename("hd")], he, hh)), \
+        "a bounding-box overlap is not a guide crossing"
+    assert ev.invoke("cp-st-dongs", [hbox, ["LYTRINH"], ["DONG"]],
+                     he, hh) == [[[100.0, 99.0], "hg"]], "hidden guide resolves"
+    # The window still bounds a hidden entity: being on an off layer never
+    # widens the selected zone.
+    hsite.add("hx", "LINE", "DONG", (500.0, 0.0, 500.0, 150.0))
+    hsite.ents["hx"]["pairs"].append((410, "Model"))
+    assert not ev.truth(ev.invoke("gui-zone-has", [Ename("hx")], he, hh))
+    assert hsite.lay_state == {"DONG": "off", "OTHER": "off"}
+    # Clip in the picked UCS: opposite corners transformed to WCS do not
+    # describe a rotated window's full extent (here their WCS Xs coincide).
+    old_trans = he["trans"]
+
+    def rotated_trans(pt, src, dst):
+        if (src, dst) == (0, 1):
+            x, y = pt[0] - 97.0, pt[1] - 100.0
+            return [(x + y) / math.sqrt(2), (y - x) / math.sqrt(2), 0.0]
+        if (src, dst) == (1, 0):
+            return [97.0 + (pt[0] - pt[1]) / math.sqrt(2),
+                    100.0 + (pt[0] + pt[1]) / math.sqrt(2), 0.0]
+        return old_trans(pt, src, dst)
+
+    he["trans"] = rotated_trans
+    he["*gui-win*"] = [[-5.0, -5.0], [5.0, 5.0]]
+    assert ev.truth(ev.invoke("gui-zone-has", [Ename("hg")], he, hh))
+    assert not ev.truth(ev.invoke("gui-zone-has", [Ename("hx")], he, hh))
+    he["trans"] = old_trans
+    he["*gui-win*"] = hbox
+    # A frozen guide is still a reference, never a reason to THAW its layer.
+    hsite.lay_state["DONG"] = "frozen"
+    assert ev.invoke("cp-st-dongs", [hbox, ["LYTRINH"], ["DONG"]],
+                     he, hh) == [[[100.0, 99.0], "hg"]]
+    assert hsite.lay_state == {"DONG": "frozen", "OTHER": "off"}
+    he["*gui-zone*"] = None
+    assert not ev.truth(ev.invoke("gui-zone-has", [Ename("hg")], he, hh))
 
     # Same-X sections stay separate in Y; TK text Y never replaces station Y.
     # Keep the established station-offset slack, then use TK to confirm identity.
