@@ -44,6 +44,22 @@ def dcl_controls():
     return controls
 
 
+def dcl_rows(text):
+    """Key order of every : row block, with nested control braces walked.
+
+    A row holds child control blocks, so a plain regex would stop at the first
+    nested '{'. Only the row delimiters matter, not a full layout model.
+    """
+    found = []
+    for match in re.finditer(r":\s*row\s*\{", text):
+        depth, index = 1, match.end()
+        while depth and index < len(text):
+            depth += {"{": 1, "}": -1}.get(text[index], 0)
+            index += 1
+        found.append(re.findall(r'key\s*=\s*"([^"]+)"', text[match.end():index]))
+    return found
+
+
 DCL_CONTROLS = dcl_controls()
 DCL_BUTTONS = {
     key: control.get("label", "")
@@ -95,7 +111,9 @@ cpg-ati cpg-at cpg-flat-l cpg-cut-k cpg-flat cpg-oknum cpg-allnum cpg-intlen
 cpg-num cpg-station-m cpg-near cpg-own cpg-cen cpg-bind cpg-disk cpg-x-hit cpg-tim-near
 cpg-dup-x cpg-fixed cpg-cell cpg-to-m2 cpg-dq-l cpg-csv-f cpg-csv cpg-safe-lay
 cpg-dong-x cpg-dong cpg-offset cpg-off cpg-pick cpg-cens cpg-disk-demo
-kg-text-x kg-text-xs kg-chain kg-chain-x kg-low-end kg-sep kg-keep kg-hit kg-segs
+cpg-tk-offset cpg-tk-off gui-tk-dx gui-tk-dx-text gui-text-keys
+cp-st-dongs cp-st-tk-hit cp-k98-only-in-circles gui-zone-has
+kg-text-x kg-text-xs kg-chain kg-chain-x kg-low-end kg-clip-y kg-row-band kg-limit-copy kg-bnd-set kg-sep kg-keep kg-near kg-near-tab kg-hit kg-segs
 tb-pt tb-segs tb-lwverts tb-heavyverts tb-closed-p tb-keep tb-drop tb-h566-lay tb-ce-pairs tb-cur-ed tb-poly-data
 bc-lo bc-hi bc-mid bc-meet bc-lay-esc bc-lay-str bc-lay-has bc-records
 bc-keep-p bc-in bc-grow bc-union bc-area bc-cover bc-gather bc-cells
@@ -112,12 +130,12 @@ cp-cmd cp-esc cp-view-get cp-view-put cp-bo-one
 bc-tail-first bc-count bc-retag cp-stage cp-bo-try cp-undo-close cp-undo-ready
 lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-run c:CPDGX c:H566
 lt-gui-actions lt-gui-fill
-gui-seed gui-stat gui-stat-demo gui-dong-dx gui-src gui-fill tb-noi-lab
+gui-seed gui-stat gui-stat-demo gui-dong-dx gui-src gui-picked gui-fill tb-noi-lab
 gui-common-keys gui-multi-keys gui-row-put gui-field-layers gui-lay-count
 gui-lay-count-fill
 gui-dx-text gui-field-pick gui-field-bind gui-lay-add-live gui-clear-field
 gui-request gui-page gui-tabs gui-actions station-gui-actions station-gui-fill
-gui-lay-show gui-lay-loop gui-clear-all gui-op gui-show
+gui-lay-show gui-lay-loop gui-clear-all gui-capture gui-op gui-show
 gui-mig-classify gui-mig-apply gui-mig-text gui-conflict-show
 gui-snap-lay gui-snap-lt-ok gui-snap-save gui-snap-ok gui-snap-load gui-snap-once
 gui-lay-get gui-lay-put gui-lay-add tb-lay tb-lay-list tb-lay-share tb-lay-wild
@@ -343,9 +361,13 @@ def drawing_host(drawing, store=None):
         # Each queued script is one dialog session: a list of tile keys whose
         # real registered callback text is evaluated through the bounded reader.
         script = out.scripts.pop(0) if out.scripts else []
-        for key in script:
-            code = out.tile_actions.get(key)
-            assert code is not None, f"unregistered tile: {key}"
+        for step in script:
+            if isinstance(step, tuple):
+                # A script may set a tile first: a list box's selected index.
+                set_tile(*step)
+                continue
+            code = out.tile_actions.get(step)
+            assert code is not None, f"unregistered tile: {step}"
             # The Lisp source escapes callback quotes; the reader takes the bare form.
             ev.evaluate(ev.read_form(code.replace('\\"', '"')), env, helpers)
             if out.done is not None:
@@ -404,7 +426,9 @@ def drawing_host(drawing, store=None):
             got = [name for name in drawing.ents if drawing.match(name, flt)]
             return got or None
         assert mode == "C", mode
-        p1, p2, flt = args
+        # A GUI operation captures its zone with no entity filter.
+        p1, p2 = args[0], args[1]
+        flt = args[2] if len(args) > 2 else None
         lo = (min(p1[0], p2[0]), min(p1[1], p2[1]))
         hi = (max(p1[0], p2[0]), max(p1[1], p2[1]))
         got = []
@@ -460,7 +484,8 @@ def drawing_host(drawing, store=None):
         return [(70, 0)] if name in out.layers else None
 
     def entmake(pairs):
-        pairs = [list(pair) for pair in pairs]
+        # Preserve dotted scalar DXF pairs: native cdr returns an atom, not [atom].
+        pairs = [tuple(pair) if isinstance(pair, tuple) else list(pair) for pair in pairs]
 
         def field(code, index=1):
             return next((pair[index] for pair in pairs
@@ -556,12 +581,16 @@ def drawing_host(drawing, store=None):
             "vl-sort": vl_sort,
             "mapcar": lambda fn, items: [apply(fn, [item]) for item in (items or [])],
             "ssget": ssget,
-            "sslength": lambda ss: len(ss or []),
+            "sslength": lambda ss: len(ss),
             # A selection set is a plain list here. Native ssadd mutates the set
             # and returns it, so a caller that ignores the return still adds.
             "ssadd": lambda name=None, ss=None: (
                 [] if ss is None
                 else (ss.append(name) if name is not None else None) or ss
+            ),
+            # Native ssmemb returns the entity name when it belongs to the set.
+            "ssmemb": lambda name, ss: (
+                name if ss is not None and name in ss else None
             ),
             "ssname": lambda ss, i: Ename((ss or [])[int(i)]),
             "entget": lambda name: drawing.ents.get(name, {}).get("pairs"),
@@ -608,6 +637,7 @@ def drawing_host(drawing, store=None):
                 "*lt-dong-sample*",
                 "*cpdg-rad*",
                 "*cpdg-off*",
+                "*cpdg-tk-off*",
                 "*cp-in-err*",
                 "*gui-page*",
                 "*gui-lay*",
@@ -617,6 +647,7 @@ def drawing_host(drawing, store=None):
                 "*gui-req*",
                 "*gui-from*",
                 "*gui-win*",
+                "*gui-zone*",
                 "*h566-gui-loaded*",
                 "*h566-gui-ver*",
                 "*h566-mig*",
@@ -639,15 +670,17 @@ def drawing_host(drawing, store=None):
             saved = {p: env.get(p, missing) for p in bound}
             env.update(zip(params[:split], values, strict=True))
             env.update(dict.fromkeys(params[split + 1 :]))
-            value = None
-            for expr in form[3:]:
-                value = ev.evaluate(expr, env, helpers)
-            for p in bound:
-                if saved[p] is missing:
-                    env.pop(p, None)
-                else:
-                    env[p] = saved[p]
-            return value
+            try:
+                value = None
+                for expr in form[3:]:
+                    value = ev.evaluate(expr, env, helpers)
+                return value
+            finally:
+                for p in bound:
+                    if saved[p] is missing:
+                        env.pop(p, None)
+                    else:
+                        env[p] = saved[p]
 
         return call
 
@@ -665,6 +698,7 @@ def drawing_host(drawing, store=None):
         "gui-clear-field",
         "gui-clear-all",
         "gui-op",
+        "gui-lay-show",
         "gui-lay-loop",
         "gui-show",
         "lt-gui-run",
@@ -1129,7 +1163,7 @@ def main():
     out.lists.clear()
     out.selected.clear()
     run_body("gui-fill", env, helpers)
-    assert out.tiles == {"v_tunhien": "HT", **dict.fromkeys(counts, "")}, out.tiles
+    assert out.tiles == dict.fromkeys(counts, ""), out.tiles
     assert out.lists == {key: [want] for key, want in counts.items()}, out.lists
     for key, want in counts.items():
         assert out.lists[key] == [want] and out.lists[key][0].isdigit(), (key, out.lists)
@@ -1152,8 +1186,10 @@ def main():
     assert out.tiles == {
         "v_lytrinh": "LYTRINH",
         "v_dong": "DONG",
+        "v_texttk": "",
         "v_rad": "",
         "v_dx": "0.600",
+        "v_dx_tk": "",
     }, out.tiles
     assert ev.invoke("gui-lay-count", ["K98"], env, helpers) == "2"
     assert ev.invoke("gui-lay-count", ["Nối nét thấp"], env, helpers) == "1"
@@ -1286,7 +1322,7 @@ def main():
     ce["gui-snap-once"]()
     ce["gui-seed"]()
     assert ev.invoke("gui-lay-get", ["K98"], ce, ch) == ""
-    assert len(ce["*gui-lay*"]) == 5
+    assert len(ce["*gui-lay*"]) == 6
     assert ce["*cpdg-rad*"] is None and ce["*cpdg-off*"] is None
     assert ce["*lt-kl*"] is None and ce["*gui-tick*"] is None
     out.prompts.clear()
@@ -1307,6 +1343,9 @@ def main():
     assert any("Xóa tất cả" in str(note) for note in out.notes), out.notes
 
     # ---- One button runs exactly one existing operation. ----
+    # The shared capture now requires a confirmed zoom before it will hand a
+    # zone to any command, so an idle host is part of the fixture.
+    out.vars.update({"CMDACTIVE": 0})
     for key in ("giuak98", "bienk98", "danhcap", "cpdg"):
         calls = []
         env["c:" + key] = lambda *args, _calls=calls: _calls.append(list(args))
@@ -1342,9 +1381,26 @@ def main():
     op_body = load_source()("gui-op")
     dispatch = op_body.index("(c:GIUAK98)")
     assert "vl-catch-all-apply" not in op_body[dispatch:], "no catch around the command"
+    # Two window prompts; the shared capture helper guards the one native
+    # selection. The command itself is still dispatched without a guard.
     assert op_body.count("vl-catch-all-apply") == 2, "only the window prompts are guarded"
+    assert "(gui-capture p1 p2)" in op_body
     for call in ("(c:GIUAK98)", "(c:BIENK98)", "(c:DANHCAP)", "(c:CPDG)"):
         assert call in op_body, call
+    # The shared capture keeps native Crossing semantics: it may move the view,
+    # never the zone, and never widens the scan to the whole database.
+    cap_body = load_source()("gui-capture")
+    assert 'ssget (list "C" p1 p2)' in cap_body, cap_body
+    assert cap_body.count("ssget") == 1 and 'ssget "X"' not in cap_body, cap_body
+    assert cap_body.index("cp-view-get") < cap_body.index("cp-zoom-box") < \
+        cap_body.index('ssget (list "C" p1 p2)') < cap_body.index("cp-view-put"), cap_body
+    assert "cp-zoom-back" in cap_body, "a view without a snapshot still returns"
+    # Every native call on the capture path is guarded, and a zoom that did not
+    # confirm refuses the zone instead of capturing from a partial view.
+    assert cap_body.count("vl-catch-all-apply") == 5, cap_body
+    assert "(not (vl-catch-all-error-p zok)) zok" in cap_body, cap_body
+    assert "vl-catch-all-apply 'cp-view-put" in cap_body, cap_body
+    assert "vl-catch-all-apply 'cp-zoom-back" in cap_body, cap_body
 
     def native_boom(*_args):
         raise RuntimeError("native")
@@ -1358,6 +1414,7 @@ def main():
         assert str(exc) == "native"
     else:
         raise AssertionError("a native failure must not be swallowed")
+    assert env["*gui-zone*"] is None, "native unwind must discard the captured zone"
     # The native handler restores these on a real failure; reset the stub state.
     env["*gui-from*"] = None
     env["*gui-win*"] = None
@@ -1377,10 +1434,36 @@ def main():
         assert dtext.count('label = "%s"' % label) >= 3, label
     assert 'label = "Xóa hết"' in dtext
     assert "Xóa trường" not in dtext, "the list button clears the whole field"
-    for key in ("f_tunhien", "f_noinet", "f_k98",
-                "f_lytrinh", "f_dong", "f_rad", "f_kl", "clear_all",
+    for key in ("f_noinet", "f_k98", "remove",
+                "f_lytrinh", "c_lytrinh", "f_dong", "c_dong",
+                "f_texttk", "c_texttk", "v_texttk", "v_dx_tk",
+                "f_rad", "f_kl", "run", "clear_all",
                 "op_giuak98", "op_bienk98", "op_danhcap", "op_cpdg"):
         assert 'key = "%s"' % key in dtext, key
+    # Natural ground is retired from the dialog only; its saved key stays.
+    for key in ("f_tunhien", "v_tunhien"):
+        assert 'key = "%s"' % key not in dtext, key
+    assert 'label = "Đường tự nhiên"' not in dtext
+    # Three single-layer clears (Lý trình, Dóng TK, Text TK) and one
+    # selected-item remove; one inline Tính.
+    assert dtext.count('label = "Xóa"') == 4, "three field clears and one popup remove"
+    assert dtext.count('label = "Tính"') == 1
+    assert dtext.count('key = "run"') == 1
+
+    rows = dcl_rows(dtext)
+    # Xóa follows Chọn in the same row, not merely somewhere in the dialog.
+    assert ["v_lytrinh", "f_lytrinh", "c_lytrinh"] in rows, rows
+    assert ["v_dong", "f_dong", "c_dong"] in rows, rows
+    assert ["v_texttk", "f_texttk", "c_texttk"] in rows, rows
+    assert ["v_dx_tk"] in rows and ["v_dx"] in rows, rows
+    assert ["remove", "add"] in rows, rows
+    assert ["clear", "close"] in rows, rows
+    assert ["f_kl", "run"] in rows, rows
+    assert all("v_tunhien" not in row for row in rows), rows
+    for name in ("gui-fill", "gui-actions"):
+        gui_defun = load_source()(name)
+        for stale in ("v_tunhien", "f_tunhien", "Đường tự nhiên"):
+            assert stale not in gui_defun, (name, stale)
     # The retired role surfaces have no row, callback or value slot left.
     for key in ("f_legec", "f_matduong", "v_legec", "v_matduong"):
         assert 'key = "%s"' % key not in dtext, key
@@ -2418,8 +2501,14 @@ def main():
     assert "cp-k98-class (cddr b) tx" in body("cp-k98-jobs")
     # GIUAK98 feeds the same one-token-per-object EXTEND stream in UCS.
     giuak = body("c:GIUAK98")
-    assert "(list en (trans (caddr pr) 0 1))" in giuak
-    assert '(cp-cmd (append (list "_.EXTEND" "") todo (list "")))' in giuak
+    assert "(list en (trans (caddr pr) 0 1)" in giuak
+    # The GUI branch extends each copy against its own local boundary set;
+    # the command line keeps the single drawing-wide all-edges stream.
+    assert '(list "_.EXTEND" (caddr tok) "")' in giuak
+    assert "(foreach en *GUI-ZONE*" not in giuak, "native PICKSET is not a list"
+    assert '(list "_.EXTEND" "")' in giuak
+    assert "(kg-bnd-set brecs" in giuak
+    assert "(kg-clip-y pts" in giuak
     # A later station never clears an earlier refusal and emits partial work.
     assert "(if (null *CP-K98-WHY*)" in body("cp-k98-jobs")
     assert "(if (null *CP-K98-WHY*)" in body("kb-out-sides")
@@ -2440,7 +2529,9 @@ def main():
         assert ev.invoke("gui-lay-get", [old], le_env, lh) == "", old
     keys = [key for key, _value in le_env["*gui-lay*"]]
     assert "Lề GC" not in keys and "Mặt đường" not in keys, keys
+    # An older snapshot has no Text TK key; it stays empty rather than invented.
     assert keys == ["Đường tự nhiên", "K98", "Lý trình", "Dóng TK"], keys
+    assert ev.invoke("gui-lay-get", ["Text TK"], le_env, lh) == ""
     assert le_env["*gui-page*"] == "pld"
     # The next save emits only active keys.
     assert le_env["gui-snap-save"]() is True
@@ -2486,7 +2577,7 @@ def main():
     env2["gui-snap-load"]()
     for label, layers in layer_sets:
         assert ev.invoke("gui-lay-get", [label], env2, helpers2) == layers, label
-    assert len(env2["*gui-lay*"]) == 5
+    assert len(env2["*gui-lay*"]) == 6
     assert env2["*gui-rows*"] is None and env2["*gui-tick*"] is None
     assert env2["*cpdg-rad*"] == 12.5 and env2["*cpdg-off*"] == 0.6
     assert env2["*lt-kl*"] == ["566_CPDG_TC", "566_CPDG_LDXKC"]
@@ -2517,7 +2608,7 @@ def main():
     fresh["gui-snap-once"]()
     assert fresh["*gui-page*"] == "pld" and fresh["*cpdg-rad*"] == 12.5
     assert ev.invoke("gui-lay-get", ["K98"], fresh, fh) == "K98A,K98B"
-    assert len(fresh["*gui-lay*"]) == 5
+    assert len(fresh["*gui-lay*"]) == 6
     assert all(fresh[key] is None for key in ("*lt-text*", "*lt-dong*", "*lt-kl*"))
 
     # Opening the dialog seeds the count without dropping the restored values.
@@ -2714,6 +2805,130 @@ def main():
     bo.reals = [0.0]
     assert not be["gui-field-bind"]("Bán kính") and be["*cpdg-rad*"] == 5.0
 
+    # ---- GUI input edits: per-field Xóa, hidden natural ground, popup remove. ----
+    # Each single-layer Xóa clears only its own value, sample and X calibration.
+    for button, field, survivor, survivor_lay, survivor_row in (
+        ("c_lytrinh", "Lý trình", "Dóng TK", "DONG", "kb"),
+        ("c_dong", "Dóng TK", "Lý trình", "LYTRINH", "ka"),
+    ):
+        xc_store = {}
+        xch, xce, xco = drawing_host(Drawing(), xc_store)
+        xce.update(
+            {
+                "*gui-lay*": [("Đường tự nhiên", "HT"), ("Nối nét thấp", "NOI"),
+                              ("K98", "A,B"), ("Dóng TK", "DONG"),
+                              ("Lý trình", "LYTRINH")],
+                "*gui-rows*": [("Lý trình", Ename("ka")), ("Dóng TK", Ename("kb"))],
+                "*cpdg-rad*": 12.5,
+                "*cpdg-off*": 0.6,
+                "*lt-kl*": ["KL1"],
+                "*gui-page*": "station",
+            }
+        )
+        xco.scripts = [[button], []]
+        run_body("c:h566", xce, xch)
+        assert ev.invoke("gui-lay-get", [field], xce, xch) == "", (button, field)
+        assert ev.invoke("gui-lay-get", [survivor], xce, xch) == survivor_lay
+        assert xce["*gui-rows*"] == [(survivor, Ename(survivor_row))], xce["*gui-rows*"]
+        assert xce["*cpdg-off*"] is None and xce["*cpdg-rad*"] == 12.5
+        assert xce["*lt-kl*"] == ["KL1"] and xce["*gui-page*"] == "station"
+        assert ev.invoke("gui-lay-get", ["Đường tự nhiên"], xce, xch) == "HT"
+        assert ev.invoke("gui-lay-get", ["Nối nét thấp"], xce, xch) == "NOI"
+        assert ev.invoke("gui-lay-get", ["K98"], xce, xch) == "A,B"
+        # Clear is data-only: no command, entity, layer or file edge.
+        assert not xco.commands and not xco.files and not xco.created
+        assert xco.layers == {"0"}
+        xc_saved = xc_store["H566_GUI_SETTINGS_V1"]
+        assert f'("{field}" nil)' in xc_saved, xc_saved
+        # A fresh session loads the explicit nil, not a stale value.
+        xlh, xle, _ = drawing_host(Drawing(), xc_store)
+        xle["gui-snap-load"]()
+        assert ev.invoke("gui-lay-get", [field], xle, xlh) == ""
+        assert ev.invoke("gui-lay-get", [survivor], xle, xlh) == survivor_lay
+        assert ev.invoke("gui-lay-get", ["Đường tự nhiên"], xle, xlh) == "HT"
+        # A failed store write restores the value, its sample and the X offset.
+        xce["*gui-lay*"] = [("Đường tự nhiên", "HT"), ("Dóng TK", "DONG"),
+                            ("Lý trình", "LYTRINH")]
+        xce["*gui-rows*"] = [("Lý trình", Ename("ka")), ("Dóng TK", Ename("kb"))]
+        xce["*cpdg-off*"] = 0.6
+        xc_lay, xc_rows, xc_off = (
+            list(xce["*gui-lay*"]), list(xce["*gui-rows*"]), xce["*cpdg-off*"])
+        xco.scripts = [[button], []]
+        xco.store_raises.append(RuntimeError("native store down"))
+        xco.notes.clear()
+        run_body("c:h566", xce, xch)
+        assert xce["*gui-lay*"] == xc_lay and xce["*gui-rows*"] == xc_rows
+        assert xce["*cpdg-off*"] == xc_off
+        assert any("Xóa trường" in str(note) for note in xco.notes), xco.notes
+
+    # The popup removes exactly the selected position, keeps survivor spelling
+    # and order, and never touches an entity, layer, command or output file.
+    for field, button, value, expect in (
+        ("Nối nét thấp", "f_noinet", "NOI1,NOI2,NOI3", "NOI1,NOI3"),
+        ("K98", "f_k98", "A,B,C", "A,C"),
+    ):
+        xr_store = {}
+        xrh, xre, xro = drawing_host(live, xr_store)
+        xre.update({"*gui-lay*": [(field, value), ("Lý trình", "LYTRINH")],
+                    "*gui-rows*": None, "*gui-page*": "pld"})
+        xr_layers = set(xro.layers)
+        xro.scripts = [[button], [("layers", "1"), "remove"], ["close"], []]
+        run_body("c:h566", xre, xrh)
+        assert ev.invoke("gui-lay-get", [field], xre, xrh) == expect, field
+        assert ev.invoke("gui-lay-get", ["Lý trình"], xre, xrh) == "LYTRINH"
+        assert ev.invoke("gui-lay-count", [field], xre, xrh) == "2"
+        assert xre["*gui-page*"] == "pld"
+        assert not xro.commands and not xro.files and not xro.created
+        assert xro.layers == xr_layers
+        xr_saved = xr_store["H566_GUI_SETTINGS_V1"]
+        assert f'("{field}" "{expect}")' in xr_saved, xr_saved
+        xsh, xse, _ = drawing_host(live, xr_store)
+        xse["gui-snap-load"]()
+        assert ev.invoke("gui-lay-get", [field], xse, xsh) == expect
+
+    # KL removal keeps its own list, and a repeated legacy name is removed once
+    # by position, not by every matching name.
+    xk_store = {}
+    xkh, xke, xko = drawing_host(live, xk_store)
+    xke.update({"*lt-kl*": ["K1", "K2", "K3"], "*gui-page*": "kl"})
+    xko.scripts = [["f_kl"], [("layers", "1"), "remove"], ["close"], []]
+    run_body("c:h566", xke, xkh)
+    assert xke["*lt-kl*"] == ["K1", "K3"], xke["*lt-kl*"]
+    assert '"lt-kl" ("K1" "K3")' in xk_store["H566_GUI_SETTINGS_V1"]
+    xke["*gui-page*"] = "kl"
+    xke["*lt-kl*"] = ["A", "B", "A"]
+    xko.scripts = [["f_kl"], [("layers", "2"), "remove"], ["close"], []]
+    run_body("c:h566", xke, xkh)
+    assert xke["*lt-kl*"] == ["A", "B"], xke["*lt-kl*"]
+
+    # No selection, a malformed index and an out-of-range index change nothing.
+    for index in ("", "x", "7"):
+        xeh, xee, xeo = drawing_host(live, {})
+        xee.update({"*gui-lay*": [("K98", "A,B")], "*gui-page*": "pld"})
+        xeo.scripts = [["f_k98"], [("layers", index), "remove"], ["close"], []]
+        run_body("c:h566", xee, xeh)
+        assert ev.invoke("gui-lay-get", ["K98"], xee, xeh) == "A,B", index
+
+    # Removing the last item saves an empty field, not a zero or a count.
+    xl_store = {}
+    xlh, xle, xlo = drawing_host(live, xl_store)
+    xle.update({"*gui-lay*": [("K98", "A")], "*gui-page*": "pld"})
+    xlo.scripts = [["f_k98"], [("layers", "0"), "remove"], ["close"], []]
+    run_body("c:h566", xle, xlh)
+    assert ev.invoke("gui-lay-get", ["K98"], xle, xlh) == ""
+    assert ev.invoke("gui-lay-count", ["K98"], xle, xlh) == "0"
+    assert '("K98" nil)' in xl_store["H566_GUI_SETTINGS_V1"]
+    # A failed removal stores nothing, restores the old list and reports it.
+    xf_store = {}
+    xfh, xfe, xfo = drawing_host(live, xf_store)
+    xfe.update({"*gui-lay*": [("K98", "A,B")], "*gui-page*": "pld"})
+    xfo.scripts = [["f_k98"], [("layers", "0"), "remove"], ["close"], []]
+    xfo.store_raises.append(RuntimeError("native store down"))
+    xfo.notes.clear()
+    run_body("c:h566", xfe, xfh)
+    assert ev.invoke("gui-lay-get", ["K98"], xfe, xfh) == "A,B"
+    assert any("Xóa layer" in str(note) for note in xfo.notes), xfo.notes
+
     # c:DANHCAP persists its accepted layer list; an early stop writes nothing.
     dan_store = {}
     dan_drawing = Drawing()
@@ -2730,6 +2945,8 @@ def main():
             "*gui-tick*": None,
             "*gui-from*": True,
             "*gui-win*": None,
+            # The captured native zone is authoritative even without corners.
+            "*gui-zone*": [Ename("nl")],
             "tb-lays-wild": lambda _lays: None,
             "tb-lays-blocked": lambda *_args: None,
             "tb-blocked-p": lambda _ent: None,
@@ -2871,8 +3088,11 @@ def main():
     assert len(comparisons) <= 2 * count, len(comparisons)
 
     # One calibration provider and one common selection for every GUI consumer.
-    for name in ("c:CPDG", "c:BIENK98", "c:GIUAK98", "cp-st-cens"):
+    for name in ("c:CPDG", "c:BIENK98", "c:GIUAK98", "cp-st-dongs"):
         assert "(cpg-off)" in body(name), name
+    # The centre projection keeps the old interface; the resolver owns the
+    # per-section guide identity and the TK relationship.
+    assert "cp-st-dongs box tlay dlay" in body("cp-st-cens")
     for name in ("c:CPDG", "c:BIENK98"):
         assert '(gui-src "Lý trình")' not in body(name), name
         assert '(gui-src "Dóng TK")' not in body(name), name
@@ -2893,6 +3113,10 @@ def main():
         site.add("stext", "TEXT", "LYTRINH", (-0.6, -1.0, 0.6, 0.0),
                  text="Km35+0.00", text_x=0.0)
         site.add("sdong", "LINE", "DONG", (0.0, -100.0, 0.0, 100.0))
+        # The independent Text TK label confirms the guide; its text need not
+        # equal any station label.
+        site.add("stk", "TEXT", "TEXTK", (-0.6, -1.0, 0.6, 0.0),
+                 text="TK", text_x=0.0)
         for name, x0, x1 in (
             ("lout", -10.0, -6.0),
             ("lin", -3.0, 0.0),
@@ -2923,13 +3147,17 @@ def main():
                 "*gui-lay*": [
                     ("Lý trình", "LYTRINH"),
                     ("Dóng TK", "DONG"),
+                    ("Text TK", "TEXTK"),
                     ("K98", "K98"),
                 ],
                 "*gui-rows*": [
                     ("Lý trình", Ename("stext")),
                     ("Dóng TK", Ename("sdong")),
                 ],
+                # The zone is the captured native selection, not a re-derived box.
+                "*gui-zone*": [Ename(name) for name in site.ents],
                 "*cpdg-off*": 0.0,
+                "*cpdg-tk-off*": 0.0,
                 "*cpdg-rad*": 100.0,
                 "*lt-text*": ["LYTRINH"],
                 "*lt-dong*": ["DONG"],
@@ -2966,6 +3194,121 @@ def main():
                     "box": (-1.0, -1.0, 1.0, 1.0),
                 }
                 out.created.append(name)
+            return True
+        return command
+
+    def extend_cmd(out, site, stream):
+        """Record native commands and model EXTEND edges and endpoints.
+
+        The boundary response is either "" (every entity present when the
+        command runs) or an explicit selection set. Only a proper crossing is
+        an edge in the extension direction; a collinear boundary is not. The
+        chosen end moves to the nearest crossing, or stays put when none is
+        reachable. This is a bounded model of native EXTEND, not a host run.
+        """
+        base = native_cmd(out, site, stream)
+
+        def point(pair):
+            if not pair or pair[0] not in (10, 11):
+                return None
+            if len(pair) > 2 and all(isinstance(value, (int, float))
+                                     for value in pair[1:3]):
+                return [pair[1], pair[2]]
+            value = pair[1]
+            return list(value[:2]) if isinstance(value, (list, tuple)) else None
+
+        def verts(name):
+            pairs = site.ents[name]["pairs"]
+            if site.ents[name]["typ"] == "LINE":
+                a = next((point(pair) for pair in pairs
+                          if pair and pair[0] == 10), None)
+                b = next((point(pair) for pair in pairs
+                          if pair and pair[0] == 11), None)
+                return [a, b] if a and b else []
+            return [point(pair) for pair in pairs
+                    if pair and pair[0] == 10 and point(pair)]
+
+        def segs(name):
+            pts = verts(name)
+            return list(zip(pts, pts[1:]))
+
+        def crossing(origin, direction, a, b):
+            ex, ey = b[0] - a[0], b[1] - a[1]
+            den = direction[0] * ey - direction[1] * ex
+            if abs(den) < 1e-12:
+                return None
+            t = ((a[0] - origin[0]) * ey
+                 - (a[1] - origin[1]) * ex) / den
+            u = ((a[0] - origin[0]) * direction[1]
+                 - (a[1] - origin[1]) * direction[0]) / den
+            if t > 1e-9 and (out.vars.get("EDGEMODE", 0) == 1
+                             or -1e-9 <= u <= 1 + 1e-9):
+                return t
+            return None
+
+        def command(args):
+            base(args)
+            args = list(args)
+            if str(args[0]).upper() != "_.EXTEND":
+                return True
+            spec = args[1] if len(args) > 1 else ""
+            explicit = isinstance(spec, (list, tuple))
+            if explicit:
+                assert len(args) >= 5 and args[2] == "" and args[-1] == "", (
+                    "EXTEND must end cutting-edge selection before picking copies", args)
+            names = ([str(name) for name in spec] if explicit else list(site.ents))
+            tokens = [tok for tok in args[3 if explicit else 2:-1]
+                      if isinstance(tok, (list, tuple)) and len(tok) == 2]
+            for tok in tokens:
+                name = str(tok[0])
+                pick = tok[1]
+                if name not in site.ents:
+                    continue
+                pts = verts(name)
+                if len(pts) < 2:
+                    continue
+                first, last = pts[0], pts[-1]
+                near, far = ((first, pts[1])
+                             if ((first[0] - pick[0]) ** 2
+                                 + (first[1] - pick[1]) ** 2)
+                             <= ((last[0] - pick[0]) ** 2
+                                 + (last[1] - pick[1]) ** 2)
+                             else (last, pts[-2]))
+                dx, dy = near[0] - far[0], near[1] - far[1]
+                best = None
+                for other in names:
+                    if other == name or other not in site.ents:
+                        continue
+                    for a, b in segs(other):
+                        t = crossing(near, (dx, dy), a, b)
+                        if t is not None and (best is None or t < best):
+                            best = t
+                if best is None:
+                    continue
+                moved = [near[0] + best * dx, near[1] + best * dy]
+                if len(near) > 2:
+                    moved.append(near[2])
+                ent = site.ents[name]
+                pairs = ent["pairs"]
+                if near is first:
+                    index = next(i for i, pair in enumerate(pairs)
+                                 if pair and pair[0] == 10)
+                elif ent["typ"] == "LINE":
+                    index = next(i for i, pair in enumerate(pairs)
+                                 if pair and pair[0] == 11)
+                else:
+                    index = [i for i, pair in enumerate(pairs)
+                             if pair and pair[0] == 10][-1]
+                old = pairs[index]
+                if len(old) > 2:
+                    new = [old[0], moved[0], moved[1]]
+                else:
+                    new = [old[0], moved]
+                pairs[index] = tuple(new) if isinstance(old, tuple) else new
+                moved_pts = verts(name)
+                xs = [point[0] for point in moved_pts]
+                ys = [point[1] for point in moved_pts]
+                ent["box"] = (min(xs), min(ys), max(xs), max(ys))
             return True
         return command
 
@@ -3046,6 +3389,38 @@ def main():
     assert any("CPDG đã bo 4" in str(note) for note in co.notes), co.notes
     assert co.vars["UNDOCTL"] == 1, "CPDG left its owned undo group open"
     assert frozen(site, sources) == before, "CPDG modified a K98 source entity"
+
+    # The two K98 command bodies must intersect native membership AND radius.
+    for command in ("c:CPDG", "c:BIENK98"):
+        site = k98_site()
+        for name, lay, x, y in (("frontage", "K98", 30.0, -20.0),
+                                ("corner", "K98", 80.0, 80.0)):
+            site.add(name, "LWPOLYLINE", lay, (x, y, x + 4.0, y + 1.0), closed=False)
+            site.ents[name]["pairs"].extend(
+                [(10, [x, y]), (10, [x, y + 1.0]),
+                 (10, [x + 4.0, y + 1.0]), (10, [x + 4.0, y])])
+        site.add("sidewall", "LINE", "WALL", (-1.0, -20.0, 1.0, -20.0))
+        before = frozen(site, tuple(site.ents))
+        streams = []
+        h, e, o = station_host(site)
+        e["*gui-zone*"] = [en for en in e["*gui-zone*"]
+                            if str(en) not in ("frontage", "sidewall")]
+        e["cp-cmd"] = native_cmd(o, site, streams)
+        h[command.lower()] = ev.read_form(without_defun(body(command), "*error*"))
+        run_body(command.lower(), e, h)
+        if command == "c:CPDG":
+            requests = [args for args in streams if args[0] == "_.-BOUNDARY"]
+            assert len(requests) == 4, (streams, o.notes)
+            assert all(str(rec[0]) not in ("frontage", "corner", "sidewall")
+                       for rec in e["inrecs"]), e["inrecs"]
+            assert all(not {"frontage", "corner", "sidewall"}.intersection(map(str, req[4]))
+                       for req in requests), requests
+        else:
+            assert len(o.created) == 2, (o.created, o.notes)
+            assert sorted(pair[1] for name in o.created
+                          for pair in site.ents[name]["pairs"] if pair[0] == 10) == [
+                              -10.0, -6.0, 8.0, 16.0]
+        assert frozen(site, tuple(before)) == before, command
 
     # GIUAK98 copies each kept dóng and extends only its lower end. Native
     # EXTEND wants one (ename pick-point) token per copy, in the current UCS.
@@ -3223,8 +3598,794 @@ def main():
     assert ge["gui-field-pick"]("Lý trình") is None
     assert ev.invoke("gui-lay-get", ["Lý trình"], ge, gh) == "LYTRINH"
 
-    print(
-        "PASS: real LT/CPDGX defuns with host stubs: signed/zero station offsets,"
+    # ---- Text TK is a second, independent calibration. ----
+    # Section 1 and 2 share the same geometric relationship (guide minus TK = 4)
+    # at different X and with different label text; section 3 and a side guide
+    # sit in the same window box but outside the captured native selection.
+    def tk_site():
+        d = Drawing()
+        for tag, gx, tkx, km in (("1", 100.0, 96.0, "Km35+0.00"),
+                                 ("2", 300.0, 296.0, "Km35+0.20"),
+                                 ("3", 500.0, 496.0, "Km35+0.40")):
+            d.add(f"s{tag}", "TEXT", "LYTRINH",
+                  (gx - 0.6, 98.0, gx + 0.6, 100.0), text=km, text_x=gx)
+            d.add(f"k{tag}", "TEXT", "TEXTK",
+                  (tkx - 0.6, 98.0, tkx + 0.6, 100.0), text=f"TK {tag}", text_x=tkx)
+            d.add(f"g{tag}", "LINE", "DONG", (gx, 0.0, gx, 50.0))
+        d.add("gx", "LINE", "DONG", (520.0, 0.0, 520.0, 50.0))
+        return d
+
+    def tk_zone(site, names):
+        return [Ename(name) for name in names]
+
+    # The real Text TK picker accepts any TEXT/MTEXT and measures its own gap.
+    ph3, pe3, po3 = drawing_host(tk_site())
+    ph3["tb-pick"] = ev.read_form(body("tb-pick"))
+    pe3.update({"*gui-lay*": [], "*gui-rows*": [], "*cpdg-off*": 99.0,
+                "*cpdg-tk-off*": 99.0})
+    po3.picks = [[Ename("k1"), [96.0, 99.0]]]
+    assert pe3["gui-field-pick"]("Text TK") is True
+    assert ev.invoke("gui-lay-get", ["Text TK"], pe3, ph3) == "TEXTK"
+    po3.picks = [[Ename("g1"), [100.0, 25.0]]]
+    assert pe3["gui-field-pick"]("Dóng TK") is True
+    # Live samples win over stale remembered scalars.
+    assert ev.invoke("gui-tk-dx", [], pe3, ph3) == 4.0
+    assert ev.invoke("gui-tk-dx-text", [], pe3, ph3) == "4.000"
+
+    # GUI GIUAK98 copies only the two resolved guides, even though section 3 and
+    # the side guide are inside the same rectangular window.
+    gsite2 = tk_site()
+    gbefore2 = frozen(gsite2, ("s1", "k1", "g1", "s2", "k2", "g2", "s3", "k3", "g3", "gx"))
+    gstreams2 = []
+    gh2, ge2, go2 = drawing_host(gsite2)
+    gh2.pop("cp-cmd")
+    ge2["cp-cmd"] = native_cmd(go2, gsite2, gstreams2)
+    go2.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0, "CMDECHO": 1,
+                     "TRIMEXTENDMODE": 0, "CECOLOR": "BYLAYER"})
+    ge2.update({
+        "*gui-from*": True,
+        "*gui-win*": [[50.0, 0.0], [550.0, 200.0]],
+        "*gui-zone*": tk_zone(gsite2, ("s1", "k1", "g1", "s2", "k2", "g2", "gx")),
+        "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                      ("Text TK", "TEXTK")],
+        "*gui-rows*": [("Lý trình", Ename("s1")), ("Dóng TK", Ename("g1")),
+                       ("Text TK", Ename("k1"))],
+        "*cpdg-off*": 0.0,
+        "*cpdg-tk-off*": 99.0,
+        "*cpdg-rad*": 120.0,
+    })
+    gh2["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    run_body("c:giuak98", ge2, gh2)
+    assert len(go2.created) == 2, (go2.created, go2.notes)
+    made2 = sorted(round(pair[1], 6) for name in go2.created
+                   for pair in gsite2.ents[name]["pairs"] if pair[0] == 10)
+    assert made2 == [100.0, 100.0, 300.0, 300.0], made2
+    assert frozen(gsite2, ("s1", "k1", "g1", "s2", "k2", "g2",
+                           "s3", "k3", "g3", "gx")) == gbefore2
+
+    # A station label or guide outside the captured zone cannot resolve, even
+    # when its coordinates and both calibrations would match exactly.
+    zh4, ze4, _ = drawing_host(tk_site())
+    ze4.update({"*gui-from*": True,
+                "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                              ("Text TK", "TEXTK")],
+                "*cpdg-off*": 0.0, "*cpdg-tk-off*": 4.0, "*cpdg-rad*": 120.0})
+    zbox = [[90.0, 95.0], [110.0, 105.0]]
+    for names in (("k1", "g1"), ("s1", "k1")):
+        ze4["*gui-zone*"] = tk_zone(None, names)
+        assert ev.invoke("cp-st-dongs", [zbox, ["LYTRINH"], ["DONG"]],
+                         ze4, zh4) is None, names
+    ze4["*gui-zone*"] = tk_zone(None, ("s1", "k1", "g1"))
+    assert ev.invoke("cp-st-dongs", [zbox, ["LYTRINH"], ["DONG"]],
+                     ze4, zh4) == [[[100.0, 99.0], "g1"]]
+
+    # Same-X sections stay separate in Y; TK text Y never replaces station Y.
+    # Keep the established station-offset slack, then use TK to confirm identity.
+    for tkoff in (-4.0, 0.0, 4.0):
+        site = Drawing()
+        for tag, y in (("a", 100.0), ("b", 400.0)):
+            site.add("s" + tag, "TEXT", "LYTRINH", (99.0, y - 1.0, 101.0, y + 1.0),
+                     text="Km35+0.00", text_x=100.02 if tag == "a" else 100.0)
+            site.add("k" + tag, "MTEXT", "TEXTK",
+                     (99.0 - tkoff, y + 9.0, 101.0 - tkoff, y + 11.0),
+                     text="TK " + tag, text_x=100.0 - tkoff)
+            site.add("g" + tag, "LINE", "DONG", (100.0, y - 50.0, 100.0, y - 10.0))
+        site.add("side", "LINE", "DONG", (120.0, 50.0, 120.0, 90.0))
+        h, e, o = drawing_host(site)
+        e.update({"*gui-from*": True, "*gui-zone*": [Ename(en) for en in site.ents],
+                  "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                                ("Text TK", "TEXTK")],
+                  "*cpdg-off*": 0.0, "*cpdg-tk-off*": tkoff, "*cpdg-rad*": 80.0})
+        rows = ev.invoke("cp-st-dongs", [[[90.0, 0.0], [130.0, 450.0]],
+                                       ["LYTRINH"], ["DONG"]], e, h)
+        assert rows == [[[100.0, 100.0], "ga"], [[100.0, 400.0], "gb"]], (tkoff, rows)
+
+    # A second entity on the same station X supports both calibrations but is a
+    # distinct guide identity: the operation refuses before creating anything.
+    asite = tk_site()
+    asite.add("g1dup", "LINE", "DONG", (100.0, 0.0, 100.0, 50.0))
+    ah2, ae2, ao2 = drawing_host(asite)
+    ah2.pop("cp-cmd")
+    ae2["cp-cmd"] = native_cmd(ao2, asite, [])
+    ao2.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0, "CMDECHO": 1,
+                     "TRIMEXTENDMODE": 0})
+    ae2.update({
+        "*gui-from*": True,
+        "*gui-win*": [[50.0, 0.0], [120.0, 200.0]],
+        "*gui-zone*": tk_zone(asite, ("s1", "k1", "g1", "g1dup")),
+        "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                      ("Text TK", "TEXTK")],
+        "*gui-rows*": [("Lý trình", Ename("s1")), ("Dóng TK", Ename("g1")),
+                       ("Text TK", Ename("k1"))],
+        "*cpdg-off*": 0.0, "*cpdg-tk-off*": 4.0, "*cpdg-rad*": 120.0,
+    })
+    ah2["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    run_body("c:giuak98", ae2, ah2)
+    assert not ao2.created and not ao2.commands, (ao2.created, ao2.notes)
+    assert any("Nhiều dóng cùng khớp" in str(note) for note in ao2.notes), ao2.notes
+
+    # A TK label is a reference anchor: its distance from the guide is the
+    # calibration, not a source-geometry test. It may sit outside the station
+    # circle, and a station label without a matching dóng must not sink the
+    # whole operation for the eligible sections beside it.
+    tsite = Drawing()
+    tsite.add("s1", "TEXT", "LYTRINH", (99.4, 98.0, 100.6, 100.0),
+              text="Km35+0.00", text_x=100.0)
+    tsite.add("k1", "TEXT", "TEXTK", (99.4, 298.0, 100.6, 300.0), text="TK 1",
+              text_x=100.0)
+    tsite.add("g1", "LINE", "DONG", (100.0, 90.0, 100.0, 110.0))
+    tsite.add("side", "LINE", "DONG", (140.0, 90.0, 140.0, 110.0))
+    tsite.add("s2", "TEXT", "LYTRINH", (299.4, 98.0, 300.6, 100.0),
+              text="Km35+0.50", text_x=300.0)
+    th, te, to = drawing_host(tsite)
+    te.update({"*gui-from*": True,
+               "*gui-zone*": [Ename(n) for n in ("s1", "k1", "g1", "side", "s2")],
+               "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                             ("Text TK", "TEXTK")],
+               "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 5.0})
+    trows = ev.invoke("cp-st-dongs", [[[90.0, 0.0], [330.0, 200.0]],
+                                     ["LYTRINH"], ["DONG"]], te, th)
+    assert trows == [[[100.0, 99.0], "g1"]], trows
+    assert any("Bỏ qua lý trình Km35+0.50" in str(note) for note in to.notes), to.notes
+
+    # A missing positive radius is a settings requirement, not an unlimited
+    # scan. Vẽ hình must stop with a reason that names the radius.
+    rsite = tk_site()
+    rh, re, ro = drawing_host(rsite)
+    rh.pop("cp-cmd")
+    re["cp-cmd"] = native_cmd(ro, rsite, [])
+    ro.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0, "CMDECHO": 1,
+                    "TRIMEXTENDMODE": 0, "CECOLOR": "BYLAYER"})
+    re.update({
+        "*gui-from*": True,
+        "*gui-win*": [[50.0, 0.0], [550.0, 200.0]],
+        "*gui-zone*": tk_zone(rsite, ("s1", "k1", "g1", "s2", "k2", "g2")),
+        "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                      ("Text TK", "TEXTK")],
+        "*gui-rows*": [("Lý trình", Ename("s1")), ("Dóng TK", Ename("g1")),
+                       ("Text TK", Ename("k1"))],
+        "*cpdg-off*": 0.0, "*cpdg-tk-off*": 4.0,
+    })
+    rh["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    run_body("c:giuak98", re, rh)
+    assert not ro.created and not ro.commands, (ro.created, ro.notes)
+    assert any("bán kính dương" in str(note) for note in ro.notes), ro.notes
+
+    def st_env(site, names, rad, tkoff):
+        h, e, o = drawing_host(site)
+        e.update({"*gui-from*": True,
+                  "*gui-zone*": [Ename(n) for n in names],
+                  "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                                ("Text TK", "TEXTK")],
+                  "*cpdg-off*": 0.0, "*cpdg-tk-off*": tkoff})
+        if rad is not None:
+            e["*cpdg-rad*"] = rad
+        return e, h, o
+
+    # One station-qualified guide still needs the independent TK relation: a
+    # wrong signed gap, or no local TK anchor at all, refuses the operation.
+    ksite = Drawing()
+    ksite.add("s1", "TEXT", "LYTRINH", (99.4, 98.0, 100.6, 100.0),
+              text="Km35+0.00", text_x=100.0)
+    ksite.add("k1", "TEXT", "TEXTK", (99.4, 298.0, 100.6, 300.0), text="TK 1",
+              text_x=100.0)
+    ksite.add("g1", "LINE", "DONG", (100.0, 90.0, 100.0, 110.0))
+    for tkoff, names in ((2.0, ("s1", "k1", "g1")), (0.0, ("s1", "g1"))):
+        e, h, _ = st_env(ksite, names, 5.0, tkoff)
+        assert ev.invoke("cp-st-dongs", [[[90.0, 0.0], [130.0, 200.0]],
+                                        ["LYTRINH"], ["DONG"]], e, h) is None, \
+            (tkoff, names)
+    e, h, _ = st_env(ksite, ("s1", "k1", "g1"), 5.0, 0.0)
+    assert ev.invoke("cp-st-dongs", [[[90.0, 0.0], [130.0, 200.0]],
+                                    ["LYTRINH"], ["DONG"]], e, h) == \
+        [[[100.0, 99.0], "g1"]]
+
+    # Two close X values both inside the station slack: the TK relation chooses
+    # the nearest calibrated target, a numerical tie refuses, and enumeration
+    # order cannot change the answer.
+    def close_site(reverse, tkx):
+        d = Drawing()
+        # A second, exactly aligned station/guide pair lets cpg-off confirm the
+        # remembered 0.0 scalar without a live sample; it must also pass TK.
+        d.add("s0", "TEXT", "LYTRINH", (49.4, 98.0, 50.6, 100.0),
+              text="Km35+0.00", text_x=50.0)
+        d.add("k0", "TEXT", "TEXTK", (49.4, 298.0, 50.6, 300.0),
+              text="TK 0", text_x=50.0)
+        d.add("g0", "LINE", "DONG", (50.0, 90.0, 50.0, 110.0))
+        d.add("s1", "TEXT", "LYTRINH", (99.9, 98.0, 101.1, 100.0),
+              text="Km35+0.20", text_x=100.5)
+        d.add("k1", "TEXT", "TEXTK", (tkx - 0.6, 298.0, tkx + 0.6, 300.0),
+              text="TK 1", text_x=tkx)
+        guides = (("g2", 101.0), ("g1", 100.0)) if reverse else \
+                 (("g1", 100.0), ("g2", 101.0))
+        for name, x in guides:
+            d.add(name, "LINE", "DONG", (x, 90.0, x, 110.0))
+        return d
+
+    for reverse in (False, True):
+        e, h, _ = st_env(close_site(reverse, 101.2),
+                         ("s0", "k0", "g0", "s1", "k1", "g1", "g2"), 5.0, -0.2)
+        crows = ev.invoke("cp-st-dongs", [[[40.0, 0.0], [130.0, 200.0]],
+                                         ["LYTRINH"], ["DONG"]], e, h) or []
+        assert [r for r in crows if r[1] == "g2"] == [[[101.0, 99.0], "g2"]], \
+            (reverse, crows)
+        assert all(r[1] != "g1" for r in crows), (reverse, crows)
+
+    # A singleton candidate whose TK distance differs from the sampled one is
+    # rejected even when it is nearest: both signs and zero.
+    for tkx, tkoff, exact in ((100.2, -0.2, True), (100.2, 0.0, False),
+                              (100.2, 0.2, False), (99.8, 0.2, True),
+                              (99.8, 0.0, False)):
+        s = Drawing()
+        s.add("s1", "TEXT", "LYTRINH", (99.4, 98.0, 100.6, 100.0),
+              text="Km35+0.00", text_x=100.0)
+        s.add("k1", "TEXT", "TEXTK", (tkx - 0.6, 298.0, tkx + 0.6, 300.0),
+              text="TK", text_x=tkx)
+        s.add("g1", "LINE", "DONG", (100.0, 90.0, 100.0, 110.0))
+        e, h, _ = st_env(s, ("s1", "k1", "g1"), 5.0, tkoff)
+        rows = ev.invoke("cp-st-dongs", [[[90.0, 0.0], [130.0, 200.0]],
+                                        ["LYTRINH"], ["DONG"]], e, h)
+        assert (rows == [[[100.0, 99.0], "g1"]]) is exact, (tkx, tkoff, rows)
+
+    # A wrong guide can be the sole station-qualified candidate for a second
+    # nearby label and still be nearer than the measured distance. Exact TK
+    # identity must skip that label and copy only the measured guide, once.
+    def dup_tk_site():
+        d = Drawing()
+        d.add("s1a", "TEXT", "LYTRINH", (99.4, 98.0, 100.6, 100.0),
+              text="Km35+0.00", text_x=100.0)
+        d.add("s1b", "TEXT", "LYTRINH", (107.4, 98.0, 108.6, 100.0),
+              text="Km35+0.20", text_x=108.0)
+        d.add("k1a", "TEXT", "TEXTK", (99.4, 298.0, 100.6, 300.0),
+              text="TK a", text_x=100.0)
+        d.add("k1b", "TEXT", "TEXTK", (107.9, 298.0, 109.1, 300.0),
+              text="TK b", text_x=108.5)
+        d.add("ga", "LINE", "DONG", (100.0, 90.0, 100.0, 110.0))
+        d.add("gw", "LINE", "DONG", (110.0, 90.0, 110.0, 110.0))
+        return d
+
+    dnames = ("s1a", "s1b", "k1a", "k1b", "ga", "gw")
+    e, h, _ = st_env(dup_tk_site(), dnames, 30.0, 0.0)
+    drow = ev.invoke("cp-st-dongs", [[[90.0, 0.0], [120.0, 200.0]],
+                                     ["LYTRINH"], ["DONG"]], e, h)
+    assert drow == [[[100.0, 99.0], "ga"]], drow
+
+    dsite = dup_tk_site()
+    dh, de, do = drawing_host(dsite)
+    dh.pop("cp-cmd")
+    de["cp-cmd"] = native_cmd(do, dsite, [])
+    do.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0, "CMDECHO": 1,
+                    "TRIMEXTENDMODE": 0, "CECOLOR": "BYLAYER"})
+    de.update({"*gui-from*": True, "*gui-win*": [[90.0, 0.0], [120.0, 200.0]],
+               "*gui-zone*": [Ename(n) for n in dnames],
+               "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                             ("Text TK", "TEXTK")],
+               "*gui-rows*": [("Lý trình", Ename("s1a")),
+                              ("Dóng TK", Ename("ga")),
+                              ("Text TK", Ename("k1a"))],
+               "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 30.0})
+    dh["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    run_body("c:giuak98", de, dh)
+    dmade = sorted(round(pair[1], 6) for name in do.created
+                   for pair in dsite.ents[name]["pairs"] if pair[0] == 10)
+    assert dmade == [100.0, 100.0], (do.created, dmade, do.notes)
+
+    # A source guide outside the positive radius is excluded even when its X
+    # matches; the same geometry resolves once the radius covers it.
+    osite = Drawing()
+    osite.add("s1", "TEXT", "LYTRINH", (99.4, 98.0, 100.6, 100.0),
+              text="Km35+0.00", text_x=100.0)
+    osite.add("k1", "TEXT", "TEXTK", (99.4, 298.0, 100.6, 300.0), text="TK 1",
+              text_x=100.0)
+    osite.add("g1", "LINE", "DONG", (100.0, 0.0, 100.0, 50.0))
+    e, h, _ = st_env(osite, ("s1", "k1", "g1"), 5.0, 0.0)
+    assert ev.invoke("cp-st-dongs", [[[90.0, 0.0], [130.0, 200.0]],
+                                    ["LYTRINH"], ["DONG"]], e, h) is None
+    e, h, _ = st_env(osite, ("s1", "k1", "g1"), 60.0, 0.0)
+    assert ev.invoke("cp-st-dongs", [[[90.0, 0.0], [130.0, 200.0]],
+                                    ["LYTRINH"], ["DONG"]], e, h) == \
+        [[[100.0, 99.0], "g1"]]
+
+    # Both scalars survive a mocked restart with no saved entity names.
+    tk_store = {}
+    sh2, se2, so2 = drawing_host(tk_site(), tk_store)
+    se2.update({"*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                              ("Text TK", "TEXTK")],
+                "*gui-rows*": None,
+                "*cpdg-off*": 0.0, "*cpdg-tk-off*": 4.0, "*cpdg-rad*": 120.0})
+    assert se2["gui-snap-save"]() is True
+    saved2 = tk_store["H566_GUI_SETTINGS_V1"]
+    assert '("Text TK" "TEXTK")' in saved2 and '("cpg-tk-off" 4.0)' in saved2, saved2
+    lh3, le3, lo3 = drawing_host(tk_site(), tk_store)
+    le3["gui-snap-load"]()
+    assert le3["*cpdg-tk-off*"] == 4.0 and le3["*cpdg-off*"] == 0.0
+    assert ev.invoke("gui-lay-get", ["Text TK"], le3, lh3) == "TEXTK"
+    assert ev.invoke("gui-src", ["Text TK"], le3, lh3) is None
+
+    # An older snapshot without the new key clears a value this session held.
+    le3["*cpdg-tk-off*"] = 9.0
+    tk_store["H566_GUI_SETTINGS_V1"] = (
+        '(("h566-ver" 1) ("Lý trình" "LYTRINH") ("Dóng TK" "DONG") ("cpg-off" 0.0))')
+    le3["gui-snap-load"]()
+    assert le3["*cpdg-tk-off*"] is None, le3["*cpdg-tk-off*"]
+    assert ev.invoke("gui-lay-get", ["Text TK"], le3, lh3) == ""
+
+    # Clearing one field invalidates only its own calibration.
+    ch3, ce3, co3 = drawing_host(tk_site())
+    def reset_rows(env):
+        env.update({"*cpdg-off*": 0.5, "*cpdg-tk-off*": 4.0,
+                    "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                                  ("Text TK", "TEXTK")],
+                    "*gui-rows*": [("Lý trình", Ename("s1")),
+                                   ("Dóng TK", Ename("g1")),
+                                   ("Text TK", Ename("k1"))]})
+    reset_rows(ce3)
+    assert ce3["gui-clear-field"]("Text TK") is True
+    assert ce3["*cpdg-tk-off*"] is None and ce3["*cpdg-off*"] == 0.5
+    reset_rows(ce3)
+    assert ce3["gui-clear-field"]("Lý trình") is True
+    assert ce3["*cpdg-off*"] is None and ce3["*cpdg-tk-off*"] == 4.0
+    reset_rows(ce3)
+    assert ce3["gui-clear-field"]("Dóng TK") is True
+    assert ce3["*cpdg-off*"] is None and ce3["*cpdg-tk-off*"] is None
+    # A failed clear-all write restores both independent scalars.
+    reset_rows(ce3)
+    co3.store_raises.append(RuntimeError("native store down"))
+    co3.scripts = [["clear_all"], []]
+    run_body("c:h566", ce3, ch3)
+    assert ce3["*cpdg-off*"] == 0.5 and ce3["*cpdg-tk-off*"] == 4.0
+    assert any("Xóa tất cả" in str(note) for note in co3.notes), co3.notes
+
+    # Native membership filters shared scans; outside a GUI operation it does not.
+    zh, ze, zo = drawing_host(tk_site())
+    ze.update({"*gui-from*": True,
+               "*gui-zone*": tk_zone(tk_site(), ("s1", "k1", "g1"))})
+    recs = ev.invoke("bc-records", [["DONG"]], ze, zh)
+    assert [str(rec[0]) for rec in recs] == ["g1"], recs
+    assert ev.invoke("kg-text-xs", ["LYTRINH", None, None], ze, zh) == [100.0]
+    ze["*gui-from*"] = None
+    assert len(ev.invoke("bc-records", [["DONG"]], ze, zh)) == 4
+    assert sorted(ev.invoke("kg-text-xs", ["LYTRINH", None, None], ze, zh)) == [
+        100.0, 300.0, 500.0]
+    # A record outside every station circle is dropped before walls/old results.
+    inside = ["gi", 95.0, 90.0, 105.0, 110.0]
+    outside = ["go", 400.0, 90.0, 410.0, 110.0]
+    kept = ev.invoke("cp-k98-only-in-circles", [[inside, outside], [[100.0, 99.0]], 120.0],
+                     ze, zh)
+    assert [rec[0] for rec in kept] == ["gi"], kept
+    assert "cp-k98-only-in-circles" in body("c:CPDG")
+
+    # An empty native capture refuses an operation rather than scanning everything.
+    eh, ee, eo = drawing_host(Drawing())
+    eo.vars.update({"CMDACTIVE": 0})
+    ecalls = []
+    ee["c:giuak98"] = lambda *args: ecalls.append(args)
+    eo.points = [[0.0, 0.0]]
+    eo.corners = [[1.0, 1.0]]
+    ee["gui-op"]("giuak98")
+    assert ecalls == [] and ee["*gui-zone*"] is None, (ecalls, ee["*gui-zone*"])
+    assert any("rỗng" in str(note) for note in eo.notes), eo.notes
+
+    # ---- Native capture runs with the selection window in view. ----
+    # An AutoLISP Crossing selection only sees geometry visible in the drawing
+    # area, so a large zone can silently miss every section that is off screen.
+    # The shared capture snapshots the opening view, zooms to the same UCS
+    # window, captures the same crossing, then restores the view. The stub
+    # cannot model native visibility; what it can pin is the sequence and that
+    # the zone is still exactly the crossing result, never a widened scan.
+    cap_site = tk_site()
+    caph, cape, capo = drawing_host(cap_site)
+    base_ssget = cape["ssget"]
+    seen = []
+    zones = []
+
+    def cap_ssget(mode, *args):
+        value = base_ssget(mode, *args)
+        zones.append(value)
+        seen.append((mode, len(capo.commands)))
+        return value
+
+    cape["ssget"] = cap_ssget
+    capo.vars.update({"CMDACTIVE": 0, "OSMODE": 5, "CMDECHO": 1,
+                      "VIEWSIZE": 100.0, "VIEWMODE": 0, "TILEMODE": 1,
+                      "CVPORT": 2, "VIEWCTR": [250.0, 100.0]})
+    cap_calls = []
+    cape["c:giuak98"] = lambda *args: cap_calls.append(args)
+    capo.points = [[50.0, 0.0]]
+    capo.corners = [[550.0, 200.0]]
+    cape["gui-op"]("giuak98")
+    assert cap_calls == [()], cap_calls
+    assert [mode for mode, _ in seen] == ["C"], seen
+    # The crossing ran after exactly the window zoom; the opening view was put
+    # back once, and the caller's object snap mode survived.
+    assert seen[0][1] == 1, seen
+    assert len(capo.commands) == 2, capo.commands
+    assert capo.commands[0][:2] == ["_.ZOOM", "_W"], capo.commands
+    assert capo.commands[-1][:2] == ["_.ZOOM", "_C"], capo.commands
+    assert capo.vars["OSMODE"] == 5, capo.vars["OSMODE"]
+    assert cape["*gui-zone*"] is None
+    assert sorted(map(str, set(zones[0]))) == sorted(cap_site.ents), zones
+
+    # A view with no usable snapshot still restores via the previous view.
+    fh, fe, fo = drawing_host(cap_site)
+    fo.vars.update({"CMDACTIVE": 0, "OSMODE": 3})
+    fe["c:giuak98"] = lambda *args: None
+    fo.points = [[50.0, 0.0]]
+    fo.corners = [[550.0, 200.0]]
+    fe["gui-op"]("giuak98")
+    assert [cmd[:2] for cmd in fo.commands] == [
+        ["_.ZOOM", "_W"], ["_.ZOOM", "_P"]], fo.commands
+    assert fo.vars["OSMODE"] == 3, fo.vars["OSMODE"]
+
+    # ---- Bulk zone: union resolves the same identities as separate scans. ----
+    # The station-X slack used to come from the closest pair of EVERY guide in
+    # the zone, so one unrelated near-duplicate guide anywhere in a large scan
+    # could shrink the slack below other sections' residual and silently drop
+    # them. Each station must be measured on its own row. Synthetic evidence.
+    def bulk_site(reverse=False):
+        d = Drawing()
+        items = [
+            # Live sample pair: aligned label and guide, so cpg-off measures 0.
+            ("s0", "TEXT", "LYTRINH", (999.4, 98.0, 1000.6, 100.0),
+             "Km35+0.00", 1000.0),
+            ("g0", "LINE", "DONG", (1000.0, 0.0, 1000.0, 50.0), None, None),
+        ]
+        # Stacked rows share the same guide X. Labels sit 0.4 off their guide,
+        # ordinary drafted placement, except the one exact row.
+        for tag, y, lx, far, km in (("a", 100.0, 200.4, 500.0, "Km35+1.00"),
+                                    ("b", 400.0, 200.4, 520.0, "Km35+2.00"),
+                                    ("x", 1000.0, 200.0, 540.0, "Km35+3.00")):
+            items += [
+                ("s" + tag, "TEXT", "LYTRINH", (lx - 0.6, y - 2.0, lx + 0.6, y),
+                 km, lx),
+                ("g" + tag, "LINE", "DONG", (200.0, y - 50.0, 200.0, y - 10.0),
+                 None, None),
+                ("f" + tag, "LINE", "DONG", (far, y - 50.0, far, y - 10.0),
+                 None, None),
+                ("k" + tag, "TEXT", "TEXTK", (199.4, y + 298.0, 200.6, y + 300.0),
+                 "TK " + tag, 200.0),
+            ]
+        # One row with two stations: the second station's only in-slack guide
+        # has a wrong TK distance, so it is skipped and the measured guide is
+        # copied once for the first station.
+        y = 700.0
+        items += [
+            ("se", "TEXT", "LYTRINH", (199.8, y - 2.0, 201.0, y),
+             "Km35+4.00", 200.4),
+            ("ge", "LINE", "DONG", (200.0, y - 50.0, 200.0, y - 10.0), None, None),
+            ("ke", "TEXT", "TEXTK", (199.4, y + 298.0, 200.6, y + 300.0),
+             "TK e", 200.0),
+            ("sd", "TEXT", "LYTRINH", (207.4, y - 2.0, 208.6, y),
+             "Km35+5.00", 208.0),
+            ("gd", "LINE", "DONG", (210.0, y - 50.0, 210.0, y - 10.0), None, None),
+            ("fd", "LINE", "DONG", (560.0, y - 50.0, 560.0, y - 10.0), None, None),
+            # No TK label for x=210: the measured TK distance must reject it.
+        ]
+        # Unlabelled near pair in its own row: the bulk-only slack killer.
+        y = 1300.0
+        items += [
+            ("p1", "LINE", "DONG", (200.0, y - 50.0, 200.0, y - 10.0), None, None),
+            ("p2", "LINE", "DONG", (200.7, y - 50.0, 200.7, y - 10.0), None, None),
+        ]
+        if reverse:
+            items = items[::-1]
+        for name, typ, lay, box, text, lx in items:
+            d.add(name, typ, lay, box, text=text, text_x=lx)
+        return d
+
+    bulk_box = [[190.0, 0.0], [600.0, 1400.0]]
+    bulk_rows = [
+        ("sa", "ga", "fa", "ka"),
+        ("sb", "gb", "fb", "kb"),
+        ("se", "ge", "ke", "sd", "gd", "fd"),
+        ("sx", "gx", "fx", "kx"),
+    ]
+
+    def bulk_resolve(d, zones):
+        h, e, _ = drawing_host(d)
+        e.update({
+            "*gui-from*": True,
+            "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                          ("Text TK", "TEXTK")],
+            "*gui-rows*": [("Lý trình", Ename("s0")), ("Dóng TK", Ename("g0"))],
+            "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 50.0,
+        })
+        found = []
+        for zone in zones:
+            e["*gui-zone*"] = [Ename(name) for name in zone]
+            rows = ev.invoke("cp-st-dongs", [bulk_box, ["LYTRINH"], ["DONG"]],
+                             e, h) or []
+            found += [(row[0][0], row[0][1], str(row[1])) for row in rows]
+        return sorted(found)
+
+    bsite = bulk_site()
+    sep_rows = bulk_resolve(bsite, bulk_rows)
+    union_rows = bulk_resolve(bsite, [list(bsite.ents)])
+    assert union_rows == sep_rows, (union_rows, sep_rows)
+    assert [row[0] for row in union_rows] == [200.0] * 4, union_rows
+
+    rsite = bulk_site(reverse=True)
+    rev_union = bulk_resolve(rsite, [list(rsite.ents)])
+    rev_sep = bulk_resolve(rsite, bulk_rows)
+    assert rev_union == rev_sep == union_rows, (rev_union, rev_sep, union_rows)
+
+    # The real GUI command copies exactly those four measured guides, once
+    # each, and touches no source entity.
+    gsite = bulk_site()
+    gnames = list(gsite.ents)
+    gbefore = frozen(gsite, gnames)
+    gh3, ge3, go3 = drawing_host(gsite)
+    gh3.pop("cp-cmd")
+    gstreams = []
+    ge3["cp-cmd"] = native_cmd(go3, gsite, gstreams)
+    go3.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0, "CMDECHO": 1,
+                     "TRIMEXTENDMODE": 0, "CECOLOR": "BYLAYER"})
+    ge3.update({
+        "*gui-from*": True,
+        "*gui-win*": bulk_box,
+        "*gui-zone*": [Ename(name) for name in gnames],
+        "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                      ("Text TK", "TEXTK")],
+        "*gui-rows*": [("Lý trình", Ename("s0")), ("Dóng TK", Ename("g0"))],
+        "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 50.0,
+    })
+    gh3["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    run_body("c:giuak98", ge3, gh3)
+    assert len(go3.created) == 4, (go3.created, go3.notes)
+    bulk_made = sorted(round(pair[1], 6) for name in go3.created
+                       for pair in gsite.ents[name]["pairs"] if pair[0] == 10)
+    assert bulk_made == [200.0] * 8, (bulk_made, go3.notes)
+    assert frozen(gsite, gnames) == gbefore, "a bulk run modified a source entity"
+
+    # ---- Same-Y columns: a remote tight pair must not tighten this column. ----
+    # The row circle only tests Y, so every column at the station's Y entered
+    # the row set. A tight pair at X=800/800.7 in row a's Y then shrank the
+    # row-wide minimum spacing and removed the eligible X=200 station, even
+    # though those guides are far from the measured target. The slack is now
+    # per candidate: half the distance to that candidate's nearest different X.
+    def wide_site(reverse=False):
+        d = Drawing()
+        items = [
+            ("s0", "TEXT", "LYTRINH", (1999.4, 98.0, 2000.6, 100.0),
+             "Km35+0.00", 2000.0),
+            ("g0", "LINE", "DONG", (2000.0, 0.0, 2000.0, 50.0), None, None),
+        ]
+        for tag, y, gx, far, km in (("a", 100.0, 200.0, 500.0, "Km35+1.00"),
+                                    ("b", 400.0, 200.0, 520.0, "Km35+2.00"),
+                                    ("c", 700.0, 300.0, 620.0, "Km35+3.00")):
+            lx = gx + 0.4
+            items += [
+                ("s" + tag, "TEXT", "LYTRINH", (lx - 0.6, y - 2.0, lx + 0.6, y),
+                 km, lx),
+                ("g" + tag, "LINE", "DONG", (gx, y - 50.0, gx, y - 10.0),
+                 None, None),
+                ("f" + tag, "LINE", "DONG", (far, y - 50.0, far, y - 10.0),
+                 None, None),
+                ("k" + tag, "TEXT", "TEXTK", (gx - 0.6, y + 298.0, gx + 0.6, y + 300.0),
+                 "TK " + tag, gx),
+            ]
+        # Unlabelled tight pairs sharing row a's and row c's Y, in other columns.
+        items += [
+            ("wa", "LINE", "DONG", (800.0, 50.0, 800.0, 90.0), None, None),
+            ("wb", "LINE", "DONG", (800.7, 50.0, 800.7, 90.0), None, None),
+            ("wc", "LINE", "DONG", (900.0, 650.0, 900.0, 690.0), None, None),
+            ("wd", "LINE", "DONG", (900.7, 650.0, 900.7, 690.0), None, None),
+        ]
+        if reverse:
+            items = items[::-1]
+        for name, typ, lay, box, text, lx in items:
+            d.add(name, typ, lay, box, text=text, text_x=lx)
+        return d
+
+    wide_cells = [
+        ("sa", "ga", "fa", "ka"),
+        ("sb", "gb", "fb", "kb"),
+        ("sc", "gc", "fc", "kc"),
+    ]
+    wsite = wide_site()
+    wsep = bulk_resolve(wsite, wide_cells)
+    wunion = bulk_resolve(wsite, [list(wsite.ents)])
+    assert wunion == wsep, (wunion, wsep)
+    assert [row[0] for row in wunion] == [200.0, 200.0, 300.0], wunion
+    rwide = wide_site(reverse=True)
+    assert bulk_resolve(rwide, [list(rwide.ents)]) == \
+        bulk_resolve(rwide, wide_cells) == wunion
+
+    wg = wide_site()
+    wgnames = list(wg.ents)
+    wgbefore = frozen(wg, wgnames)
+    wgh, wge, wgo = drawing_host(wg)
+    wgh.pop("cp-cmd")
+    wge["cp-cmd"] = native_cmd(wgo, wg, [])
+    wgo.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0, "CMDECHO": 1,
+                     "TRIMEXTENDMODE": 0, "CECOLOR": "BYLAYER"})
+    wge.update({
+        "*gui-from*": True,
+        "*gui-win*": bulk_box,
+        "*gui-zone*": [Ename(name) for name in wgnames],
+        "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                      ("Text TK", "TEXTK")],
+        "*gui-rows*": [("Lý trình", Ename("s0")), ("Dóng TK", Ename("g0"))],
+        "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 50.0,
+    })
+    wgh["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    run_body("c:giuak98", wge, wgh)
+    assert len(wgo.created) == 3, (wgo.created, wgo.notes)
+    wmade = sorted(round(pair[1], 6) for name in wgo.created
+                   for pair in wg.ents[name]["pairs"] if pair[0] == 10)
+    assert wmade == [200.0, 200.0, 200.0, 200.0, 300.0, 300.0], (wmade, wgo.notes)
+    assert frozen(wg, wgnames) == wgbefore
+
+    # ---- Visibility model: the old bare capture vs the shared capture. ----
+    # The host stub has no display. This bounded wrapper adds the single rule
+    # that matters: a Crossing selection sees only `onscreen` names until a
+    # window zoom runs. It is a synthetic model of the documented native
+    # behaviour, not evidence of acceptance on any DWG.
+    def view_ssget(base, out, onscreen):
+        def call(mode, *args):
+            got = base(mode, *args)
+            if mode != "C":
+                return got
+            zoomed = any(str(cmd[0]).upper() == "_.ZOOM" and
+                         str(cmd[1]).upper() == "_W" for cmd in out.commands)
+            if zoomed:
+                return got
+            kept = [name for name in (got or []) if name in onscreen]
+            return kept or None
+        return call
+
+    onscreen = {"sa", "ga", "fa", "ka"}
+    # Control: what the old bare gui-op captured for the same corners, fed to
+    # the real command unchanged.
+    bare_site = wide_site()
+    bh, be, bo = drawing_host(bare_site)
+    bare_zone = be["ssget"]("C", [190.0, 0.0], [1000.0, 800.0]) or []
+    bare_zone = [name for name in bare_zone if name in onscreen]
+    assert bare_zone, bare_zone
+    bh.pop("cp-cmd")
+    be["cp-cmd"] = native_cmd(bo, bare_site, [])
+    bo.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0, "CMDECHO": 1,
+                    "TRIMEXTENDMODE": 0, "CECOLOR": "BYLAYER"})
+    be.update({
+        "*gui-from*": True,
+        "*gui-win*": bulk_box,
+        "*gui-zone*": [Ename(name) for name in bare_zone],
+        "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                      ("Text TK", "TEXTK")],
+        "*gui-rows*": [("Lý trình", Ename("s0")), ("Dóng TK", Ename("g0"))],
+        "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 50.0,
+    })
+    bh["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    run_body("c:giuak98", be, bh)
+    assert len(bo.created) == 1, (bo.created, bo.notes)
+
+    # Full path: the real gui-op captures through the same visibility model;
+    # the zoom it performs first is what makes every section visible.
+    full_site = wide_site()
+    fh2, fe2, fo2 = drawing_host(full_site)
+    fe2["ssget"] = view_ssget(fe2["ssget"], fo2, onscreen)
+    fh2.pop("cp-cmd")
+    fe2["cp-cmd"] = native_cmd(fo2, full_site, [])
+    fo2.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0, "CMDECHO": 1,
+                     "TRIMEXTENDMODE": 0, "CECOLOR": "BYLAYER",
+                     "VIEWSIZE": 100.0, "VIEWMODE": 0, "TILEMODE": 1,
+                     "CVPORT": 2, "VIEWCTR": [500.0, 400.0]})
+    fe2.update({
+        "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                      ("Text TK", "TEXTK")],
+        "*gui-rows*": [("Lý trình", Ename("s0")), ("Dóng TK", Ename("g0"))],
+        "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 50.0,
+    })
+    fh2["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    fo2.points = [[190.0, 0.0]]
+    # The zone must reach the TK annotations too: a TK label is a reference
+    # anchor, so it may sit outside a station circle, but it still has to be in
+    # the captured zone to be evidence for that row.
+    fo2.corners = [[1000.0, 1100.0]]
+    fe2["gui-op"]("giuak98")
+    assert len(fo2.created) == 3, (fo2.created, fo2.notes)
+
+    # ---- Capture failures refuse the operation and clean up. ----
+    # A zoom that errors must not hand back a partial zone, and it must restore
+    # the object snap mode a failing zoom may already have cleared.
+    zoomh, zoome, zoomo = drawing_host(wide_site())
+    zoomh.pop("cp-zoom-box")
+    zoom_calls = []
+    ssget_calls = []
+
+    def zoom_boom(*args):
+        zoomo.vars["OSMODE"] = 0
+        zoomo.commands.append(["_.ZOOM", "_W"])
+        zoom_calls.append(args)
+        raise RuntimeError("zoom failed after moving the view")
+
+    base_ssget = zoome["ssget"]
+    zoome["cp-zoom-box"] = zoom_boom
+    zoome["ssget"] = lambda mode, *args: (
+        ssget_calls.append(mode), base_ssget(mode, *args))[1]
+    zoome["c:giuak98"] = lambda *args: zoom_calls.append(args)
+    zoomo.vars.update({"CMDACTIVE": 0, "OSMODE": 5, "VIEWSIZE": 100.0,
+                       "VIEWMODE": 0, "TILEMODE": 1, "CVPORT": 2,
+                       "VIEWCTR": [500.0, 400.0]})
+    zoomo.points = [[190.0, 0.0]]
+    zoomo.corners = [[1000.0, 800.0]]
+    zoome["gui-op"]("giuak98")
+    assert len(zoom_calls) == 1 and ssget_calls == [], (zoom_calls, ssget_calls)
+    assert zoomo.vars["OSMODE"] == 5, zoomo.vars["OSMODE"]
+    assert not zoomo.created, zoomo.created
+    assert [cmd[:2] for cmd in zoomo.commands] == [
+        ["_.ZOOM", "_W"], ["_.ZOOM", "_C"]], zoomo.commands
+    assert any("màn hình" in str(note) for note in zoomo.notes), zoomo.notes
+
+    # A native zoom may return nil after moving the view too. Restore a valid
+    # snapshot even then, but never capture or dispatch an unconfirmed zone.
+    nh, ne, no = drawing_host(wide_site())
+    nh.pop("cp-zoom-box")
+    nil_calls = []
+
+    def zoom_nil(*_args):
+        no.vars["OSMODE"] = 0
+        no.commands.append(["_.ZOOM", "_W"])
+        return None
+
+    ne["cp-zoom-box"] = zoom_nil
+    ne["ssget"] = lambda *args: nil_calls.append(("ssget", args))
+    ne["c:giuak98"] = lambda *args: nil_calls.append(("dispatch", args))
+    no.vars.update({"CMDACTIVE": 0, "OSMODE": 5, "VIEWSIZE": 100.0,
+                    "VIEWMODE": 0, "TILEMODE": 1, "CVPORT": 2,
+                    "VIEWCTR": [500.0, 400.0]})
+    no.points = [[190.0, 0.0]]
+    no.corners = [[1000.0, 800.0]]
+    ne["gui-op"]("giuak98")
+    assert nil_calls == [] and not no.created, (nil_calls, no.created)
+    assert [cmd[:2] for cmd in no.commands] == [
+        ["_.ZOOM", "_W"], ["_.ZOOM", "_C"]], no.commands
+    assert no.vars["OSMODE"] == 5, no.vars["OSMODE"]
+
+    # A selection exception after a confirmed zoom still restores the view and
+    # the object snap mode, and dispatches nothing.
+    sigh, sige, sigo = drawing_host(wide_site())
+    sige["ssget"] = lambda mode, *args: (_ for _ in ()).throw(
+        RuntimeError("selection failed"))
+    dispatched = []
+    sige["c:giuak98"] = lambda *args: dispatched.append(args)
+    sigo.vars.update({"CMDACTIVE": 0, "OSMODE": 5, "VIEWSIZE": 100.0,
+                      "VIEWMODE": 0, "TILEMODE": 1, "CVPORT": 2,
+                      "VIEWCTR": [500.0, 400.0]})
+    sigo.points = [[190.0, 0.0]]
+    sigo.corners = [[1000.0, 800.0]]
+    sige["gui-op"]("giuak98")
+    assert dispatched == [], dispatched
+    assert [cmd[:2] for cmd in sigo.commands] == [
+        ["_.ZOOM", "_W"], ["_.ZOOM", "_C"]], sigo.commands
+    assert sigo.vars["OSMODE"] == 5, sigo.vars["OSMODE"]
+    assert any("màn hình" in str(note) for note in sigo.notes), sigo.notes
+
+    success_message = (
+        "PASS: real LT/CPDGX defuns with host stubs: independent signed/zero Text TK"
+        " offsets, same-X sections, exact zone membership AND radius (including CPDG"
+        " wall sets), scoped-zone unwind, native nil-selection refusal, the shared capture"
+        " zooming the same crossing window into view and restoring it; signed/zero station offsets,"
         " TEXT/MTEXT alignment and sample guards, canonical CSV centres,"
         " labelled-dong assignment, circle overlap/ties and closed-area guards,"
         " read-only calibrated X; three pages share one station selection,"
@@ -3245,8 +4406,251 @@ def main():
         " through H566_GUI_SETTINGS_V1, and the measured X calibration is reused"
         " only when current geometry confirms it; a missing or erased tail marker"
         " counts and retags nothing, so only entities after a live marker become"
-        " output"
+        " output; a bulk zone resolves the same guide identities as separate scans,"
+        " in either entity order, through both the resolver and GUI GIUAK98, even"
+        " with a same-Y tight pair in another column; a zoom or selection failure"
+        " refuses the operation and restores the view and object snap mode"
     )
+    # ---- Section isolation: a guide axis must not span other lý trình rows. ----
+    # A column of stacked sections is often drafted with one long alignment line
+    # at the station X. Copying that source whole for every station draws a TK
+    # guide through every label in the column. Each emitted copy is now cut to
+    # its station's positive-radius band, and Extend may only use pre-existing
+    # zone curves inside that same circle.
+    def iso_site(reverse=False):
+        d = Drawing()
+        items = []
+        rows = [100.0 + 300.0 * index for index in range(6)]
+        for index, y in enumerate(rows):
+            items += [
+                (f"is{index}", "TEXT", "LYTRINH", (99.4, y - 2.0, 100.6, y),
+                 f"Km35+{index}.00", 100.0),
+                (f"ik{index}", "TEXT", "TEXTK", (99.4, y + 8.0, 100.6, y + 10.0),
+                 f"TK {index}", 100.0),
+            ]
+        # One guide axis spans the whole stacked column.
+        items.append(("iaxis", "LINE", "DONG", (100.0, 0.0, 100.0, 1800.0)))
+        # A same-Y row of three independent sections with their own short guides.
+        for index, gx in enumerate((300.0, 500.0, 700.0)):
+            items += [
+                (f"js{index}", "TEXT", "LYTRINH",
+                 (gx - 0.6, 1998.0, gx + 0.6, 2000.0),
+                 f"Km35+{index + 6}.00", gx),
+                (f"jk{index}", "TEXT", "TEXTK",
+                 (gx - 0.6, 1948.0, gx + 0.6, 1950.0),
+                 f"TK {index + 6}", gx),
+                (f"jg{index}", "LINE", "DONG", (gx, 1945.0, gx, 1985.0)),
+            ]
+        # Section curves on another layer: a local foot for js0, a far foot
+        # below the column (outside every station circle) and a top edge.
+        items += [
+            ("jfoot", "LINE", "SECTION", (250.0, 1942.0, 350.0, 1942.0)),
+            # Row 0 has a local edge *above* its chosen pick and a much nearer
+            # edge outside its circle below it: only a station-local boundary
+            # set keeps the lower end at the band edge.
+            ("ifoot", "LINE", "SECTION", (60.0, 150.0, 140.0, 150.0)),
+            ("ibot", "LINE", "SECTION", (60.0, 20.0, 140.0, 20.0)),
+            ("itop", "LINE", "SECTION", (60.0, 1680.0, 140.0, 1680.0)),
+            # Its box meets row 0's circle, but its crossing at x=100 is y=20,
+            # outside that row's band. Box overlap alone is not a safe edge.
+            ("iwander", "LINE", "SECTION", (100.0, 20.0, 140.0, 150.0)),
+            # Finite edge inside js1's band, but its infinite extrapolation
+            # hits x=500 at y=1900. GUI Extend must disable EDGEMODE=1.
+            ("jfinite", "LINE", "SECTION", (510.0, 1940.0, 520.0, 1980.0)),
+            # A nearer edge that is NOT in the captured zone.
+            ("iout", "LINE", "SECTION", (60.0, -900.0, 140.0, -900.0)),
+        ]
+        if reverse:
+            items = items[::-1]
+        for item in items:
+            name, typ, lay, box = item[:4]
+            text = item[4] if len(item) > 4 else None
+            lx = item[5] if len(item) > 5 else None
+            d.add(name, typ, lay, box, text=text, text_x=lx)
+        return d, rows
+
+    class NativeSelection:
+        """A native PICKSET is opaque, not an AutoLISP list for foreach."""
+
+        def __init__(self, names):
+            self.names = list(names)
+
+    def iso_run(site, zone, rad=60.0, limit_fail=False):
+        h, e, o = drawing_host(site)
+
+        def members(ss):
+            return ss.names if isinstance(ss, NativeSelection) else ss
+
+        e["sslength"] = lambda ss: len(members(ss))
+        e["ssname"] = lambda ss, i: Ename(members(ss)[int(i)])
+        e["ssmemb"] = lambda name, ss: name if name in members(ss) else None
+        base_entget = e["entget"]
+        e["entget"] = lambda name: (
+            [(-1, Ename(name)), *base_entget(name)] if base_entget(name) else None)
+
+        def change_copy(pairs):
+            name = next(pair[1] for pair in pairs if pair[0] == -1)
+            assert str(name) in o.created, "attempt to modify a source instead of a copy"
+            data = [tuple(pair) if isinstance(pair, tuple) else list(pair)
+                    for pair in pairs if pair[0] != -1]
+            site.ents[name]["pairs"] = data
+            pts = [pair[1:3] if len(pair) > 2 else pair[1][:2]
+                   for pair in data if pair[0] == 10]
+            site.ents[name]["box"] = (
+                min(p[0] for p in pts), min(p[1] for p in pts),
+                max(p[0] for p in pts), max(p[1] for p in pts))
+            return pairs
+
+        e["entmod"] = change_copy
+
+        def delete_copy(name):
+            assert str(name) in o.created, "attempt to delete a source"
+            site.ents.pop(name)
+            o.created.remove(str(name))
+            return name
+
+        e["entdel"] = delete_copy
+        if limit_fail:
+            h.pop("kg-limit-copy")
+            e["kg-limit-copy"] = lambda *_args: None
+        streams = []
+        h.pop("cp-cmd")
+        e["cp-cmd"] = extend_cmd(o, site, streams)
+        o.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0, "CMDECHO": 1,
+                       "TRIMEXTENDMODE": 0, "EDGEMODE": 1, "CECOLOR": "BYLAYER"})
+        e.update({
+            "*gui-from*": True,
+            "*gui-win*": [[50.0, -50.0], [800.0, 2100.0]],
+            "*gui-zone*": NativeSelection(Ename(name) for name in zone),
+            "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                          ("Text TK", "TEXTK")],
+            "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": rad,
+        })
+        h["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+        run_body("c:giuak98", e, h)
+        return o, streams
+
+    def iso_spans(site, created):
+        return sorted((round(site.ents[name]["box"][1], 6),
+                       round(site.ents[name]["box"][3], 6)) for name in created)
+
+    isite, irows = iso_site()
+    inames = list(isite.ents)
+    izone = [name for name in inames if name != "iout"]
+    ibefore = frozen(isite, inames)
+    io, istreams = iso_run(isite, izone)
+    assert len(io.created) == 9, (io.created, io.notes)
+    # Six column copies sit inside their own row band; the three same-Y guides
+    # keep their own short span, jfoot lengthening only js0's lower end.
+    ihalf = 60.0
+    iexpected = sorted(
+        [(y - 1.0 - ihalf, y - 1.0 + ihalf) for y in irows]
+        + [(1942.0, 1985.0), (1945.0, 1985.0), (1945.0, 1985.0)])
+    assert iso_spans(isite, io.created) == iexpected, (
+        iso_spans(isite, io.created), iexpected)
+    # Every emitted guide fits exactly one station band and reaches no other
+    # lý trình row.
+    imids = [y - 1.0 for y in irows] + [1999.0]
+    ibands = {mid: (mid - ihalf, mid + ihalf) for mid in imids}
+    for name in io.created:
+        low, high = (isite.ents[name]["box"][1], isite.ents[name]["box"][3])
+        owners = [mid for mid, (lo, hi) in ibands.items()
+                  if lo - 1e-6 <= low and high <= hi + 1e-6]
+        assert len(owners) == 1, (name, low, high, owners)
+        others = [mid for mid in imids if mid not in owners
+                  and low - 1e-6 <= mid <= high + 1e-6]
+        assert others == [], (name, low, high, others)
+    # Only the rows with a local pre-existing edge are extended, and each uses
+    # its own zone curves, never a copy of this run or an outside-zone object.
+    iext = [args for args in istreams if str(args[0]).upper() == "_.EXTEND"]
+    assert len(iext) == 3, iext
+    ibsets = sorted(str(name) for args in iext for name in args[1])
+    assert ibsets == ["ifoot", "iwander", "jfinite", "jfoot"], ibsets
+    assert io.vars["EDGEMODE"] == 1, "GUI changed the caller's Extend edge mode"
+    assert not set(io.created) & set(ibsets), "a new copy was used as an edge"
+    assert "iout" not in ibsets and "iaxis" not in ibsets, ibsets
+    # The outside-zone edge below row 0 is nearer than its own local edge, so a
+    # drawing-wide boundary set would drag that end to y=20 and fail the span
+    # comparison above; only the per-station set holds the band.
+    assert io.vars["UNDOCTL"] == 1, "GIUAK98 left its owned undo group open"
+    assert frozen(isite, inames) == ibefore, "section isolation changed a source"
+
+    # Reversed insertion order resolves and clips identically.
+    rsite, _ = iso_site(reverse=True)
+    rzone = [name for name in rsite.ents if name != "iout"]
+    ro, rstreams = iso_run(rsite, rzone)
+    assert iso_spans(rsite, ro.created) == iexpected, iso_spans(rsite, ro.created)
+    rext = [args for args in rstreams if str(args[0]).upper() == "_.EXTEND"]
+    assert len(rext) == 3 and sorted(str(n) for args in rext for n in args[1]) == [
+        "ifoot", "iwander", "jfinite", "jfoot"], rext
+
+    # Even an oversized radius must not make a copy cross another station row.
+    large, large_rows = iso_site()
+    large_names = list(large.ents)
+    large_before = frozen(large, large_names)
+    large_out, _ = iso_run(large, [n for n in large_names if n != "iout"], rad=400.0)
+    assert len(large_out.created) == 9, (large_out.created, large_out.notes)
+    mids = [y - 1.0 for y in large_rows]
+    column = [n for n in large_out.created if abs(large.ents[n]["box"][0] - 100.0) < 1e-6]
+    assert len(column) == 6, column
+    for name in column:
+        lo, hi = large.ents[name]["box"][1::2]
+        reached = [mid for mid in mids if lo - 1e-6 <= mid <= hi + 1e-6]
+        assert len(reached) == 1, (name, lo, hi, reached)
+    assert frozen(large, large_names) == large_before
+    assert large_out.vars["EDGEMODE"] == 1 and large_out.vars["UNDOCTL"] == 1
+
+    # A separate scan of a non-overlapping-radius row produces the same copy.
+    ssite, _ = iso_site()
+    sseparate, _ = iso_run(ssite, ["iaxis", "is2", "ik2"])
+    assert len(sseparate.created) == 1, (sseparate.created, sseparate.notes)
+    assert iso_spans(ssite, sseparate.created) == [(639.0, 759.0)], (
+        iso_spans(ssite, sseparate.created))
+
+    # Resolver identities agree between one-zone and union scans on this layout.
+    def iso_resolve(site, zones):
+        h, e, _ = drawing_host(site)
+        e.update({
+            "*gui-from*": True,
+            "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                          ("Text TK", "TEXTK")],
+            "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 60.0,
+        })
+        found = []
+        for zone in zones:
+            e["*gui-zone*"] = [Ename(name) for name in zone]
+            rows = ev.invoke("cp-st-dongs", [[[50.0, -50.0], [800.0, 2100.0]],
+                                            ["LYTRINH"], ["DONG"]], e, h) or []
+            found += [(row[0][0], row[0][1], str(row[1])) for row in rows]
+        return sorted(found)
+
+    rs_site, _ = iso_site()
+    iunion = iso_resolve(rs_site, [list(rs_site.ents)])
+    isep = iso_resolve(rs_site, [
+        ["iaxis", f"is{index}", f"ik{index}"] for index in range(6)
+    ] + [["jg0", "jfoot", "js0", "jk0"], ["jg1", "js1", "jk1"],
+         ["jg2", "js2", "jk2"]])
+    assert iunion == isep, (iunion, isep)
+    assert [row[2] for row in iunion] == [
+        "iaxis"] * 6 + ["jg0", "jg1", "jg2"], iunion
+
+    failed_site, _ = iso_site()
+    failed_names = list(failed_site.ents)
+    failed_before = frozen(failed_site, failed_names)
+    failed, _ = iso_run(failed_site, [n for n in failed_names if n != "iout"],
+                        limit_fail=True)
+    assert failed.created == [] and frozen(failed_site, failed_names) == failed_before
+    assert failed.vars["UNDOCTL"] == 1 and failed.vars["EDGEMODE"] == 1
+
+    clip_h, clip_e, _ = drawing_host(Drawing())
+    assert ev.invoke("kg-clip-y", [[[0.0, 2.0], [0.0, 3.0]], 0.0, 1.0],
+                     clip_e, clip_h) is None
+    assert ev.invoke("kg-clip-y", [[[0.0, 0.0], [0.0, 2.0], [1.0, 2.0], [1.0, 0.0]],
+                                  0.25, 0.75], clip_e, clip_h) is None
+    print(success_message)
+    print("PASS: nine station-local guide copies: both endpoints, overlapping radii,"
+          " opaque PICKSET, complete native EXTEND phases, finite edges, final copy"
+          " clipping and failed-limit deletion; sources unchanged and one undo group closed")
     print(
         "OFFLINE ONLY: bounded helper evaluation with host stubs; AutoCAD was not"
         " run and no drawing or live entity was read"

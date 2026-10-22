@@ -29,6 +29,11 @@
       label = "Chọn";
       width = 10;
     }
+    : button {
+      key = "c_lytrinh";
+      label = "Xóa";
+      width = 8;
+    }
   }
   : row {
     : text {
@@ -43,6 +48,31 @@
       key = "f_dong";
       label = "Chọn";
       width = 10;
+    }
+    : button {
+      key = "c_dong";
+      label = "Xóa";
+      width = 8;
+    }
+  }
+  : row {
+    : text {
+      label = "Text TK";
+      width = 14;
+    }
+    : text {
+      key = "v_texttk";
+      width = 28;
+    }
+    : button {
+      key = "f_texttk";
+      label = "Chọn";
+      width = 10;
+    }
+    : button {
+      key = "c_texttk";
+      label = "Xóa";
+      width = 8;
     }
   }
   : row {
@@ -62,11 +92,25 @@
   }
   : row {
     : text {
-      label = "Khoảng cách X";
+      label = "Dóng - lý trình";
       width = 14;
     }
     : text {
       key = "v_dx";
+      width = 28;
+    }
+    : text {
+      label = "chỉ đọc";
+      width = 10;
+    }
+  }
+  : row {
+    : text {
+      label = "Dóng - Text TK";
+      width = 14;
+    }
+    : text {
+      key = "v_dx_tk";
       width = 28;
     }
     : text {
@@ -104,21 +148,6 @@ kcs_gui : dialog {
     : button {
       key = "tab_kl";
       label = "Tính KL";
-    }
-  }
-  : row {
-    : text {
-      label = "Đường tự nhiên";
-      width = 16;
-    }
-    : text {
-      key = "v_tunhien";
-      width = 26;
-    }
-    : button {
-      key = "f_tunhien";
-      label = "Chọn";
-      width = 10;
     }
   }
   : row {
@@ -223,14 +252,12 @@ lt_gui : dialog {
     : text {
       label = "layer";
     }
-  }
-  : row {
     : button {
       key = "run";
       label = "Tính";
     }
-    : spacer {
-    }
+  }
+  : row {
     : button {
       key = "clear_all";
       label = "Xóa tất cả";
@@ -257,14 +284,18 @@ layers_gui : dialog {
   }
   : row {
     : button {
+      key = "remove";
+      label = "Xóa";
+    }
+    : button {
       key = "add";
       label = "Thêm";
     }
+  }
+  : row {
     : button {
       key = "clear";
       label = "Xóa hết";
-    }
-    : spacer {
     }
     : button {
       key = "close";
