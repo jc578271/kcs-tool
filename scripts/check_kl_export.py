@@ -112,15 +112,16 @@ cpg-num cpg-station-m cpg-near cpg-own cpg-cen cpg-bind cpg-disk cpg-x-hit cpg-t
 cpg-dup-x cpg-fixed cpg-cell cpg-to-m2 cpg-dq-l cpg-csv-f cpg-csv cpg-safe-lay
 cpg-dong-x cpg-dong cpg-offset cpg-off cpg-pick cpg-cens cpg-disk-demo
 cpg-tk-offset cpg-tk-off gui-tk-dx gui-tk-dx-text gui-text-keys
-cp-st-dongs cp-st-tk-hit cp-k98-only-in-circles gui-zone-has
-kg-text-x kg-text-xs kg-chain kg-chain-x kg-low-end kg-clip-y kg-row-band kg-limit-copy kg-bnd-set kg-sep kg-keep kg-near kg-near-tab kg-hit kg-segs
+cp-st-dongs cp-st-gs cp-st-resolve cp-reg-recs cp-reg-dongs cp-reg-cens
+cp-reg-app cp-reg-xdata cp-st-tk-hit cp-k98-only-in-circles gui-zone-has
+kg-text-x kg-text-xs kg-chain kg-chain-x kg-low-end kg-clip-y kg-st-band kg-band-meet kg-row-band kg-limit-copy kg-bnd-set kg-sep kg-keep kg-near kg-near-tab kg-hit kg-segs
 tb-pt tb-segs tb-lwverts tb-heavyverts tb-closed-p tb-keep tb-drop tb-h566-lay tb-ce-pairs tb-cur-ed tb-poly-data
 bc-lo bc-hi bc-mid bc-meet bc-lay-esc bc-lay-str bc-lay-has bc-records
 bc-keep-p bc-in bc-grow bc-union bc-area bc-cover bc-gather bc-cells
 bc-widths bc-median bc-seed-span bc-axis-span bc-pack bc-has-wide bc-bands bc-proj
 tb-v- tb-dot tb-len tb-at kb-src-segs kb-bottom kb-inpt kb-k98-lays kb-out-sides
 cp-cen cp-u-pt cp-u-span cp-u-cell cp-near-tim cp-cell-tim cp-cell-rec
-cp-st-cens cp-cens-box cp-k98-class cp-k98-buckets cp-k98-jobs cp-wall-drop
+cp-cens-box cp-k98-class cp-k98-buckets cp-k98-jobs cp-wall-drop
 cp-k98-handle cp-k98-geom-before cp-k98-gap-before
 cp-k98-in-circles cp-k98-gap cp-k98-has cp-k98-pick cp-k98-ok
 cp-xy cp-flat cp-clip cp-item-box cp-union-flat cp-zoom-box cp-zoom-pt cp-zoom-back
@@ -224,6 +225,15 @@ class Drawing:
     def match(self, name, flt):
         ent = self.ents[name]
         for code, want in flt or []:
+            if code == -3:
+                # An app filter is the H566REG marker, not a DXF field.
+                names = [pair[1][0] if isinstance(pair[1], (list, tuple)) else pair[1]
+                         for pair in ent["pairs"]
+                         if pair and pair[0] == -3 and len(pair) > 1]
+                wanted = want if isinstance(want, (list, tuple)) else [want]
+                if not any(item in names for item in wanted):
+                    return False
+                continue
             have = ent["typ"] if code == 0 else ent["lay"] if code == 8 else None
             if have is None:
                 return False
@@ -265,6 +275,7 @@ def drawing_host(drawing, store=None):
         done=None,
         created=[],
         edmods=[],
+        appids=set(),
     )
     out.layers = {ent["lay"] for ent in drawing.ents.values()} | {"0"}
     # One store can be shared by two hosts to model a real AutoCAD restart.
@@ -487,6 +498,8 @@ def drawing_host(drawing, store=None):
         return (item, items)
 
     def tblsearch(table, name):
+        if table == "APPID":
+            return [(0, "APPID"), (2, name)] if name in out.appids else None
         assert table == "LAYER", table
         if name not in out.layers:
             return None
@@ -523,6 +536,16 @@ def drawing_host(drawing, store=None):
         out.created.append(name)
         return pairs
 
+    def entget(name, *apps):
+        # Native entget only returns -3 xdata when the app list asks for it.
+        pairs = drawing.ents.get(name, {}).get("pairs")
+        if pairs is None or not apps:
+            return pairs
+        wanted = [app[0] if isinstance(app, (list, tuple)) else app for app in apps]
+        xd = [pair for pair in pairs if pair and pair[0] == -3 and len(pair) > 1
+              and (pair[1][0] if isinstance(pair[1], (list, tuple)) else pair[1]) in wanted]
+        return [*pairs, *xd] if xd else pairs
+
     def order():
         return list(drawing.ents)
 
@@ -537,10 +560,15 @@ def drawing_host(drawing, store=None):
 
     def entmod(pairs):
         # Synthetic entmod edits the entity this run created last; no handle is
-        # carried in the bounded data pairs.
+        # carried in the bounded data pairs. Native entmod preserves xdata the
+        # new list does not mention, so a marker survives kg-limit-copy.
         if not out.created:
             return None
-        drawing.ents[out.created[-1]]["pairs"] = [list(pair) for pair in pairs]
+        name = out.created[-1]
+        old = drawing.ents[name]["pairs"]
+        kept = [pair for pair in old if pair and pair[0] == -3
+                and not any(p and p[0] == -3 for p in pairs)]
+        drawing.ents[name]["pairs"] = [list(pair) for pair in pairs] + kept
         return pairs
 
     base_type = env["type"]
@@ -607,7 +635,9 @@ def drawing_host(drawing, store=None):
                 name if ss is not None and name in ss else None
             ),
             "ssname": lambda ss, i: Ename((ss or [])[int(i)]),
-            "entget": lambda name: drawing.ents.get(name, {}).get("pairs"),
+            "entget": entget,
+            "regapp": lambda name: out.appids.add(name) or name,
+            "entdel": lambda name: drawing.ents.pop(str(name), None) is not None or name,
             "type": lambda value: "ename" if isinstance(value, Ename) else base_type(value),
             "vl-catch-all-apply": catch,
             "vl-catch-all-error-p": lambda value: isinstance(value, CatchError),
@@ -746,9 +776,55 @@ def run_body(name, env, helpers):
     return value
 
 
+REG_XDATA = (-3, ["H566REG", (1000, "TK")])
+
+
+def guide_points(drawing, name):
+    ent = drawing.ents[name]
+    if ent["typ"] == "LINE":
+        return [pair[1][:2] for pair in ent["pairs"] if pair and pair[0] in (10, 11)]
+    return [pair[1][:2] for pair in ent["pairs"] if pair and pair[0] == 10]
+
+
+def register_guide(drawing, name, new_name, tk=False):
+    """Model one Đăng ký copy: an open LWPOLYLINE carrying the H566REG xdata."""
+    ent = drawing.ents[name]
+    pts = guide_points(drawing, name)
+    pairs = [(0, "LWPOLYLINE"), (8, "H566_" + ent["lay"]), (90, len(pts)), (70, 0)]
+    for x, y in pts:
+        pairs.extend([(10, [x, y]), (42, 0.0)])
+    pairs.append(REG_XDATA)
+    xs = [pt[0] for pt in pts] or [0.0]
+    ys = [pt[1] for pt in pts] or [0.0]
+    drawing.ents[new_name] = {
+        "typ": "LWPOLYLINE", "lay": "H566_" + ent["lay"], "pairs": pairs,
+        "box": (min(xs), min(ys), max(xs), max(ys)),
+    }
+    if tk:
+        x = (min(xs) + max(xs)) / 2
+        y = (min(ys) + max(ys)) / 2
+        drawing.add(f"tk:{new_name}", "TEXT", "TEXTK", (x - 0.6, y, x + 0.6, y + 2),
+                    text="TK", text_x=x)
+    return new_name
+
+
+def register_guides(drawing, lays):
+    """Đăng ký first: every finite guide on these layers becomes a marked copy."""
+    for name in [n for n in drawing.ents
+                 if drawing.ents[n]["lay"] in (lays or [])
+                 and drawing.ents[n]["typ"] in ("LINE", "LWPOLYLINE")]:
+        if len(guide_points(drawing, name)) >= 2:
+            register_guide(drawing, name, "reg:" + name, tk=True)
+
+
 def run(drawing, tlay, dlay, klays, box, rad, off=0.0):
+    register_guides(drawing, dlay)
     helpers, env, out = drawing_host(drawing)
-    ev.invoke("cpg-export", [tlay, dlay, klays, box, rad, off], env, helpers)
+    env["*cpdg-tk-off*"] = 0.0
+    env["*cpdg-off*"] = off
+    env["*gui-lay*"] = [("Lý trình", ",".join(tlay)), ("Dóng TK", ",".join(dlay)),
+                        ("Text TK", "TEXTK")]
+    ev.invoke("cpg-export", [tlay, klays, box, rad, off], env, helpers)
     return out.lines
 
 
@@ -919,6 +995,7 @@ def main():
     assert cells == ["Km35+100.00", "35100.000", "240.000"], cells
 
     # ---- One canonical station selection feeds both consumers. ----
+    register_guides(labels, ["DONG"])
     helpers, env, out = drawing_host(labels)
     out.picks = [[Ename("chosen"), [100.0, 101.0]], [Ename("d"), [100.0, 0.0]]]
     assert env["gui-field-bind"]("Lý trình") is True
@@ -950,6 +1027,9 @@ def main():
     assert env["*cpdg-rad*"] == 1700
 
     # Quantity and geometry read the same layers, radius and validated X.
+    env["*cpdg-tk-off*"] = 0.0
+    env["*gui-lay*"] = [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                        ("Text TK", "TEXTK")]
     env["*cpdg-rad*"] = 40.0
     env["*lt-kl*"] = ["566_CPDG_TC"]
     calls = []
@@ -961,7 +1041,7 @@ def main():
     helpers["cpg-export"] = saved_export
     env.pop("cpg-export", None)
     assert calls == [
-        [["LYTRINH"], ["DONG"], ["566_CPDG_TC"], [[90.0, 0.0], [110.0, 400.0]], 40.0, 0.0]
+        [["LYTRINH"], ["566_CPDG_TC"], [[90.0, 0.0], [110.0, 400.0]], 40.0, 0.0]
     ], calls
     out.lines.clear()
     out.points = [[90.0, 0.0]]
@@ -1016,6 +1096,7 @@ def main():
                 closed=True,
                 area=4.0,
             )
+            register_guides(pld, ["DONG"])
             helpers, env, out = drawing_host(pld)
             out.picks = [[Ename("text"), [box_x, 101.0]], [Ename("right"), [110.0, 0.0]]]
             assert env["gui-field-bind"]("Lý trình") is True
@@ -1028,6 +1109,9 @@ def main():
             env["*lt-kl*"] = ["566_CPDG_TC"]
             out.points = [[80.0, 90.0]]
             out.corners = [[140.0, 110.0]]
+            env["*cpdg-tk-off*"] = 0.0
+            env["*gui-lay*"] = [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                                ("Text TK", "TEXTK")]
             env["lt-gui-run"]()
             assert row(out.lines) == ["Km35+0.00", "35000.000", "4.000"], (off, out.lines)
 
@@ -1046,7 +1130,7 @@ def main():
             helpers["cpg-export"] = saved_export
             env.pop("cpg-export", None)
             assert calls == [
-                [["LYTRINH"], ["DONG"], ["566_CPDG_LDXKC", "566_CPDG_TC"], None, None, off]
+                [["LYTRINH"], ["566_CPDG_LDXKC", "566_CPDG_TC"], None, None, off]
             ], calls
             after = {
                 key: value
@@ -1123,7 +1207,7 @@ def main():
     for bad_off in (None, 1000.0):
         out.files.clear()
         ev.invoke(
-            "cpg-export", [["LYTRINH"], ["DONG"], ["566_CPDG_TC"], None, 4.0, bad_off], env, helpers
+            "cpg-export", [["LYTRINH"], ["566_CPDG_TC"], None, 4.0, bad_off], env, helpers
         )
         assert not out.files and not out.lines, bad_off
     ev.invoke("cpg-disk-demo", [], env, helpers)
@@ -1205,6 +1289,12 @@ def main():
         "v_dx": "0.600",
         "v_dx_tk": "",
     }, out.tiles
+    # The stored radius is shown on Lý trình, the only page that edits it.
+    env["*cpdg-rad*"] = 12.5
+    out.tiles.clear()
+    run_body("station-gui-fill", env, helpers)
+    assert out.tiles["v_rad"] == "12.500", out.tiles
+    env["*cpdg-rad*"] = None
     assert ev.invoke("gui-lay-count", ["K98"], env, helpers) == "2"
     assert ev.invoke("gui-lay-count", ["Nối nét thấp"], env, helpers) == "1"
     assert ev.invoke("gui-lay-count", ["KL"], env, helpers) == "1"
@@ -1452,8 +1542,18 @@ def main():
                 "f_lytrinh", "c_lytrinh", "f_dong", "c_dong",
                 "f_texttk", "c_texttk", "v_texttk", "v_dx_tk",
                 "f_rad", "f_kl", "run", "clear_all",
-                "op_giuak98", "op_bienk98", "op_danhcap", "op_cpdg"):
+                "op_dangky", "op_bienk98", "op_danhcap", "op_cpdg"):
         assert 'key = "%s"' % key in dtext, key
+    assert 'key = "op_giuak98"' not in dtext, "Đăng ký replaces the old dóng TK button"
+    # One shared radius input, edited on Lý trình only. Vẽ hình and Tính KL read
+    # the stored value for object filtering; they never edit it.
+    assert dtext.count('key = "v_rad"') == 1, "one shared radius input"
+    assert dtext.count('key = "f_rad"') == 1, "one radius edit button"
+    station_block = dtext.split("kcs_gui : dialog")[0]
+    assert 'key = "v_rad"' in station_block, "Lý trình owns the radius input"
+    object_block = dtext.split("kcs_gui : dialog")[1]
+    assert 'key = "v_rad"' not in object_block, "object pages never edit the radius"
+    assert 'key = "f_rad"' not in object_block, "no radius callback on object pages"
     # Natural ground is retired from the dialog only; its saved key stays.
     for key in ("f_tunhien", "v_tunhien"):
         assert 'key = "%s"' % key not in dtext, key
@@ -1469,7 +1569,15 @@ def main():
     assert ["v_lytrinh", "f_lytrinh", "c_lytrinh"] in rows, rows
     assert ["v_dong", "f_dong", "c_dong"] in rows, rows
     assert ["v_texttk", "f_texttk", "c_texttk"] in rows, rows
+    assert ["v_rad", "f_rad"] in rows, rows
     assert ["v_dx_tk"] in rows and ["v_dx"] in rows, rows
+    # The radius edit callback and its displayed value belong to Lý trình only.
+    assert '"f_rad"' in load_source()("station-gui-actions")
+    for name in ("gui-actions", "lt-gui-actions"):
+        assert "f_rad" not in load_source()(name), name
+    assert '"v_rad"' in load_source()("station-gui-fill")
+    for name in ("gui-fill", "lt-gui-fill"):
+        assert "v_rad" not in load_source()(name), name
     assert ["remove", "add"] in rows, rows
     assert ["clear", "close"] in rows, rows
     assert ["f_kl", "run"] in rows, rows
@@ -1893,28 +2001,31 @@ def main():
 
     # ---- Station centres come from the PLD sample pair and parsed texts. ----
     st = Drawing()
-    st.add("tdong", "LINE", "DONG", (100.0, 0.0, 100.0, 50.0))
+    st.add("tdong", "LINE", "DONG", (100.0, 0.0, 100.0, 150.0))
     st.add("t1", "TEXT", "LYTRINH", (99.4, 98.0, 100.6, 100.0), text="Km35+0.00")
     st.add("t2", "TEXT", "LYTRINH", (99.4, 118.0, 100.6, 120.0), text="Km35+0.00")
+    register_guide(st, "tdong", "tdongreg", tk=True)
     helpers, env, _ = drawing_host(st)
     env.update(
         {
             "*gui-rows*": [("Lý trình", Ename("t1")), ("Dóng TK", Ename("tdong"))],
-            "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG")],
+            "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                          ("Text TK", "TEXTK")],
+            "*cpdg-tk-off*": 0.0,
         }
     )
     window = [[0.0, 0.0], [300.0, 300.0]]
-    stations = ev.invoke("cp-st-cens", [window, ["LYTRINH"], ["DONG"]], env, helpers)
+    stations = ev.invoke("cp-reg-cens", [window, ["LYTRINH"]], env, helpers)
     assert sorted(stations) == [[100.0, 99.0], [100.0, 119.0]], stations
 
     # Missing labels and a non-measurable offset produce no group.
     env["*gui-rows*"] = [("Lý trình", None), ("Dóng TK", None)]
-    assert ev.invoke("cp-st-cens", [window, ["LYTRINH"], ["DONG"]], env, helpers) is None
+    assert ev.invoke("cp-reg-cens", [window, ["LYTRINH"]], env, helpers) is None
     st.add("circle", "CIRCLE", "DONG", (100.0, 0.0, 100.0, 0.0))
     env["*gui-rows*"] = [("Lý trình", Ename("t1")), ("Dóng TK", Ename("circle"))]
-    assert ev.invoke("cp-st-cens", [window, ["LYTRINH"], ["DONG"]], env, helpers) is None
+    assert ev.invoke("cp-reg-cens", [window, ["LYTRINH"]], env, helpers) is None
     env["*gui-rows*"] = [("Lý trình", Ename("t1")), ("Dóng TK", Ename("tdong"))]
-    assert ev.invoke("cp-st-cens", [window, ["LYTRINH"], ["DONG"]], env, helpers) == stations
+    assert ev.invoke("cp-reg-cens", [window, ["LYTRINH"]], env, helpers) == stations
 
     # ---- One captured view replaces the per-U previous-view return. ----
 
@@ -2060,7 +2171,7 @@ def main():
     assert "kb-k98-lays" in bien and "tb-pick-lays" in bien
     assert "kb-k98-lays" in cpdg and "tb-pick-lays" in cpdg
     assert "cp-k98-jobs" in cpdg and "cp-ask-lays" not in cpdg
-    assert "cp-st-cens box txtlay timlay" in cpdg
+    assert "cp-reg-cens box txtlay" in cpdg
     assert "(cp-role-items nil lays" in cpdg
     assert "(cp-k98-jobs" in cpdg and "*CPDG-RAD*" in cpdg
     assert "cpg-disk" not in cpdg and "cp-tim-xs" not in cpdg
@@ -2482,7 +2593,7 @@ def main():
     assert "(list cen size tm cv)" in vget
     assert '"_C"' in vput and '"_P"' not in vput and "0 1)" in vput
     assert '(numberp (setq cur (vl-catch-all-apply \'getvar (list "CMDACTIVE"))))' in vput
-    assert "cp-st-cens box txtlay timlay" in bien
+    assert "cp-reg-cens box txtlay" in bien
     assert "(setq sides (kb-out-sides items cens *CPDG-RAD*))" in bien
     assert "cpg-disk" not in bien
     assert "(setq cl (car pr) sb (kb-bottom cl (cadr pr)))" in bien
@@ -2991,12 +3102,14 @@ def main():
             "rtext", "TEXT", "LYTRINH", (text_x, 98.0, text_x + 1.2, 100.0),
             text="Km35+0.00", text_x=text_x,
         )
+        register_guide(rdraw, "rdong", "rdongreg", tk=True)
         rstore = {}
         rh, re, ro = drawing_host(rdraw, rstore)
         re.update(
             {
                 "*gui-rows*": [("Lý trình", Ename("rtext")), ("Dóng TK", Ename("rdong"))],
-                "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG")],
+                "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                              ("Text TK", "TEXTK")],
                 "*gui-tick*": [("cpdg", "1")],
                 "*cpdg-rad*": 12.5,
                 "*lt-text*": ["LYTRINH"],
@@ -3011,18 +3124,21 @@ def main():
         # A fresh APPLOAD shares only the store; zero and either sign work.
         fh, fe, fo = drawing_host(rdraw, rstore)
         fe["gui-snap-once"]()
+        fe["*cpdg-tk-off*"] = 0.0
+        fe["*gui-lay*"] = [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                           ("Text TK", "TEXTK")]
         window = [[0.0, 0.0], [300.0, 300.0]]
         assert ev.invoke("gui-src", ["Lý trình"], fe, fh) is None
         assert ev.invoke("gui-src", ["Dóng TK"], fe, fh) is None
         assert abs(fe["*cpdg-off*"] - expected_off) < 1e-9, fe["*cpdg-off*"]
-        stations = ev.invoke("cp-st-cens", [window, ["LYTRINH"], ["DONG"]], fe, fh)
+        stations = ev.invoke("cp-reg-cens", [window, ["LYTRINH"]], fe, fh)
         assert stations == [[100.0, 99.0]], stations
 
     # A value without a current text/dóng pair at exactly that offset must
     # yield no calibration; matching coordinates are not a drawing identity.
     fe["*cpdg-off*"] = 5.0
     assert ev.invoke("cpg-off", [], fe, fh) is None
-    assert ev.invoke("cp-st-cens", [window, ["LYTRINH"], ["DONG"]], fe, fh) is None
+    assert ev.invoke("cp-reg-cens", [window, ["LYTRINH"]], fe, fh) is None
     fe["*cpdg-off*"] = 0.6
     fe["*gui-lay*"] = [("Lý trình", "LYTRINH"), ("Dóng TK", "MISSING")]
     assert ev.invoke("cpg-off", [], fe, fh) is None
@@ -3037,13 +3153,15 @@ def main():
     le.update(
         {
             "*gui-rows*": [("Lý trình", Ename("rtext")), ("Dóng TK", Ename("rdong"))],
-            "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG")],
+            "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                          ("Text TK", "TEXTK")],
             "*cpdg-off*": 5.0,
+            "*cpdg-tk-off*": 0.0,
         }
     )
     assert abs(ev.invoke("cpg-off", [], le, lh) - 0.6) < 1e-9
     assert (
-        ev.invoke("cp-st-cens", [window, ["LYTRINH"], ["DONG"]], le, lh)
+        ev.invoke("cp-reg-cens", [window, ["LYTRINH"]], le, lh)
         == stations
     )
 
@@ -3102,11 +3220,11 @@ def main():
     assert len(comparisons) <= 2 * count, len(comparisons)
 
     # One calibration provider and one common selection for every GUI consumer.
-    for name in ("c:CPDG", "c:BIENK98", "c:GIUAK98", "cp-st-dongs"):
+    for name in ("c:CPDG", "c:BIENK98", "c:GIUAK98", "cp-st-resolve"):
         assert "(cpg-off)" in body(name), name
     # The centre projection keeps the old interface; the resolver owns the
     # per-section guide identity and the TK relationship.
-    assert "cp-st-dongs box tlay dlay" in body("cp-st-cens")
+    assert "cp-st-gs (cp-reg-recs)" in body("cp-reg-dongs")
     for name in ("c:CPDG", "c:BIENK98"):
         assert '(gui-src "Lý trình")' not in body(name), name
         assert '(gui-src "Dóng TK")' not in body(name), name
@@ -3150,6 +3268,8 @@ def main():
                 [(10, [x, -20.0]), (10, [x, -19.0]),
                  (10, [x + 4.0, -19.0]), (10, [x + 4.0, -20.0])]
             )
+        # Đăng ký already copied the guide; Vẽ hình reads only that copy.
+        register_guide(site, "sdong", "sreg")
         return site
 
     def station_host(site):
@@ -3808,6 +3928,99 @@ def main():
                                        ["LYTRINH"], ["DONG"]], e, h)
         assert rows == [[[100.0, 100.0], "ga"], [[100.0, 400.0], "gb"]], (tkoff, rows)
 
+    # A station's row band is section-local. Labels in other columns may sit at
+    # any Y inside this section; they must never narrow its band. A correct
+    # guide may stand above or below its own label (here 40 units above), and a
+    # unrelated column label at Y=120 sits between the two.
+    def band_site(reverse=False):
+        site = Drawing()
+        items = [
+            ("ns1", "TEXT", "LYTRINH", (99.4, 99.0, 100.6, 101.0), "Km35+0.00", 100.0),
+            ("nk1", "TEXT", "TEXTK", (95.4, 99.0, 96.6, 101.0), "TK 0", 96.0),
+            ("ng1", "LINE", "DONG", (100.0, 140.0, 100.0, 180.0)),
+            # Same-X stacked section keeps its own row.
+            ("ns2", "TEXT", "LYTRINH", (99.4, 399.0, 100.6, 401.0), "Km35+0.10", 100.0),
+            ("nk2", "TEXT", "TEXTK", (95.4, 399.0, 96.6, 401.0), "TK 1", 96.0),
+            ("ng2", "LINE", "DONG", (100.0, 300.0, 100.0, 340.0)),
+            # An unrelated column at another station X.
+            ("ns3", "TEXT", "LYTRINH", (299.4, 119.0, 300.6, 121.0), "Km35+0.20", 300.0),
+            ("nk3", "TEXT", "TEXTK", (295.4, 119.0, 296.6, 121.0), "TK 2", 296.0),
+            ("ng3", "LINE", "DONG", (300.0, 0.0, 300.0, 50.0)),
+        ]
+        for item in (items[::-1] if reverse else items):
+            name, typ, lay, box = item[:4]
+            site.add(name, typ, lay, box,
+                     text=item[4] if len(item) > 4 else None,
+                     text_x=item[5] if len(item) > 5 else None)
+        return site
+
+    def band_rows(reverse=False, rad=None):
+        site = band_site(reverse)
+        h, e, o = drawing_host(site)
+        e.update({"*gui-from*": True,
+                  "*gui-zone*": [Ename(name) for name in site.ents],
+                  "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                                ("Text TK", "TEXTK")],
+                  "*cpdg-off*": 0.0, "*cpdg-tk-off*": 4.0, "*cpdg-rad*": rad})
+        rows = ev.invoke("cp-st-dongs", [[[90.0, 0.0], [310.0, 450.0]],
+                                       ["LYTRINH"], ["DONG"]], e, h)
+        found = sorted((row[0][0], row[0][1], str(row[1])) for row in rows or [])
+        return found, o
+
+    # The radius is a Vẽ hình/Tính KL object filter, never a resolver input:
+    # nil, a token value and a large value must all resolve the same rows.
+    for reverse in (False, True):
+        for rad in (None, 0.001, 4000.0):
+            found, o = band_rows(reverse, rad)
+            assert found == [(100.0, 100.0, "ng1"), (100.0, 400.0, "ng2"),
+                             (300.0, 120.0, "ng3")], (reverse, rad, found, o.notes)
+
+    # A rejected TK relation reports the residual that failed, so a native retry
+    # can tell a wrong sample from a missing anchor instead of guessing. The
+    # rejection threshold is 1e-6, so a near miss (0.0005) must not print as
+    # "0.000": seven decimals are required for this message to mean anything.
+    diag = band_site()
+    dh, de, do = drawing_host(diag)
+    de.update({"*gui-from*": True,
+               "*gui-zone*": [Ename(name) for name in diag.ents],
+               "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                             ("Text TK", "TEXTK")],
+               "*cpdg-off*": 0.0, "*cpdg-tk-off*": 4.0005, "*cpdg-rad*": None})
+    assert ev.invoke("cp-st-dongs", [[[90.0, 0.0], [310.0, 450.0]],
+                                     ["LYTRINH"], ["DONG"]], de, dh) is None
+    assert any("Text TK" in str(note) and "0005000" in str(note) for note in do.notes), (
+        do.notes)
+
+    # The nearest-X guide can lie outside a finite band side. The diagnostic
+    # must report that with the real kg-band-meet and the guide's box, never an
+    # entity name (which would make kg-band-meet throw instead of refusing).
+    outside = Drawing()
+    outside.add("os1", "TEXT", "LYTRINH", (99.4, 99.0, 100.6, 101.0),
+                text="Km35+0.00", text_x=100.0)
+    outside.add("os2", "TEXT", "LYTRINH", (99.4, 399.0, 100.6, 401.0),
+                text="Km35+0.10", text_x=100.0)
+    outside.add("ok1", "TEXT", "TEXTK", (95.4, 99.0, 96.6, 101.0),
+                text="TK 0", text_x=96.0)
+    # Nearest guide X to os1, but its box starts above os1's band edge (250).
+    outside.add("og1", "LINE", "DONG", (101.0, 300.0, 101.0, 340.0))
+    # A live sample pair keeps the 0 station offset exact without pretending
+    # og1 matches os1; this guide sits far away in X and Y.
+    outside.add("os3", "TEXT", "LYTRINH", (499.4, 49.0, 500.6, 51.0),
+                text="Km35+0.20", text_x=500.0)
+    outside.add("og3", "LINE", "DONG", (500.0, 0.0, 500.0, 40.0))
+    oh, oe, oo = drawing_host(outside)
+    oe.update({"*gui-from*": True,
+               "*gui-zone*": [Ename(name) for name in outside.ents],
+               "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                             ("Text TK", "TEXTK")],
+               "*gui-rows*": [("Lý trình", Ename("os3")),
+                              ("Dóng TK", Ename("og3"))],
+               "*cpdg-off*": 0.0, "*cpdg-tk-off*": 4.0, "*cpdg-rad*": None})
+    assert ev.invoke("cp-st-dongs", [[[90.0, 0.0], [110.0, 450.0]],
+                                     ["LYTRINH"], ["DONG"]], oe, oh) is None
+    assert any("Km35+0.00" in str(note) and "ngoài dải Y" in str(note)
+               for note in oo.notes), oo.notes
+
     # A second entity on the same station X supports both calibrations but is a
     # distinct guide identity: the operation refuses before creating anything.
     asite = tk_site()
@@ -3856,8 +4069,10 @@ def main():
     assert trows == [[[100.0, 99.0], "g1"]], trows
     assert any("Bỏ qua lý trình Km35+0.50" in str(note) for note in to.notes), to.notes
 
-    # A missing positive radius is a settings requirement, not an unlimited
-    # scan. Vẽ hình must stop with a reason that names the radius.
+    # Đăng ký reads no radius: with *CPDG-RAD* unset it still copies the
+    # resolved guides and marks each copy H566REG. Vẽ hình/Tính KL later read
+    # only those marked copies, so the source dóng layer may be off (here its
+    # entities are removed) and unmarked guides stay ignored.
     rsite = tk_site()
     rh, re, ro = drawing_host(rsite)
     rh.pop("cp-cmd")
@@ -3876,8 +4091,19 @@ def main():
     })
     rh["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
     run_body("c:giuak98", re, rh)
-    assert not ro.created and not ro.commands, (ro.created, ro.notes)
-    assert any("bán kính dương" in str(note) for note in ro.notes), ro.notes
+    assert re.get("*cpdg-rad*") is None and len(ro.created) == 2, (ro.created, ro.notes)
+    for name in ro.created:
+        assert any(pair and pair[0] == -3
+                   and pair[1][0] == "H566REG" for pair in rsite.ents[name]["pairs"]), name
+    # Layoff the source: delete the originals. g3 stays unmarked on purpose.
+    for name in ("g1", "g2", "gx"):
+        rsite.ents.pop(name)
+    re["*gui-from*"] = None
+    rows = ev.invoke("cp-reg-dongs", [[[50.0, 0.0], [550.0, 200.0]],
+                                      ["LYTRINH"]], re, rh)
+    assert [(row[0], row[1] in ro.created) for row in rows] == [
+        ([100.0, 99.0], True), ([300.0, 99.0], True)
+    ], rows
 
     def st_env(site, names, rad, tkoff):
         h, e, o = drawing_host(site)
@@ -3998,21 +4224,19 @@ def main():
                    for pair in dsite.ents[name]["pairs"] if pair[0] == 10)
     assert dmade == [100.0, 100.0], (do.created, dmade, do.notes)
 
-    # A source guide outside the positive radius is excluded even when its X
-    # matches; the same geometry resolves once the radius covers it.
+    # The Lý trình tab reads no radius: the same guide resolves with any
+    # stored radius (or none), because the row band, not a circle, bounds it.
     osite = Drawing()
     osite.add("s1", "TEXT", "LYTRINH", (99.4, 98.0, 100.6, 100.0),
               text="Km35+0.00", text_x=100.0)
     osite.add("k1", "TEXT", "TEXTK", (99.4, 298.0, 100.6, 300.0), text="TK 1",
               text_x=100.0)
     osite.add("g1", "LINE", "DONG", (100.0, 0.0, 100.0, 50.0))
-    e, h, _ = st_env(osite, ("s1", "k1", "g1"), 5.0, 0.0)
-    assert ev.invoke("cp-st-dongs", [[[90.0, 0.0], [130.0, 200.0]],
-                                    ["LYTRINH"], ["DONG"]], e, h) is None
-    e, h, _ = st_env(osite, ("s1", "k1", "g1"), 60.0, 0.0)
-    assert ev.invoke("cp-st-dongs", [[[90.0, 0.0], [130.0, 200.0]],
-                                    ["LYTRINH"], ["DONG"]], e, h) == \
-        [[[100.0, 99.0], "g1"]]
+    for rad in (5.0, 60.0, None):
+        e, h, _ = st_env(osite, ("s1", "k1", "g1"), rad, 0.0)
+        assert ev.invoke("cp-st-dongs", [[[90.0, 0.0], [130.0, 200.0]],
+                                        ["LYTRINH"], ["DONG"]], e, h) == \
+            [[[100.0, 99.0], "g1"]], rad
 
     # Both scalars survive a mocked restart with no saved entity names.
     tk_store = {}
@@ -4650,16 +4874,22 @@ def main():
     assert len(io.created) == 9, (io.created, io.notes)
     # Six column copies sit inside their own row band; the three same-Y guides
     # keep their own short span, jfoot lengthening only js0's lower end.
-    ihalf = 60.0
+    # Đăng ký reads no radius, so each copied axis is clipped to its own row
+    # band: the midpoints between neighbouring station labels, then the source
+    # span. A radius-only ±60 window no longer applies.
+    imids = [y - 1.0 for y in irows] + [1999.0]
+    bounds = [0.0] + [(imids[i] + imids[i + 1]) / 2.0 for i in range(5)] + [1800.0]
     iexpected = sorted(
-        [(y - 1.0 - ihalf, y - 1.0 + ihalf) for y in irows]
+        [(bounds[i], bounds[i + 1]) for i in range(6)]
         + [(1942.0, 1985.0), (1945.0, 1985.0), (1945.0, 1985.0)])
     assert iso_spans(isite, io.created) == iexpected, (
         iso_spans(isite, io.created), iexpected)
     # Every emitted guide fits exactly one station band and reaches no other
     # lý trình row.
-    imids = [y - 1.0 for y in irows] + [1999.0]
-    ibands = {mid: (mid - ihalf, mid + ihalf) for mid in imids}
+    ibands = {mid: (0.0 if i == 0 else bounds[i],
+                    1800.0 if i == 5 else bounds[i + 1])
+              for i, mid in enumerate(imids[:6])}
+    ibands[imids[-1]] = (1942.0, 1985.0)
     for name in io.created:
         low, high = (isite.ents[name]["box"][1], isite.ents[name]["box"][3])
         owners = [mid for mid, (lo, hi) in ibands.items()
@@ -4671,9 +4901,9 @@ def main():
     # Only the rows with a local pre-existing edge are extended, and each uses
     # its own zone curves, never a copy of this run or an outside-zone object.
     iext = [args for args in istreams if str(args[0]).upper() == "_.EXTEND"]
-    assert len(iext) == 3, iext
-    ibsets = sorted(str(name) for args in iext for name in args[1])
-    assert ibsets == ["ifoot", "iwander", "jfinite", "jfoot"], ibsets
+    assert len(iext) == 5, iext
+    ibsets = sorted({str(name) for args in iext for name in args[1]})
+    assert ibsets == ["ibot", "ifoot", "itop", "iwander", "jfinite", "jfoot"], ibsets
     assert io.vars["EDGEMODE"] == 1, "GUI changed the caller's Extend edge mode"
     assert not set(io.created) & set(ibsets), "a new copy was used as an edge"
     assert "iout" not in ibsets and "iaxis" not in ibsets, ibsets
@@ -4689,8 +4919,8 @@ def main():
     ro, rstreams = iso_run(rsite, rzone)
     assert iso_spans(rsite, ro.created) == iexpected, iso_spans(rsite, ro.created)
     rext = [args for args in rstreams if str(args[0]).upper() == "_.EXTEND"]
-    assert len(rext) == 3 and sorted(str(n) for args in rext for n in args[1]) == [
-        "ifoot", "iwander", "jfinite", "jfoot"], rext
+    assert len(rext) == 5 and sorted({str(n) for args in rext for n in args[1]}) == [
+        "ibot", "ifoot", "itop", "iwander", "jfinite", "jfoot"], rext
 
     # Even an oversized radius must not make a copy cross another station row.
     large, large_rows = iso_site()
@@ -4708,11 +4938,12 @@ def main():
     assert frozen(large, large_names) == large_before
     assert large_out.vars["EDGEMODE"] == 1 and large_out.vars["UNDOCTL"] == 1
 
-    # A separate scan of a non-overlapping-radius row produces the same copy.
+    # A scan whose zone holds only one station row has no neighbouring label to
+    # set a band edge, so both sides stay open and the axis is copied whole.
     ssite, _ = iso_site()
     sseparate, _ = iso_run(ssite, ["iaxis", "is2", "ik2"])
     assert len(sseparate.created) == 1, (sseparate.created, sseparate.notes)
-    assert iso_spans(ssite, sseparate.created) == [(639.0, 759.0)], (
+    assert iso_spans(ssite, sseparate.created) == [(0.0, 1800.0)], (
         iso_spans(ssite, sseparate.created))
 
     # Resolver identities agree between one-zone and union scans on this layout.

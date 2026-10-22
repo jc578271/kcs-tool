@@ -91,6 +91,12 @@
     }
   }
   : row {
+    : button {
+      key = "op_dangky";
+      label = "Đăng ký";
+    }
+  }
+  : row {
     : text {
       label = "Dóng - lý trình";
       width = 14;
@@ -185,10 +191,6 @@ kcs_gui : dialog {
     }
   }
   : row {
-    : button {
-      key = "op_giuak98";
-      label = "dóng TK";
-    }
     : button {
       key = "op_bienk98";
       label = "mở rộng đáy k98";

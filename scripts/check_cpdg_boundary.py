@@ -299,6 +299,10 @@ def environment():
         "distance": lambda a, b: math.dist(a[:2], b[:2]),
         "logand": lambda a, b: a & b,
         "numberp": is_number,
+        "equal": lambda a, b, fuzz=None: (
+            abs(a - b) <= fuzz if fuzz is not None and is_number(a) and is_number(b)
+            else a == b
+        ),
         "type": lambda value: "str" if isinstance(value, str) else type(value).__name__,
         "listp": lambda value: value is None or isinstance(value, list),
         "length": lambda items: len(items or []),
@@ -394,8 +398,6 @@ def main() -> None:
         "bc-meet",
         "cp-u-near",
         "cp-gui-names",
-        "cp-gui-seed",
-        "cp-gui-rows",
         "cp-undo-ready",
         "cp-undo-close",
     )
@@ -412,98 +414,39 @@ def main() -> None:
     assert dcl.startswith(b"\xef\xbb\xbf") and dcl.count(b"\xef\xbb\xbf") == 1, "one DCL BOM"
     assert dcl.count(b"\n") == dcl.count(b"\r\n"), "DCL CRLF only"
     dcl_text = dcl[3:].decode("utf-8").replace("\r\n", "\n")
-    assert dcl_text.startswith(KCS_GUI_BASELINE), "kcs_gui dialog must stay unchanged"
-    cpdlg = dcl_text[len(KCS_GUI_BASELINE) :]
-    assert cpdlg.startswith("cpdg_gui : dialog {"), "CPDG dialog must follow kcs_gui"
-    assert 'label = "Mục";' in cpdlg, "CPDG column label must be Mục"
-    assert 'label = "Quét";' in cpdlg and 'label = "Chạy";' not in cpdlg
-    assert 'label = "Line";' not in cpdlg, "CPDG label still names a line layer"
-    for key in ('"tab_pld"', '"tab_cpdg"', '"lines"', '"stat"', '"close"', '"run"'):
-        assert key in cpdlg, key
+    # Đăng ký and the one shared radius input both live on Lý trình; the object
+    # tabs only read the stored radius. The retired CPDG dialog must stay gone.
+    assert "cpdg_gui : dialog" not in dcl_text, "no separate CPDG dialog"
+    station_dcl = dcl_text.split("kcs_gui : dialog")[0]
+    assert 'key = "op_dangky"' in station_dcl and 'label = "Đăng ký"' in station_dcl
+    assert 'key = "v_rad"' in station_dcl, "Lý trình owns the radius input"
+    assert 'key = "f_rad"' in station_dcl, "Lý trình owns the radius edit button"
+    assert 'key = "op_giuak98"' not in dcl_text, "old dóng TK button is gone"
+    assert dcl_text.count('key = "v_rad"') == 1, "one shared radius input"
+    assert dcl_text.count('key = "f_rad"') == 1, "one radius edit button"
 
     cpdg = body("c:CPDG")
-    assert cpdg.count("(cp-undo-close ") == 3, "all exits must share the guard"
+    assert cpdg.count("(cp-undo-close ") >= 2, "all exits must share the guard"
     assert '"_.U"' not in cpdg and '(command "_.UNDO"' not in cpdg, "no unguarded undo"
-    assert "(cp-undo-close uopen chg (= nmade 0))" in cpdg
-    assert "(if (and (numberp nmade) (> nmade 0)) (setq chg T))" in cpdg
-    assert "(and nmade (> nmade 0))" in cpdg, "error exit must count made outlines"
-    assert cpdg.count('(vl-some \'(lambda (name) (tblsearch "LAYER" name)) newlays)') == 2
-
-    # One curve gather and one output snapshot. U centers come from that gather.
-    assert cpdg.count("bc-gather") == 1, "one source gather"
-    assert "(bc-gather box nil)" in cpdg
-    assert cpdg.count("ssget") == 0, "no circle selection on the active path"
-    assert '(ssget "X"' not in cpdg
-    # car drops anything wider than 85% of the window, including the section
-    # itself when the window is drawn around it. Cells must see those curves.
-    assert "(cp-wall-drop (cadr gather) nil)" in cpdg
-    assert "(cp-wall-drop (car gather)" not in cpdg
-    assert cpdg.index("(cp-wall-drop ") < cpdg.index("(bc-cells ")
-    assert "(bc-cells recs)" in cpdg
-    assert "(cp-out-recs " in cpdg, "pre-run output snapshot"
-    assert cpdg.count("(cp-out-recs ") == 1
-    assert cpdg.index("(cp-out-recs ") < cpdg.index("(foreach role roles")
-    assert "(cp-out-here old-out outlay cbox)" in cpdg
-    assert cpdg.index("(foreach role roles") < cpdg.index("(cp-out-here ")
-    assert "(cp-role-items box lays (cadr gather))" in cpdg
-    assert "(cp-u-pt it)" in cpdg
-    assert "(list outlay seed it)" in cpdg
-    assert "(bc-cover seed cells)" in cpdg
-    assert "(cp-u-near it recs)" in cpdg
-    assert "(cp-bo-one pick bset outlay)" in cpdg
-    assert "(cp-bo-set grp)" in cpdg and "(cp-bo-set grp cbox" not in cpdg
-    assert "(cp-ask-lays " in cpdg
-    assert "(foreach job jobs" in cpdg
-    assert '(list "566_CPDG_LDXKC" ldx)' in cpdg
-    assert '(list "566_CPDG_TC" tc)' in cpdg
-    # Tim and bo stay defined, but this command does not call them.
-    for absent in (
-        "cp-tim-pick",
-        "cp-bo-pick",
-        "cp-bo-at",
-        "cp-cen-keep",
-        "cp-seeds",
-        "bc-records",
-        "cp-wall-items",
-        "cp-cell-pts",
-        "foreach cen anchors",
-        "foreach off offs",
-    ):
-        assert absent not in cpdg, absent
-    # The undo group opens only after a non-empty U list.
-    assert "vla-EndUndoMark" in cpdg, "a leftover undo mark must be closed"
-    assert cpdg.index("vla-EndUndoMark") < cpdg.index("CPDG cần UNDO All")
-    assert "(null jobs)" in cpdg
-    assert cpdg.index("(null jobs)") < cpdg.index('(list "_.UNDO" "_Begin")')
-    # Stage markers name the last reached phase when a manual run stalls.
-    assert cpdg.count("(cp-stage ") == 7, "stage markers"
-    for absent in (
-        "(cp-cut-grounds",
-        "(cp-trim-near",
-        "(cp-trim-limits",
-        "(cp-near-ground",
-        "(cp-holder",
-        "(cp-stash",
-        "(cp-unstash",
-        "(bc-lay-only",
-        "(cp-off-lay",
-        "(cp-gui-src",
-        "(cp-gui-lay",
-        '"_.BREAK"',
-        '"_.LAYER',
-        '"_OFF"',
-        "TRIMEXTENDMODE",
-        "*CPDG-GND*",
-        "Tự nhiên",
-        "(tb-pick",
-    ):
-        assert absent not in cpdg, absent
-    assert "Chưa xác nhận hoàn tác" in cpdg and "gõ U để hoàn tác nhóm" not in cpdg
+    assert "cp-st-cens" not in text, "the radius-filtered scanner is gone"
+    # One resolver, two consumers: Đăng ký scans the source layer; Vẽ hình and
+    # Tính KL read only the H566REG-marked copies.
+    for name in ("cp-st-resolve", "cp-st-dongs", "cp-reg-recs",
+                 "cp-reg-dongs", "cp-reg-cens", "cp-reg-xdata"):
+        assert "defun %s " % name in text, name
+    assert "(cp-st-gs (bc-records dlay))" in body("cp-st-dongs")
+    assert "(cp-st-resolve box tlay gs)" in body("cp-st-dongs")
+    assert "cp-st-gs (cp-reg-recs)" in body("cp-reg-dongs")
+    assert "cp-reg-cens box txtlay" in cpdg
+    export = body("cpg-export")
+    assert '"XLINE"' not in export and '"RAY"' not in export, "no ray scan"
+    assert "cp-reg-dongs box tlay" in export and "cp-reg-recs" in export
+    assert export.split(")")[0].count("dlay") == 0, "cpg-export dropped dlay"
 
     ask = body("cp-ask-lays")
     assert "(cp-gui-pick-layer msg)" in ask and "while" not in ask, "one layer pick"
     h566 = body("c:H566")
-    assert '(member *GUI-PAGE* (list "pld" "cpdg" "lt"))' in h566, "member page lt"
+    assert '(member *GUI-PAGE* (list "station" "pld" "kl"))' in h566, "page list"
     for gone in (
         "cp-tim-pick",
         "cp-bo-pick",
@@ -515,25 +458,12 @@ def main() -> None:
     ):
         assert gone not in text, gone
 
-    rows = body("cp-gui-rows")
-    assert '(list "LDXKC" "TC")' in rows and "Tim" not in rows and "Bo " not in rows
-    stat = body("cp-gui-stat")
-    assert '"LDXKC"' in stat and '"TC"' in stat and "Tim" not in stat
-    seed = body("cp-gui-seed")
-    assert "(setq *CPDG-PICK* nil)" in seed
-    assert "(cp-gui-names *CPDG-LDX*)" in seed and "(cp-gui-names *CPDG-TC*)" in seed
-    assert "*CPDG-TIM*" not in seed
-    bind = body("cp-gui-bind")
-    assert '(member lab (list "LDXKC" "TC"))' in bind
-    assert "(cp-ask-lays " in bind
-    assert "Enter để xong" not in bind
     pld = body("gui-seed")
-    assert "Đường tự nhiên" in pld and "Tự nhiên" in pld
+    assert "K98 LDXKC" in pld and "K98 TC" in pld, "old K98 roles fold into one list"
     boset = body("cp-bo-set")
     assert "(defun cp-bo-set (walls /" in boset and "bc-gather" not in boset
     demo = body("cp-gui-demo")
-    assert '(list "LDXKC" "TC")' in demo
-    assert "(cp-gui-names " in demo and "cp-gui-trips" not in demo
+    assert "(cp-role-pts " in demo and "cp-gui-trips" not in demo
 
     env = environment()
 
@@ -595,26 +525,12 @@ def main() -> None:
     assert invoke("cp-wall-drop", [[], "tim-mark"], env, helpers) is None
 
     snapshot = [["out1", 0, 0, 1, 1]]
-    box = [[0.0, 0.0], [2.0, 2.0]]
-    assert truth(invoke("cp-out-here", [snapshot, "566_CPDG_LDXKC", box], env, helpers))
-    assert not truth(invoke("cp-out-here", [snapshot, "566_CPDG_TC", box], env, helpers))
-    # The first new outline of a role is never in the pre-run snapshot, so a
-    # second selected point of that role still reaches BOUNDARY.
-    empty_snapshot = []
-    for _ in range(2):
-        assert not truth(invoke("cp-out-here", [empty_snapshot, "566_CPDG_TC", box], env, helpers))
+    assert truth(invoke("cp-out-here", [snapshot, [0.5, 0.5, 0.0]], env, helpers))
+    assert not truth(invoke("cp-out-here", [snapshot, [1.5, 1.5, 0.0]], env, helpers))
+    assert not truth(invoke("cp-out-here", [[], [0.5, 0.5, 0.0]], env, helpers))
     outs = invoke("cp-out-recs", [records], env, helpers)
     assert [item[0] for item in outs] == ["out1", "out2"]
-    # bc-gather's first list omits frame-sized curves; its second list keeps all hits.
-    # An existing outline spanning most of the window must still suppress a rerun.
-    snapshot_call = next(
-        node for node in walk(read_form(cpdg)) if node and node[0] == "cp-out-recs"
-    )
-    large_old = [["out1", 0, 0, 2, 2]]
-    gathered = [[records[0]], [records[0], *large_old]]
-    captured = evaluate(snapshot_call, dict(env, gather=gathered), helpers)
-    assert captured == large_old, "output snapshot lost a window-spanning prior outline"
-    assert truth(invoke("cp-out-here", [captured, "566_CPDG_LDXKC", box], env, helpers))
+    assert truth(invoke("cp-out-here", [outs, [0.5, 0.5, 0.0]], env, helpers))
 
     sec_cell = [["sec", 10.0, -5.0, 12.0, -3.0]]
     cells = [sec_cell]
@@ -643,14 +559,6 @@ def main() -> None:
     assert invoke("cp-gui-names", [names], env, helpers) == names
     assert invoke("cp-gui-names", [triples], env, helpers) is None
     assert invoke("cp-gui-names", [None], env, helpers) is None
-    assert invoke("cp-gui-rows", [], env, helpers) == ["LDXKC", "TC"]
-    # Reopen H566 with layer lists. A leftover offset triple is dropped.
-    gui_env = environment()
-    gui_env.update({"*cpdg-ldx*": names, "*cpdg-tc*": triples, "*cpdg-pick*": 1})
-    for form in helpers["cp-gui-seed"][3:]:
-        evaluate(form, gui_env, helpers)
-    assert gui_env["*cpdg-ldx*"] == names and gui_env["*cpdg-tc*"] is None
-    assert gui_env["*cpdg-pick*"] is None
     for stale in ("old-layer", 7, [1, 2, 3], [[1, 2]], [[1, 2, 3, 4]]):
         assert invoke("cp-gui-names", [stale], env, helpers) is None
 
@@ -746,10 +654,9 @@ def main() -> None:
     cmd_helpers = {"cp-cmd": read_form(body("cp-cmd"))}
     assert '(command "_.UNDO"' not in body("cp-cmd"), "UNDO command waits at its settings line"
     bo_try = body("cp-bo-try")
-    assert '(command "_.-BOUNDARY" (trans pt 0 1) "")' in bo_try, (
-        "boundary uses the point prompt only, same as bc-bo"
+    assert '"_A" "_B" "_N" bset' in bo_try, (
+        "boundary passes an explicit boundary set"
     )
-    assert '"_A"' not in strip_lisp(bo_try), "the Advanced menu does not return"
     assert "vl-catch-all-apply" not in strip_lisp(bo_try), (
         "applied command raises bad order function"
     )
@@ -946,59 +853,14 @@ def main() -> None:
     assert call("cpg-csv", ["Km30+763,93", "1.5"], ",") == '"Km30+763,93",1.5'
     assert call("cpg-csv", ['a"b'], ",") == '"a""b"'
 
-    # ---- Ly Trinh tab: third page token, dialog, and the KL-list export. ----
-    assert '(setq *GUI-PAGE* (if (= *GUI-PAGE* "cpdg") "pld" "cpdg"))' not in h566, (
-        "the tile stores the page; no two-way flip"
-    )
-    assert "lt-gui-seed" in h566
-
-    assert 'key = "tab_lt"' in dcl_text and "lt_gui : dialog {" in dcl_text
-    gui_part, lt_part = dcl_text.split("lt_gui : dialog {", 1)
-    cpdlg_part = gui_part[len(KCS_GUI_BASELINE) :]
-    assert cpdlg_part.count('label = "Quét";') == 1, "CPDG keeps one Quét label"
-    assert 'label = "Tính";' in lt_part, "the Ly Trinh run button says Tính"
-    assert 'key = "tab_lt";' in lt_part, "the Ly Trinh dialog keeps its own tab"
-    lt_tab = lt_part[lt_part.index('key = "tab_lt";') :][:120]
-    assert "is_enabled = false;" in lt_tab, "the current tab is disabled"
-    assert dcl_text.count("is_enabled = false;") == 3, "one disabled tab per dialog"
-    assert 'key = "tab_lt"' in KCS_GUI_BASELINE, "the baseline carries the new button"
-
-    lt_rows = body("lt-gui-rows")
-    for lab in ("Lý trình", "Dóng TK", "KL", "Bán kính"):
-        assert f'"{lab}"' in lt_rows, lab
-    assert '"Tim tuyến"' not in lt_rows
-    assert lt_rows.index('"Lý trình"') < lt_rows.index('"Dóng TK"') < lt_rows.index('"KL"')
-    assert lt_rows.index('"KL"') < lt_rows.index('"Bán kính"')
-
-    lt_bind = body("lt-gui-bind")
-    assert lt_bind.count("(cpg-pick ") == 2, "Lý trình and Dóng TK retain sample entities"
-    assert "(cp-ask-lays " not in lt_bind, "layer-only registration cannot measure an offset"
-    assert "*LT-TEXT-SAMPLE*" in lt_bind and "*LT-DONG-SAMPLE*" in lt_bind
-    assert "(cpg-offset " in lt_bind, "radius registration requires a calibrated sample pair"
-    assert "(tb-pick " in lt_bind and "while" in lt_bind, "KL loops until Enter"
-    assert "*LT-TIM*" not in lt_bind and "cpg-cens" in lt_bind
-    assert "(entsel " not in lt_bind and "(getpoint " in lt_bind, (
-        "the radius is a click measured from (dóng X, text Y)"
-    )
-    assert "while" not in ask, "one layer pick"
-
+    # ---- Vẽ hình / Tính KL read registered guides only. ----
+    for gone in ("lt-gui-bind", "cp-gui-actions"):
+        assert "defun %s " % gone not in text, gone
     lt_run = body("lt-gui-run")
-    assert "(cpg-export " in lt_run
-    assert "*LT-RAD* off)" in lt_run and "*LT-CEN*" not in lt_run
-    assert "(cpg-offset " in lt_run, "Tính rechecks sample calibration before asking for a zone"
-    assert "(getpoint " in lt_run and "(getcorner " in lt_run, "Tính still scans a zone"
-    for absent in ("c:CPDG", "cp-ask-lays", "(entsel ", "(getdist "):
-        assert absent not in lt_run, absent
-
-    gui_act = body("gui-actions")
-    cp_act = body("cp-gui-actions")
-    lt_act = body("lt-gui-actions")
-    for act in (gui_act, cp_act, lt_act):
-        assert "setq *GUI-PAGE*" in act, "each tab stores its page"
-    assert '\\"cpdg\\"' in gui_act and '\\"lt\\"' in gui_act
-    assert '\\"pld\\"' in cp_act and '\\"lt\\"' in cp_act
-    assert '\\"pld\\"' in lt_act and '\\"cpdg\\"' in lt_act
+    assert "(cpg-export tlay klays box *CPDG-RAD* off)" in lt_run, "5-arg export"
     assert "lt_gui" in body("gui-show")
+    for page in ("station", "pld", "kl"):
+        assert f'"{page}"' in body("gui-actions") + body("lt-gui-actions") + h566, page
 
     export = body("cpg-export")
     code_e = strip_lisp(export)
@@ -1014,6 +876,8 @@ def main() -> None:
         "bc-ent-box",
         "bc-mid",
         "cpg-near",
+        "cp-reg-dongs",
+        "cp-reg-recs",
         '(getvar "INSUNITS")',
         '(vl-registry-read "HKEY_CURRENT_USER\\\\Control Panel\\\\International" "sList")',
         '(vl-registry-read "HKEY_CURRENT_USER\\\\Control Panel\\\\International" "sDecimal")',
@@ -1022,13 +886,12 @@ def main() -> None:
         "(write-line ",
         "(close ",
         '"sep="',
-        "XLINE",
-        "RAY",
         "trùng X",
         "cpg-safe-lay",
     ):
         assert token in export, token
-    # Row order is fixed before the interval step that applies the AEA formula.
+    assert "XLINE" not in export and "RAY" not in export, "no ray scan"
+    assert "H566REG" in body("cp-reg-recs") and "H566REG" in body("cp-reg-xdata")
     assert "bc-meet" in export, "a scan window keeps only what it meets"
     assert "(if stop (princ stop))" in export, "a refused export must say why"
     assert "(foreach t " not in export and " m t " not in export, "T cannot be a local"

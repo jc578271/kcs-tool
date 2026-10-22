@@ -6,11 +6,11 @@ current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
-stopped_at: debug h566-tk-guide-refused spanning-guide fix verified offline; station bands split at same-X neighbours and final copies bounded after explicit local EXTEND; native UAT pending; changes uncommitted
-last_updated: "2026-10-22T04:26:31.401Z"
+stopped_at: H566 radius placement and registration matching corrected offline; native UAT pending (2026-10-22)
+last_updated: "2026-10-22T09:38:27.923Z"
 last_activity: 2026-10-22
-last_activity_desc: "Sửa dóng H566 xuyên nhiều lý trình: cắt bản sao theo bán kính và trung điểm giữa các lý trình cùng X, kiểm tra/cắt lại sau Extend; biên Extend là đối tượng có sẵn trong zone, tạm tắt và khôi phục EDGEMODE. Sửa native PICKSET/ssname và đủ pha chọn biên EXTEND. Hồi quy 9 mặt cắt, bán kính chồng lấn, đầu mút Y, biên chéo, cleanup/undo/source PASS; hai checker và diff --check PASS. Giữ đúng ΔX Text TK; chưa host UAT, chưa commit/push."
-state_head: ae1f40139526c1b1cedca12e9492997e338030da
+last_activity_desc: "H566: khôi phục input bán kính duy nhất ở Lý trình, chỉ lọc object Vẽ hình/Tính KL. Sửa band nhận dạng bị lý trình cột khác làm hẹp; giữ signed ΔX Text TK, không dùng radius khi Đăng ký. Thêm log residual TK 7 chữ số, sửa nhánh báo lỗi truyền sai box. Parent chạy lại cả 3 checker PASS và diff --check sạch. Không đọc DWG/AutoCAD, chưa native UAT, chưa commit/push."
+state_head: b2c4a36aca19be682319faa4ccb14c37c6a97f83
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-22 - H566 spanning-guide fix verified offline: per-station radius/midpoint bands before and after explicit local EXTEND; native PICKSET and cutting-edge selection phases fixed; EDGEMODE/settings restored. Nine-copy endpoint/isolation, overlapping-radius, finite/diagonal boundary and failure-cleanup checks PASS; KL/low-line checkers PASS and diff --check clean. Exact TK/zone/radius retained; no DWG host access or commit; native UAT pending.
+Last activity: 2026-10-22 - H566 correction verified offline: one shared radius input on Lý trình only, radius-free registration, column-local station bands, safe rejection diagnostics and seven-decimal TK residuals. Parent reran KL, CPDG boundary and low-line checkers PASS; diff --check clean. See .planning/debug/h566-register-match.md. No DWG/host access or commit; native UAT pending.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -543,6 +543,7 @@ None yet.
 | 261021-ucw | Nối nét thấp: quét CCW từ tia ngược 180 độ hướng đi tới, chọn nhánh đầu tiên; sửa wrap góc; checker low-line và KL PASS offline, chưa UAT AutoCAD; CPDG checker vẫn FAIL sẵn, không push | 2026-10-21 | c8a7c72 | [261021-ucw-autolisp-low-line-joining-left-to-right-](./quick/261021-ucw-autolisp-low-line-joining-left-to-right-/) |
 | 261021-vj5 | H566 GUI: bỏ input Đường tự nhiên, thêm Xóa từng layer đơn và item danh sách, popup hai hàng, Tính cạnh KL; checker KL và low-line PASS offline; CPDG lỗi sẵn thiếu cp-gui-seed/cp-gui-rows; chưa UAT AutoCAD, chưa commit | 2026-10-21 | uncommitted | [261021-vj5-autolisp-gui-layer-clear-buttons-and-kl-](./quick/261021-vj5-autolisp-gui-layer-clear-buttons-and-kl-/) |
 | 261022-0sx | H566: thêm Text TK và độ lệch X riêng, nhận đúng dóng tim từng mặt cắt; Vẽ hình chỉ dùng giao zone đã chọn và bán kính; checker KL/low-line PASS offline; chưa UAT AutoCAD, chưa commit | 2026-10-22 | uncommitted | [261022-0sx-autolisp-text-tk-centerline-calibration-](./quick/261022-0sx-autolisp-text-tk-centerline-calibration-/) |
+| 261022-jlz | H566: Đăng ký và input bán kính duy nhất ở Lý trình; bán kính dùng chung nhưng chỉ lọc Vẽ hình/Tính KL; detect dóng mới H566REG. Sửa band nhận dạng bị lý trình cột khác làm hẹp; native UAT vẫn pending | 2026-10-22 | uncommitted | [261022-jlz-autolisp-station-registration-and-radius](./quick/261022-jlz-autolisp-station-registration-and-radius/) |
 
 ## Deferred Items
 
@@ -557,6 +558,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-10-22T04:07:32.236Z
-Stopped at: context exhaustion at 76% (2026-10-22)
+Last session: 2026-10-22T08:32:16.462Z
+Stopped at: context exhaustion at 85% (2026-10-22)
 Resume file: None
