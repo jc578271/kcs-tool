@@ -6,11 +6,11 @@ current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
-stopped_at: context exhaustion at 98% (2026-10-23)
-last_updated: "2026-10-22T17:30:38.673Z"
+stopped_at: context exhaustion at 87% (2026-10-23)
+last_updated: "2026-10-23T15:22:11.060Z"
 last_activity: 2026-10-22
 last_activity_desc: "H566: tâm vòng tròn tại mút trên dóng TK. Đăng ký giữ ở Lý trình, chỉ tạo hai chấm vàng và nhãn H566 nhỏ; Vẽ dóng TK mới ở Vẽ hình nối cặp chấm trên H566_<layer gốc>. Đã sửa kiểu trả về entmake/entlast, dọn ghi dở, chặn layer khóa và giữ riêng axis X khi xuất KL. Parent chạy lại cả 3 checker PASS, diff --check sạch; file CLI có sẵn không đổi. Không đọc DWG/AutoCAD, chưa native UAT, chưa commit/push. Quick 261022-o7o."
-state_head: ecacb541abf3ca7465e079b7c8902eb56d71e071
+state_head: 743cfa47b74acbee4ea624adb2477665b345a670
 progress:
   total_phases: 6
   completed_phases: 6
@@ -553,6 +553,7 @@ None yet.
 | debug h566-hidden-source-scans | H566: rà đủ 10 ssget X và 9 entnext; chặn nguồn OFF/frozen/DXF60 trước hình học, giữ đọc layer khóa đang hiện và marker/XDATA/duyệt đầu ra. Ba checker và diff --check PASS; đối chứng defun gốc RED, bản sửa GREEN 3/3; native_uat pending, chưa commit. | 2026-10-22 | uncommitted | [h566-hidden-source-scans](./debug/h566-hidden-source-scans.md) |
 | debug h566-registered-center-reuse | H566: cp-reg-dongs thành projection của H566REG V2 (tâm = upper endpoint, axis riêng, handent handle nguồn); bỏ cpg-off/cpg-tk-off/cp-st-ev/cp-st-resolve khỏi Đánh cấp/K98/CPDG/Tính KL và CPDGX/export; nguồn TK OFF/frozen/deleted cho cùng kết quả. Ba checker + diff --check PASS; native_uat pending, chưa commit. | 2026-10-23 | uncommitted | [h566-registered-center-reuse](./debug/h566-registered-center-reuse.md) |
 | 74 | Commit all theo yêu cầu: H566 marker tại mút trên, layer H566_lytrinh, Vẽ dóng TK, lọc nguồn ẩn, cache theo lệnh và tái dùng tâm đã đăng ký; gồm checker, hồ sơ debug và CLI help. Ba checker offline + diff --check PASS; native UAT pending, không push. | 2026-10-23 | this commit | — |
+| debug h566-drawing-still-slow | H566: tái dùng một lượt đọc marker, lọc H566_*; bật lại tâm/bán kính và bỏ bypass chẩn đoán (T cũ vô hiệu). Ghép marker sort/group một lần; nối nét tách nhóm XY không thể chạm nhau, giữ thuật toán CCW cũ; dừng kiểm tra khi trúng vòng tròn. Offline 32 mặt cắt: so khóa 3072→380, dò tách/giao 12096→192, lượt cạnh 14336→448, kiểm tra vòng tròn 1024→528; không phải hệ số tăng tốc AutoCAD. Regression 8/16/32/64, đối chiếu hình học/marker, ba checker + diff --check PASS. Native [ssnamex]: tên 0.015s, entget/XDATA 20.547s, giải mã 0.016s, tổng đọc tâm 20.704s (bao gồm 20.547s, không cộng thành 40s). Đổi bulk reader sang GetXData + ObjectName/Layer, normal path không entget kể cả header; giữ ssnamex và fallback đủ tên. Variant/SafeArray/XYZ, no-app và metadata AcDbTrace được xử lý; lỗi API/envelope/conversion/metadata fallback từng marker về entget H566REG, không lọt trùng/đối tác. Test RED 12 entget, GREEN 0 entget + 12 GetXData, record/order bất biến, 10 nhánh lỗi và duplicate ngoài vùng; ba checker, BOM/CRLF, CLI hash, diff --check PASS. Người dùng thử native và xác nhận đã nhanh: GetXData fallback=0, 814 candidate/813 marker, lấy thô 0.063s, tổng đọc tâm 0.219s (trước 20.547s/20.704s), nối nét 0.109s. Xác nhận hiệu năng cho mẫu này; chưa xác nhận riêng geometry/Undo/nhiều lý trình. Commit all theo /gsd-fast, không push, agent không truy cập host. | 2026-10-23 | this commit | [h566-drawing-still-slow](./debug/h566-drawing-still-slow.md) |
 
 ## Deferred Items
 
@@ -567,6 +568,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-10-22T17:08:36.944Z
-Stopped at: context exhaustion at 98% (2026-10-23)
+Last session: 2026-10-23T15:22:10.281Z
+Stopped at: context exhaustion at 87% (2026-10-23)
 Resume file: None

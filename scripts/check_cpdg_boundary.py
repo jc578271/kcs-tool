@@ -193,6 +193,11 @@ def evaluate(form, env, helpers):
                 kept.append(item)
             return kept
     values = [ev(expr) for expr in args]
+    if op == "vla-getxdata":
+        # Native ActiveX writes its two output symbols in the caller's scope.
+        obj, app, types_name, values_name = values
+        env[types_name], env[values_name] = env[op](obj, app)
+        return None
     if op in helpers:
         definition = helpers[op]
         params = definition[2]
@@ -457,7 +462,8 @@ def main() -> None:
     # The registered reader is a projection of validated V2 pairs, never a
     # resolver replay: no source evidence, station scan or live calibration.
     dongs = body("cp-reg-dongs")
-    assert "(cp-reg-recs)" in dongs and "cp-st-resolve" not in dongs
+    assert "(setq marks (cp-reg-marks))" in dongs and "(cp-reg-recs marks)" in dongs
+    assert "cp-st-resolve" not in dongs
     assert "cp-st-ev" not in dongs and "(cpg-off)" not in dongs
     for name in ("c:CPDG", "c:BIENK98", "c:DANHCAP", "lt-gui-run"):
         assert "(cpg-off)" not in body(name), name
@@ -924,7 +930,9 @@ def main() -> None:
     ):
         assert token in export, token
     assert "XLINE" not in export and "RAY" not in export, "no ray scan"
-    assert "cp-reg-marks" in body("cp-reg-recs"), "readers decode shared markers"
+    assert "cp-reg-marks" not in strip_lisp(body("cp-reg-recs")), \
+        "pair validation must not rescan an empty marker index"
+    assert '(cons 8 "H566_*")' in body("cp-reg-marks"), "restrict marker selection layers"
     assert "H566REG" in body("cp-reg-app-of"), "one app-name reader"
     assert "H566REG" in body("cp-reg-xdata")
     assert "bc-meet" in export, "a scan window keeps only what it meets"

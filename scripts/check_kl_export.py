@@ -115,8 +115,8 @@ cpg-dong-x cpg-dong cpg-offset cpg-off cpg-pick cpg-cens cpg-disk-demo
 cpg-tk-offset cpg-tk-off gui-tk-dx gui-tk-dx-text gui-text-keys
 cp-lay-visible-p cp-source-visible-p cp-st-visible-lays cp-st-dongs cp-st-gs cp-st-ev cp-st-resolve cp-reg-recs cp-reg-dongs cp-reg-cens
 cp-reg-app cp-reg-xdata cp-reg-one cp-reg-marks cp-reg-owned cp-reg-owned-of
-cp-reg-marks-set cp-reg-app-of
-cp-reg-fld cp-reg-pt-p cp-reg-xy cp-reg-top cp-reg-bot cp-reg-axis cp-reg-olay cp-reg-tlay
+cp-reg-marks-set cp-reg-app-of cp-reg-com-val cp-reg-com-ed
+cp-reg-pt-p cp-reg-xy cp-reg-top cp-reg-bot cp-reg-axis cp-reg-olay cp-reg-tlay
 cp-reg-stag cp-reg-sguide cp-reg-tag cp-reg-tdot cp-reg-bdot cp-reg-gl
 cp-reg-pt-eq cp-reg-pt-in cp-reg-seg-cross cp-reg-seg-box-hit cp-reg-obst-p
 cp-reg-blocker cp-reg-item-name cp-reg-say cp-reg-dot cp-reg-tag-put
@@ -136,7 +136,7 @@ cp-xy cp-flat cp-clip cp-item-box cp-union-flat cp-zoom-box cp-zoom-pt cp-zoom-b
 cp-role-items cp-curve-segs cp-seg-pairs cp-ray-at cp-pocket cp-grp-at
 cp-in-grp cp-free-pt cp-u-near cp-out-recs cp-out-here cp-lay cp-lay-bad cp-bo-seeds cp-bo-set
 cp-cmd cp-esc cp-view-get cp-view-put cp-bo-one
-bc-tail-first bc-count bc-retag cp-stage cp-bo-try cp-undo-close cp-undo-ready
+bc-tail-first bc-count bc-retag cp-stage cp-bo-try cp-undo-close cp-undo-ready h566-perf
 lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-run c:CPDGX c:H566 c:H566DONGTK
 lt-gui-actions lt-gui-fill
 gui-seed gui-stat gui-stat-demo gui-dong-dx gui-src gui-picked gui-fill tb-noi-lab
@@ -158,6 +158,16 @@ class Ename(str):
 
 class CatchError:
     """Synthetic vl-catch-all error object; non-nil in AutoLISP."""
+
+
+class Variant:
+    def __init__(self, value):
+        self.value = value
+
+
+class SafeArray:
+    def __init__(self, values):
+        self.values = list(values)
 
 
 def lisp_print(value):
@@ -253,7 +263,9 @@ class Drawing:
             have = ent["typ"] if code == 0 else ent["lay"] if code == 8 else None
             if have is None:
                 return False
-            if not any(have.lower() == item.lower() for item in want.split(",")):
+            # Native ssget accepts wildcards in the type and layer filters.
+            if not any(fnmatch.fnmatchcase(have.lower(), item.lower())
+                       for item in want.split(",")):
                 return False
         return True
 
@@ -292,6 +304,8 @@ def drawing_host(drawing, store=None):
         created=[],
         edmods=[],
         appids=set(),
+        com_reads=[],
+        xdata_modes={},
     )
     out.layers = {ent["lay"] for ent in drawing.ents.values()} | {"0"}
     # One store can be shared by two hosts to model a real AutoCAD restart.
@@ -594,10 +608,66 @@ def drawing_host(drawing, store=None):
         base = [pair for pair in pairs if not pair or pair[0] != -3]
         if not apps:
             return base
-        wanted = [app[0] if isinstance(app, (list, tuple)) else app for app in apps]
-        xd = [pair for pair in pairs if pair and pair[0] == -3 and len(pair) > 1
-              and (pair[1][0] if isinstance(pair[1], (list, tuple)) else pair[1]) in wanted]
-        return [*base, *xd]
+        wanted = [pattern for app in apps
+                  for pattern in (app if isinstance(app, (list, tuple)) else [app])]
+        xd = [pair[1] for pair in pairs if pair and pair[0] == -3 and len(pair) > 1
+              and any(fnmatch.fnmatchcase(pair[1][0], pattern) for pattern in wanted)]
+        # Native entget puts every requested app under a single -3 group.
+        return [*base, [-3, *xd]] if xd else base
+
+    def get_xdata(name, app):
+        # Synthetic ActiveX only: return the two output arrays to the evaluator.
+        assert app == "H566REG", app
+        out.com_reads.append(("GetXData", name))
+        mode = out.xdata_modes.get(name)
+        if mode == "error":
+            raise RuntimeError("synthetic GetXData failure")
+        fields = next((p[1] for p in drawing.ents[name]["pairs"]
+                       if p[0] == -3 and p[1][0] == app), None)
+        if fields is None:
+            return (Variant(None), Variant(None)) if mode == "wrapped" else (None, None)
+        codes, values = [1001], [Variant(app)]
+        for field in fields[1:]:
+            value = env["cdr"](field)
+            codes.append(field[0])
+            values.append(Variant(SafeArray(value) if isinstance(value, list) else value))
+        if mode == "bad-length":
+            values.pop()
+        elif mode == "wrong-app":
+            values[0] = Variant("OTHER")
+        elif mode == "wrong-header":
+            codes[0] = 1000
+        elif mode == "bad-code":
+            codes[1] = "not-a-code"
+        elif mode == "bad-array":
+            return "not-an-array", SafeArray(values)
+        elif mode == "conversion-error":
+            values[-1] = Variant(SafeArray([]))
+        arrays = SafeArray(codes), SafeArray(values)
+        return tuple(Variant(a) for a in arrays) if mode == "wrapped" else arrays
+
+    def object_name(name):
+        out.com_reads.append(("ObjectName", name))
+        if out.xdata_modes.get(name) == "property-error":
+            raise RuntimeError("synthetic ObjectName failure")
+        if out.xdata_modes.get(name) == "unknown-class":
+            return "AcDbUnknown"
+        if out.xdata_modes.get(name) == "trace-class":
+            return "AcDbTrace"
+        return {"TEXT": "AcDbText", "SOLID": "AcDbSolid", "LINE": "AcDbLine"}.get(
+            drawing.ents[name]["typ"], "AcDbUnknown")
+
+    def object_layer(name):
+        out.com_reads.append(("Layer", name))
+        if out.xdata_modes.get(name) == "bad-layer":
+            return 7
+        return drawing.ents[name]["lay"]
+
+    def array_list(value):
+        # Native conversion may throw for an uninitialised/empty SafeArray.
+        if not isinstance(value, SafeArray) or not value.values:
+            raise ValueError("synthetic SafeArray conversion failure")
+        return list(value.values)
 
     def order():
         return list(drawing.ents)
@@ -704,10 +774,21 @@ def drawing_host(drawing, store=None):
                 name if ss is not None and name in ss else None
             ),
             "ssname": lambda ss, i: Ename((ss or [])[int(i)]),
+            "ssnamex": lambda ss: [[0, Ename(name), 0] for name in (ss or [])],
             "entget": entget,
             "regapp": lambda name: out.appids.add(name) or name,
             "entdel": entdel,
-            "type": lambda value: "ename" if isinstance(value, Ename) else base_type(value),
+            "type": lambda value: (
+                "variant" if isinstance(value, Variant)
+                else "safearray" if isinstance(value, SafeArray)
+                else "ename" if isinstance(value, Ename) else base_type(value)
+            ),
+            "vlax-ename->vla-object": lambda name: name,
+            "vla-getxdata": get_xdata,
+            "vla-get-objectname": object_name,
+            "vla-get-layer": object_layer,
+            "vlax-variant-value": lambda value: value.value,
+            "vlax-safearray->list": array_list,
             "vl-catch-all-apply": catch,
             "vl-catch-all-error-p": lambda value: isinstance(value, CatchError),
             "getvar": lambda name: (
@@ -1126,8 +1207,195 @@ def case_source_visibility():
         assert ev.truth(ev.invoke("cp-lay-visible-p", ["probe"], pe, h)) == want
 
 
+def case_marker_candidate_scan():
+    """Keep exact V2 results without asking native ssget to inspect XDATA."""
+    d = Drawing()
+    h, e, _ = drawing_host(d)
+    registered = (
+        ("top", "TOP", "A1", 100.0, "H566_lytrinh"),
+        ("bottom", "BOTTOM", "A1", 100.0, "H566_DONG"),
+        ("tag", "TAG", "A1", 100.0, "H566_lytrinh"),
+        ("guide", "GUIDE", "A1", 100.0, "H566_DONG"),
+        ("oldtop", "TOP", "A2", 300.0, "H566_DONG"),
+        ("oldbottom", "BOTTOM", "A2", 300.0, "H566_DONG"),
+    )
+    expected_records = [
+        [stag + "|B1", role, Ename(name), stag, "B1", "DONG", "LYTRINH", stag,
+         [x, 50.0, 12.5], [x, 0.0, -2.5], x]
+        for name, role, stag, x, _layer in registered
+    ]
+    for name, role, stag, x, layer in registered:
+        typ = "TEXT" if role == "TAG" else "LINE" if role == "GUIDE" else "SOLID"
+        d.add(name, typ, layer, (x, 0.0, x, 50.0))
+        d.ents[name]["pairs"].extend(ev.invoke(
+            "cp-reg-xdata", [role, stag, "B1", "DONG", "LYTRINH", stag,
+                             [x, 50.0, 12.5], [x, 0.0, -2.5], x], e, h))
+    d.add("excluded-trace", "TRACE", "H566_lytrinh", (0.0, 0.0, 1.0, 1.0))
+    for typ in ("TEXT", "SOLID", "LINE"):
+        d.add("plain-" + typ, typ, "H566_lytrinh", (0.0, 0.0, 1.0, 1.0))
+    for name, app in (
+        ("foreign-app", ["OTHER", (1000, "V2")]),
+        ("legacy", ["H566REG", (1000, "TK")]),
+        ("malformed", ["H566REG", (1000, "V2")]),
+    ):
+        d.add(name, "SOLID", "H566_DONG", (0.0, 0.0, 1.0, 1.0))
+        d.ents[name]["pairs"].append((-3, app))
+    noise = ["OTHER", *copy.deepcopy(d.ents["top"]["pairs"][-1][1][1:])]
+    d.ents["top"]["pairs"].insert(3, (-3, copy.deepcopy(noise)))
+    d.ents["bottom"]["pairs"].append((-3, copy.deepcopy(noise)))
+    d.ents["foreign-app"]["pairs"][-1] = (-3, copy.deepcopy(noise))
+    d.ents["foreign-layer"] = copy.deepcopy(d.ents["top"])
+    d.ents["foreign-layer"]["lay"] = "FOREIGN"
+    d.ents["foreign-layer"]["pairs"] = [
+        (8, "FOREIGN") if p[0] == 8 else p for p in d.ents["foreign-layer"]["pairs"]]
+    before = copy.deepcopy(d.ents)
+    for state in ("off", "frozen"):
+        d.lay_state["H566_DONG"] = state
+        h, e, out = drawing_host(d)
+        select = e["ssget"]
+        # Counterfactual oracle: the old app-filtered selection and entget.
+        native_entget = e["entget"]
+        e["ssget"] = lambda mode, flt: select(mode, [*flt, (-3, ["H566REG"])])
+        e["entget"] = lambda name, *_apps: native_entget(name, ["H566REG"])
+        out.xdata_modes.update({name: "error" for name in d.ents})
+        expected = ev.invoke("cp-reg-marks", [], e, h)
+        assert expected == expected_records, expected
+        e["entget"] = native_entget
+        out.xdata_modes.clear()
+        out.xdata_modes.update({"top": "wrapped", "bottom": "trace-class",
+                                "plain-TEXT": "wrapped"})
+        all_apps = next(p for p in native_entget(Ename("top"), ["*"]) if p[0] == -3)
+        assert [app[0] for app in all_apps[1:]] == ["OTHER", "H566REG"], all_apps
+
+        class Pickset:
+            def __init__(self, names):
+                self.names = names
+
+        def members(selection):
+            return selection.names if isinstance(selection, Pickset) else selection
+
+        def candidates(mode, flt):
+            assert mode == "X" and dict(flt) == {0: "TEXT,SOLID,LINE", 8: "H566_*"}, \
+                "marker candidates must not use a native XDATA predicate"
+            names = select(mode, flt)
+            return Pickset(names) if names else None
+
+        def fixed_field_reader(*_args):
+            raise AssertionError("bulk marker decoding must not call the fixed-field helper")
+
+        h.pop("cp-reg-fld", None)
+        e["cp-reg-fld"] = fixed_field_reader
+        e["ssget"] = candidates
+        out.vars["MILLISECS"] = 1000
+        base_entget, base_length = e["entget"], e["sslength"]
+        base_getxdata = e["vla-getxdata"]
+        base_name, base_names = e["ssname"], e["ssnamex"]
+        length_calls = [0]
+        name_calls = {"bulk": 0, "indexed": 0}
+        name_mode = ["good"]
+
+        def timed_entget(name, *apps):
+            assert apps == (["H566REG"],), "read only the app needed for marker validation"
+            out.vars["MILLISECS"] += 25
+            return base_entget(name, *apps)
+
+        def timed_getxdata(name, app):
+            # Attribution only: charge the same fake cost as entget, not a benchmark.
+            out.vars["MILLISECS"] += 25
+            return base_getxdata(name, app)
+
+        def counted_length(selection):
+            length_calls[0] += 1
+            return base_length(members(selection))
+
+        def indexed_name(selection, index):
+            name_calls["indexed"] += 1
+            return base_name(members(selection), index)
+
+        def bulk_names(selection):
+            name_calls["bulk"] += 1
+            out.vars["MILLISECS"] += 75
+            if name_mode[0] == "error":
+                raise RuntimeError("synthetic ssnamex failure")
+            if name_mode[0] == "bad-type":
+                return 7
+            rows = base_names(members(selection))
+            if name_mode[0] == "partial":
+                rows = rows[1:]
+            if name_mode[0] == "bad-entry":
+                rows[0] = [0, "not-an-ename", 0]
+            if name_mode[0] == "polygon":
+                rows = [[-1, [0.0, 0.0]], *rows]
+            return rows
+
+        e.update({"entget": timed_entget, "sslength": counted_length,
+                  "vla-getxdata": timed_getxdata,
+                  "ssname": indexed_name, "ssnamex": bulk_names})
+        ops = host_ops(e, h)
+        assert ev.invoke("cp-reg-marks", [], e, h) == expected
+        e.update({"*gui-from*": True, "*gui-zone*": [Ename("top")]})
+        ops.update(dict.fromkeys(ops, 0))
+        out.notes.clear()
+        length_calls[0] = 0
+        name_calls.update(bulk=0, indexed=0)
+        out.com_reads.clear()
+        assert ev.invoke("cp-reg-cens", [[[90.0, -5.0], [110.0, 55.0]],
+                                         ["LYTRINH"]], e, h) == [[100.0, 50.0]]
+        assert ops["ssget_x"] == 1 and ops["entget"] == 0 and ops["bbox"] == 0, ops
+        assert sum(api == "GetXData" for api, _ in out.com_reads) == 12, out.com_reads
+        assert {name for _, name in out.com_reads} == set(d.ents) - {"foreign-layer", "excluded-trace"}
+        assert length_calls[0] == 1, ("repeated native selection-length lookup", length_calls)
+        assert name_calls == {"bulk": 1, "indexed": 0}, name_calls
+        for label in ("chon-marker-theo-layer (12)", "lay-ten-marker: 0.075s",
+                      "lay-XDATA-tho [GetXData; fallback=0]: 0.300s",
+                      "giai-ma-XDATA-marker (6): 0.000s",
+                      "ghep-cap-va-zone (1)", "chieu-tam-da-dang-ky"):
+            assert any(label in str(note) for note in out.notes), (label, out.notes)
+        assert d.ents == before and not out.created and not out.edmods
+        # A duplicate outside the captured zone still invalidates its key.
+        d.ents["duplicate"] = copy.deepcopy(d.ents["top"])
+        d.ents["duplicate"]["box"] = (1000.0, 1000.0, 1001.0, 1001.0)
+        assert ev.invoke("cp-reg-cens", [[[90.0, -5.0], [110.0, 55.0]],
+                                         ["LYTRINH"]], e, h) is None
+        d.ents.pop("duplicate")
+        for mode in ("error", "bad-type", "partial", "bad-entry", "polygon"):
+            name_mode[0] = mode
+            name_calls.update(bulk=0, indexed=0)
+            ops.update(dict.fromkeys(ops, 0))
+            out.notes.clear()
+            assert ev.invoke("cp-reg-marks", [], e, h) == expected, mode
+            fallback = mode != "polygon"
+            assert name_calls == {"bulk": 1, "indexed": 12 if fallback else 0}, \
+                (mode, name_calls)
+            assert any("ssnamex-fallback" in str(note) for note in out.notes) == fallback
+            assert ops["entget"] == ops["bbox"] == 0, (mode, ops)
+            assert d.ents == before and not out.created and not out.edmods
+        name_mode[0] = "good"
+        for mode in ("error", "bad-length", "wrong-app", "wrong-header", "bad-code", "bad-array",
+                     "conversion-error", "property-error", "unknown-class", "bad-layer"):
+            out.xdata_modes["bottom"] = mode
+            ops.update(dict.fromkeys(ops, 0))
+            out.notes.clear()
+            out.com_reads.clear()
+            assert ev.invoke("cp-reg-marks", [], e, h) == expected, mode
+            assert ops["entget"] == 1 and ops["bbox"] == 0, (mode, ops)
+            assert sum(api == "GetXData" for api, _ in out.com_reads) == 12
+            assert any("GetXData; fallback=1]" in str(note) for note in out.notes), out.notes
+            assert d.ents == before and not out.created and not out.edmods
+        out.xdata_modes.pop("bottom")
+        # A failed COM read must not hide a global duplicate outside the zone.
+        d.ents["duplicate"] = copy.deepcopy(d.ents["top"])
+        d.ents["duplicate"]["box"] = (1000.0, 1000.0, 1001.0, 1001.0)
+        out.xdata_modes["duplicate"] = "error"
+        assert ev.invoke("cp-reg-cens", [[[90.0, -5.0], [110.0, 55.0]],
+                                         ["LYTRINH"]], e, h) is None
+        d.ents.pop("duplicate")
+        assert d.ents == before and not out.created and not out.edmods
+
+
 def main():
     case_source_visibility()
+    case_marker_candidate_scan()
     # PLD references open straight-chain endpoints, not the dong bounding box.
     refs = Drawing()
     refs.add("poly", "LWPOLYLINE", "DONG", (80.0, 0.0, 1000.0, 200.0), closed=False)
@@ -1496,7 +1764,8 @@ def main():
         native_ssget = se["ssget"]
 
         def count_markers(mode, *args):
-            if mode == "X" and any(p[0] == -3 for p in args[0]):
+            if mode == "X" and dict(args[0]).get(8) == "H566_*":
+                assert -3 not in dict(args[0]), "native marker scan must be type/layer-only"
                 scans.append(args[0])
             return native_ssget(mode, *args)
 
@@ -4953,7 +5222,7 @@ def main():
 
     def registered_ops(site):
         register_guides(site, ["LYTRINH"], ["DONG"])
-        host_helpers, host_env, _ = drawing_host(site)
+        host_helpers, host_env, host_out = drawing_host(site)
         host_env.update({"*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0,
                          "*cpdg-rad*": 50.0,
                          "*gui-lay*": [("Lý trình", "LYTRINH"),
@@ -4961,6 +5230,7 @@ def main():
                                        ("Text TK", "TEXTK")]})
         ops = host_ops(host_env, host_helpers)
         ev.invoke("cp-reg-dongs", [None, ["LYTRINH"]], host_env, host_helpers)
+        ops["getxdata"] = sum(api == "GetXData" for api, _ in host_out.com_reads)
         return ops
 
     half = register_ops(many_sections(6), 6)
@@ -4986,7 +5256,9 @@ def main():
     half_rows = registered_ops(many_sections(6))
     whole_rows = registered_ops(many_sections(12))
     assert whole_rows["ssget_x"] == half_rows["ssget_x"] == 1, (half_rows, whole_rows)
-    assert whole_rows["entget"] < 2.5 * half_rows["entget"], (half_rows, whole_rows)
+    assert whole_rows["entget"] == half_rows["entget"] == 0, (half_rows, whole_rows)
+    assert half_rows["getxdata"] == 3 * 6 and whole_rows["getxdata"] == 3 * 12, \
+        (half_rows, whole_rows)
     # A registered reader never measures source geometry: no bbox read at all.
     assert whole_rows["bbox"] == half_rows["bbox"] == 0, (half_rows, whole_rows)
     assert whole_rows["ssmemb"] == 0, whole_rows
@@ -5004,6 +5276,7 @@ def main():
 
     def draw_tk(drawing, zone):
         helpers, env, out = drawing_host(drawing)
+        ops = host_ops(env, helpers)
         helpers.pop("cp-cmd")
         env["cp-cmd"] = native_cmd(out, drawing, [])
         out.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0,
@@ -5019,6 +5292,7 @@ def main():
         helpers["c:h566dongtk"] = ev.read_form(
             without_defun(body("c:H566DONGTK"), "*error*"))
         run_body("c:h566dongtk", env, helpers)
+        out.host_ops = ops
         return out
 
     def line_pt(pairs, code):
@@ -5124,6 +5398,45 @@ def main():
     draw_tk(usite, list(usite.ents))
     assert guide_lines(usite) == [
         ("H566_DONG", (100.0, 60.0), (100.0, 10.0))], guide_lines(usite)
+
+    # ---- One marker scan per Draw TK, including empty/legacy-only drawings. ----
+    for legacy_only in (False, True):
+        unregistered = Drawing()
+        if legacy_only:
+            unregistered.add("legacy", "LINE", "H566_DONG", (100.0, 0.0, 100.0, 50.0))
+            unregistered.ents["legacy"]["pairs"].append(
+                (-3, ["H566REG", (1000, "TK"), (1000, "OLD")]))
+        empty_draw = draw_tk(unregistered, list(unregistered.ents))
+        assert empty_draw.created == [], empty_draw.created
+        assert empty_draw.host_ops["ssget_x"] == 1, empty_draw.host_ops
+        assert empty_draw.host_ops["entget"] == 0, empty_draw.host_ops
+        assert sum(api == "GetXData" for api, _ in empty_draw.com_reads) == int(legacy_only)
+
+    # Both pair validation and GUIDE ownership reuse the same decoded index.
+    mksite = Drawing()
+    for index in range(12):
+        x = 100.0 + index * 200.0
+        mksite.add(f"ks{index}", "TEXT", "LYTRINH",
+                   (x - 0.6, 98.0, x + 0.6, 100.0),
+                   text=f"Km35+{index}.00", text_x=x)
+        mksite.add(f"kg{index}", "LINE", "DONG", (x, 0.0, x, 90.0))
+        add_tk_sample(mksite, f"kg{index}")
+    assert all(register_guide(mksite, f"kg{index}", f"ks{index}")
+               for index in range(12))
+    # Foreign-layer entities with H566REG XDATA must be filtered before reading,
+    # not decoded and then rejected by the marker-layer identity check.
+    marker = next(ent for ent in mksite.ents.values() if ent["typ"] == "SOLID")
+    xdata = next(pair for pair in marker["pairs"] if pair[0] == -3)
+    for index in range(20):
+        name = f"foreign{index}"
+        mksite.add(name, "SOLID", "FOREIGN", marker["box"])
+        mksite.ents[name]["pairs"].append(copy.deepcopy(xdata))
+    mkscan = draw_tk(mksite, list(mksite.ents))
+    assert len(guide_lines(mksite)) == 12, guide_lines(mksite)
+    assert mkscan.host_ops["ssget_x"] == 1, mkscan.host_ops
+    # Three GetXData marker reads per section; entget is only for same-space guards.
+    assert sum(api == "GetXData" for api, _ in mkscan.com_reads) == 3 * 12
+    assert mkscan.host_ops["entget"] <= 2 * 12 + 6, mkscan.host_ops
 
     # ---- Same-Y columns: a remote tight pair must not tighten this column. ----
     # The row circle only tests Y, so every column at the station's Y entered

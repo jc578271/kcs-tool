@@ -30,6 +30,7 @@ ev = kl.ev
 LOW_HELPERS = (
     "tb-cross tb-param tb-xing tb-uniq-num tb-node-at tb-add-node tb-out tb-probe "
     "tb-hit-p tb-low-p tb-best tb-index-live tb-comp tb-start tb-walk tb-low-paths "
+    "tb-low-bands tb-low-one "
     "tb-low-has tb-low-demo"
 ).split()
 
@@ -279,6 +280,8 @@ def case_registered_command():
             "*cpdg-off*": None,
             "*cpdg-tk-off*": None,
             "*cpdg-rad*": None if state == "bad-radius" else 10.0,
+            # A stale diagnostic value from the user's drawing must be inert.
+            "*h566-danhcap-no-cen*": True,
         })
         out.vars.update({"OSMODE": 16383, "CMDECHO": 1, "CMDACTIVE": 0})
         zone = ev.invoke("ssget", ["C", *env["*gui-win*"]], env, helpers)
@@ -325,7 +328,105 @@ def case_registered_command():
                        for note in out.notes), out.notes
 
 
+def case_band_equivalence():
+    """Broad-phase partitioning must match the untouched all-pairs geometry."""
+    import random
+
+    helpers, env, _ = host()
+
+    def canonical(paths):
+        return sorted((tuple(tuple(p) for p in path), tuple(sorted(ids)))
+                      for path, ids in paths or [])
+
+    for seed in range(10):
+        items = []
+        for index, (x, y) in enumerate(((0, 0), (0, 100), (100, 0), (100, 100))):
+            # Mid-edge contact, a fork, equal projection bounds and duplicates.
+            for suffix, pts in (
+                ("a", [(0, 0), (4, 0)]), ("b", [(2, 0), (2, -1), (4, -1)]),
+                ("c", [(0, 0), (4, 0)]), ("near", [(4.03, 0), (6, 0)]),
+            ):
+                items.append([f"{index}{suffix}", [[x + a, y + b, 0.0] for a, b in pts]])
+        if seed % 2:
+            # A long source really spans the bands: it must keep them together.
+            items.append(["span", [[-1.0, 0.0, 0.0], [107.0, 0.0, 0.0]]])
+        random.Random(seed).shuffle(items)
+        for index, item in enumerate(items):
+            if (seed + index) % 3 == 0:
+                item[1].reverse()
+        before = copy.deepcopy(items)
+        expected = ev.invoke("tb-low-one", [items, 0.05], env, helpers)
+        assert canonical(low_paths(helpers, env, items)) == canonical(expected), seed
+        assert items == before, "partitioning mutated input geometry"
+
+
+def case_many_sections():
+    """Count real Lisp work, not wall time: separated sections must stay separate."""
+    measured = []
+    for count in (8, 16, 32, 64):
+        helpers, env, _ = host()
+        ops = {"split": 0, "edge_visits": 0, "key_compare": 0, "disk": 0}
+        for name, counter in (("tb-param", "split"), ("tb-xing", "split"),
+                              ("tb-out", "edge_visits"), ("cpg-disk", "disk")):
+            helpers["counted-" + name] = helpers.pop(name)
+
+            def counted(*args, name=name, counter=counter):
+                ops[counter] += len(args[0]) if name == "tb-out" else 1
+                return ev.invoke("counted-" + name, list(args), env, helpers)
+
+            env[name] = counted
+        base_eq = env["="]
+
+        def key_eq(a, b):
+            if isinstance(a, str) and "|" in a and isinstance(b, str) and "|" in b:
+                ops["key_compare"] += 1
+            return base_eq(a, b)
+
+        env["="] = key_eq
+        items, marks, centres, boxes = [], [], [], []
+        for i in range(count):
+            x, y = (i % 4) * 100.0, (i // 4) * 100.0
+            items.extend([[f"{i}a", [[x, y, 0.0], [x + 4, y, 0.0]]],
+                          [f"{i}b", [[x + 4, y, 0.0], [x + 8, y, 0.0]]]])
+            for role in ("TOP", "BOTTOM", "TAG"):
+                marks.append([f"{i}|guide", role, kl.Ename(f"{i}-{role}"), str(i),
+                              "guide", "DONG", "LT", str(i), [x, y, 0.0],
+                              [x, y - 20, 0.0], x])
+            centres.append([x, y])
+            boxes.append([kl.Ename(str(i)), x, y, x + 8, y])
+        recs = ev.invoke("cp-reg-recs", [marks], env, helpers)
+        assert [r[10] for r in recs] == [str(i) for i in range(count)], recs
+        assert ev.invoke("cp-k98-only-in-circles", [boxes, centres, 10.0], env, helpers) == boxes
+        paths = low_paths(helpers, env, items)
+        expected = sorted(tuple((x + dx, y, 0.0) for dx in (0, 4, 8)) for x, y in centres)
+        assert sorted(tuple(map(tuple, path)) for path, _ in paths) == expected, paths
+        # Old 32-section costs: 3072 key comparisons, 12096 split probes,
+        # and 14336 edge visits, despite no contact between separate sections.
+        assert ops["key_compare"] < count * 40, ops
+        assert ops["split"] <= count * 10, ops
+        assert ops["edge_visits"] <= count * 40, ops
+        assert ops["disk"] <= count * (count + 1) // 2, ops
+        measured.append((count, dict(ops)))
+        ops["disk"] = 0
+        assert ev.invoke("cp-k98-in-circles", [boxes[0], centres, 10.0], env, helpers)
+        assert ops["disk"] == 1, ops  # Stop as soon as an exact circle hit is known.
+    return measured
+
+
+def case_perf_clock():
+    helpers, env, out = host()
+    out.vars["MILLISECS"] = 1000
+    tick = ev.invoke("h566-perf", ["start", None], env, helpers)
+    out.vars["MILLISECS"] = 2250
+    assert ev.invoke("h566-perf", ["normal", tick], env, helpers) == 2250
+    assert "1.250s" in out.notes[-1], out.notes
+    out.vars["MILLISECS"] = -2147483640
+    ev.invoke("h566-perf", ["wrap", 2147483640], env, helpers)
+    assert "0.016s" in out.notes[-1], out.notes
+
+
 def main():
+    case_perf_clock()
     helpers, env, out = host()
     reference = case_west_arrival(helpers, env)
     case_east_arrival(helpers, env)
@@ -336,13 +437,18 @@ def main():
     case_shapes(helpers, env)
     case_direction_resets(helpers, env)
     case_registered_command()
+    case_band_equivalence()
+    measured = case_many_sections()
+    print("Many-section operation counts:", measured)
     print(
         "PASS: real low-line defuns: reverse-ray CCW junction choice on "
         "west/east/south/oblique arrivals and wraparound, deterministic equal-angle "
         "tie, all six tb-low-demo cases, permutation/reversal invariance, and "
         "empty/degenerate/split/tolerance/loop/reset shapes; real Đánh cấp uses "
         "registered circles with source TK visible/off/frozen/deleted and rejects "
-        "invalid radius, partial pairs and markers outside the captured zone"
+        "invalid radius, partial pairs and markers outside the captured zone, even "
+        "with the retired diagnostic toggle left on; separated XY bands preserve "
+        "duplicates, input tie order and geometry without global all-pairs joining"
     )
     print(
         "OFFLINE ONLY: bounded helper evaluation with a local angle/last stub; "

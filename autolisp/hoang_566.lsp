@@ -1242,11 +1242,49 @@
   (list path ids forked)
 )
 
-;; tb-low-paths connects open chains. items are (id point-list).
-;; One path per touching group. A fork turns CCW from the reverse incoming
-;; segment and keeps the first eligible branch.
-;; ponytail: pairwise split, no spatial index. Enough for one cross-section window.
-(defun tb-low-paths (items tol / raw it e p q s o u pt params lab segs p0 p1
+;; tb-low-bands separates only axis gaps wider than the joining tolerance.
+;; No station/radius heuristic: a spanning stroke keeps every possible contact
+;; together. Input indices preserve duplicate strokes and the original tie order.
+(defun tb-low-bands (items tol axis / indexed i it p lo hi sorted groups acc gmax rec)
+  (setq indexed nil i 0)
+  (foreach it items
+    (if (cadr it)
+      (progn
+        (setq lo (nth axis (car (cadr it))) hi lo)
+        (foreach p (cdr (cadr it))
+          (setq lo (min lo (nth axis p)) hi (max hi (nth axis p))))
+        (setq indexed (cons (list i lo hi it) indexed))))
+    (setq i (1+ i)))
+  (setq sorted (vl-sort indexed (function (lambda (a b)
+    (if (= (cadr a) (cadr b)) (< (car a) (car b)) (< (cadr a) (cadr b)))))))
+  (setq groups nil acc nil)
+  (foreach rec sorted
+    (if (and acc (> (cadr rec) (+ gmax tol)))
+      (progn
+        (setq groups (cons (mapcar 'cadddr (vl-sort acc
+          (function (lambda (a b) (< (car a) (car b)))))) groups))
+        (setq acc nil)))
+    (setq gmax (if acc (max gmax (caddr rec)) (caddr rec)))
+    (setq acc (cons rec acc)))
+  (if acc
+    (setq groups (cons (mapcar 'cadddr (vl-sort acc
+      (function (lambda (a b) (< (car a) (car b)))))) groups)))
+  (reverse groups)
+)
+
+;; tb-low-paths connects open chains with the same per-contact CCW rule.
+;; Disjoint X/Y bands never interact, so avoid global pair/graph scans across
+;; separate cross-sections. Within each band retain the original input order.
+(defun tb-low-paths (items tol / col row path out)
+  (foreach col (tb-low-bands items tol 0)
+    (foreach row (tb-low-bands col tol 1)
+      (foreach path (tb-low-one row tol) (setq out (cons path out)))))
+  (reverse out)
+)
+
+;; ponytail: pairwise splitting stays inside overlapping XY bands; use a spatial
+;; index only if a single dense cross-section itself becomes too large.
+(defun tb-low-one (items tol / raw it e p q s o u pt params lab segs p0 p1
                            reps got ia ib edges used live seed comp walk path ids forked out)
   (setq raw nil)
   (foreach it items
@@ -1420,12 +1458,24 @@
   )
 )
 
+;; Temporary native timing: no host mutation; MILLISECS may wrap signed 32-bit.
+(defun h566-perf (label tick / now elapsed)
+  (setq now (getvar "MILLISECS"))
+  (if (numberp now)
+    (progn
+      (setq elapsed (if (numberp tick) (- (* 1.0 now) (* 1.0 tick))))
+      (if (and elapsed (< elapsed 0.0)) (setq elapsed (+ elapsed 4294967296.0)))
+      (princ (strcat "\n[H566 time] " label
+        (if elapsed (strcat ": " (rtos (/ elapsed 1000.0) 2 3) "s") "")))))
+  now
+)
+
 (defun c:DANHCAP ( / olderr osmd cmdch picked work
                      p1 p2 flt ss i e ed lay all-lst
                      txtlay cens keep w1 w2
                      uopen fuzz cnt-closed
                      cnt-skip skip-typ cnt-join
-                     items pts path seen paths bad)
+                     items pts path seen paths bad perf)
 
   ;; install the handler before any prompt, and never bind the symbol T
   (setq olderr *error*)
@@ -1481,6 +1531,7 @@
       (if (and p1 (not p2))
         (princ "\nChưa chọn góc thứ hai. đánh cấp dừng.")
         (progn
+          (setq perf (h566-perf "bat-dau-danhcap" nil))
           (setq flt (list (cons 0 "LINE,ARC,SPLINE,LWPOLYLINE,POLYLINE")
                           (cons 8 (bc-lay-str work))))
           (if p1
@@ -1504,6 +1555,7 @@
             )
           )
 
+          (setq perf (h566-perf "quet-net-theo-layer" perf))
           ;; A GUI operation draws only from the captured zone and registered
           ;; station circles with a positive radius; source calibration is not needed.
           (if (and *GUI-FROM* p1 p2)
@@ -1517,6 +1569,7 @@
                           (list (max (car w1) (car w2)) (max (cadr w1) (cadr w2))))
                     txtlay)
                   nil))
+              (setq perf (h566-perf "doc-tam-da-dang-ky" perf))
               (if (null cens)
                 (progn
                   (setq all-lst nil)
@@ -1535,6 +1588,7 @@
               )
             )
           )
+          (setq perf (h566-perf "loc-vong-tron-va-COM-box" perf))
 
           (if (null all-lst)
             (princ "\nVùng chọn không có nét nối. đánh cấp dừng.")
@@ -1574,7 +1628,9 @@
                   )
                 )
               )
+              (setq perf (h566-perf "doc-dinh-net" perf))
               (setq paths (vl-catch-all-apply 'tb-low-paths (list items fuzz)))
+              (setq perf (h566-perf "noi-net" perf))
               (if (vl-catch-all-error-p paths)
                 (progn
                   (princ (strcat "\nđánh cấp lỗi nối: " (vl-catch-all-error-message paths)))
@@ -1611,6 +1667,7 @@
               (setvar "CMDECHO" cmdch)
               (setq *error* olderr)
 
+              (h566-perf "tao-net-luu-cai-dat-Undo" perf)
               (princ (strcat "\nđánh cấp đã vẽ " (itoa cnt-join)
                              " nét mới từ " (itoa (length items))
                              " nét thẳng, không xóa nét cũ, để lại "
@@ -3056,12 +3113,6 @@
   hit
 )
 
-;; cp-reg-fld reads one fixed payload field by its position.
-(defun cp-reg-fld (app i / pair)
-  (setq pair (nth i app))
-  (if pair (cdr pair))
-)
-
 ;; cp-reg-pt-p is a finite XY point from XDATA.
 (defun cp-reg-pt-p (p)
   (and (listp p) (numberp (car p)) (numberp (cadr p)))
@@ -3071,6 +3122,44 @@
 (defun cp-reg-xy (p)
   (list (car p) (cadr p))
 )
+
+;; GetXData returns SafeArrays, sometimes wrapped in Variants; points are arrays.
+(defun cp-reg-com-val (v)
+  (cond
+    ((= (type v) 'VARIANT) (cp-reg-com-val (vlax-variant-value v)))
+    ((= (type v) 'SAFEARRAY) (vlax-safearray->list v))
+    (T v)))
+
+;; Read only owned-marker metadata, not source geometry. Nil means the caller
+;; must fall back to entget; a successful no-app read still returns type/layer.
+(defun cp-reg-com-ed (en / obj codes vals etyp layer app bad)
+  (setq obj (vlax-ename->vla-object en))
+  (vla-GetXData obj "H566REG" 'codes 'vals)
+  (setq codes (cp-reg-com-val codes) vals (cp-reg-com-val vals)
+        etyp (vla-get-ObjectName obj)
+        etyp (cond ((= etyp "AcDbText") "TEXT")
+                   ;; SOLID shares AcDbTrace metadata; ssget excludes TRACE.
+                   ((or (= etyp "AcDbSolid") (= etyp "AcDbTrace")) "SOLID")
+                   ((= etyp "AcDbLine") "LINE"))
+        layer (vla-get-Layer obj))
+  (if (and etyp (= (type layer) 'STR) (listp codes) (listp vals)
+           (= (length codes) (length vals))
+           (or (null codes)
+               (and (= (car codes) 1001)
+                    (= (cp-reg-com-val (car vals)) "H566REG"))))
+    (progn
+      (if codes
+        (progn
+          (setq app (list "H566REG") codes (cdr codes) vals (cdr vals))
+          (while codes
+            (if (numberp (car codes))
+              (setq app (cons (cons (car codes) (cp-reg-com-val (car vals))) app))
+              (setq bad T))
+            (setq codes (cdr codes) vals (cdr vals)))
+          (setq app (reverse app))))
+      (if (not bad)
+        (append (list (cons 0 etyp) (cons 8 layer))
+                (if app (list (list -3 app))))))))
 
 ;; Record accessors. A record is:
 ;; (top-dot minx miny maxx maxy top bot axis olay tlay stag sguide ident
@@ -3088,53 +3177,80 @@
 (defun cp-reg-gl (r) (nth 16 r))
 
 ;; cp-reg-marks decodes every V2 marker in the drawing. Legacy TK-only copies
-;; carry no schema version and are not eligible.
-(defun cp-reg-marks (/ ss i en ed app role stag sguide olay tlay ident top bot axis out layer etyp)
+;; carry no schema version and are not eligible. Select by type/layer only;
+;; Read only H566REG; wildcard retrieval did not improve native runtime.
+;; Only H566_LYTRINH or H566_ plus the stored original layer can pass validation.
+;; ssget "X" still includes off/frozen marker layers and out-of-zone duplicates.
+(defun cp-reg-marks (/ ss n i en ed app role stag sguide olay tlay ident top bot axis out layer etyp perf names raw row fallback)
+  (setq perf (h566-perf "bat-dau-doc-marker [GetXData]" nil))
   (setq ss (ssget "X" (list (cons 0 "TEXT,SOLID,LINE")
-                            (list -3 (list "H566REG")))))
-  (setq i 0)
+                            (cons 8 "H566_*"))))
+  (setq n (if ss (sslength ss) 0))
+  (setq perf (h566-perf (strcat "chon-marker-theo-layer ("
+                       (itoa n) ")") perf))
+  ;; Enumerate once; an incomplete bulk result must not omit a duplicate role.
   (if ss
-    (while (< i (sslength ss))
-      (setq en (ssname ss i))
-      (setq ed (entget en '("H566REG")))
-      (setq app (cp-reg-app-of ed))
-      (if (and app (= (cp-reg-fld app 1) "V2"))
+    (progn
+      (setq row (vl-catch-all-apply 'ssnamex (list ss)))
+      (if (and (not (vl-catch-all-error-p row)) (listp row))
+        (foreach ed row
+          (if (and (listp ed) (= (type (cadr ed)) 'ENAME))
+            (setq names (cons (cadr ed) names)))))
+      (if (/= (length names) n)
         (progn
-          (setq role (cp-reg-fld app 2)
-                stag (cp-reg-fld app 3)
-                sguide (cp-reg-fld app 4)
-                olay (cp-reg-fld app 5)
-                tlay (cp-reg-fld app 6)
-                ident (cp-reg-fld app 7)
-                top (cp-reg-fld app 8)
-                bot (cp-reg-fld app 9)
-                axis (cp-reg-fld app 10))
-          (setq layer (if (and (= (type olay) 'STR) (/= olay ""))
-                        (if (= (strcase (substr olay 1 5)) "H566_")
-                          olay (strcat "H566_" olay))))
-          (setq etyp (cdr (assoc 0 ed)))
-          (if (and (member role (list "TOP" "BOTTOM" "TAG" "GUIDE"))
-                   (= etyp (cond ((= role "TAG") "TEXT")
-                                 ((= role "GUIDE") "LINE") (T "SOLID")))
-                   (= (type stag) 'STR) (/= stag "")
-                   (= (type sguide) 'STR) (/= sguide "")
-                   (= (type tlay) 'STR) (= (type ident) 'STR)
-                   layer
-                   ;; Old V2 markers remain readable until re-registration.
-                   (or (equal (strcase (cdr (assoc 8 ed))) (strcase layer))
-                       (and (/= role "GUIDE")
-                            (= (strcase (cdr (assoc 8 ed))) "H566_LYTRINH")))
-                   (cp-reg-pt-p top) (cp-reg-pt-p bot)
-                   (> (- (cadr top) (cadr bot)) 1e-8) (numberp axis))
-            (setq out (cons (list (strcat stag "|" sguide) role en
-                                  stag sguide olay tlay ident top bot axis)
-                            out))
-          )
+          (princ "\n[H566 time] ssnamex-fallback")
+          (setq names nil i 0)
+          (while (< i n)
+            (setq names (cons (ssname ss i) names) i (1+ i)))))))
+  (setq perf (h566-perf "lay-ten-marker" perf))
+  ;; Keep native reads separate from pure decoding; this is not a drawing cache.
+  ;; Never drop a candidate on COM failure: it may be a duplicate/counterpart.
+  (setq fallback 0)
+  (foreach en (reverse names)
+    (setq ed (vl-catch-all-apply 'cp-reg-com-ed (list en)))
+    (if (or (vl-catch-all-error-p ed) (null ed))
+      (setq ed (entget en '("H566REG")) fallback (1+ fallback)))
+    (setq raw (cons (cons en ed) raw)))
+  (setq perf (h566-perf (strcat "lay-XDATA-tho [GetXData; fallback="
+                               (itoa fallback) "]") perf))
+  (foreach row (reverse raw)
+    (setq en (car row) ed (cdr row) app (cp-reg-app-of ed))
+    (if (and app (= (cdr (nth 1 app)) "V2"))
+      (progn
+        (setq role (cdr (nth 2 app))
+              stag (cdr (nth 3 app))
+              sguide (cdr (nth 4 app))
+              olay (cdr (nth 5 app))
+              tlay (cdr (nth 6 app))
+              ident (cdr (nth 7 app))
+              top (cdr (nth 8 app))
+              bot (cdr (nth 9 app))
+              axis (cdr (nth 10 app)))
+        (setq layer (if (and (= (type olay) 'STR) (/= olay ""))
+                      (if (= (strcase (substr olay 1 5)) "H566_")
+                        olay (strcat "H566_" olay))))
+        (setq etyp (cdr (assoc 0 ed)))
+        (if (and (member role (list "TOP" "BOTTOM" "TAG" "GUIDE"))
+                 (= etyp (cond ((= role "TAG") "TEXT")
+                               ((= role "GUIDE") "LINE") (T "SOLID")))
+                 (= (type stag) 'STR) (/= stag "")
+                 (= (type sguide) 'STR) (/= sguide "")
+                 (= (type tlay) 'STR) (= (type ident) 'STR)
+                 layer
+                 ;; Old V2 markers remain readable until re-registration.
+                 (or (equal (strcase (cdr (assoc 8 ed))) (strcase layer))
+                     (and (/= role "GUIDE")
+                          (= (strcase (cdr (assoc 8 ed))) "H566_LYTRINH")))
+                 (cp-reg-pt-p top) (cp-reg-pt-p bot)
+                 (> (- (cadr top) (cadr bot)) 1e-8) (numberp axis))
+          (setq out (cons (list (strcat stag "|" sguide) role en
+                                stag sguide olay tlay ident top bot axis)
+                          out))
         )
       )
-      (setq i (1+ i))
     )
   )
+  (h566-perf (strcat "giai-ma-XDATA-marker (" (itoa (length out)) ")") perf)
   (reverse out)
 )
 
@@ -4319,16 +4435,19 @@
 ;; confirmed zoom is refused. Guard native view/selection calls, restore the
 ;; saved view even after an unconfirmed zoom, and restore object snap mode.
 ;; Zoom Previous is a fallback only after a confirmed zoom, never a failed one.
-(defun gui-capture (p1 p2 / w1 w2 box osmd snap zok back zone)
+(defun gui-capture (p1 p2 / w1 w2 box osmd snap zok back zone perf)
+  (setq perf (h566-perf "bat-dau-quet-vung" nil))
   (setq osmd (getvar "OSMODE"))
   (setq w1 (trans p1 1 0) w2 (trans p2 1 0))
   (setq box (list (min (car w1) (car w2)) (min (cadr w1) (cadr w2))
                   (max (car w1) (car w2)) (max (cadr w1) (cadr w2))))
   (setq snap (vl-catch-all-apply 'cp-view-get nil))
   (setq zok (vl-catch-all-apply 'cp-zoom-box (list box)))
+  (setq perf (h566-perf "ZOOM-Window" perf))
   (if (and (not (vl-catch-all-error-p zok)) zok)
     (setq zone (vl-catch-all-apply 'ssget (list "C" p1 p2)))
   )
+  (setq perf (h566-perf "quet-vung-Crossing" perf))
   (if (and snap (not (vl-catch-all-error-p snap)))
     (setq back (vl-catch-all-apply 'cp-view-put (list snap)))
   )
@@ -4339,6 +4458,7 @@
   (if (and (numberp osmd) (/= (getvar "OSMODE") osmd))
     (setvar "OSMODE" osmd)
   )
+  (h566-perf "ZOOM-tra-view" perf)
   (if (or (vl-catch-all-error-p zone)
           (vl-catch-all-error-p back) (null back)) nil zone)
 )
@@ -6213,11 +6333,8 @@
 ;; The role is the horizontal gap from the object to its station TK X.
 
 ;; cp-k98-in-circles is T when the source box meets any station circle.
-(defun cp-k98-in-circles (it cens rad / hit c)
-  (foreach c cens
-    (if (cpg-disk it c rad) (setq hit T))
-  )
-  hit
+(defun cp-k98-in-circles (it cens rad)
+  (vl-some (function (lambda (c) (cpg-disk it c rad))) cens)
 )
 
 ;; cp-k98-only-in-circles keeps only records that meet an eligible station
@@ -6821,18 +6938,24 @@
 ;; TK-only copies carry no schema version and are ignored. The source Dóng TK
 ;; layer is never read, so it may be layed off. A registration is admitted when
 ;; either endpoint lies in the captured zone: the counterpart is recovered from
-;; the drawing, which never widens source selection.
-(defun cp-reg-recs (/ marks seen key grp m role top bot tag gl n bad
+;; the drawing, which never widens source selection. Decode only the supplied
+;; marker index; even an empty index must not trigger another database scan.
+(defun cp-reg-recs (marks / sorted pos first key grp m role top bot tag gl n bad
                       stag sguide olay tlay ident axis en
                       x0 y0 x1 y1 out)
-  (setq marks (cp-reg-marks) seen nil out nil)
+  ;; Sort once by key and input index. The unique index keeps duplicate roles
+  ;; from being dropped by vl-sort; those must still invalidate their key.
+  (setq sorted nil pos 0 out nil)
   (foreach m marks
-    (if (not (member (car m) seen))
-      (progn
-        (setq key (car m) seen (cons key seen) grp nil)
-        (foreach n marks
-          (if (= (car n) key) (setq grp (cons n grp)))
-        )
+    (setq sorted (cons (list pos m) sorted) pos (1+ pos)))
+  (setq sorted (vl-sort sorted (function (lambda (a b)
+    (if (= (car (cadr a)) (car (cadr b)))
+      (< (car a) (car b))
+      (< (car (cadr a)) (car (cadr b))))))))
+  (while sorted
+    (setq key (car (cadr (car sorted))) first (car (car sorted)) grp nil)
+    (while (and sorted (= (car (cadr (car sorted))) key))
+      (setq grp (cons (cadr (car sorted)) grp) sorted (cdr sorted)))
         (setq top nil bot nil tag nil gl nil bad nil)
         ;; cp-reg-marks already refused a role whose entity type is wrong, so
         ;; one entity read per marker here would only repeat that check.
@@ -6871,12 +6994,12 @@
                           x1 (max axis (car (nth 8 top)) (car (nth 9 top)))
                           y0 (min (cadr (nth 8 top)) (cadr (nth 9 top)))
                           y1 (max (cadr (nth 8 top)) (cadr (nth 9 top))))
-                    (setq out (cons (list en x0 y0 x1 y1
+                    (setq out (cons (cons first (list en x0 y0 x1 y1
                                           (nth 8 top) (nth 9 top) axis
                                           olay tlay stag sguide ident
                                           (if tag (caddr tag))
                                           (caddr top) (caddr bot)
-                                          (if gl (caddr gl)))
+                                          (if gl (caddr gl))))
                                     out))
                   )
                 )
@@ -6884,10 +7007,9 @@
             )
           )
         )
-      )
-    )
   )
-  (reverse out)
+  ;; Consumers keep the first-seen registration order, not lexical key order.
+  (mapcar 'cdr (vl-sort out (function (lambda (a b) (< (car a) (car b))))))
 )
 
 ;; cp-reg-dongs projects validated persisted registrations into consumer rows:
@@ -6899,21 +7021,29 @@
 ;; stay two identities instead of an ambiguous duplicate. box nil means the
 ;; whole drawing; tlay filters by registered station-layer identity, never by
 ;; the current layer state, and nil tlay refuses rather than widening.
-(defun cp-reg-dongs (box tlay / out rec c)
+(defun cp-reg-dongs (box tlay / out rec c marks recs perf)
   (if tlay
-    (foreach rec (cp-reg-recs)
-      (setq c (cp-reg-xy (cp-reg-top rec)))
-      (if (and (or (eq tlay T)
-                   (member (strcase (cp-reg-tlay rec))
-                           (mapcar 'strcase tlay)))
-               (or (null box)
-                   (cp-reg-pt-in c
-                                 (car (car box)) (cadr (car box))
-                                 (car (cadr box)) (cadr (cadr box)))))
-        (setq out (cons (list c rec (handent (cp-reg-stag rec))
-                              (cp-reg-axis rec))
-                        out))
+    (progn
+      (setq marks (cp-reg-marks))
+      (setq perf (h566-perf "bat-dau-ghep-cap" nil))
+      (setq recs (cp-reg-recs marks))
+      (setq perf (h566-perf (strcat "ghep-cap-va-zone ("
+                           (itoa (length recs)) ")") perf))
+      (foreach rec recs
+        (setq c (cp-reg-xy (cp-reg-top rec)))
+        (if (and (or (eq tlay T)
+                     (member (strcase (cp-reg-tlay rec))
+                             (mapcar 'strcase tlay)))
+                 (or (null box)
+                     (cp-reg-pt-in c
+                                   (car (car box)) (cadr (car box))
+                                   (car (cadr box)) (cadr (cadr box)))))
+          (setq out (cons (list c rec (handent (cp-reg-stag rec))
+                                (cp-reg-axis rec))
+                          out))
+        )
       )
+      (h566-perf "chieu-tam-da-dang-ky" perf)
     )
   )
   (reverse out)
@@ -7009,11 +7139,12 @@
       (princ "\nChưa chọn vùng. Vẽ dóng TK dừng.") )
     ( T
       (if (not *GUI-FROM*) (setq zone (ssget "C" p1 p2)))
-      (setq recs (cp-reg-recs))
       ;; A lone dot or tag is not a pair; diagnose instead of pairing by
       ;; proximity. Only complete V2 keys become lines. One decoded scan serves
       ;; both this diagnostic and every key's previous guide lookup below.
-      (setq keys nil marks (cp-reg-marks))
+      (setq marks (cp-reg-marks))
+      (setq recs (cp-reg-recs marks))
+      (setq keys nil)
       (foreach m marks
         (if (and (cp-reg-in-zone (caddr m) zone)
                  (not (member (car m) keys)))
