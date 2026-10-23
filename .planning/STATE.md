@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: context exhaustion at 78% (2026-10-23)
-last_updated: "2026-10-23T16:48:29.368Z"
+last_updated: "2026-10-23T17:08:22.066Z"
 last_activity: 2026-10-22
 last_activity_desc: "H566: tâm vòng tròn tại mút trên dóng TK. Đăng ký giữ ở Lý trình, chỉ tạo hai chấm vàng và nhãn H566 nhỏ; Vẽ dóng TK mới ở Vẽ hình nối cặp chấm trên H566_<layer gốc>. Đã sửa kiểu trả về entmake/entlast, dọn ghi dở, chặn layer khóa và giữ riêng axis X khi xuất KL. Parent chạy lại cả 3 checker PASS, diff --check sạch; file CLI có sẵn không đổi. Không đọc DWG/AutoCAD, chưa native UAT, chưa commit/push. Quick 261022-o7o."
-state_head: c0e46f4d065803e11378fd505bbee2e61682d5f0
+state_head: a276d1ec2c2be36115a4b10aec093b902afd2724
 progress:
   total_phases: 6
   completed_phases: 6
@@ -556,6 +556,7 @@ None yet.
 | debug h566-drawing-still-slow | H566: tái dùng một lượt đọc marker, lọc H566_*; bật lại tâm/bán kính và bỏ bypass chẩn đoán (T cũ vô hiệu). Ghép marker sort/group một lần; nối nét tách nhóm XY không thể chạm nhau, giữ thuật toán CCW cũ; dừng kiểm tra khi trúng vòng tròn. Offline 32 mặt cắt: so khóa 3072→380, dò tách/giao 12096→192, lượt cạnh 14336→448, kiểm tra vòng tròn 1024→528; không phải hệ số tăng tốc AutoCAD. Regression 8/16/32/64, đối chiếu hình học/marker, ba checker + diff --check PASS. Native [ssnamex]: tên 0.015s, entget/XDATA 20.547s, giải mã 0.016s, tổng đọc tâm 20.704s (bao gồm 20.547s, không cộng thành 40s). Đổi bulk reader sang GetXData + ObjectName/Layer, normal path không entget kể cả header; giữ ssnamex và fallback đủ tên. Variant/SafeArray/XYZ, no-app và metadata AcDbTrace được xử lý; lỗi API/envelope/conversion/metadata fallback từng marker về entget H566REG, không lọt trùng/đối tác. Test RED 12 entget, GREEN 0 entget + 12 GetXData, record/order bất biến, 10 nhánh lỗi và duplicate ngoài vùng; ba checker, BOM/CRLF, CLI hash, diff --check PASS. Người dùng thử native và xác nhận đã nhanh: GetXData fallback=0, 814 candidate/813 marker, lấy thô 0.063s, tổng đọc tâm 0.219s (trước 20.547s/20.704s), nối nét 0.109s. Xác nhận hiệu năng cho mẫu này; chưa xác nhận riêng geometry/Undo/nhiều lý trình. Commit all theo /gsd-fast, không push, agent không truy cập host. | 2026-10-23 | this commit | [h566-drawing-still-slow](./debug/h566-drawing-still-slow.md) |
 | 76 | Commit all: tăng tốc H566 bằng GetXData, giữ tâm/bán kính và fallback an toàn. Ba checker offline PASS; người dùng xác nhận đọc tâm 20.704s xuống 0.219s, fallback=0; UAT geometry/Undo/nhiều lý trình còn chờ. Không push. | 2026-10-23 | b185ac8 | — |
 | debug h566-registration-slow | Đăng ký H566: kiểm tra XDATA chấm mới bằng GetXData, fallback entget an toàn; cache giải mã vật cản chỉ trong một lần đặt nhãn, dừng ở cạnh giao đầu tiên. RED polyline bị chắn 32 lượt giải mã/4128 phép giao; GREEN 1/32, vẫn thử và xóa đủ 32 nhãn, giữ từ chối Diachat TN. Test curved/fill/lỗi đọc, cache đổi hình/Esc và regression cũ PASS. Thêm log hiệu chuẩn, ghép lý trình–dóng–Text TK, hộp vật cản, marker, tạo chấm/nhãn, Undo và tổng; không nới sai số hay bỏ vật cản. Ba checker + diff --check, BOM/CRLF và CLI hash PASS; native_uat pending, chưa host/stage/commit. | 2026-10-24 | uncommitted | [h566-registration-slow](./debug/h566-registration-slow.md) |
+| 78 | Commit all: tối ưu Đăng ký H566 bằng GetXData cho chấm mới, cache vật cản trong mỗi lượt đặt nhãn và dừng kiểm tra cạnh khi đã giao; thêm log thời gian. Ba checker offline và diff --check PASS; hiệu năng Đăng ký native còn chờ xác nhận. Không push. | 2026-10-24 | a276d1e | — |
 
 ## Deferred Items
 
