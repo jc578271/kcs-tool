@@ -844,6 +844,7 @@ def drawing_host(drawing, store=None):
                 "*gui-zone*",
                 "*st-ev*",
                 "*reg-obs*",
+                "*reg-geom*",
                 "*reg-batch*",
                 "*reg-marks*",
                 "*h566-gui-loaded*",
@@ -891,6 +892,9 @@ def drawing_host(drawing, store=None):
         # scope keeps it between rows, so run it in place rather than in the
         # evaluator's per-call environment copy.
         "cp-reg-one",
+        # The per-tag geometry cache has native dynamic scope and unwinds on error.
+        "cp-reg-tag-put",
+        "cp-reg-obst-p",
         "lt-gui-seed",
         "gui-request",
         "gui-page",
@@ -1393,9 +1397,120 @@ def case_marker_candidate_scan():
         assert d.ents == before and not out.created and not out.edmods
 
 
+def case_registration_reads():
+    """New dots avoid named-app entget; every read failure still verifies safely."""
+    args = ["H566_lytrinh", [100.0, 100.0, 0.0], 0.02,
+            "A", "B", "DONG", "LYTRINH", "Km121+380.00",
+            [100.0, 100.0, 0.0], [100.0, 0.0, 0.0], 100.0, "TOP"]
+    for mode in (None, "wrapped", "error", "wrong-app", "missing-app"):
+        site = Drawing()
+        h, e, out = drawing_host(site)
+        base_read, base_make = e["entget"], e["entmake"]
+        reads = []
+        out.xdata_modes["new1"] = mode
+
+        def read(en, *apps):
+            reads.append((en, apps))
+            return base_read(en, *apps)
+
+        def make(pairs):
+            if mode == "missing-app":
+                pairs = [p for p in pairs if p[0] != -3]
+            return base_make(pairs)
+
+        e.update({"entget": read, "entmake": make})
+        got = ev.invoke("cp-reg-dot", args, e, h)
+        assert bool(got) == (mode != "missing-app"), (mode, got)
+        assert len(reads) == int(mode in ("error", "wrong-app")), (mode, reads)
+        assert all(apps == (["H566REG"],) for _, apps in reads), reads
+        assert out.com_reads[0] == ("GetXData", Ename("new1")), out.com_reads
+        assert bool(out.created) == bool(got), (mode, out.created)
+
+
+def case_registration_clearance_reads():
+    """All 32 placements remain exact; overlapping geometry is decoded once."""
+    for kind in ("straight", "curved", "filled", "decode-error"):
+        site = Drawing()
+        typ = "HATCH" if kind == "filled" else "LWPOLYLINE"
+        site.add("obstacle", typ, "Diachat TN", (100.0, 100.0, 500.0, 500.0))
+        points = [[100.0, 100.0], [200.0, 200.0]] + [
+            [300.0 + i, 400.0 + i % 2] for i in range(128)]
+        site.ents["obstacle"]["pairs"].extend((10, p) for p in points)
+        if kind == "curved":
+            site.ents["obstacle"]["pairs"].insert(4, (42, 0.5))
+        before = copy.deepcopy(site.ents["obstacle"])
+        h, e, out = drawing_host(site)
+        h["clearance-tb-segs"] = h.pop("tb-segs")
+        h["clearance-seg-box"] = h.pop("cp-reg-seg-box-hit")
+        counts = {"decode": 0, "intersection": 0, "text": 0}
+        fail_geometry = [kind == "decode-error"]
+        normal_make = e["entmake"]
+
+        def segments(en):
+            counts["decode"] += 1
+            if fail_geometry[0]:
+                raise RuntimeError("synthetic geometry read failure")
+            return ev.invoke("clearance-tb-segs", [en], e, h)
+
+        def intersect(*args):
+            counts["intersection"] += 1
+            return ev.invoke("clearance-seg-box", list(args), e, h)
+
+        def make(pairs):
+            counts["text"] += 1
+            return normal_make(pairs)
+
+        e.update({"tb-segs": segments, "cp-reg-seg-box-hit": intersect,
+                  "entmake": make})
+        obs = [[Ename("obstacle"), 100.0, 100.0, 500.0, 500.0]]
+        args = ["H566_lytrinh", [100.0, 100.0, 0.0], 1.0, obs,
+                "A", "B", "DONG", "LYTRINH", "Km121+380.00",
+                [100.0, 0.0, 0.0], 100.0, "Km121+380.00"]
+        assert ev.invoke("cp-reg-tag-put", args, e, h) is None
+        assert counts["text"] == 32, counts
+        assert counts["decode"] == int(kind != "filled"), counts
+        assert counts["intersection"] == (32 if kind == "straight" else 0), counts
+        assert any("32 vị trí" in str(n) and "Diachat TN" in str(n) for n in out.notes)
+        assert not out.created and site.ents["obstacle"] == before
+        assert e.get("*reg-geom*") is None, "clearance cache escaped its tag call"
+        # Same entity, different geometry: another call must not reuse stale edges.
+        site.ents["obstacle"]["typ"] = "LWPOLYLINE"
+        site.ents["obstacle"]["pairs"] = [
+            (0, "LWPOLYLINE"), (5, "C1"), (8, "Diachat TN"), (70, 0),
+            (10, [100.0, 100.0]), (10, [100.0, 500.0]), (10, [500.0, 500.0])]
+        counts.update(decode=0, intersection=0, text=0)
+        fail_geometry[0] = False
+        assert ev.invoke("cp-reg-tag-put", args, e, h)
+        assert counts == {"decode": 1, "intersection": 2, "text": 1}, counts
+        assert e.get("*reg-geom*") is None
+        # An error after one blocked attempt must unwind a populated cache too.
+        site.ents["obstacle"] = copy.deepcopy(before)
+        base_box = e["vl-catch-all-apply"]
+        attempts = [0]
+
+        def cancel(fn, args=None):
+            if fn == "bc-ent-box":
+                attempts[0] += 1
+                if attempts[0] == 2:
+                    assert len(e["*reg-geom*"]) > 1, "no obstacle was cached"
+                    raise RuntimeError("synthetic Escape")
+            return base_box(fn, args)
+
+        e["vl-catch-all-apply"] = cancel
+        try:
+            ev.invoke("cp-reg-tag-put", args, e, h)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("the injected Escape did not propagate")
+        assert e.get("*reg-geom*") is None, "clearance cache survived Escape"
+
+
 def main():
     case_source_visibility()
     case_marker_candidate_scan()
+    case_registration_reads()
+    case_registration_clearance_reads()
     # PLD references open straight-chain endpoints, not the dong bounding box.
     refs = Drawing()
     refs.add("poly", "LWPOLYLINE", "DONG", (80.0, 0.0, 1000.0, 200.0), closed=False)
@@ -3875,6 +3990,7 @@ def main():
     for name, caches in {
         "c:GIUAK98": {"*REG-OBS*", "*REG-BATCH*", "*REG-MARKS*"},
         "cp-st-dongs": {"*ST-EV*"},
+        "cp-reg-tag-put": {"*REG-GEOM*"},
     }.items():
         params = [str(param).upper() for param in ev.read_form(body(name))[2]]
         assert caches <= set(params[params.index("/") + 1:]), name
@@ -5202,7 +5318,7 @@ def main():
         host_env["cp-cmd"] = native_cmd(host_out, site, [])
         host_out.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0,
                               "CMDECHO": 1, "TRIMEXTENDMODE": 0,
-                              "CECOLOR": "BYLAYER"})
+                              "CECOLOR": "BYLAYER", "MILLISECS": 1000})
         host_env.update({
             "*gui-from*": True,
             "*gui-win*": [[50.0, -50.0], [100.0 + count * 1000.0, 200.0]],
@@ -5218,6 +5334,11 @@ def main():
             without_defun(body("c:GIUAK98"), "*error*"))
         run_body("c:giuak98", host_env, host_helpers)
         assert len(host_out.created) == 3 * count, (len(host_out.created), host_out.notes)
+        for label in ("bat-dau-dang-ky [doc-it-lap]", "doc-mau-va-hieu-chuan",
+                      "ghep-ly-trinh-dong-TextTK",
+                      "mo-Undo-va-doc-hop-vat-can", "doc-marker-cu",
+                      "tao-cham-va-dat-nhan", "dong-Undo-va-tra-cai-dat", "tong-dang-ky"):
+            assert any(label in str(note) for note in host_out.notes), (label, host_out.notes)
         return ops
 
     def registered_ops(site):

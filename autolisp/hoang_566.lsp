@@ -3357,7 +3357,7 @@
 ;; stroke crossing the box does. Text, filled areas, arcs, blocks and any
 ;; geometry that is not a straight chain keep the whole box as conservative
 ;; evidence. Size or mere containment never waives an unsupported object.
-(defun cp-reg-obst-p (it box pad / x0 y0 x1 y1 ent ed typ segs hit a)
+(defun cp-reg-obst-p (it box pad / x0 y0 x1 y1 ent ed typ segs rec)
   (setq x0 (- (nth 1 box) pad) y0 (- (nth 2 box) pad)
         x1 (+ (nth 3 box) pad) y1 (+ (nth 4 box) pad))
   (if (not (and (listp it) (>= (length it) 5)
@@ -3365,28 +3365,29 @@
                 (<= (nth 2 it) y1) (>= (nth 4 it) y0)))
     nil
     (progn
-      (setq ent (car it))
-      (setq ed (if (= (type ent) 'ENAME) (entget ent) nil))
-      (setq typ (if ed (cdr (assoc 0 ed)) ""))
-      (setq segs (if (member typ (list "LINE" "LWPOLYLINE" "POLYLINE"))
-                     (vl-catch-all-apply 'tb-segs (list ent))
-                     nil))
+      (setq ent (car it) rec (if *REG-GEOM* (assoc ent *REG-GEOM*)))
+      (if (null rec)
+        (progn
+          (setq ed (if (= (type ent) 'ENAME) (entget ent) nil))
+          (setq typ (if ed (cdr (assoc 0 ed)) ""))
+          (setq segs (if (member typ (list "LINE" "LWPOLYLINE" "POLYLINE"))
+                         (vl-catch-all-apply 'tb-segs (list ent))))
+          ;; Decode an overlapping obstacle only once per tag-placement call.
+          ;; Empty/unsupported/failed geometry remains a conservative blocker.
+          (if (and segs (not (vl-catch-all-error-p segs)) (cdr segs)
+                   (/= typ "LINE") (tb-closed-p ent))
+            (setq segs (append segs (list (list (cadr (car (reverse segs)))
+                                               (car (car segs)))))))
+          (setq rec (list ent segs))
+          (if *REG-GEOM* (setq *REG-GEOM* (cons rec *REG-GEOM*)))
+        )
+      )
+      (setq segs (cadr rec))
       (if (or (null segs) (vl-catch-all-error-p segs))
         T
-        (progn
-          (setq hit nil)
-          (foreach a segs
-            (if (cp-reg-seg-box-hit (car a) (cadr a) x0 y0 x1 y1)
-              (setq hit T))
-          )
-          ;; A closed straight outline includes its closing edge.
-          (if (and (not hit) (cdr segs) (/= typ "LINE") (tb-closed-p ent))
-            (if (cp-reg-seg-box-hit (cadr (car (reverse segs)))
-                                    (car (car segs)) x0 y0 x1 y1)
-              (setq hit T))
-          )
-          hit
-        )
+        ;; One crossing is enough, even on a long geological polyline.
+        (vl-some (function (lambda (a)
+          (cp-reg-seg-box-hit (car a) (cadr a) x0 y0 x1 y1))) segs)
       )
     )
   )
@@ -3403,7 +3404,7 @@
 
 ;; cp-reg-dot draws one yellow SOLID dot centred on an original endpoint.
 (defun cp-reg-dot (layer pt half stag sguide olay tlay ident top bot axis role
-                  / x y en)
+                  / x y en xd)
   (setq x (car pt) y (cadr pt))
   (if (entmake (append
         (list (cons 0 "SOLID") (cons 8 layer) (cons 62 2)
@@ -3414,8 +3415,11 @@
         (cp-reg-xdata role stag sguide olay tlay ident top bot axis)))
     (progn
       (setq en (entlast))
-      ;; A dot whose V2 payload cannot be read back has no durable identity.
-      (if (cp-reg-app-of (entget en '("H566REG")))
+      ;; Keep durable read-back verification, without the slow normal entget path.
+      (setq xd (vl-catch-all-apply 'cp-reg-com-ed (list en)))
+      (if (or (vl-catch-all-error-p xd) (null xd))
+        (setq xd (entget en '("H566REG"))))
+      (if (cp-reg-app-of xd)
         en
         (progn (entdel en) nil))
     )
@@ -3428,8 +3432,9 @@
 ;; tried. At most 32 steps; no tag rather than an overlapping one. A refusal
 ;; names the failed branch and, when blocked, the first blocker.
 (defun cp-reg-tag-put (layer top tagh obs stag sguide olay tlay ident bot axis txt
-                       / k x y en box ok blk first bad)
-  (setq k 0 ok nil bad 0)
+                       / k x y en box ok blk first bad *REG-GEOM*)
+  ;; The sentinel enables lazy reads only here; dynamic scope clears on Esc too.
+  (setq k 0 ok nil bad 0 *REG-GEOM* (list (list T)))
   (while (and (< k 32) (not ok))
     (setq x (+ (car top) (* (1+ k) tagh))
           y (+ (cadr top) (* (1+ k) tagh)))
@@ -3669,9 +3674,10 @@
 (defun c:GIUAK98 ( / olderr osmd cmdch uopen ent ed etyp lay badch wc ltab f70
                      p1 p2 flt ss i e sg pts ends cnt-ns cnt-skip
                      cnt-off cnt-draw done en ustate tent ted ttyp tlay txs dx
-                     off rows keep row srows w1 w2 ob
+                     off rows keep row srows w1 w2 ob perf started
                      *REG-OBS* *REG-BATCH* *REG-MARKS*)
 
+  (setq perf (h566-perf "bat-dau-dang-ky [doc-it-lap]" nil) started perf)
   (setq olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
   (defun *error* (msg)
@@ -3777,6 +3783,7 @@
       (if (and p1 (not p2))
         (princ "\nChưa chọn góc thứ hai. dóng TK dừng.")
         (progn
+          (setq perf (h566-perf "doc-mau-va-hieu-chuan" perf))
           (setq srows '() cnt-skip 0 cnt-ns 0 cnt-off 0)
           (if *GUI-FROM*
             ;; GUI: resolve only the guides this zone owns. No radius is read;
@@ -3843,6 +3850,8 @@
         )
       )
       )
+          (setq perf (h566-perf (strcat "ghep-ly-trinh-dong-TextTK ("
+                                       (itoa (length srows)) ")") perf))
           (if (null srows)
                 (progn
                   (princ (strcat "\ndóng TK đọc " (itoa (if ss (sslength ss) 0))
@@ -3881,13 +3890,16 @@
                           )
                         )
                       )
+                      (setq perf (h566-perf "mo-Undo-va-doc-hop-vat-can" perf))
                       (setq *REG-MARKS* (cp-reg-marks) *REG-BATCH* T)
+                      (setq perf (h566-perf "doc-marker-cu" perf))
                       (foreach row srows
                         (if (cp-reg-one (cadr row) (caddr row))
                           (setq cnt-draw (1+ cnt-draw))
                           (setq done nil)
                         )
                       )
+                      (setq perf (h566-perf "tao-cham-va-dat-nhan" perf))
                       (setq *REG-OBS* nil *REG-BATCH* nil *REG-MARKS* nil)
                       (setq ustate (cp-undo-close uopen (> cnt-draw 0) nil))
                       (setq uopen (car ustate))
@@ -3900,6 +3912,8 @@
                   (setvar "OSMODE" osmd)
                   (setvar "CMDECHO" cmdch)
                   (setq *error* olderr)
+                  (h566-perf "dong-Undo-va-tra-cai-dat" perf)
+                  (h566-perf "tong-dang-ky" started)
                   (princ (strcat "\ndóng TK đã đăng ký " (itoa cnt-draw)
                                  " mặt cắt: hai chấm vàng ở hai đầu gốc và một nhãn H566."
                                  ;; The skip counters are only updated by the
