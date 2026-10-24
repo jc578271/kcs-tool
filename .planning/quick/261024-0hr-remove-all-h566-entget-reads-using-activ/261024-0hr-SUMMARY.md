@@ -3,7 +3,7 @@ quick_id: 261024-0hr
 status: complete
 completed: 2026-10-24
 baseline: 0cb3acd
-commit: uncommitted
+commit: 1dc3b9c
 verification: offline_pass
 native_uat: pending
 mode: inline_no_agents_no_commit
@@ -43,8 +43,8 @@ Integrity: LSP has one UTF-8 BOM, 8845 CRLF and zero bare LF; unchanged DCL has 
 
 ## Boundaries and remaining acceptance
 
-No AutoCAD, DWG, GUI, host COM/MCP, external AI CLI or peer/agent was accessed. No staging, commit, push, reset, checkout or stash. No dependencies added. A one-time ignored `scratch/` migration script was used during implementation; it is non-idempotent and does not represent the final corrected source, so must not be rerun.
+No AutoCAD, DWG, GUI, host COM/MCP, external AI CLI or peer/agent was accessed. No push, reset, checkout or stash. No dependencies added. A one-time ignored `scratch/` migration script was used during implementation; it is non-idempotent and does not represent the final corrected source, so must not be rerun.
 
-GSD plan/execution stayed inline under the existing no-agent boundary. Commit steps were skipped. The STATE task entry records `uncommitted` rather than the baseline HEAD, which does not contain these changes.
+GSD plan/execution stayed inline under the existing no-agent boundary. Implementation initially skipped staging/commit and recorded the task as `uncommitted`. After the user explicitly requested `commit all` on 2026-10-24, all seven changed files were committed on v1.4 as `1dc3b9c` (`refactor(autolisp): replace all entget reads with ActiveX`). All four offline checkers were rerun and passed before committing. The GSD fast state entry records this execution commit; no push was performed.
 
 Manual acceptance remains pending: APPLOAD the final LSP on a disposable work copy, verify registration, registered-circle drawing, CPDG/K98/quantity results, styles, clearance, current space, failure cleanup and actual Undo restoration; record native timings. Earlier GetXData-only timing confirmation does not verify this broader migration. All host checkpoints remain manual.

@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: context exhaustion at 76% (2026-10-24)
-last_updated: "2026-10-23T17:32:22.783Z"
+last_updated: "2026-10-24T12:54:40.817Z"
 last_activity: 2026-10-24
-last_activity_desc: "Quick 261024-0hr: bỏ toàn bộ entget khỏi autolisp, dùng GetXData cho H566REG và ActiveX cho hình học/chữ/metadata; setter chỉ sửa đầu ra, lỗi đọc marker hủy lượt quét. Bốn checker offline PASS, diff --check/BOM/CRLF/hash CLI PASS. Chưa AutoCAD/DWG/native UAT; chưa stage/commit/push."
-state_head: 0cb3acd992c31b31db8313fd3b3a21336ca36e65
+last_activity_desc: "Commit all theo yêu cầu: 1dc3b9c bỏ toàn bộ entget khỏi autolisp, dùng GetXData cho H566REG và ActiveX cho hình học/chữ/metadata, gồm checker và hồ sơ GSD. Bốn checker offline PASS; native UAT còn chờ. Không truy cập AutoCAD/DWG, không push."
+state_head: 1dc3b9c32d5f5b1c26a92b2e3c3f9e8fb5a93928
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-24 - Quick 261024-0hr: removed all production entget reads; H566REG uses GetXData and geometry/text/metadata use ActiveX. Output edits use setters; marker read failures abort the scan. Four offline checkers and whitespace/encoding/protected-CLI checks PASS. No host/DWG access or staging/commit/push; native geometry, performance and Undo UAT pending. See .planning/quick/261024-0hr-remove-all-h566-entget-reads-using-activ/261024-0hr-SUMMARY.md.
+Last activity: 2026-10-24 - User requested commit all: 1dc3b9c commits all seven H566 ActiveX/GetXData migration files. Four offline checkers rerun PASS before commit. No host/DWG access or push; native geometry, performance and Undo UAT pending. See .planning/quick/261024-0hr-remove-all-h566-entget-reads-using-activ/261024-0hr-SUMMARY.md.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -558,6 +558,7 @@ None yet.
 | debug h566-registration-slow | Đăng ký H566: kiểm tra XDATA chấm mới bằng GetXData, fallback entget an toàn; cache giải mã vật cản chỉ trong một lần đặt nhãn, dừng ở cạnh giao đầu tiên. RED polyline bị chắn 32 lượt giải mã/4128 phép giao; GREEN 1/32, vẫn thử và xóa đủ 32 nhãn, giữ từ chối Diachat TN. Test curved/fill/lỗi đọc, cache đổi hình/Esc và regression cũ PASS. Thêm log hiệu chuẩn, ghép lý trình–dóng–Text TK, hộp vật cản, marker, tạo chấm/nhãn, Undo và tổng; không nới sai số hay bỏ vật cản. Ba checker + diff --check, BOM/CRLF và CLI hash PASS; native_uat pending, chưa host/stage/commit. | 2026-10-24 | uncommitted | [h566-registration-slow](./debug/h566-registration-slow.md) |
 | 78 | Commit all: tối ưu Đăng ký H566 bằng GetXData cho chấm mới, cache vật cản trong mỗi lượt đặt nhãn và dừng kiểm tra cạnh khi đã giao; thêm log thời gian. Ba checker offline và diff --check PASS; hiệu năng Đăng ký native còn chờ xác nhận. Không push. | 2026-10-24 | a276d1e | — |
 | 261024-0hr | H566: bỏ toàn bộ entget, H566REG qua GetXData; hình học/chữ/metadata qua ActiveX, sửa bản sao bằng setter, lỗi đọc marker hủy toàn bộ lượt. Bốn checker offline và diff --check/BOM/CRLF/hash CLI PASS; chưa AutoCAD/DWG/native UAT, chưa stage/commit/push. | 2026-10-24 | uncommitted | [261024-0hr-remove-all-h566-entget-reads-using-activ](./quick/261024-0hr-remove-all-h566-entget-reads-using-activ/) |
+| 80 | Commit all: H566 bỏ toàn bộ entget, dùng GetXData và ActiveX; bốn checker offline PASS, native UAT còn chờ. Không push. | 2026-10-24 | 1dc3b9c | — |
 
 ## Deferred Items
 
