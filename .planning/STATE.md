@@ -6,11 +6,11 @@ current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
-stopped_at: context exhaustion at 78% (2026-10-23)
-last_updated: "2026-10-23T17:08:22.066Z"
-last_activity: 2026-10-22
-last_activity_desc: "H566: tâm vòng tròn tại mút trên dóng TK. Đăng ký giữ ở Lý trình, chỉ tạo hai chấm vàng và nhãn H566 nhỏ; Vẽ dóng TK mới ở Vẽ hình nối cặp chấm trên H566_<layer gốc>. Đã sửa kiểu trả về entmake/entlast, dọn ghi dở, chặn layer khóa và giữ riêng axis X khi xuất KL. Parent chạy lại cả 3 checker PASS, diff --check sạch; file CLI có sẵn không đổi. Không đọc DWG/AutoCAD, chưa native UAT, chưa commit/push. Quick 261022-o7o."
-state_head: a276d1ec2c2be36115a4b10aec093b902afd2724
+stopped_at: context exhaustion at 76% (2026-10-24)
+last_updated: "2026-10-23T17:32:22.783Z"
+last_activity: 2026-10-24
+last_activity_desc: "Quick 261024-0hr: bỏ toàn bộ entget khỏi autolisp, dùng GetXData cho H566REG và ActiveX cho hình học/chữ/metadata; setter chỉ sửa đầu ra, lỗi đọc marker hủy lượt quét. Bốn checker offline PASS, diff --check/BOM/CRLF/hash CLI PASS. Chưa AutoCAD/DWG/native UAT; chưa stage/commit/push."
+state_head: 0cb3acd992c31b31db8313fd3b3a21336ca36e65
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-22 - H566 Register zero-markers fix: secondary labels cannot split bands without calibrated X/TK evidence; straight frame interiors no longer block H566 tags, while real strokes/text/filled objects still do. Added per-branch refusal diagnostics, corrected closed-edge and boundary-contact checks; parent reran KL, CPDG boundary and low-line checkers PASS plus clean diff --check. Existing CLI change preserved. See .planning/debug/h566-register-zero-markers.md. No host/DWG access or commit; native UAT pending.
+Last activity: 2026-10-24 - Quick 261024-0hr: removed all production entget reads; H566REG uses GetXData and geometry/text/metadata use ActiveX. Output edits use setters; marker read failures abort the scan. Four offline checkers and whitespace/encoding/protected-CLI checks PASS. No host/DWG access or staging/commit/push; native geometry, performance and Undo UAT pending. See .planning/quick/261024-0hr-remove-all-h566-entget-reads-using-activ/261024-0hr-SUMMARY.md.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -557,6 +557,7 @@ None yet.
 | 76 | Commit all: tăng tốc H566 bằng GetXData, giữ tâm/bán kính và fallback an toàn. Ba checker offline PASS; người dùng xác nhận đọc tâm 20.704s xuống 0.219s, fallback=0; UAT geometry/Undo/nhiều lý trình còn chờ. Không push. | 2026-10-23 | b185ac8 | — |
 | debug h566-registration-slow | Đăng ký H566: kiểm tra XDATA chấm mới bằng GetXData, fallback entget an toàn; cache giải mã vật cản chỉ trong một lần đặt nhãn, dừng ở cạnh giao đầu tiên. RED polyline bị chắn 32 lượt giải mã/4128 phép giao; GREEN 1/32, vẫn thử và xóa đủ 32 nhãn, giữ từ chối Diachat TN. Test curved/fill/lỗi đọc, cache đổi hình/Esc và regression cũ PASS. Thêm log hiệu chuẩn, ghép lý trình–dóng–Text TK, hộp vật cản, marker, tạo chấm/nhãn, Undo và tổng; không nới sai số hay bỏ vật cản. Ba checker + diff --check, BOM/CRLF và CLI hash PASS; native_uat pending, chưa host/stage/commit. | 2026-10-24 | uncommitted | [h566-registration-slow](./debug/h566-registration-slow.md) |
 | 78 | Commit all: tối ưu Đăng ký H566 bằng GetXData cho chấm mới, cache vật cản trong mỗi lượt đặt nhãn và dừng kiểm tra cạnh khi đã giao; thêm log thời gian. Ba checker offline và diff --check PASS; hiệu năng Đăng ký native còn chờ xác nhận. Không push. | 2026-10-24 | a276d1e | — |
+| 261024-0hr | H566: bỏ toàn bộ entget, H566REG qua GetXData; hình học/chữ/metadata qua ActiveX, sửa bản sao bằng setter, lỗi đọc marker hủy toàn bộ lượt. Bốn checker offline và diff --check/BOM/CRLF/hash CLI PASS; chưa AutoCAD/DWG/native UAT, chưa stage/commit/push. | 2026-10-24 | uncommitted | [261024-0hr-remove-all-h566-entget-reads-using-activ](./quick/261024-0hr-remove-all-h566-entget-reads-using-activ/) |
 
 ## Deferred Items
 
@@ -571,6 +572,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-10-23T16:48:28.735Z
-Stopped at: context exhaustion at 78% (2026-10-23)
+Last session: 2026-10-23T17:32:22.164Z
+Stopped at: context exhaustion at 76% (2026-10-24)
 Resume file: None

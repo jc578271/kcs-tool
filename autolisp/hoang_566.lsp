@@ -1,4 +1,139 @@
 ﻿(vl-load-com)
+
+;; Read only requested fields. These pairs are algorithm inputs, never a full
+;; entity definition to pass to entmod. All entity edits use native setters.
+;; Callers hold main entities. On conversion failure only, distinguish a
+;; deleted remembered sample from a live object that must not be skipped.
+(defun h566-live-p (en / obj ss)
+  (if en
+    (progn
+      (setq obj (vl-catch-all-apply 'vlax-ename->vla-object (list en)))
+      (if (vl-catch-all-error-p obj)
+        (progn
+          (setq ss (ssget "X"))
+          (if (and ss (ssmemb en ss))
+            (h566-stop "không đọc được đối tượng còn tồn tại; không bỏ qua nguồn.")))
+        (and obj (not (vlax-erased-p obj)))))))
+
+(defun h566-stop (msg)
+  (princ (strcat "\nH566 dừng an toàn: " msg))
+  (exit))
+
+(defun h566-kind (obj / name hit)
+  (setq name (vla-get-ObjectName obj))
+  (setq hit (assoc name
+    (list (cons "AcDbLine" "LINE") (cons "AcDbPolyline" "LWPOLYLINE")
+          (cons "AcDb2dPolyline" "POLYLINE") (cons "AcDb3dPolyline" "POLYLINE")
+          (cons "AcDbPolygonMesh" "POLYLINE") (cons "AcDbPolyFaceMesh" "POLYLINE")
+          (cons "AcDbText" "TEXT") (cons "AcDbMText" "MTEXT")
+          (cons "AcDbBlockReference" "INSERT") (cons "AcDbMInsertBlock" "INSERT")
+          (cons "AcDbArc" "ARC") (cons "AcDbCircle" "CIRCLE")
+          (cons "AcDbSpline" "SPLINE") (cons "AcDbEllipse" "ELLIPSE")
+          (cons "AcDbSolid" "SOLID") (cons "AcDbTrace" "TRACE")
+          (cons "AcDbHatch" "HATCH"))))
+  (if hit (cdr hit) name))
+
+(defun h566-rgb (obj / col rgb)
+  (setq col (vla-get-TrueColor obj))
+  (if (= (vla-get-ColorMethod col) 194)
+    (setq rgb (+ (* 65536 (vla-get-Red col)) (* 256 (vla-get-Green col))
+                 (vla-get-Blue col))))
+  (vlax-release-object col)
+  rgb)
+
+;; ConstantWidth legitimately fails for nonuniform widths. GetWidth confirms
+;; that case; an unrelated failure on a uniform-width curve must still stop.
+(defun h566-width (obj / value coords i sw ew first varied)
+  (setq value (vl-catch-all-apply 'vla-get-ConstantWidth (list obj)))
+  (if (vl-catch-all-error-p value)
+    (progn
+      (setq coords (cp-reg-com-val (vla-get-Coordinates obj)) i 0)
+      (while coords
+        (vla-GetWidth obj i 'sw 'ew)
+        (if (null first) (setq first sw))
+        (if (or (/= sw first) (/= ew first)) (setq varied T))
+        (setq coords (cddr coords) i (1+ i)))
+      (if (not varied) (h566-stop "không đọc được bề rộng polyline.")))
+    value))
+
+(defun h566-read (en codes / obj out code val xd)
+  (if (h566-live-p en)
+    (progn
+      (setq obj (vlax-ename->vla-object en))
+      (if (not (vlax-erased-p obj))
+        (progn
+          (foreach code codes
+            (setq val
+              (cond
+                ((= code 0) (h566-kind obj))
+                ((= code 1) (vla-get-TextString obj))
+                ((= code 5) (vla-get-Handle obj))
+                ((= code 6) (vla-get-Linetype obj))
+                ((= code 8) (vla-get-Layer obj))
+                ((= code 10) (cp-reg-com-val (vla-get-StartPoint obj)))
+                ((= code 11) (cp-reg-com-val (vla-get-EndPoint obj)))
+                ((= code 38)
+                  (if (= (h566-kind obj) "LWPOLYLINE") (vla-get-Elevation obj)))
+                ((= code 40) (vla-get-Height obj))
+                ((= code 43)
+                  (if (= (h566-kind obj) "LWPOLYLINE") (h566-width obj)))
+                ((= code 48) (vla-get-LinetypeScale obj))
+                ((= code 60) (if (= (vla-get-Visible obj) :vlax-false) 1 0))
+                ((= code 62) (vla-get-Color obj))
+                ((= code 210)
+                  (if (member (vla-get-ObjectName obj) '("AcDbPolyline" "AcDb2dPolyline"))
+                    (cp-reg-com-val (vla-get-Normal obj))))
+                ((= code 370) (vla-get-Lineweight obj))
+                ((= code 420) (h566-rgb obj))
+                ((= code -3)
+                  (setq xd (cp-reg-com-data obj))
+                  (if (null xd) (h566-stop "không đọc được H566REG của nguồn."))
+                  (if (cadr xd) (list (cadr xd))))
+                (T (h566-stop "mã trường đọc không được hỗ trợ."))))
+            (if val (setq out (cons (cons code val) out))))
+          (reverse out))))))
+
+;; LW vertices are XY OCS; heavy 2D vertices are XYZ-shaped OCS (Z ignored).
+;; Fitted polylines expose control points, so never treat them as straight edges.
+(defun h566-polyverts (en / obj name coords stride i p bul out)
+  (setq obj (vlax-ename->vla-object en) name (vla-get-ObjectName obj))
+  (if (and (member name '("AcDbPolyline" "AcDb2dPolyline" "AcDb3dPolyline"))
+           (or (= name "AcDbPolyline") (= (vla-get-Type obj) 0)))
+    (progn
+      (setq coords (cp-reg-com-val (vla-get-Coordinates obj))
+            stride (if (= name "AcDbPolyline") 2 3) i 0)
+      (if (/= (* (/ (length coords) stride) stride) (length coords))
+        (h566-stop "mảng tọa độ polyline không đầy đủ."))
+      (while coords
+        (setq p (if (= stride 2) (list (car coords) (cadr coords))
+                  (list (car coords) (cadr coords)
+                        (if (= name "AcDb3dPolyline") (caddr coords) 0.0)))
+              bul (if (= name "AcDb3dPolyline") 0.0 (vla-GetBulge obj i))
+              out (cons (list p bul) out)
+              coords (if (= stride 2) (cddr coords) (cdddr coords)) i (1+ i)))
+      (reverse out))))
+
+;; Main entities only: a native pickset excludes VERTEX/SEQEND/ATTRIB. The
+;; exact entnext tail bounds membership, including outputs in another layout.
+;; ponytail: one native main-entity set per tail query; no per-entity COM scan.
+(defun h566-tail (from / en names main out)
+  (if (h566-live-p from)
+    (progn
+      (setq en (entnext from))
+      (while en (setq names (cons en names) en (entnext en)))
+      (if names
+        (progn
+          (setq main (ssget "X"))
+          (if (null main) (h566-stop "không đọc được tập entity chính sau bo."))
+          (foreach en names
+            (if (and main (ssmemb en main)) (setq out (cons en out))))))))
+  out)
+
+(defun h566-retag (en layer / obj)
+  (setq obj (vlax-ename->vla-object en))
+  (vla-put-Layer obj layer)
+  (vla-put-Color obj 7))
+
 ;; ---------------------------------------------------------------------------
 ;; c:DANHCAP walks the picked lines and draws the lower path where they split.
 ;; Pick order does not matter. At a fork it sweeps counterclockwise from the
@@ -35,24 +170,13 @@
 ;; tb-closed-p is T when the entity is a closed polyline or a closed spline.
 ;; Those are counted and left alone: a single-point break on a closed curve is
 ;; not a clean split, so the pieces could not be tracked afterwards.
-(defun tb-closed-p (ent / ed typ f70)
-  (setq ed (entget ent))
-  (setq typ (cdr (assoc 0 ed)))
-  (setq f70 (cdr (assoc 70 ed)))
-  (if f70
-    (cond
-      ((= typ "LWPOLYLINE") (= 1 (logand 1 f70)))
-      ((= typ "POLYLINE")
-        (or (= 1 (logand 1 f70))
-            (/= 0 (logand 8 f70))
-            (/= 0 (logand 16 f70))
-            (/= 0 (logand 64 f70))))
-      ((= typ "SPLINE") (= 1 (logand 1 f70)))
-      (T nil)
-    )
-    nil
-  )
-)
+(defun tb-closed-p (ent / obj name)
+  (setq obj (vlax-ename->vla-object ent) name (vla-get-ObjectName obj))
+  (cond
+    ((member name '("AcDb3dPolyline" "AcDbPolygonMesh" "AcDbPolyFaceMesh")) T)
+    ((member name '("AcDbPolyline" "AcDb2dPolyline" "AcDbSpline"))
+      (= (vla-get-Closed obj) :vlax-true))
+    (T nil)))
 
 ;; tb-near-p is T when pt sits within fuzz of any curve named in blist.
 (defun tb-near-p (pt blist fuzz / hit bp)
@@ -167,7 +291,7 @@
 ;; tb-line-split cuts a LINE at interior points. No BREAK command.
 ;; Returns the new enames and deletes the source, or nil if nothing was cut.
 (defun tb-line-split (ent pairs / ed p0 z chain q a b made fail nseg)
-  (setq ed (entget ent))
+  (setq ed (h566-read ent '(8 10 11 6 62 420 370 48)))
   (setq p0 (cdr (assoc 10 ed)))
   (setq z (if (and (caddr p0) (numberp (caddr p0))) (caddr p0) 0.0))
   (setq pairs (vl-sort pairs (function (lambda (a b) (< (car a) (car b))))))
@@ -208,35 +332,12 @@
 )
 
 ;; tb-lwverts reads straight-polyline vertices as point plus bulge.
-(defun tb-lwverts (ent / ed vs v)
-  (setq ed (entget ent) vs '())
-  (foreach pair ed
-    (cond
-      ((= (car pair) 10)
-        (setq vs (cons (list (cdr pair) 0.0) vs)))
-      ((and (= (car pair) 42) vs)
-        (setq v (car vs))
-        (setq vs (cons (list (car v) (cdr pair)) (cdr vs))))
-    )
-  )
-  (reverse vs)
-)
+(defun tb-lwverts (ent)
+  (h566-polyverts ent))
 
 ;; tb-heavyverts reads a 2d POLYLINE vertex chain. SEQEND stops the walk.
-(defun tb-heavyverts (ent / e ed pts bul)
-  (setq e (entnext ent) pts '())
-  (while (and e (setq ed (entget e)) (/= "SEQEND" (cdr (assoc 0 ed))))
-    (if (= "VERTEX" (cdr (assoc 0 ed)))
-      (progn
-        (setq bul (cdr (assoc 42 ed)))
-        (if (null bul) (setq bul 0.0))
-        (setq pts (cons (list (cdr (assoc 10 ed)) bul) pts))
-      )
-    )
-    (setq e (entnext e))
-  )
-  (reverse pts)
-)
+(defun tb-heavyverts (ent)
+  (h566-polyverts ent))
 
 ;; tb-poly-data builds a straight LWPOLYLINE from pts. cls makes it closed.
 ;; The new polyline is on H566_ plus the source layer. No command changes the current layer.
@@ -258,7 +359,7 @@
 ;; tb-poly-split cuts a straight LWPOLYLINE or 2d POLYLINE at param pairs.
 ;; Bulged or extruded curves are refused. No BREAK command.
 (defun tb-poly-split (ent pairs / ed ex elev verts bad i chain par pt item cur acc hit made pts)
-  (setq ed (entget ent))
+  (setq ed (h566-read ent '(0 8 210 38 6 62 420 370 43)))
   (setq ex (cdr (assoc 210 ed)))
   (if (and ex (or (> (abs (car ex)) 1e-6)
                   (> (abs (cadr ex)) 1e-6)
@@ -330,7 +431,7 @@
 
 ;; tb-split dispatches a straight cut. Returns new enames, or nil.
 (defun tb-split (ent pairs / typ)
-  (setq typ (cdr (assoc 0 (entget ent))))
+  (setq typ (cdr (assoc 0 (h566-read ent '(0)))))
   (cond
     ((= typ "LINE") (tb-line-split ent pairs))
     ((or (= typ "LWPOLYLINE") (= typ "POLYLINE")) (tb-poly-split ent pairs))
@@ -387,10 +488,10 @@
 
 ;; tb-chain-of returns the two free ends and the path length, or nil.
 (defun tb-chain-of (ent / typ ed verts bad prev v p0 p1 L)
-  (setq typ (cdr (assoc 0 (entget ent))))
+  (setq typ (cdr (assoc 0 (h566-read ent '(0)))))
   (cond
     ((= typ "LINE")
-      (setq ed (entget ent))
+      (setq ed (h566-read ent '(10 11)))
       (setq p0 (tb-pt (cdr (assoc 10 ed)) 0.0))
       (setq p1 (tb-pt (cdr (assoc 11 ed)) 0.0))
       (setq L (distance p0 p1))
@@ -538,10 +639,10 @@
 ;; tb-segs returns straight edges of a LINE or a straight polyline.
 ;; A bulge or an arc returns nil so the caller leaves that entity alone.
 (defun tb-segs (ent / typ ed verts bad segs prev v)
-  (setq typ (cdr (assoc 0 (entget ent))))
+  (setq typ (cdr (assoc 0 (h566-read ent '(0)))))
   (cond
     ((= typ "LINE")
-      (setq ed (entget ent))
+      (setq ed (h566-read ent '(10 11)))
       (list (list (tb-pt (cdr (assoc 10 ed)) 0.0) (tb-pt (cdr (assoc 11 ed)) 0.0))))
     ((or (= typ "LWPOLYLINE") (= typ "POLYLINE"))
       (setq verts (if (= typ "POLYLINE") (tb-heavyverts ent) (tb-lwverts ent)))
@@ -605,7 +706,7 @@
       (cond
         ((= ncut 0) 0)
         (T
-          (setq made '() fail nil ed (entget ent))
+          (setq made '() fail nil ed (h566-read ent '(8 6 62 420 370 48)))
           (foreach seg todo
             (if (entmake (tb-line-data ed (car seg) (cadr seg)))
               (setq made (cons (entlast) made))
@@ -654,13 +755,14 @@
 
 ;; tb-open-pts is the vertices of an open straight line or polyline, or nil.
 (defun tb-open-pts (ent / ed typ verts bad pts p0)
-  (setq ed (entget ent))
+  (setq ed (h566-read ent '(0)))
   (if (or (null ed) (tb-closed-p ent))
     nil
     (progn
       (setq typ (cdr (assoc 0 ed)))
       (cond
         ((= typ "LINE")
+          (setq ed (h566-read ent '(10 11)))
           (setq pts (list (tb-pt (cdr (assoc 10 ed)) 0.0)
                           (tb-pt (cdr (assoc 11 ed)) 0.0)))
           (if (> (distance (car pts) (cadr pts)) 1e-8) pts nil))
@@ -766,7 +868,7 @@
 
 ;; tb-lay is the live layer, or the remembered one when the pick was deleted.
 (defun tb-lay (ent lab / ed lay)
-  (setq ed (if (and ent (= (type ent) 'ENAME)) (entget ent) nil))
+  (setq ed (if (and ent (= (type ent) 'ENAME)) (h566-read ent '(8)) nil))
   (setq lay (if ed (cdr (assoc 8 ed)) nil))
   (if (or (null lay) (= lay "")) (setq lay (gui-lay-get lab)))
   (if (or (null lay) (= lay "")) nil lay)
@@ -774,7 +876,7 @@
 
 ;; tb-blocked-p is T when the layer is locked, frozen, or missing.
 (defun tb-blocked-p (ent / ed lay rec f)
-  (setq ed (entget ent))
+  (setq ed (h566-read ent '(8)))
   (setq lay (if ed (cdr (assoc 8 ed)) nil))
   (setq rec (if lay (tblsearch "LAYER" lay) nil))
   (if (null rec)
@@ -792,7 +894,7 @@
   (setq hit nil)
   (setq lays (if (and lay (listp lay)) lay (list lay)))
   (foreach e ents
-    (if (and (null hit) (setq ed (entget e)))
+    (if (and (null hit) (setq ed (h566-read e '(8 6 62 420 370 48 38 43))))
       (progn
         (setq name (cdr (assoc 8 ed)))
         (foreach one lays
@@ -825,7 +927,7 @@
         (if (and ed (entmake (tb-poly-data ed (cadr ch) nil)))
           (progn
             (foreach e (car ch)
-              (if (entget e) (entdel e))
+              (if (h566-live-p e) (entdel e))
             )
             (setq n (1+ n))
           )
@@ -969,7 +1071,7 @@
 (defun tb-pick-lays (msg / sel ed lay got)
   (setq got nil)
   (while (setq sel (tb-pick msg))
-    (setq ed (entget (car sel)))
+    (setq ed (h566-read (car sel) '(0 8)))
     (setq lay (if ed (cdr (assoc 8 ed)) nil))
     (cond
       ( (and ed (= (cdr (assoc 0 ed)) "INSERT"))
@@ -1545,7 +1647,7 @@
               (setq e (ssname ss i))
               (if (and (gui-zone-has e) (cp-source-visible-p e))
                 (progn
-                  (setq lay (cdr (assoc 8 (entget e))))
+                  (setq lay (cdr (assoc 8 (h566-read e '(0 8)))))
                   (if (bc-lay-has lay work)
                     (setq all-lst (cons e all-lst))
                   )
@@ -1605,7 +1707,7 @@
               (setq cnt-closed 0 cnt-skip 0 skip-typ nil cnt-join 0)
               (setq items nil seen nil)
               (foreach e all-lst
-                (if (and (= (type e) 'ENAME) (entget e) (not (member e seen)))
+                (if (and (= (type e) 'ENAME) (h566-live-p e) (not (member e seen)))
                   (progn
                     (setq seen (cons e seen))
                     (cond
@@ -1620,7 +1722,7 @@
                           (progn
                             (setq cnt-skip (1+ cnt-skip))
                             (if (null skip-typ)
-                              (setq skip-typ (cdr (assoc 0 (entget e))))
+                              (setq skip-typ (cdr (assoc 0 (h566-read e '(0 8)))))
                             )
                           )
                         ))
@@ -1646,7 +1748,7 @@
               (foreach path paths
                 (setq ed (tb-prefer-ed (cadr path) picked))
                 (if (null ed)
-                  (setq ed (entget (car (cadr path))))
+                  (setq ed (h566-read (car (cadr path)) '(8 38)))
                 )
                 (if (tb-red-poly ed (car path) (tb-lay-col (car picked)))
                   (setq cnt-join (1+ cnt-join))
@@ -1789,7 +1891,7 @@
 ;; kb-src-segs is one source entity's straight segments with its own layer.
 ;; No segment from another entity is joined in: one source object is one bottom.
 (defun kb-src-segs (it / ed lay out s)
-  (setq ed (entget (car it)))
+  (setq ed (h566-read (car it) '(8)))
   (setq lay (if ed (cdr (assoc 8 ed)) nil))
   (setq out nil)
   (foreach s (if (cp-source-visible-p (car it)) (tb-segs (car it)))
@@ -2373,51 +2475,25 @@
 ;; A missing or already-erased marker means there is no tail at all: a bare
 ;; (entnext) starts at the drawing's first entity, so an unanchored walk would
 ;; count and retag every pre-existing entity. Never walk from a nil or dead one.
-(defun bc-tail-first (from / e typ)
-  (setq e (if (and from (entget from)) (entnext from) nil))
-  (while (and e (member (setq typ (cdr (assoc 0 (entget e)))) '("VERTEX" "SEQEND" "ATTRIB")))
-    (setq e (entnext e))
-  )
-  e
-)
+(defun bc-tail-first (from)
+  (car (h566-tail from)))
 
 ;; bc-count counts every entity created after ent. It never edits or deletes geometry.
-(defun bc-count (ent / n e)
-  (setq n 0)
-  (setq e (bc-tail-first ent))
-  (while e
-    (setq n (1+ n))
-    (setq e (entnext e))
-  )
-  n
-)
+(defun bc-count (ent)
+  (length (h566-tail ent)))
 
 ;; bc-pts repeats the first vertex so a fence follows a closed polyline.
-(defun bc-pts (e / d p pts)
-  (setq d (entget e) pts nil)
-  (foreach p d
-    (if (= (car p) 10)
-      (setq pts (cons (list (cadr p) (caddr p)) pts))
-    )
-  )
-  (if (> (length pts) 1)
-    (progn
-      (setq pts (reverse pts))
-      (append pts (list (car pts)))
-    )
-    nil
-  )
-)
+(defun bc-pts (e / pts)
+  (if (= (cdr (assoc 0 (h566-read e '(0)))) "LWPOLYLINE")
+    (setq pts (mapcar '(lambda (v) (list (car (car v)) (cadr (car v))))
+                     (tb-lwverts e))))
+  (if (cdr pts) (append pts (list (car pts)))))
 
 ;; bc-hit-lays is the layers of objects touching the new boundary.
 ;; ponytail: a small box at each vertex. A line that misses every vertex is ignored.
 (defun bc-hit-lays (from / e lays news ss i en lay pts p tol it)
   (setq lays nil news nil)
-  (setq e (bc-tail-first from))
-  (while e
-    (setq news (cons e news))
-    (setq e (entnext e))
-  )
+  (setq news (reverse (h566-tail from)))
   (foreach e news
     (setq pts (bc-pts e))
     (setq it (vl-catch-all-apply 'bc-ent-box (list e)))
@@ -2438,7 +2514,7 @@
             (setq i 0)
             (while (< i (sslength ss))
               (setq en (ssname ss i))
-              (setq lay (cdr (assoc 8 (entget en))))
+              (setq lay (cdr (assoc 8 (h566-read en '(8)))))
               (if (and lay (cp-source-visible-p en)
                        (not (member en news)) (not (bc-lay-has lay lays)))
                 (setq lays (cons lay lays))
@@ -2465,7 +2541,7 @@
   (if ss
     (while (< i (sslength ss))
       (setq e (ssname ss i))
-      ;; The captured GUI zone is authoritative before any entget/box work.
+      ;; The captured GUI zone is authoritative before any metadata/box work.
       (if (and (gui-zone-has e) (cp-source-visible-p e))
         (progn
           (setq it (vl-catch-all-apply 'bc-ent-box (list e)))
@@ -2517,8 +2593,8 @@
 
 ;; bc-loop-box is the tight box of a new boundary that contains the picked point.
 (defun bc-loop-box (from pt / e it box best area a)
-  (setq e (bc-tail-first from) best nil area nil)
-  (while e
+  (setq best nil area nil)
+  (foreach e (h566-tail from)
     (setq it (vl-catch-all-apply 'bc-ent-box (list e)))
     (if (vl-catch-all-error-p it) (setq it nil))
     (if it
@@ -2534,28 +2610,16 @@
         )
       )
     )
-    (setq e (entnext e))
   )
   best
 )
 
 ;; bc-retag moves each new boundary onto layer H566_BO, color white (7).
-(defun bc-retag (from / e ed lay rec)
-  (setq e (bc-tail-first from))
-  (while e
-    (setq ed (entget e))
-    (setq lay (if ed (cdr (assoc 8 ed)) nil))
-    (if lay
-      (progn
-        (setq ed (tb-drop (tb-drop (subst (cons 8 (tb-h566-lay "BO")) (assoc 8 ed) ed) 62) 420))
-        (entmod (append ed (list (cons 62 7))))
-      )
-    )
-    (setq e (entnext e))
-  )
+(defun bc-retag (from / e rec)
+  (foreach e (h566-tail from)
+    (h566-retag e (tb-h566-lay "BO")))
   (setq rec (tblsearch "LAYER" "H566_BO"))
-  (if rec (entmod (append (tb-drop (tb-drop rec 62) 420) (list (cons 62 7)))))
-)
+  (if rec (entmod (append (tb-drop (tb-drop rec 62) 420) (list (cons 62 7))))))
 
 ;; bc-bo runs one plain boundary at an interior point. bc-hang is set when it stays open.
 (defun bc-bo (pt / last)
@@ -2858,29 +2922,24 @@
 ;; Only newly created straight LWPOLYLINE copies reach this helper. Keep their
 ;; native identity/style, but bound the final geometry after EXTEND too: a
 ;; boundary box touching a circle does not bound its actual intersection.
-(defun kg-limit-copy (en band / ed pts cut data)
-  (setq ed (entget en))
+(defun kg-limit-copy (en band / obj pts cut coords i)
   (setq pts (mapcar '(lambda (p) (list (car p) (cadr p)))
                    (kg-chain (tb-segs en))))
-  ;; An open band side clips nothing on that side.
   (setq cut (kg-clip-y pts (if (car band) (car band) -1e12)
                             (if (cadr band) (cadr band) 1e12)))
   (if (and cut (cdr cut))
     (if (equal pts cut 1e-8)
       T
       (progn
-        (setq data (subst (cons 90 (length cut)) (assoc 90 ed) ed))
-        (setq data (tb-drop (tb-drop data 10) 42))
-        (if (entmod
-              (append data
-                (apply 'append
-                  (mapcar '(lambda (p)
-                    (list (cons 10 (list (car p) (cadr p))) (cons 42 0.0))) cut))))
-          T)
-      )
-    )
-  )
-)
+        (setq obj (vlax-ename->vla-object en)
+              coords (vlax-make-safearray vlax-vbDouble (cons 0 (1- (* 2 (length cut))))))
+        (vlax-safearray-fill coords (apply 'append cut))
+        (vla-put-Coordinates obj (vlax-make-variant coords))
+        (setq i 0)
+        (repeat (length cut)
+          (vla-SetBulge obj i 0.0)
+          (setq i (1+ i)))
+        T))))
 
 ;; kg-bnd-set is the Extend boundary set for one station: only zone curves that
 ;; already existed and whose box meets that station's row band, never this run's
@@ -3027,20 +3086,19 @@
 
 ;; kg-text-x is the alignment X. A long label must not move this point.
 ;; Justified TEXT uses group 11. Left TEXT and MTEXT use group 10.
-(defun kg-text-x (ent / ed typ h v p)
-  (setq ed (if (and (= (type ent) 'ENAME) (cp-source-visible-p ent)) (entget ent) nil))
-  (setq typ (if ed (cdr (assoc 0 ed)) ""))
-  (cond
-    ((= typ "MTEXT") (setq p (cdr (assoc 10 ed))))
-    ((= typ "TEXT")
-      (setq h (cdr (assoc 72 ed)) v (cdr (assoc 73 ed)))
-      (setq p (if (or (and (numberp h) (/= h 0)) (and (numberp v) (/= v 0)))
-                (cdr (assoc 11 ed))
-                (cdr (assoc 10 ed)))))
-    (T (setq p nil))
-  )
-  (if (and p (numberp (car p))) (car p) nil)
-)
+(defun kg-text-x (ent / obj name p)
+  (if (and (= (type ent) 'ENAME) (cp-source-visible-p ent))
+    (progn
+      (setq obj (vlax-ename->vla-object ent) name (vla-get-ObjectName obj))
+      (cond
+        ((= name "AcDbMText") (setq p (cp-reg-com-val (vla-get-InsertionPoint obj))))
+        ((= name "AcDbText")
+          ;; ActiveX gives WCS; preserve the TEXT OCS convention used here.
+          (setq p (trans (cp-reg-com-val
+                           (if (= (vla-get-Alignment obj) 0)
+                             (vla-get-InsertionPoint obj)
+                             (vla-get-TextAlignmentPoint obj))) 0 ent))))
+      (if (and p (numberp (car p))) (car p)))))
 
 ;; kg-text-xs is the alignment X of each station text on lay inside the window.
 ;; p1 nil means the whole drawing.
@@ -3097,7 +3155,7 @@
 )
 
 ;; cp-reg-app-of returns the H566REG xdata list of one entity, or nil. Native
-;; entget wraps the app list one level deeper than the entmake data does.
+;; The decoded reader wraps the app list one level deeper than the entmake data does.
 (defun cp-reg-app-of (ed / xd apps hit a)
   (setq xd (assoc -3 ed))
   (if (and xd (listp (cdr xd)))
@@ -3131,22 +3189,13 @@
     (T v)))
 
 ;; Read only owned-marker metadata, not source geometry. Nil means the caller
-;; must fall back to entget; a successful no-app read still returns type/layer.
-(defun cp-reg-com-ed (en / obj codes vals etyp layer app bad)
-  (setq obj (vlax-ename->vla-object en))
+;; must stop the operation; a successful no-app read still returns type/layer.
+(defun cp-reg-com-data (obj / codes vals app bad)
   (vla-GetXData obj "H566REG" 'codes 'vals)
-  (setq codes (cp-reg-com-val codes) vals (cp-reg-com-val vals)
-        etyp (vla-get-ObjectName obj)
-        etyp (cond ((= etyp "AcDbText") "TEXT")
-                   ;; SOLID shares AcDbTrace metadata; ssget excludes TRACE.
-                   ((or (= etyp "AcDbSolid") (= etyp "AcDbTrace")) "SOLID")
-                   ((= etyp "AcDbLine") "LINE"))
-        layer (vla-get-Layer obj))
-  (if (and etyp (= (type layer) 'STR) (listp codes) (listp vals)
-           (= (length codes) (length vals))
-           (or (null codes)
-               (and (= (car codes) 1001)
-                    (= (cp-reg-com-val (car vals)) "H566REG"))))
+  (setq codes (cp-reg-com-val codes) vals (cp-reg-com-val vals))
+  (if (and (listp codes) (listp vals) (= (length codes) (length vals))
+           (or (null codes) (and (= (car codes) 1001)
+                                (= (cp-reg-com-val (car vals)) "H566REG"))))
     (progn
       (if codes
         (progn
@@ -3157,9 +3206,19 @@
               (setq bad T))
             (setq codes (cdr codes) vals (cdr vals)))
           (setq app (reverse app))))
-      (if (not bad)
-        (append (list (cons 0 etyp) (cons 8 layer))
-                (if app (list (list -3 app))))))))
+      (if (not bad) (list T app)))))
+
+(defun cp-reg-com-ed (en / obj xd etyp layer)
+  (setq obj (vlax-ename->vla-object en) xd (cp-reg-com-data obj)
+        etyp (vla-get-ObjectName obj)
+        etyp (cond ((= etyp "AcDbText") "TEXT")
+                   ;; SOLID shares AcDbTrace metadata; ssget excludes TRACE.
+                   ((or (= etyp "AcDbSolid") (= etyp "AcDbTrace")) "SOLID")
+                   ((= etyp "AcDbLine") "LINE"))
+        layer (vla-get-Layer obj))
+  (if (and xd etyp (= (type layer) 'STR))
+    (append (list (cons 0 etyp) (cons 8 layer))
+            (if (cadr xd) (list (list -3 (cadr xd)))))))
 
 ;; Record accessors. A record is:
 ;; (top-dot minx miny maxx maxy top bot axis olay tlay stag sguide ident
@@ -3181,7 +3240,7 @@
 ;; Read only H566REG; wildcard retrieval did not improve native runtime.
 ;; Only H566_LYTRINH or H566_ plus the stored original layer can pass validation.
 ;; ssget "X" still includes off/frozen marker layers and out-of-zone duplicates.
-(defun cp-reg-marks (/ ss n i en ed app role stag sguide olay tlay ident top bot axis out layer etyp perf names raw row fallback)
+(defun cp-reg-marks (/ ss n i en ed app role stag sguide olay tlay ident top bot axis out layer etyp perf names raw row)
   (setq perf (h566-perf "bat-dau-doc-marker [GetXData]" nil))
   (setq ss (ssget "X" (list (cons 0 "TEXT,SOLID,LINE")
                             (cons 8 "H566_*"))))
@@ -3205,14 +3264,12 @@
   (setq perf (h566-perf "lay-ten-marker" perf))
   ;; Keep native reads separate from pure decoding; this is not a drawing cache.
   ;; Never drop a candidate on COM failure: it may be a duplicate/counterpart.
-  (setq fallback 0)
   (foreach en (reverse names)
     (setq ed (vl-catch-all-apply 'cp-reg-com-ed (list en)))
     (if (or (vl-catch-all-error-p ed) (null ed))
-      (setq ed (entget en '("H566REG")) fallback (1+ fallback)))
+      (h566-stop "không đọc được một marker H566REG; hủy toàn bộ lượt đọc, không bỏ ứng viên."))
     (setq raw (cons (cons en ed) raw)))
-  (setq perf (h566-perf (strcat "lay-XDATA-tho [GetXData; fallback="
-                               (itoa fallback) "]") perf))
+  (setq perf (h566-perf "lay-XDATA-tho [GetXData]" perf))
   (foreach row (reverse raw)
     (setq en (car row) ed (cdr row) app (cp-reg-app-of ed))
     (if (and app (= (cdr (nth 1 app)) "V2"))
@@ -3333,7 +3390,7 @@
 ;; cp-reg-item-name names one observed object for a refusal log.
 (defun cp-reg-item-name (it / ent ed)
   (setq ent (car it))
-  (setq ed (if (= (type ent) 'ENAME) (entget ent) nil))
+  (setq ed (if (= (type ent) 'ENAME) (h566-read ent '(5 0 8)) nil))
   (strcat (if ed (cdr (assoc 5 ed)) "?")
           "/" (if ed (cdr (assoc 0 ed)) "?")
           " layer " (if ed (cdr (assoc 8 ed)) "?"))
@@ -3368,7 +3425,7 @@
       (setq ent (car it) rec (if *REG-GEOM* (assoc ent *REG-GEOM*)))
       (if (null rec)
         (progn
-          (setq ed (if (= (type ent) 'ENAME) (entget ent) nil))
+          (setq ed (if (= (type ent) 'ENAME) (h566-read ent '(0)) nil))
           (setq typ (if ed (cdr (assoc 0 ed)) ""))
           (setq segs (if (member typ (list "LINE" "LWPOLYLINE" "POLYLINE"))
                          (vl-catch-all-apply 'tb-segs (list ent))))
@@ -3415,11 +3472,9 @@
         (cp-reg-xdata role stag sguide olay tlay ident top bot axis)))
     (progn
       (setq en (entlast))
-      ;; Keep durable read-back verification, without the slow normal entget path.
+      ;; Keep durable read-back verification, using the same GetXData backend.
       (setq xd (vl-catch-all-apply 'cp-reg-com-ed (list en)))
-      (if (or (vl-catch-all-error-p xd) (null xd))
-        (setq xd (entget en '("H566REG"))))
-      (if (cp-reg-app-of xd)
+      (if (and (not (vl-catch-all-error-p xd)) xd (cp-reg-app-of xd))
         en
         (progn (entdel en) nil))
     )
@@ -3484,8 +3539,8 @@
 (defun cp-reg-one (guide station / ed ted segs pts a b top bot axis olay tlay
                    stag sguide ident hb it layer key old obs ss i en made
                    tagh dhalf dt db tg done m txt marks o)
-  (setq ed (entget guide '("H566REG")))
-  (setq ted (if (= (type station) 'ENAME) (entget station) nil))
+  (setq ed (h566-read guide '(0 5 8 -3)))
+  (setq ted (if (= (type station) 'ENAME) (h566-read station '(1 5 8 40)) nil))
   (setq txt (if ted (cdr (assoc 1 ted))))
   (setq segs (if (and (cp-source-visible-p guide) (cp-source-visible-p station)
                       (not (cp-reg-app-of ed))) (tb-segs guide)))
@@ -3641,7 +3696,7 @@
             (progn
               ;; Retire only this key's previous owned set, and only now.
               (foreach en old
-                (if (and (entget en) (not (member en made))) (entdel en))
+                (if (and (h566-live-p en) (not (member en made))) (entdel en))
               )
               ;; A batch keeps its one index current with the set just written,
               ;; so the next row does not rescan the whole database.
@@ -3662,7 +3717,7 @@
               )
               T)
             (progn
-              (foreach en made (if (entget en) (entdel en)))
+              (foreach en made (if (h566-live-p en) (entdel en)))
               nil)
           )
         )
@@ -3713,7 +3768,7 @@
   (setq ent (car (if *GUI-FROM*
                      (gui-picked "Dóng TK")
                      (tb-pick "\nChọn một dóng TK (dóng với tim tuyến): "))))
-  (setq ed (if ent (entget ent) nil))
+  (setq ed (if ent (h566-read ent '(0 8)) nil))
   (setq etyp (if ed (cdr (assoc 0 ed)) ""))
   (setq lay (if ed (cdr (assoc 8 ed))
               (if *GUI-FROM* (car (tb-lay-list (gui-lay-get "Dóng TK"))))))
@@ -3750,7 +3805,7 @@
       (setq tent (car (if *GUI-FROM*
                           (gui-picked "Lý trình")
                           (tb-pick "\nChọn một chữ lý trình: "))))
-      (setq ted (if tent (entget tent) nil))
+      (setq ted (if tent (h566-read tent '(0 8)) nil))
       (setq ttyp (if ted (cdr (assoc 0 ted)) ""))
       (setq tlay (if ted (cdr (assoc 8 ted))
                   (if *GUI-FROM* (car (tb-lay-list (gui-lay-get "Lý trình"))))))
@@ -4161,7 +4216,7 @@
       (if (or (vl-catch-all-error-p sel) (null sel))
         (progn (princ "\nHủy chọn. Giữ nguyên.") nil)
         (progn
-          (setq ed (entget (car sel)))
+          (setq ed (h566-read (car sel) '(8)))
           (setq lay (if ed (cdr (assoc 8 ed)) nil))
           (if lay (gui-lay-put lab lay))
           (gui-row-put lab (car sel))
@@ -4996,7 +5051,7 @@
 (defun cp-gui-lay-of (sel / ed lay)
   (if sel
     (progn
-      (setq ed (entget (car sel)))
+      (setq ed (h566-read (car sel) '(0 8)))
       (setq lay (if ed (cdr (assoc 8 ed)) nil))
       (cond
         ( (and ed (= (cdr (assoc 0 ed)) "INSERT"))
@@ -5109,7 +5164,7 @@
         ( (or (vl-catch-all-error-p x) (not (numberp x)))
           (princ (if textp "\nChọn chữ TEXT/MTEXT có điểm căn."
                           "\nChọn dóng TK mở gồm các đoạn thẳng, như PLD.")) nil )
-        ( (and (= textp T) (null (cpg-station-m (cdr (assoc 1 (entget en))))))
+        ( (and (= textp T) (null (cpg-station-m (cdr (assoc 1 (h566-read en '(1)))))))
           (princ "\nKhông đọc được lý trình từ chữ mẫu. Giữ nguyên đăng ký.") nil )
         ( T (list lay en) )
       )
@@ -5583,7 +5638,7 @@
 (defun cp-ent-lays (edges / it ed lay out)
   (setq out nil)
   (foreach it edges
-    (setq ed (entget (car it)))
+    (setq ed (h566-read (car it) '(8)))
     (setq lay (if ed (cdr (assoc 8 ed)) nil))
     (if (and lay (/= lay "") (not (bc-lay-has lay out)))
       (setq out (cons lay out))
@@ -5917,7 +5972,7 @@
 (defun cp-bo-set (walls / bset it)
   (setq bset (ssadd))
   (foreach it walls
-    (if (entget (car it)) (ssadd (car it) bset))
+    (if (h566-live-p (car it)) (ssadd (car it) bset))
   )
   bset
 )
@@ -5967,21 +6022,8 @@
               (cp-stage (strcat "đếm nét mới " (itoa n)))
               (if (> n 0)
                 (progn
-                  (setq nxt (bc-tail-first last))
-                  (while nxt
-                    (setq ed2 (entget nxt))
-                    (if ed2
-                      (progn
-                        (setq ed2 (tb-drop (tb-drop ed2 420) 62))
-                        (if (assoc 8 ed2)
-                          (setq ed2 (subst (cons 8 outlay) (assoc 8 ed2) ed2))
-                          (setq ed2 (append ed2 (list (cons 8 outlay))))
-                        )
-                        (entmod (append ed2 (list (cons 62 7))))
-                      )
-                    )
-                    (setq nxt (entnext nxt))
-                  )
+                  (foreach nxt (h566-tail last)
+                    (h566-retag nxt outlay))
                   (cp-stage "gán layer xong")
                 )
               )
@@ -6281,7 +6323,7 @@
       ;; restore the reverse-scan order the old gather returned
       (setq items (reverse items))
       (foreach it items
-        (setq ed (entget (car it)))
+        (setq ed (h566-read (car it) '(0 8)))
         (setq etyp (if ed (cdr (assoc 0 ed)) nil))
         (setq lay (if ed (cdr (assoc 8 ed)) nil))
         (setq pt (if (and lay (cp-source-visible-p (car it)) (bc-lay-has lay lays)
@@ -6305,7 +6347,7 @@
 (defun cp-cell-rec (items / it ed lay out)
   (setq out nil)
   (foreach it items
-    (setq ed (entget (car it)))
+    (setq ed (h566-read (car it) '(8)))
     (setq lay (if ed (cdr (assoc 8 ed)) nil))
     (if lay (setq out (cons (cons lay (cdr it)) out)))
   )
@@ -6658,7 +6700,7 @@
           (setq en (ssname sel i))
           (if (and (gui-zone-has en) (cp-source-visible-p en))
             (progn
-              (setq ed (entget en))
+              (setq ed (h566-read en '(1)))
               (setq it (vl-catch-all-apply 'bc-ent-box (list en)))
               (setq tx (vl-catch-all-apply 'kg-text-x (list en)))
               (if (and (not (vl-catch-all-error-p it)) (listp it)
@@ -6916,10 +6958,8 @@
 )
 
 (defun cp-source-visible-p (en / ed)
-  (and en (setq ed (entget en))
-       (or (null (assoc 60 ed)) (= 0 (cdr (assoc 60 ed))))
-       (cp-lay-visible-p (cdr (assoc 8 ed))))
-)
+  (and en (h566-live-p en) (setq ed (h566-read en '(8 60)))
+       (= 0 (cdr (assoc 60 ed))) (cp-lay-visible-p (cdr (assoc 8 ed)))))
 
 ;; Filter layer lists before ssget X. T means all current visible layer names;
 ;; nil stays empty so a refused source list never widens to the whole drawing.
@@ -7106,8 +7146,9 @@
 
 ;; cp-reg-same-space requires both endpoints in one drawing space.
 (defun cp-reg-same-space (a b)
-  (equal (cdr (assoc 410 (entget a))) (cdr (assoc 410 (entget b))))
-)
+  (and (h566-live-p a) (h566-live-p b)
+       (equal (vla-get-OwnerID (vlax-ename->vla-object a))
+              (vla-get-OwnerID (vlax-ename->vla-object b)))))
 
 ;; cp-reg-in-zone is the captured window (GUI) or crossing set (command line).
 (defun cp-reg-in-zone (en zone)
@@ -7201,7 +7242,7 @@
                       (progn
                         (setq made (1+ made))
                         (foreach n old
-                          (if (and (entget n) (/= n (entlast))) (entdel n)))
+                          (if (and (h566-live-p n) (/= n (entlast))) (entdel n)))
                       )
                       (setq done nil)
                     )
@@ -7427,7 +7468,7 @@
 (defun cp-hit-lays (pt glay tlay live / it ed lay ltab flags color items grp)
   (setq items nil)
   (foreach it live
-    (setq ed (entget (car it)))
+    (setq ed (h566-read (car it) '(0 8 60)))
     (setq lay (if ed (cdr (assoc 8 ed)) nil))
     (setq ltab (if lay (tblsearch "LAYER" lay) nil))
     (setq flags (if ltab (cdr (assoc 70 ltab)) nil))
@@ -7475,7 +7516,7 @@
 (defun cp-wall-drop (recs tlay / out it ed lay ltab flags color)
   (setq out nil)
   (foreach it recs
-    (setq ed (if it (entget (car it)) nil))
+    (setq ed (if it (h566-read (car it) '(0 8 60)) nil))
     (setq lay (if ed (cdr (assoc 8 ed)) nil))
     (setq ltab (if lay (tblsearch "LAYER" lay) nil))
     (setq flags (if ltab (cdr (assoc 70 ltab)) nil))
@@ -7497,7 +7538,7 @@
 (defun cp-out-recs (recs / out it ed)
   (setq out nil)
   (foreach it recs
-    (setq ed (if it (entget (car it)) nil))
+    (setq ed (if it (h566-read (car it) '(8)) nil))
     (if (and ed (bc-lay-has (cdr (assoc 8 ed)) (list "566_CPDG_LDXKC" "566_CPDG_TC")))
       (setq out (cons it out))
     )
@@ -7610,7 +7651,7 @@
       (foreach it recs
         (if (and it (bc-meet it cbox))
           (progn
-            (setq ed (entget (car it)))
+            (setq ed (h566-read (car it) '(8)))
             (if (and ed (bc-lay-has (cdr (assoc 8 ed)) lays))
               (setq out (cons it out)))
           )
@@ -8461,7 +8502,7 @@
       (if sel
         (while (< i (sslength sel))
           (setq en (ssname sel i))
-          (setq ed (entget en))
+          (setq ed (h566-read en '(5 1)))
           (setq ax (cdr (assoc (cdr (assoc 5 ed)) aax)))
           (setq it nil dx nil)
           (if (cp-source-visible-p en)
@@ -8548,7 +8589,7 @@
                          (and cen (cpg-disk it cen rad)))))
           (progn
             (setq en (car it))
-            (setq lay (cdr (assoc 8 (entget en))))
+            (setq lay (cdr (assoc 8 (h566-read en '(8)))))
             (setq obj (vl-catch-all-apply 'vlax-ename->vla-object (list en)))
             (setq a (if (vl-catch-all-error-p obj)
                       nil

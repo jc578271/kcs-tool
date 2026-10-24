@@ -108,6 +108,7 @@ def without_defun(text, name):
 
 
 HELPERS = """
+h566-live-p h566-stop h566-kind h566-rgb h566-width h566-read h566-polyverts h566-tail h566-retag cp-reg-com-data
 cpg-ati cpg-at cpg-flat-l cpg-cut-k cpg-flat cpg-oknum cpg-allnum cpg-intlen
 cpg-num cpg-station-m cpg-near cpg-own cpg-cen cpg-bind cpg-disk cpg-x-hit cpg-tim-near
 cpg-dup-x cpg-fixed cpg-cell cpg-to-m2 cpg-dq-l cpg-csv-f cpg-csv cpg-safe-lay
@@ -434,7 +435,7 @@ def drawing_host(drawing, store=None):
         if fn == "bc-ent-box":
             return ent_box(args[0])
         if fn == "vlax-ename->vla-object":
-            return args[0]
+            return guarded(lambda: env[fn](args[0]))
         if fn == "vlax-curve-getarea":
             return drawing.area.get(args[0])
         if fn in ("getvar", "setvar", "trans"):
@@ -467,7 +468,9 @@ def drawing_host(drawing, store=None):
     def ssget(mode, *args):
         if mode == "X":
             flt = args[0] if args else None
-            got = [name for name in drawing.ents if drawing.match(name, flt)]
+            got = [name for name in drawing.ents
+                   if drawing.ents[name]["typ"] not in ("VERTEX", "SEQEND", "ATTRIB")
+                   and drawing.match(name, flt)]
             return got or None
         assert mode == "C", mode
         # A GUI operation captures its zone with no entity filter.
@@ -654,14 +657,145 @@ def drawing_host(drawing, store=None):
             return "AcDbUnknown"
         if out.xdata_modes.get(name) == "trace-class":
             return "AcDbTrace"
-        return {"TEXT": "AcDbText", "SOLID": "AcDbSolid", "LINE": "AcDbLine"}.get(
-            drawing.ents[name]["typ"], "AcDbUnknown")
+        return drawing.ents[name].get("object_name") or {
+            "TEXT": "AcDbText", "MTEXT": "AcDbMText", "SOLID": "AcDbSolid",
+            "LINE": "AcDbLine", "LWPOLYLINE": "AcDbPolyline", "POLYLINE": "AcDb2dPolyline",
+            "INSERT": "AcDbBlockReference", "ARC": "AcDbArc", "CIRCLE": "AcDbCircle",
+            "SPLINE": "AcDbSpline", "HATCH": "AcDbHatch", "ELLIPSE": "AcDbEllipse",
+        }.get(drawing.ents[name]["typ"], "AcDbUnknown")
 
     def object_layer(name):
         out.com_reads.append(("Layer", name))
         if out.xdata_modes.get(name) == "bad-layer":
             return 7
         return drawing.ents[name]["lay"]
+
+    def field(name, code, default=None):
+        pair = next((p for p in drawing.ents[name]["pairs"] if p[0] == code), None)
+        return env["cdr"](pair) if pair is not None else default
+
+    def vertices(name):
+        ent = drawing.ents[name]
+        if "coords" in ent:
+            stride = 2 if ent["typ"] == "LWPOLYLINE" else 3
+            return [ent["coords"][i:i + stride] for i in range(0, len(ent["coords"]), stride)]
+        if ent["typ"] == "POLYLINE":
+            points = []
+            for n in list(drawing.ents)[list(drawing.ents).index(name) + 1:]:
+                if drawing.ents[n]["typ"] == "SEQEND":
+                    break
+                if drawing.ents[n]["typ"] != "VERTEX":
+                    break
+                points.append(field(n, 10))
+            if points:
+                return points
+        return [env["cdr"](p) for p in ent["pairs"] if p[0] == 10]
+
+    def bulges(name):
+        ent = drawing.ents[name]
+        if "bulges" in ent:
+            return ent["bulges"]
+        result = []
+        for pair in ent["pairs"]:
+            if pair[0] == 10:
+                result.append(0.0)
+            elif pair[0] == 42 and result:
+                result[-1] = env["cdr"](pair)
+        return result
+
+    def property_read(name, prop):
+        out.com_reads.append((prop, name))
+        ent = drawing.ents[name]
+        failure = ent.get("property_error")
+        if failure in (prop, "all"):
+            raise RuntimeError("synthetic " + prop + " failure")
+        if prop == "Coordinates":
+            return Variant(SafeArray([x for point in vertices(name) for x in point]))
+        if prop == "StartPoint":
+            return Variant(SafeArray(field(name, 10)))
+        if prop == "EndPoint":
+            return Variant(SafeArray(field(name, 11)))
+        if prop == "Normal":
+            return Variant(SafeArray(field(name, 210, [0.0, 0.0, 1.0])))
+        if prop in ("InsertionPoint", "TextAlignmentPoint"):
+            return Variant(SafeArray(field(name, 10 if prop == "InsertionPoint" else 11,
+                                          [0.0, 0.0, 0.0])))
+        if prop == "Alignment":
+            return 0 if not field(name, 72, 0) and not field(name, 73, 0) else 2
+        if prop == "TrueColor":
+            return ("color", name)
+        if prop == "ConstantWidth" and ent.get("widths"):
+            widths = [v for pair in ent["widths"] for v in pair]
+            if any(v != widths[0] for v in widths):
+                raise RuntimeError("Invalid input")
+            return widths[0]
+        if prop == "Closed":
+            return -1 if field(name, 70, 0) & 1 else 0
+        if prop == "Visible":
+            return 0 if field(name, 60, 0) else -1
+        if prop == "Type":
+            return ent.get("poly_type", 1 if field(name, 70, 0) & 6 else 0)
+        if prop == "OwnerID":
+            return field(name, 410, "Model")
+        code, default = {
+            "Handle": (5, None), "TextString": (1, ""), "Height": (40, ent["box"][3] - ent["box"][1]),
+            "Linetype": (6, "ByLayer"), "Color": (62, 256), "LinetypeScale": (48, 1.0),
+            "Lineweight": (370, -1), "Elevation": (38, 0.0), "ConstantWidth": (43, 0.0),
+        }[prop]
+        return field(name, code, default)
+
+    def get_bulge(name, index):
+        out.com_reads.append(("GetBulge", name))
+        if drawing.ents[name].get("property_error") == "GetBulge":
+            raise RuntimeError("synthetic GetBulge failure")
+        values = bulges(name)
+        return values[index] if index < len(values) else 0.0
+
+    def get_width(name, index):
+        widths = drawing.ents[name].get("widths")
+        return widths[index] if widths else (field(name, 43, 0.0),) * 2
+
+    def to_object(name):
+        if name not in drawing.ents:
+            raise RuntimeError("erased or missing entity")
+        return name
+
+    def write_property(name, prop, value):
+        ent = drawing.ents[name]
+        if ent.get("property_error") == "put-" + prop:
+            raise RuntimeError("synthetic setter failure")
+        if prop == "Coordinates":
+            coords = value.value.values
+            assert ent["typ"] == "LWPOLYLINE" and len(coords) % 2 == 0
+            old_bulges = bulges(name)
+            points = [coords[i:i + 2] for i in range(0, len(coords), 2)]
+            ent["pairs"] = [p for p in ent["pairs"] if p[0] not in (10, 42, 90)]
+            ent["pairs"].append((90, len(points)))
+            for i, point in enumerate(points):
+                ent["pairs"].extend([(10, point), (42, old_bulges[i] if i < len(old_bulges) else 0.0)])
+            ent["box"] = (min(p[0] for p in points), min(p[1] for p in points),
+                            max(p[0] for p in points), max(p[1] for p in points))
+            out.edmods.append(name)
+        else:
+            code = 8 if prop == "Layer" else 62
+            ent["pairs"] = [p for p in ent["pairs"] if p[0] != code and not (prop == "Color" and p[0] == 420)]
+            ent["pairs"].append((code, value))
+            if prop == "Layer":
+                ent["lay"] = value
+            else:
+                out.edmods.append(name)
+        return None
+
+    def set_bulge(name, index, value):
+        pairs = drawing.ents[name]["pairs"]
+        point_index = -1
+        for i, pair in enumerate(pairs):
+            if pair[0] == 10:
+                point_index += 1
+            elif pair[0] == 42 and point_index == index:
+                pairs[i] = (42, value)
+                return None
+        raise AssertionError("coordinate setter must retain each vertex's bulge slot")
 
     def array_list(value):
         # Native conversion may throw for an uninitialised/empty SafeArray.
@@ -728,6 +862,7 @@ def drawing_host(drawing, store=None):
             "vlax-curve-getclosestpointto": lambda _en, _pt: [1e6, 1e6, 0.0],
             "append": lambda *ls: [x for seq in ls for x in (seq or [])],
             "subst": lambda new, old, items: [new if x == old else x for x in (items or [])],
+            "cdddr": lambda items: items[3:] if items else None,
             "cddr": lambda items: (
                 None if not items else (items[2] if isinstance(items, tuple) else items[2:])
             ),
@@ -783,7 +918,26 @@ def drawing_host(drawing, store=None):
                 else "safearray" if isinstance(value, SafeArray)
                 else "ename" if isinstance(value, Ename) else base_type(value)
             ),
-            "vlax-ename->vla-object": lambda name: name,
+            "vlax-ename->vla-object": to_object,
+            "vlax-erased-p": lambda name: name not in drawing.ents,
+            "vlax-release-object": lambda obj: None,
+            ":vlax-true": -1,
+            ":vlax-false": 0,
+            "vlax-vbdouble": 5,
+            "vlax-make-safearray": lambda _kind, bounds: SafeArray([0.0] * (bounds[1] + 1)),
+            "vlax-safearray-fill": lambda array, values: setattr(array, "values", list(values)) or array,
+            "vlax-make-variant": Variant,
+            "vla-getwidth": get_width,
+            "vla-getbulge": get_bulge,
+            "vla-setbulge": set_bulge,
+            "vla-put-layer": lambda name, value: write_property(name, "Layer", value),
+            "vla-put-color": lambda name, value: write_property(name, "Color", value),
+            "vla-put-coordinates": lambda name, value: write_property(name, "Coordinates", value),
+            "vla-get-colormethod": lambda color: 194 if field(color[1], 420) is not None else 195,
+            "vla-get-red": lambda color: (field(color[1], 420) >> 16) & 255,
+            "vla-get-green": lambda color: (field(color[1], 420) >> 8) & 255,
+            "vla-get-blue": lambda color: field(color[1], 420) & 255,
+            "exit": lambda: (_ for _ in ()).throw(RuntimeError("H566 stopped")),
             "vla-getxdata": get_xdata,
             "vla-get-objectname": object_name,
             "vla-get-layer": object_layer,
@@ -819,6 +973,11 @@ def drawing_host(drawing, store=None):
             "cpg-sects": lambda box, tlay: None,
         }
     )
+    for prop in ("Coordinates", "StartPoint", "EndPoint", "Normal", "InsertionPoint",
+                 "TextAlignmentPoint", "Alignment", "TrueColor", "ConstantWidth", "Closed",
+                 "Visible", "Type", "OwnerID", "Handle", "TextString", "Height", "Linetype",
+                 "Color", "LinetypeScale", "Lineweight", "Elevation"):
+        env["vla-get-" + prop.lower()] = lambda name, prop=prop: property_read(name, prop)
     env.update(
         dict.fromkeys(
             (
@@ -1012,7 +1171,7 @@ def host_ops(env, helpers):
     though the offline host is instant.
     """
     ops = {"ssget_x": 0, "ssget_c": 0, "entget": 0, "bbox": 0, "ssmemb": 0,
-           "visibility": 0}
+           "visibility": 0, "activex": 0}
     base = {key: env[key] for key in ("ssget", "entget", "vl-catch-all-apply", "ssmemb")}
     checking_visibility = [False]
     if "cp-source-visible-p" in helpers:
@@ -1044,6 +1203,15 @@ def host_ops(env, helpers):
         ops["ssmemb"] += 1
         return base["ssmemb"](name, selection)
 
+    def counted_property(fn):
+        def read(*args):
+            ops["visibility" if checking_visibility[0] else "activex"] += 1
+            return fn(*args)
+        return read
+
+    for key in list(env):
+        if key.startswith("vla-get-") or key in ("vla-getxdata", "vla-getbulge", "vla-getwidth"):
+            env[key] = counted_property(env[key])
     env.update({"ssget": counted_ssget, "entget": counted_entget,
                 "vl-catch-all-apply": counted_catch, "ssmemb": counted_ssmemb})
     return ops
@@ -1257,14 +1425,11 @@ def case_marker_candidate_scan():
         d.lay_state["H566_DONG"] = state
         h, e, out = drawing_host(d)
         select = e["ssget"]
-        # Counterfactual oracle: the old app-filtered selection and entget.
+        # Independent complete-record oracle; a read failure now aborts rather
+        # than using the former native-reader fallback.
         native_entget = e["entget"]
-        e["ssget"] = lambda mode, flt: select(mode, [*flt, (-3, ["H566REG"])])
-        e["entget"] = lambda name, *_apps: native_entget(name, ["H566REG"])
-        out.xdata_modes.update({name: "error" for name in d.ents})
-        expected = ev.invoke("cp-reg-marks", [], e, h)
-        assert expected == expected_records, expected
-        e["entget"] = native_entget
+        expected = expected_records
+        assert ev.invoke("cp-reg-marks", [], e, h) == expected
         out.xdata_modes.clear()
         out.xdata_modes.update({"top": "wrapped", "bottom": "trace-class",
                                 "plain-TEXT": "wrapped"})
@@ -1351,7 +1516,7 @@ def case_marker_candidate_scan():
         assert length_calls[0] == 1, ("repeated native selection-length lookup", length_calls)
         assert name_calls == {"bulk": 1, "indexed": 0}, name_calls
         for label in ("chon-marker-theo-layer (12)", "lay-ten-marker: 0.075s",
-                      "lay-XDATA-tho [GetXData; fallback=0]: 0.300s",
+                      "lay-XDATA-tho [GetXData]: 0.300s",
                       "giai-ma-XDATA-marker (6): 0.000s",
                       "ghep-cap-va-zone (1)", "chieu-tam-da-dang-ky"):
             assert any(label in str(note) for note in out.notes), (label, out.notes)
@@ -1381,18 +1546,26 @@ def case_marker_candidate_scan():
             ops.update(dict.fromkeys(ops, 0))
             out.notes.clear()
             out.com_reads.clear()
-            assert ev.invoke("cp-reg-marks", [], e, h) == expected, mode
-            assert ops["entget"] == 1 and ops["bbox"] == 0, (mode, ops)
-            assert sum(api == "GetXData" for api, _ in out.com_reads) == 12
-            assert any("GetXData; fallback=1]" in str(note) for note in out.notes), out.notes
+            try:
+                ev.invoke("cp-reg-marks", [], e, h)
+            except RuntimeError as exc:
+                assert str(exc) == "H566 stopped", (mode, exc)
+            else:
+                raise AssertionError((mode, "unreadable marker was silently omitted"))
+            assert ops["entget"] == ops["bbox"] == 0, (mode, ops)
+            assert any("hủy toàn bộ lượt đọc" in str(note) for note in out.notes), out.notes
             assert d.ents == before and not out.created and not out.edmods
         out.xdata_modes.pop("bottom")
         # A failed COM read must not hide a global duplicate outside the zone.
         d.ents["duplicate"] = copy.deepcopy(d.ents["top"])
         d.ents["duplicate"]["box"] = (1000.0, 1000.0, 1001.0, 1001.0)
         out.xdata_modes["duplicate"] = "error"
-        assert ev.invoke("cp-reg-cens", [[[90.0, -5.0], [110.0, 55.0]],
-                                         ["LYTRINH"]], e, h) is None
+        try:
+            ev.invoke("cp-reg-cens", [[[90.0, -5.0], [110.0, 55.0]], ["LYTRINH"]], e, h)
+        except RuntimeError as exc:
+            assert str(exc) == "H566 stopped"
+        else:
+            raise AssertionError("an unreadable remote duplicate must abort the whole scan")
         d.ents.pop("duplicate")
         assert d.ents == before and not out.created and not out.edmods
 
@@ -1420,9 +1593,8 @@ def case_registration_reads():
 
         e.update({"entget": read, "entmake": make})
         got = ev.invoke("cp-reg-dot", args, e, h)
-        assert bool(got) == (mode != "missing-app"), (mode, got)
-        assert len(reads) == int(mode in ("error", "wrong-app")), (mode, reads)
-        assert all(apps == (["H566REG"],) for _, apps in reads), reads
+        assert bool(got) == (mode in (None, "wrapped")), (mode, got)
+        assert not reads, (mode, reads)
         assert out.com_reads[0] == ("GetXData", Ename("new1")), out.com_reads
         assert bool(out.created) == bool(got), (mode, out.created)
 
@@ -3052,17 +3224,15 @@ def main():
     # In-memory mutation: the previous count/retag must fail exactly these
     # assertions, so the check really bites on the old logic.
     legacy = {key: value for key, value in helpers.items() if key != "cp-cmd"}
+    legacy["old-tail"] = ev.read_form("""(defun old-tail (from / e out)
+      (setq e (if from (entnext from) (entnext)))
+      (while e (setq out (cons e out) e (entnext e)))
+      (reverse out))""")
     legacy["old-count"] = ev.read_form(
-        body("bc-count").replace("(bc-tail-first ent)", "(if ent (entnext ent) (entnext))")
-    )
+        body("bc-count").replace("(h566-tail ent)", "(old-tail ent)"))
     legacy["old-bo"] = ev.read_form(
-        body("cp-bo-try")
-        .replace(
-            "(setq nxt (bc-tail-first last))",
-            "(setq nxt (if last (entnext last) (entnext)))",
-        )
-        .replace("(bc-count last)", "(old-count last)")
-    )
+        body("cp-bo-try").replace("(h566-tail last)", "(old-tail last)")
+        .replace("(bc-count last)", "(old-count last)"))
     env["cp-cmd"] = bo_cmd
     assert ev.invoke("old-count", ["tailpoly"], env, legacy) == 4
     out.edmods.clear()
@@ -3080,11 +3250,7 @@ def main():
     ev.invoke("bc-retag", ["tailpoly"], env, helpers)
     assert out.edmods == ["new1"], out.edmods
     legacy["old-retag"] = ev.read_form(
-        body("bc-retag").replace(
-            "(setq e (bc-tail-first from))",
-            "(setq e (if from (entnext from) (entnext)))",
-        )
-    )
+        body("bc-retag").replace("(h566-tail from)", "(old-tail from)"))
     out.edmods.clear()
     ev.invoke("old-retag", ["tailpoly"], env, legacy)
     assert out.edmods == ["v1", "v2", "seqend", "new1"], out.edmods
@@ -3236,15 +3402,11 @@ def main():
     # assertions, so the nil/dead guard really bites. The dead marker stub
     # raises when traversed; the old walk reaches it before any entget check.
     dead = dict(nil_helpers)
+    dead["old-tail"] = legacy["old-tail"]
     dead["old-count"] = ev.read_form(
-        body("bc-count").replace("(bc-tail-first ent)", "(if ent (entnext ent) (entnext))")
-    )
+        body("bc-count").replace("(h566-tail ent)", "(old-tail ent)"))
     dead["old-retag"] = ev.read_form(
-        body("bc-retag").replace(
-            "(setq e (bc-tail-first from))",
-            "(setq e (if from (entnext from) (entnext)))",
-        )
-    )
+        body("bc-retag").replace("(h566-tail from)", "(old-tail from)"))
     nil_out.edmods.clear()
     assert ev.invoke("old-count", [None], nil_env, dead) == 3
     ev.invoke("old-retag", [None], nil_env, dead)
@@ -4271,13 +4433,13 @@ def main():
     ch, ce, co = station_host(site)
     ce["cp-cmd"] = native_cmd(co, site, streams)
     mods = []
-    base_entmod = ce["entmod"]
+    base_put_layer = ce["vla-put-layer"]
 
-    def record_entmod(pairs):
-        mods.append(dict(pairs).get(8))
-        return base_entmod(pairs)
+    def record_layer(name, layer):
+        mods.append(layer)
+        return base_put_layer(name, layer)
 
-    ce["entmod"] = record_entmod
+    ce["vla-put-layer"] = record_layer
     ch["c:cpdg"] = ev.read_form(without_defun(body("c:CPDG"), "*error*"))
     run_body("c:cpdg", ce, ch)
     requests = [args for args in streams if str(args[0]).upper() == "_.-BOUNDARY"]
@@ -4463,32 +4625,15 @@ def main():
         streams = []
         h, e, o = station_host(site)
         e["cp-cmd"] = native_cmd(o, site, streams)
-        reads = []
-        checking_visibility = [False]
-        base_entget = e["entget"]
-        h["audit-visibility"] = h.pop("cp-source-visible-p")
-
-        def visible(en):
-            # New admission metadata is required by the changed policy; it is
-            # not detailed geometry work after the one bbox collector pass.
-            checking_visibility[0] = True
-            try:
-                return ev.invoke("audit-visibility", [en], e, h)
-            finally:
-                checking_visibility[0] = False
-
-        def read(name, *apps):
-            if not checking_visibility[0]:
-                reads.append(name)
-            return base_entget(name, *apps)
-
-        e.update({"entget": read, "cp-source-visible-p": visible})
+        # Count actual geometry API reads, not the removed native reader.
+        o.com_reads.clear()
         h["c:bienk98"] = ev.read_form(without_defun(body("c:BIENK98"), "*error*"))
         run_body("c:bienk98", e, h)
         assert len(o.created) == 2, o.created
         assert len([args for args in streams
                     if str(args[0]).upper() == "_.EXTEND"]) == 1, streams
-        return len(reads)
+        return sum(api in ("Coordinates", "StartPoint", "EndPoint", "GetBulge")
+                   for api, _ in o.com_reads)
 
     near_reads = bien_reads(0)
     assert bien_reads(200) == near_reads
@@ -5358,10 +5503,10 @@ def main():
     whole = register_ops(many_sections(12), 12)
     # One marker index and one zone read per command: no ssget "X" per section.
     assert whole["ssget_x"] <= 5, whole
-    assert whole["entget"] <= 20 * 12, whole
+    assert whole["entget"] == half["entget"] == 0, (half, whole)
     assert whole["bbox"] <= 12 * 12, whole
-    assert whole["entget"] < 2.5 * half["entget"], (half, whole)
-    assert whole["visibility"] <= 16 * 12, whole
+    assert 0 < whole["activex"] < 2.5 * half["activex"], (half, whole)
+    assert whole["visibility"] <= 2 * 16 * 12, whole
     assert whole["visibility"] < 2.5 * half["visibility"], (half, whole)
     assert whole["bbox"] < 2.5 * half["bbox"], (half, whole)
     # Foreign hidden objects add no Lisp reads in this layer-filtered stub.
@@ -5894,25 +6039,14 @@ def main():
         e["sslength"] = lambda ss: len(members(ss))
         e["ssname"] = lambda ss, i: Ename(members(ss)[int(i)])
         e["ssmemb"] = lambda name, ss: name if name in members(ss) else None
-        base_entget = e["entget"]
-        e["entget"] = lambda name, *apps: (
-            [(-1, Ename(name)), *base_entget(name, *apps)]
-            if base_entget(name, *apps) else None)
+        for method in ("vla-put-coordinates", "vla-setbulge", "vla-put-layer", "vla-put-color"):
+            setter = e[method]
 
-        def change_copy(pairs):
-            name = next(pair[1] for pair in pairs if pair[0] == -1)
-            assert str(name) in o.created, "attempt to modify a source instead of a copy"
-            data = [tuple(pair) if isinstance(pair, tuple) else list(pair)
-                    for pair in pairs if pair[0] != -1]
-            site.ents[name]["pairs"] = data
-            pts = [pair[1:3] if len(pair) > 2 else pair[1][:2]
-                   for pair in data if pair[0] == 10]
-            site.ents[name]["box"] = (
-                min(p[0] for p in pts), min(p[1] for p in pts),
-                max(p[0] for p in pts), max(p[1] for p in pts))
-            return pairs
+            def change_copy(name, *args, _setter=setter):
+                assert str(name) in o.created, "attempt to modify a source instead of a copy"
+                return _setter(name, *args)
 
-        e["entmod"] = change_copy
+            e[method] = change_copy
 
         def delete_copy(name):
             assert str(name) in o.created, "attempt to delete a source"

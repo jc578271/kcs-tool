@@ -133,6 +133,12 @@ def evaluate(form, env, helpers):
             if truth(value) == (op == "or"):
                 break
         return value
+    if op == "repeat":
+        value = None
+        for _ in range(ev(args[0])):
+            for expr in args[1:]:
+                value = ev(expr)
+        return value
     if op == "while":
         assert len(args) >= 1, "while requires a test"
         value = None
@@ -193,10 +199,10 @@ def evaluate(form, env, helpers):
                 kept.append(item)
             return kept
     values = [ev(expr) for expr in args]
-    if op == "vla-getxdata":
+    if op in ("vla-getxdata", "vla-getwidth"):
         # Native ActiveX writes its two output symbols in the caller's scope.
-        obj, app, types_name, values_name = values
-        env[types_name], env[values_name] = env[op](obj, app)
+        obj, argument, first_name, second_name = values
+        env[first_name], env[second_name] = env[op](obj, argument)
         return None
     if op in helpers:
         definition = helpers[op]
@@ -552,7 +558,7 @@ def main() -> None:
     env.update(
         {
             "bc-gather": no_gather,
-            "entget": lambda name: ents.get(name),
+            "h566-read": lambda name, codes: [p for p in ents.get(name, []) if p[0] in codes],
             "tblsearch": lambda table, name: tabs.get(name),
         }
     )
