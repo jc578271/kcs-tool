@@ -463,8 +463,10 @@ def main() -> None:
     for name in ("cp-st-resolve", "cp-st-dongs", "cp-reg-recs",
                  "cp-reg-dongs", "cp-reg-cens", "cp-reg-xdata"):
         assert "defun %s " % name in text, name
-    assert "(cp-st-gs (bc-records dlay))" in body("cp-st-dongs")
-    assert "(cp-st-resolve box tlay gs)" in body("cp-st-dongs")
+    scan = body("cp-st-dongs")
+    assert "(bc-records dlay)" in scan and "(cp-st-gs recs)" in scan
+    assert "(setq *ST-EV* (cp-st-ev box tlay))" in scan
+    assert "(cp-st-resolve box tlay gs)" in scan
     # The registered reader is a projection of validated V2 pairs, never a
     # resolver replay: no source evidence, station scan or live calibration.
     dongs = body("cp-reg-dongs")

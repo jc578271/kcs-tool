@@ -120,10 +120,11 @@ cp-reg-marks-set cp-reg-app-of cp-reg-com-val cp-reg-com-ed
 cp-reg-pt-p cp-reg-xy cp-reg-top cp-reg-bot cp-reg-axis cp-reg-olay cp-reg-tlay
 cp-reg-stag cp-reg-sguide cp-reg-tag cp-reg-tdot cp-reg-bdot cp-reg-gl
 cp-reg-pt-eq cp-reg-pt-in cp-reg-seg-cross cp-reg-seg-box-hit cp-reg-obst-p
-cp-reg-blocker cp-reg-item-name cp-reg-say cp-reg-dot cp-reg-tag-put
+cp-reg-blocker cp-reg-box-index cp-reg-box-node cp-reg-box-hits cp-reg-box-query cp-reg-box-band
+cp-reg-item-name cp-reg-say cp-reg-dot cp-reg-tag-put cp-reg-tag-boxes
 cp-reg-axis-at cp-reg-cen-at cp-reg-same-space cp-reg-in-zone
-cp-st-tk-hit cp-k98-only-in-circles gui-zone-has
-kg-text-x kg-text-xs kg-chain kg-chain-x kg-low-end kg-clip-y kg-st-band kg-band-meet kg-row-band kg-limit-copy kg-bnd-set kg-sep kg-keep kg-near kg-near-tab kg-hit kg-segs
+cp-st-tk-hit cp-st-tk-xs cp-k98-only-in-circles gui-zone-has
+kg-text-x kg-text-xs kg-chain kg-chain-x kg-low-end kg-clip-y kg-st-band kg-band-meet kg-row-band kg-limit-copy kg-bnd-set kg-sep kg-keep kg-near kg-near-tab kg-near-xs kg-hit kg-segs
 tb-pt tb-segs tb-lwverts tb-heavyverts tb-closed-p tb-keep tb-drop tb-h566-lay tb-ce-pairs tb-cur-ed tb-poly-data tb-line-data
 bc-lo bc-hi bc-mid bc-meet bc-lay-esc bc-lay-str bc-lay-has bc-records
 bc-keep-p bc-in bc-grow bc-union bc-area bc-cover bc-gather bc-cells
@@ -1006,6 +1007,11 @@ def drawing_host(drawing, store=None):
                 "*reg-geom*",
                 "*reg-batch*",
                 "*reg-marks*",
+                "*reg-tags*",
+                "*reg-tree*",
+                "*reg-added*",
+                "*reg-drop*",
+                "*reg-skip*",
                 "*h566-gui-loaded*",
                 "*h566-gui-ver*",
                 "*h566-mig*",
@@ -4150,7 +4156,9 @@ def main():
         assert "(cpg-off)" in body(name), name
     # Dynamic locals unwind caches on Escape/errors as well as normal returns.
     for name, caches in {
-        "c:GIUAK98": {"*REG-OBS*", "*REG-BATCH*", "*REG-MARKS*"},
+        "c:GIUAK98": {"*REG-OBS*", "*REG-BATCH*", "*REG-MARKS*", "*REG-TAGS*",
+                       "*REG-TREE*", "*REG-ADDED*", "*REG-DROP*"},
+        "cp-reg-one": {"*REG-SKIP*"},
         "cp-st-dongs": {"*ST-EV*"},
         "cp-reg-tag-put": {"*REG-GEOM*"},
     }.items():
@@ -5480,7 +5488,10 @@ def main():
         run_body("c:giuak98", host_env, host_helpers)
         assert len(host_out.created) == 3 * count, (len(host_out.created), host_out.notes)
         for label in ("bat-dau-dang-ky [doc-it-lap]", "doc-mau-va-hieu-chuan",
-                      "ghep-ly-trinh-dong-TextTK",
+                      "ghep-ly-trinh-dong-TextTK", "[loc-hop-do-thuc]", "[chi-muc-zone]",
+                      "lap-chi-muc-hop-vat-can",
+                      "doc-hop-dong-goc", "doc-truc-dong-goc",
+                      "doc-ly-trinh-va-TextTK", "ghep-bang-chung-thuan",
                       "mo-Undo-va-doc-hop-vat-can", "doc-marker-cu",
                       "tao-cham-va-dat-nhan", "dong-Undo-va-tra-cai-dat", "tong-dang-ky"):
             assert any(label in str(note) for note in host_out.notes), (label, host_out.notes)
@@ -6310,6 +6321,7 @@ def main():
             me["*reg-obs*"] = [
                 [Ename(name), Ename(name), *mixed_site.ents[name]["box"]]
                 for name in ("cguide", "cst", "ctk")]
+            me["*reg-tags*"] = ev.invoke("cp-reg-tag-boxes", [me["*reg-marks*"]], me, mh)
         assert ev.invoke("cp-reg-one", [Ename("cguide"), Ename("cst")], me, mh)
         mixed_tags = [mixed_site.ents[name] for name in mo.created
                       if mixed_site.ents[name]["typ"] == "TEXT"]
@@ -6347,8 +6359,12 @@ def main():
                "*gui-zone*": [Ename(name) for name in retired_site.ents]})
     re["*reg-obs*"] = [[Ename(name), Ename(name), *ent["box"]]
                        for name, ent in retired_site.ents.items()]
+    re["*reg-tags*"] = ev.invoke("cp-reg-tag-boxes", [re["*reg-marks*"]], re, rh)
+    old_tag_names = {item[0] for item in re["*reg-tags*"][1:]}
     assert ev.invoke("cp-reg-one", [Ename("cguide"), Ename("cst")], re, rh)
     assert all(str(item[0]) in retired_site.ents for item in re["*reg-obs*"])
+    assert all(str(item[0]) in retired_site.ents for item in re["*reg-tags*"][1:])
+    assert not old_tag_names.intersection(item[0] for item in re["*reg-tags*"][1:])
 
     frame_site = clearance_site()
     frame_site.add("frame", "LWPOLYLINE", "KHUNG", (90.0, 90.0, 200.0, 200.0),

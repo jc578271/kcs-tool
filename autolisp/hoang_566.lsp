@@ -3059,6 +3059,18 @@
   )
 )
 
+;; Test the tolerance table directly once, not assoc for every candidate.
+;; The single-X fallback and signed arithmetic are identical to kg-near.
+(defun kg-near-xs (xs tab tx off / out a)
+  (if (numberp off)
+    (if tab
+      (foreach a tab
+        (if (<= (abs (- (- (car a) tx) off)) (* 0.5 (cdr a)))
+          (setq out (cons (car a) out))))
+      (if (and xs (<= (abs (- (- (car xs) tx) off)) 1e-3))
+        (setq out (list (car xs))))))
+  (reverse out))
+
 ;; kg-hit is true when x is one of the kept dóng X values.
 (defun kg-hit (x xs / hit a)
   (setq hit nil)
@@ -3450,14 +3462,89 @@
   )
 )
 
-;; cp-reg-blocker is the first observed object that blocks a tag box, or nil.
-(defun cp-reg-blocker (box obs pad / hit it)
-  (foreach it obs
-    (if (and (null hit) (cp-reg-obst-p it box pad))
-      (setq hit it))
-  )
-  hit
-)
+;; A batch indexes measured boxes only, never decoded geometry. Unique input
+;; ordinals preserve duplicates and restore the original first-blocker order.
+(defun cp-reg-box-index (items / rows n it)
+  (setq n 0)
+  (foreach it items
+    (if (not (and (listp it) (>= (length it) 5)
+                  (numberp (nth 1 it)) (numberp (nth 2 it))
+                  (numberp (nth 3 it)) (numberp (nth 4 it))
+                  (<= (nth 1 it) (nth 3 it)) (<= (nth 2 it) (nth 4 it))))
+      (h566-stop "hộp vật cản không hợp lệ; không bỏ qua nguồn."))
+    ;; Cache only the same measured-box sort keys, not source geometry.
+    (setq rows (cons (list n it (bc-mid it 0) (bc-mid it 1)) rows) n (1+ n)))
+  (if rows (cp-reg-box-node rows 0 n)))
+
+(defun cp-reg-box-node (rows axis n / a half left right key)
+  (if (<= n 8)
+    (list (cons nil (cp-item-box (mapcar 'cadr rows))) rows)
+    (progn
+      (setq key (+ 2 axis))
+      (setq rows (vl-sort rows (function (lambda (a b)
+        (if (= (nth key a) (nth key b))
+          (< (car a) (car b))
+          (< (nth key a) (nth key b)))))))
+      (setq half (/ n 2))
+      (repeat half (setq a (cons (car rows) a) rows (cdr rows)))
+      (setq left (cp-reg-box-node a (- 1 axis) half)
+            right (cp-reg-box-node rows (- 1 axis) (- n half)))
+      (list (cons nil (cp-union-flat (cdr (car left)) (cdr (car right))))
+            left right))))
+
+(defun cp-reg-box-hits (tree win / out row)
+  (if (and tree (bc-meet (car tree) win))
+    (if (cddr tree)
+      (append (cp-reg-box-hits (cadr tree) win)
+              (cp-reg-box-hits (caddr tree) win))
+      (progn
+        (foreach row (cadr tree)
+          (if (bc-meet (cadr row) win) (setq out (cons row out))))
+        out))))
+
+(defun cp-reg-box-query (tree win)
+  (mapcar 'cadr (vl-sort (cp-reg-box-hits tree win)
+    (function (lambda (a b) (< (car a) (car b)))))))
+
+;; Query one axis with open ends represented by the index's own full extent.
+(defun cp-reg-box-band (tree axis lo hi / b)
+  (if tree
+    (progn
+      (setq b (car tree))
+      (cp-reg-box-query tree
+        (if (= axis 0)
+          (list (list (if lo lo (nth 1 b)) (nth 2 b))
+                (list (if hi hi (nth 3 b)) (nth 4 b)))
+          (list (list (nth 1 b) (if lo lo (nth 2 b)))
+                (list (nth 3 b) (if hi hi (nth 4 b)))))))))
+
+;; Reject disjoint measured boxes before entering the geometry reader. Hoist
+;; the padded window once per actual tag attempt; keep first-blocker order.
+(defun cp-reg-blocker (box obs pad / win hit)
+  (setq win (list (list (- (nth 1 box) pad) (- (nth 2 box) pad))
+                  (list (+ (nth 3 box) pad) (+ (nth 4 box) pad))))
+  (setq hit (vl-some (function (lambda (it)
+    (if (and (listp it) (>= (length it) 5) (bc-meet it win)
+             (cp-reg-obst-p it box pad)) it))) obs))
+  (if (and (null hit) *REG-TREE* *REG-SKIP*)
+    (setq hit (vl-some (function (lambda (it)
+      (if (and (not (member (car it) *REG-SKIP*))
+               (not (member (car it) *REG-DROP*))
+               (cp-reg-obst-p it box pad)) it)))
+      (cp-reg-box-query (cadr *REG-TREE*) win))))
+  hit)
+
+;; A separate tag-only box list avoids looking every tag up in all zone boxes
+;; for every row. The T sentinel distinguishes an enabled empty batch cache.
+(defun cp-reg-tag-boxes (marks / out m it)
+  (foreach m marks
+    (if (= (cadr m) "TAG")
+      (progn
+        (setq it (vl-catch-all-apply 'bc-ent-box (list (caddr m))))
+        (if (or (vl-catch-all-error-p it) (not (listp it)) (< (length it) 5))
+          (h566-stop "không đo được hộp nhãn H566 cũ; không bỏ qua vật cản."))
+        (setq out (cons (cons (caddr m) it) out)))))
+  (cons T (reverse out)))
 
 ;; cp-reg-dot draws one yellow SOLID dot centred on an original endpoint.
 (defun cp-reg-dot (layer pt half stag sguide olay tlay ident top bot axis role
@@ -3538,7 +3625,7 @@
 ;; reason-coded line with the pair handles, so a native retry names the branch.
 (defun cp-reg-one (guide station / ed ted segs pts a b top bot axis olay tlay
                    stag sguide ident hb it layer key old obs ss i en made
-                   tagh dhalf dt db tg done m txt marks o)
+                   tagh dhalf dt db tg done m txt marks o tagbox *REG-SKIP*)
   (setq ed (h566-read guide '(0 5 8 -3)))
   (setq ted (if (= (type station) 'ENAME) (h566-read station '(1 5 8 40)) nil))
   (setq txt (if ted (cdr (assoc 1 ted))))
@@ -3591,17 +3678,16 @@
           ;; so it must not happen twice here or once per row in a batch.
           (setq marks (if *REG-BATCH* *REG-MARKS* (cp-reg-marks)))
           (setq old (cp-reg-owned-of marks key nil))
+          (if (and *REG-BATCH* *REG-TREE*) (setq *REG-SKIP* (cons guide old)))
           ;; Reuse measured boxes, but keep the real blocker test: text styles
           ;; and neighbouring tags can be wider/taller than this tag's height.
           (setq obs nil)
           (if *GUI-FROM*
             (if (and *REG-BATCH* *GUI-ZONE*)
-              (foreach o *REG-OBS*
+              (foreach o (if *REG-TREE* *REG-ADDED* *REG-OBS*)
                 (setq en (car o) it (cdr o))
                 (if (and (/= en guide) (not (member en old)))
-                  (setq obs (cons it obs))
-                )
-              )
+                  (setq obs (cons it obs))))
               (if *GUI-ZONE*
                 (progn
                   (setq i 0)
@@ -3644,22 +3730,20 @@
           )
           ;; Tags outside the captured selection also block. Cache their real
           ;; boxes once; an endpoint-distance shortcut misses mixed-size tags.
-          (foreach m marks
-            (if (and (= (cadr m) "TAG") (not (member (caddr m) old)))
-              (progn
-                (setq it (if *REG-BATCH* (cdr (assoc (caddr m) *REG-OBS*))))
-                (if (null it)
-                  (progn
-                    (setq it (vl-catch-all-apply 'bc-ent-box (list (caddr m))))
-                    (if (and *REG-BATCH* (not (vl-catch-all-error-p it)) (listp it))
-                      (setq *REG-OBS* (cons (cons (caddr m) it) *REG-OBS*)))
-                  )
-                )
-                (if (and (not (vl-catch-all-error-p it)) (listp it))
-                  (setq obs (cons it obs)))
-              )
-            )
-          )
+          (if (and *REG-BATCH* *REG-TAGS*)
+            (foreach o (cdr *REG-TAGS*)
+              (if (not (member (car o) old)) (setq obs (cons (cdr o) obs))))
+            (foreach m marks
+              (if (and (= (cadr m) "TAG") (not (member (caddr m) old)))
+                (progn
+                  (setq it (if *REG-BATCH* (cdr (assoc (caddr m) *REG-OBS*))))
+                  (if (null it)
+                    (progn
+                      (setq it (vl-catch-all-apply 'bc-ent-box (list (caddr m))))
+                      (if (and *REG-BATCH* (not (vl-catch-all-error-p it)) (listp it))
+                        (setq *REG-OBS* (cons (cons (caddr m) it) *REG-OBS*)))))
+                  (if (and (not (vl-catch-all-error-p it)) (listp it))
+                    (setq obs (cons it obs)))))))
           ;; Create the replacement set first.
           (setq made nil done (not (cp-lay-bad layer)))
           (if (not done)
@@ -3692,6 +3776,14 @@
               (if tg (setq made (cons tg made)) (setq done nil))
             )
           )
+          ;; Validate the batch-cache box before retiring the previous set.
+          (if (and done *REG-BATCH* *REG-TAGS*)
+            (progn
+              (setq tagbox (vl-catch-all-apply 'bc-ent-box (list tg)))
+              (if (or (vl-catch-all-error-p tagbox) (not (listp tagbox)) (< (length tagbox) 5))
+                (progn
+                  (cp-reg-say "không đo được hộp nhãn mới; giữ marker cũ" sguide stag txt)
+                  (setq done nil)))))
           (if done
             (progn
               ;; Retire only this key's previous owned set, and only now.
@@ -3705,14 +3797,23 @@
                   (setq *REG-MARKS* (cp-reg-marks-set *REG-MARKS* old key
                                        stag sguide olay tlay ident top bot axis
                                        dt db tg))
-                  ;; Retired boxes must not block later stations in this batch.
+                  ;; The static tree keeps its measured boxes; retired names
+                  ;; are tombstoned and new tags keep their original append order.
                   (setq obs nil)
-                  (foreach o *REG-OBS*
+                  (foreach o (if *REG-TREE* *REG-ADDED* *REG-OBS*)
                     (if (not (member (car o) old)) (setq obs (cons o obs))))
-                  (setq it (vl-catch-all-apply 'bc-ent-box (list tg)))
+                  (setq it (if tagbox tagbox (vl-catch-all-apply 'bc-ent-box (list tg))))
                   (if (and (not (vl-catch-all-error-p it)) (listp it))
                     (setq obs (cons (cons tg it) obs)))
-                  (setq *REG-OBS* (reverse obs))
+                  (if *REG-TREE*
+                    (setq *REG-ADDED* (reverse obs) *REG-DROP* (append old *REG-DROP*))
+                    (setq *REG-OBS* (reverse obs)))
+                  (if *REG-TAGS*
+                    (progn
+                      (setq obs nil)
+                      (foreach o (cdr *REG-TAGS*)
+                        (if (not (member (car o) old)) (setq obs (cons o obs))))
+                      (setq *REG-TAGS* (cons T (append (reverse obs) (list (cons tg it)))))))
                 )
               )
               T)
@@ -3730,14 +3831,16 @@
                      p1 p2 flt ss i e sg pts ends cnt-ns cnt-skip
                      cnt-off cnt-draw done en ustate tent ted ttyp tlay txs dx
                      off rows keep row srows w1 w2 ob perf started
-                     *REG-OBS* *REG-BATCH* *REG-MARKS*)
+                     *REG-OBS* *REG-BATCH* *REG-MARKS* *REG-TAGS*
+                     *REG-TREE* *REG-ADDED* *REG-DROP*)
 
-  (setq perf (h566-perf "bat-dau-dang-ky [doc-it-lap]" nil) started perf)
+  (setq perf (h566-perf "bat-dau-dang-ky [doc-it-lap] [tra-bang-1-luot] [loc-hop-do-thuc] [chi-muc-zone] [khoa-hop-quet-TK]" nil) started perf)
   (setq olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
   (defun *error* (msg)
     (setq *GUI-FROM* nil *GUI-WIN* nil *GUI-ZONE* nil)
-    (setq *REG-OBS* nil *REG-BATCH* nil *REG-MARKS* nil)
+    (setq *REG-OBS* nil *REG-BATCH* nil *REG-MARKS* nil *REG-TAGS* nil
+          *REG-TREE* nil *REG-ADDED* nil *REG-DROP* nil)
     (setq *error* olderr)
     (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
       (princ (strcat "\ndóng TK dừng vì lỗi: " msg))
@@ -3948,6 +4051,12 @@
                       (setq perf (h566-perf "mo-Undo-va-doc-hop-vat-can" perf))
                       (setq *REG-MARKS* (cp-reg-marks) *REG-BATCH* T)
                       (setq perf (h566-perf "doc-marker-cu" perf))
+                      (setq *REG-TAGS* (cp-reg-tag-boxes *REG-MARKS*))
+                      (setq perf (h566-perf "doc-hop-nhan-cu" perf))
+                      (if (and *GUI-FROM* *GUI-ZONE*)
+                        (setq *REG-TREE* (list T (cp-reg-box-index
+                          (reverse (mapcar 'cdr *REG-OBS*))))))
+                      (setq perf (h566-perf "lap-chi-muc-hop-vat-can" perf))
                       (foreach row srows
                         (if (cp-reg-one (cadr row) (caddr row))
                           (setq cnt-draw (1+ cnt-draw))
@@ -3955,7 +4064,8 @@
                         )
                       )
                       (setq perf (h566-perf "tao-cham-va-dat-nhan" perf))
-                      (setq *REG-OBS* nil *REG-BATCH* nil *REG-MARKS* nil)
+                      (setq *REG-OBS* nil *REG-BATCH* nil *REG-MARKS* nil *REG-TAGS* nil
+                            *REG-TREE* nil *REG-ADDED* nil *REG-DROP* nil)
                       (setq ustate (cp-undo-close uopen (> cnt-draw 0) nil))
                       (setq uopen (car ustate))
                       (if (not done)
@@ -6615,16 +6725,24 @@
 ;; Being nearest is not evidence: a guide whose measured distance differs from
 ;; the sample is rejected, because the user measures that distance directly.
 ;; Repeated labels are evidence for one guide, not extra picks.
-(defun cp-st-tk-hit (dx tkoff tks / hit tk)
+(defun cp-st-tk-hit (dx tkoff tks)
   (if (numberp tkoff)
-    (foreach tk tks
-      (if (<= (abs (- (- dx (car tk)) tkoff)) 1e-6)
-        (setq hit T)
-      )
-    )
-  )
-  hit
-)
+    (vl-some (function (lambda (tk)
+      (<= (abs (- (- dx (car tk)) tkoff)) 1e-6))) tks)))
+
+;; Match sorted X lists with the identical signed residual, not tx+offset.
+;; A matching anchor stays available for the next guide; duplicates add no role.
+(defun cp-st-tk-xs (xs tkoff tks / out d)
+  (if (numberp tkoff)
+    (progn
+      (setq xs (vl-sort xs '<) tks (vl-sort (mapcar 'car tks) '<))
+      (while (and xs tks)
+        (setq d (- (- (car xs) (car tks)) tkoff))
+        (cond
+          ((<= (abs d) 1e-6) (setq out (cons (car xs) out) xs (cdr xs)))
+          ((> d 0.0) (setq tks (cdr tks)))
+          (T (setq xs (cdr xs)))))
+      (reverse out))))
 
 ;; kg-st-band is the radius-free row of one station text: the Y span from the
 ;; midpoint to the neighbouring station texts. Đăng ký reads no radius, so this
@@ -6734,7 +6852,8 @@
 ;; Tính KL share one resolver.
 (defun cp-st-resolve (box tlay gs / off tkoff tklay tks ev sts mrec y
                         ys band col g d dx cand pre out hit amb tkbad nst lay a
-                        keep keep2 rowxs tab near tkres gtab tkx en ed it tx)
+                        keep keep2 rowxs rowgs tab near tkres gtab tkx en ed it tx
+                        allxs tkxs nearxs lastband coltree)
   ;; Evidence is built once per command by cp-reg-dongs, or here for a single
   ;; resolve. A reused cache must describe the same window and layer set.
   (setq ev (if (and *ST-EV* (equal box (car *ST-EV*)) (equal tlay (cadr *ST-EV*)))
@@ -6750,22 +6869,20 @@
       ;; guide of its own must not evict a neighbouring row. Keeping the whole
       ;; label box is what lets the second pass tell a same-column label from
       ;; one in another section.
-      (setq gtab (kg-near-tab (mapcar 'car gs)))
+      (setq allxs (mapcar 'car gs) gtab (kg-near-tab allxs) tkxs nil)
+      ;; Both X sequences advance monotonically; keep the original residual.
+      (setq tkxs (cp-st-tk-xs allxs tkoff tks))
       (setq ys nil nst (length sts))
       (foreach mrec sts
         (setq it (caddr mrec) tx (cadddr mrec) hit nil)
-        (foreach g gs
-          (if (and (not hit)
-                   (kg-near (car g) gtab tx off)
-                   (cp-st-tk-hit (car g) tkoff tks))
-            (setq hit T)
-          )
-        )
+        (foreach dx (kg-near-xs allxs gtab tx off)
+          (if (member dx tkxs) (setq hit T)))
         (if hit (setq ys (cons it ys)))
       )
       ;; When no label has ownership evidence at all, keep the old banding so
       ;; a rejected label still reports its own row instead of a global scan.
       (if (and (null ys) sts) (setq ys (mapcar 'caddr sts)))
+      (setq coltree (cp-reg-box-index ys))
       (setq out nil amb nil tkbad 0)
       (foreach mrec sts
         (setq en (car mrec) ed (cadr mrec) it (caddr mrec) tx (cadddr mrec))
@@ -6775,27 +6892,21 @@
                   ;; there, while another section's label never does. Only this
                   ;; column's Y midpoints may bound this station's row.
                   (setq y (bc-mid it 1) col nil)
-                  (foreach a ys
-                    (if (and (<= (nth 1 a) (nth 3 it))
-                             (<= (nth 1 it) (nth 3 a)))
-                      (setq col (cons (bc-mid a 1) col))
-                    )
-                  )
-                  (setq band (kg-st-band y col))
-                  (setq cand nil rowxs nil)
-                  (foreach g gs
-                    (if (kg-band-meet (cadr g) band)
-                      (setq rowxs (cons (car g) rowxs))
-                    )
-                  )
-                  (setq tab (kg-near-tab rowxs))
-                  (foreach g gs
-                    (setq dx (car g))
-                    (if (and (kg-band-meet (cadr g) band)
-                             (kg-near dx tab tx off))
-                      (setq cand (cons g cand))
-                    )
-                  )
+                  (foreach a (cp-reg-box-band coltree 0 (nth 1 it) (nth 3 it))
+                    (setq col (cons (bc-mid a 1) col)))
+                  (setq band (kg-st-band y col) cand nil)
+                  ;; ponytail: reuse only the last exact band; index more bands
+                  ;; only if measured churn warrants it. Evidence is call-local.
+                  (if (not (equal band lastband))
+                    (progn
+                      (setq rowxs nil rowgs nil)
+                      (foreach g gs
+                        (if (kg-band-meet (cadr g) band)
+                          (setq rowxs (cons (car g) rowxs) rowgs (cons g rowgs))))
+                      (setq tab (kg-near-tab rowxs) lastband band)))
+                  (setq nearxs (kg-near-xs rowxs tab tx off))
+                  (foreach g (reverse rowgs)
+                    (if (member (car g) nearxs) (setq cand (cons g cand))))
                   ;; The retry diagnostic names the nearest guide and whether
                   ;; the row band, not the X relation, rejected it.
                   (if (and *GUI-FROM* (null cand))
@@ -6824,7 +6935,7 @@
                     (progn
                       (setq pre cand keep nil)
                       (foreach g pre
-                        (if (cp-st-tk-hit (car g) tkoff tks)
+                        (if (member (car g) tkxs)
                           (setq keep (cons g keep))
                         )
                       )
@@ -6977,12 +7088,19 @@
 )
 
 ;; cp-st-dongs is Đăng ký's own scan of visible source Dóng TK layers.
-(defun cp-st-dongs (box tlay dlay / gs *ST-EV*)
+(defun cp-st-dongs (box tlay dlay / recs gs rows perf *ST-EV*)
   (setq *ST-EV* nil tlay (cp-st-visible-lays tlay) dlay (cp-st-visible-lays dlay))
   (if dlay
     (progn
-      (setq gs (cp-st-gs (bc-records dlay)))
-      (cp-st-resolve box tlay gs))
+      (setq perf (getvar "MILLISECS") recs (bc-records dlay))
+      (setq perf (h566-perf "doc-hop-dong-goc" perf))
+      (setq gs (cp-st-gs recs))
+      (setq perf (h566-perf "doc-truc-dong-goc" perf))
+      (setq *ST-EV* (cp-st-ev box tlay))
+      (setq perf (h566-perf "doc-ly-trinh-va-TextTK" perf))
+      (setq rows (cp-st-resolve box tlay gs))
+      (h566-perf "ghep-bang-chung-thuan" perf)
+      rows)
   )
 )
 

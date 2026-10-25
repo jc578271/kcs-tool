@@ -12,7 +12,7 @@ Bản PDF `II.5 … (thẩm định).pdf` là 233 trang ảnh, không lớp ch�
 - Hai đầu: tường đầu, tường cánh, sân. Thượng lưu và hạ lưu.
 - Thân, đắp cao: móng BTXM C16 đổ tại chỗ, ôm ống. Đắp thấp: gối đúc sẵn BTCT C20, loại K1 (tại mối nối) và K2 (giữa đốt).
 - Dưới móng: bê tông lót C10, dưới nữa đá dăm đệm dày 10 cm. Siêu cao D750: không móng C16 thân, đặt trên đá dăm.
-- Ngoài ống: bitum 2 lớp. Mỗi mối: gioăng. Mối nối vữa không nằm trong các cột tính của `Chi_Tiet_Cong` — không suy ra m³ vữa.
+- Ngoài ống: bitum 2 lớp. Mối nối theo BVTC: khe nối nhét vữa xi măng C10 và đai móng BTXM C16 ôm mối nối (không có gioăng cao su trong BVTC). Mối nối vữa không nằm trong các cột tính của `Chi_Tiet_Cong` — không suy ra m³ vữa.
 
 ## Phải đọc được, không được suy
 
@@ -29,7 +29,7 @@ Gọi Nđ = số đốt thiết kế, N1 = số K1, N2 = số K2 thiết kế, n
 - Bù đốt khi L ≥ 50 m: trừ n đốt, không thì 0. Công thức sheet: `IF(L>=50, -n, 0)`. Đốt đặt mua = Nđ + bù.
 - Bù K2 theo số K2 thiết kế, không theo L: N2 ≥ 20 thì −2, N2 ≥ 8 thì −1, không thì 0. `IF(N2>=20,-2,IF(N2>=8,-1,0))`. Tiêu đề cột ghi `K2>=10` — sai so với công thức. Dùng công thức.
 - K2 đặt mua = N2 + bù. Tổng gối đặt mua = N1 + K2 đặt mua.
-- Gioăng đặt mua = đốt đặt mua. Không trừ 1.
+- Mối nối cống: Không tính gioăng cao su (BVTC không quy định gioăng cao su; mối nối sử dụng vữa xi măng C10 chèn khe và đai bê tông C16).
 - Nếu ô m³ trên sheet đã là số gõ tay (cống móng hỗn hợp), giữ số đó, không đè bằng suất.
 
 Vành khăn thành ống, chỉ khi đã có D, t, L và đã xác nhận (đây là công thức `kcs` / diễn giải, làm tròn 3 chữ số ở sheet diễn giải):
