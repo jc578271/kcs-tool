@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: context exhaustion at 75% (2026-10-24)
-last_updated: "2026-10-24T16:53:34.412Z"
+last_updated: "2026-10-25T14:39:07.623Z"
 last_activity: 2026-10-25
-last_activity_desc: "H566 indexed native total140.157s (302/297), đặt nhãn3.485s nhưng dựng chỉ mục51.953s và ghép thuần63.422s. Cache khóa midpoint và quét TK-X có thứ tự, giữ residual có dấu1e-6. RED/GREEN99 hộp10436->198 tính midpoint;128 dóng16512->510 phép trừ. Cả5 checker offline PASS; bản [khoa-hop-quet-TK] chờ native/clearance/Undo thủ công, chưa stage/commit/push. Xem debug/h566-registration-slow.md."
-state_head: 8a219c5e0715ff2e9bc33bc1d2faddea12e5ee24
+last_activity_desc: H566 indexed native total140.157s (302/297), đặt nhãn3.485s nhưng dựng chỉ mục51.953s và ghép thuần63.422s. Cache khóa midpoint và quét TK-X có thứ tự, giữ residual có dấu1e-6. RED/GREEN99 hộp10436->198 tính midpoint;128 dóng16512->510 phép trừ. Cả5 checker offline PASS; bản [khoa-hop-quet-TK] chờ native/clearance/Undo thủ công. Đã commit all theo yêu cầu: 2999e38, gồm tài liệu mối nối cống; không push. Xem debug/h566-registration-slow.md.
+state_head: 2999e3813efdf64dbb023d12d4288fc821f8d9c8
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-25 - H566 latest indexed bulk run302 resolved/297 accepted: total140.157s, index build51.953s, pure matching63.422s of69.672s, dots/tags3.485s; single total0.906s. Follow-up caches the identical measured-box midpoint sort keys and sweeps sorted TK/guide X lists using the unchanged signed residual and1e-6 gate. RED/GREEN midpoint calls10436->198 at99 boxes; oracle/sweep subtraction calls16512->510 at128 guides, with exact boundary/order/duplicate/retirement/32-attempt equivalence and all five offline checkers PASS. Other pure loops and recursive sorting remain. CLI/encoding intact; [khoa-hop-quet-TK] native timing, clearance and Undo await manual UAT. No host, agent or new stage/commit/push. See .planning/debug/h566-registration-slow.md.
+Last activity: 2026-10-25 - H566 latest indexed bulk run302 resolved/297 accepted: total140.157s, index build51.953s, pure matching63.422s of69.672s, dots/tags3.485s; single total0.906s. Follow-up caches the identical measured-box midpoint sort keys and sweeps sorted TK/guide X lists using the unchanged signed residual and1e-6 gate. RED/GREEN midpoint calls10436->198 at99 boxes; oracle/sweep subtraction calls16512->510 at128 guides, with exact boundary/order/duplicate/retirement/32-attempt equivalence and all five offline checkers PASS. Other pure loops and recursive sorting remain. CLI/encoding intact; [khoa-hop-quet-TK] native timing, clearance and Undo await manual UAT. Committed all current changes in 2999e38 per the new user request, including culvert-joint documentation corrections; no host/agent access or push. See .planning/debug/h566-registration-slow.md.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -559,6 +559,7 @@ None yet.
 | 78 | Commit all: tối ưu Đăng ký H566 bằng GetXData cho chấm mới, cache vật cản trong mỗi lượt đặt nhãn và dừng kiểm tra cạnh khi đã giao; thêm log thời gian. Ba checker offline và diff --check PASS; hiệu năng Đăng ký native còn chờ xác nhận. Không push. | 2026-10-24 | a276d1e | — |
 | 261024-0hr | H566: bỏ toàn bộ entget, H566REG qua GetXData; hình học/chữ/metadata qua ActiveX, sửa bản sao bằng setter, lỗi đọc marker hủy toàn bộ lượt. Bốn checker offline và diff --check/BOM/CRLF/hash CLI PASS; chưa AutoCAD/DWG/native UAT, chưa stage/commit/push. | 2026-10-24 | uncommitted | [261024-0hr-remove-all-h566-entget-reads-using-activ](./quick/261024-0hr-remove-all-h566-entget-reads-using-activ/) |
 | 80 | Commit all: H566 bỏ toàn bộ entget, dùng GetXData và ActiveX; bốn checker offline PASS, native UAT còn chờ. Không push. | 2026-10-24 | 1dc3b9c | — |
+| 81 | Commit all: tăng tốc đăng ký H566 bằng chỉ mục hộp đo thực, cache khóa sắp xếp và quét Text TK có dấu; thêm regression offline, gồm sửa tài liệu mối nối cống. Cả 5 checker PASS; native UAT bản mới còn chờ, không push. | 2026-10-25 | 2999e38 | — |
 
 ## Deferred Items
 

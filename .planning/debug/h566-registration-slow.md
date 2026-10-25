@@ -171,3 +171,10 @@ This bounded follow-up changes only:
 ## Native UAT — pending for cached keys / TK sweep
 
 User manually APPLOADs autolisp/hoang_566.lsp on a disposable work copy, confirms `[khoa-hop-quet-TK]`, and repeats bulk/single zones with the same samples/window as practicable. Return `lap-chi-muc-hop-vat-can`, pure/enclosing matching, dots/tags and total timings, accepted/refused identities, actual tag clearance and one-command Undo observations. Latest measured baseline140.157s bulk /0.906s single; no native timing exists for this newer revision. No host checkpoint is auto-approved. GSD state is tracked; no handoff file is needed.
+
+## Commit All — 2026-10-25
+
+- The user's new `commit all` request separately authorized staging and committing the current changes on `v1.4`; the no-stage/commit notes above describe the preceding debugging passes. No host access, agents, push, reset, checkout or stash were authorized or used.
+- Execution commit: `2999e3813efdf64dbb023d12d4288fc821f8d9c8` — `perf(autolisp): accelerate H566 batch registration`. Includes the AutoLISP optimizations, three checker files, existing culvert-joint documentation corrections, and planning records (seven files).
+- All five offline checkers were rerun and PASS before committing, as did `git diff --check`. GSD Quick Tasks row 81 records the actual execution commit.
+- Native timing/clearance/Undo acceptance for `[khoa-hop-quet-TK]` remains pending. The commit does not constitute native acceptance.
