@@ -115,7 +115,7 @@ cpg-num cpg-station-m cpg-near cpg-own cpg-cen cpg-bind cpg-disk cpg-x-hit cpg-t
 cpg-dup-x cpg-fixed cpg-cell cpg-to-m2 cpg-dq-l cpg-csv-f cpg-csv cpg-safe-lay
 cpg-dong-x cpg-dong cpg-offset cpg-off cpg-pick cpg-cens cpg-disk-demo
 cpg-tk-offset cpg-tk-off gui-tk-dx gui-tk-dx-text gui-text-keys
-cp-lay-visible-p cp-source-visible-p cp-st-visible-lays cp-st-dongs cp-st-gs cp-st-ev cp-st-resolve cp-reg-recs cp-reg-space-p cp-reg-dongs cp-reg-cens
+cp-lay-visible-p cp-output-layer-p cp-retry-p cp-source-visible-p cp-st-visible-lays cp-st-dongs cp-st-gs cp-st-ev cp-st-resolve cp-reg-recs cp-reg-space-p cp-reg-dongs cp-reg-cens
 cp-reg-app cp-reg-xdata cp-reg-one cp-reg-marks cp-reg-owned cp-reg-owned-of
 cp-reg-marks-set cp-reg-app-of cp-reg-com-val cp-reg-com-ed
 cp-reg-pt-p cp-reg-xy cp-reg-top cp-reg-bot cp-reg-axis cp-reg-olay cp-reg-tlay

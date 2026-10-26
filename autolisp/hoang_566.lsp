@@ -4278,7 +4278,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
       (setq done T)
       (progn
         (setq lay (vl-catch-all-apply 'cp-gui-lay-of (list sel)))
-        (if (and (not (vl-catch-all-error-p lay)) lay
+        (if (and (not (vl-catch-all-error-p lay)) lay (not (cp-retry-p lay))
                  (not (tb-lay-share (list lay) cur)))
           (setq cur (append cur (list lay)))
         )
@@ -5091,8 +5091,12 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
           (alert "Đối tượng chọn là BLOCK. Lệnh không phá khối. CPDG dừng.") nil )
         ( (or (null lay) (= lay ""))
           (princ "\nĐối tượng không có layer. Không đăng ký.") nil )
+        ;; A marker on the H566 output layer is refused by role, and says so.
+        ;; Reporting it as a hidden source sent the operator to LAYON/THAW for nothing.
+        ( (cp-output-layer-p lay)
+          (princ "\nDa chon layer H566_vongtron (vong tron dang ky), khong phai mau nguon. Chon lai TEXT/MTEXT ly trinh hoac dong TK.") "*CPDG-RETRY*" )
         ( (not (cp-source-visible-p (car sel)))
-          (princ "\nNguồn đang ẩn. Hãy LAYON/THAW trước khi chọn mẫu.") nil )
+          (princ (strcat "\nNguon dang an (layer: " lay "). Hay LAYON/THAW truoc khi chon mau.")) nil )
         ( (cp-lay-bad lay)
           (alert (strcat "Layer " lay " đang đóng băng hoặc đang khóa. CPDG dừng.")) nil )
         ( T lay )
@@ -5102,9 +5106,12 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 )
 
 ;; cp-gui-pick-layer reads one sample and returns its layer, or nil after refusing it.
-(defun cp-gui-pick-layer (msg / sel)
-  (setq sel (entsel msg))
-  (cp-gui-lay-of sel)
+;; A marker tap re-asks in place instead of cancelling the whole pick.
+(defun cp-gui-pick-layer (msg / sel lay)
+  (setq sel (entsel msg) lay (cp-gui-lay-of sel))
+  (while (cp-retry-p lay)
+    (setq sel (entsel msg) lay (cp-gui-lay-of sel)))
+  lay
 )
 
 ;; Use the same finite, open, straight-chain reference X as PLD.
@@ -5187,8 +5194,10 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 ;; textp T is a lý trình label, "tk" is a Text TK label (no station parse), and
 ;; nil is a finite guide. The two arguments are unchanged for every CPDGX caller.
 (defun cpg-pick (msg textp / sel lay en x)
-  (setq sel (tb-pick msg))
-  (setq lay (cp-gui-lay-of sel))
+  (setq sel (tb-pick msg) lay (cp-gui-lay-of sel))
+  ;; A marker tap re-asks in place; only Enter or a real refusal ends the pick.
+  (while (cp-retry-p lay)
+    (setq sel (tb-pick msg) lay (cp-gui-lay-of sel)))
   (if lay
     (progn
       (setq en (car sel))
@@ -8074,10 +8083,22 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
        (or (null color) (and (numberp color) (>= color 0))))
 )
 
+;; An H566 output layer is a role rule, not a visibility fact: an entity on it is
+;; refused as a sample because it is a marker, never because the source is hidden.
+(defun cp-output-layer-p (lay)
+  (and (= (type lay) 'STR) (= (strcase lay) "H566_VONGTRON"))
+)
+
+;; A refused pick that must be re-asked, not cancelled. A layer name cannot hold
+;; a wildcard, so this marker can never collide with a real layer.
+(defun cp-retry-p (lay)
+  (equal lay "*CPDG-RETRY*")
+)
+
 (defun cp-source-visible-p (en / ed)
   (and en (setq ed (h566-read en '(8 60)))
        (= 0 (cdr (assoc 60 ed)))
-       (/= (strcase (cdr (assoc 8 ed))) "H566_VONGTRON")
+       (not (cp-output-layer-p (cdr (assoc 8 ed))))
        (cp-lay-visible-p (cdr (assoc 8 ed)))))
 
 ;; Filter layer lists before ssget X. T means all current visible layer names;
@@ -8091,7 +8112,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
       (setq lays (reverse lays)))
   )
   (foreach lay lays
-    (if (and (/= (strcase lay) "H566_VONGTRON") (cp-lay-visible-p lay))
+    (if (and (not (cp-output-layer-p lay)) (cp-lay-visible-p lay))
       (setq out (cons lay out))))
   (reverse out)
 )

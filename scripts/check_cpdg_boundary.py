@@ -408,7 +408,8 @@ def case_registration_circle_sources():
                    if ent["lay"].upper() == "H566_VONGTRON"}
     before = copy.deepcopy(d.ents)
     h, e, out = kl.drawing_host(d)
-    h["cp-gui-lay-of"] = kl.ev.read_form(kl.load_source()("cp-gui-lay-of"))
+    for name in ("cp-gui-lay-of", "cp-gui-pick-layer"):
+        h[name] = kl.ev.read_form(kl.load_source()(name))
     invoke = lambda name, *args: kl.ev.invoke(name, list(args), e, h)
     base_catch = e["vl-catch-all-apply"]
 
@@ -435,9 +436,29 @@ def case_registration_circle_sources():
         assert {r[0] for r in records} == {"area", "ordinary"}, records
         assert len(invoke("cp-reg-dongs", None, ["LYTRINH"])) == 1
         for n in annotations:
+            # A marker tap is refused by role and re-asked, never called hidden:
+            # its layer is visible, so LAYON/THAW would be a false instruction.
+            out.notes.clear()
+            out.picks = [[kl.Ename(n), [0.0, 90.0]]]
+            assert invoke("cp-gui-lay-of", out.picks[0]) == "*CPDG-RETRY*"
+            assert invoke("cp-lay-visible-p", d.ents[n]["lay"]), n
+            notes = " ".join(str(note) for note in out.notes)
+            assert "H566" in notes and "LAYON/THAW" not in notes, notes
             for textp in (None, True):
-                out.picks = [[kl.Ename(n), [0.0, 90.0]]]
+                # The re-ask is part of the pick: Enter, not the marker, ends it.
+                out.picks = [[kl.Ename(n), [0.0, 90.0]], None]
                 assert invoke("cpg-pick", "source", textp) is None
+                assert not out.picks, (n, textp, out.picks)
+            for source, textp, layer in (("station", True, "LYTRINH"),
+                                         ("guide", None, "DONG")):
+                out.picks = [[kl.Ename(n), [0.0, 90.0]],
+                             [kl.Ename(source), [0.0, 90.0]]]
+                assert invoke("cpg-pick", "source", textp) == [layer, kl.Ename(source)]
+                assert not out.picks, (n, source, out.picks)
+            out.picks = [[kl.Ename(n), [0.0, 90.0]],
+                         [kl.Ename("guide"), [0.0, 90.0]]]
+            assert invoke("cp-gui-pick-layer", "source") == "DONG"
+            assert not out.picks, (n, out.picks)
         out.lines.clear()
         invoke("cpg-export", ["LYTRINH"], ["KL"], None, 20.0)
         baseline = kl.row(out.lines)
