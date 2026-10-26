@@ -128,6 +128,48 @@ def main():
     assert [p for p in d.ents["copy"]["pairs"] if p[0] not in (10, 42, 90)] == keep
     assert d.ents["copy"]["box"] == (0.0, 0.0, 0.0, 10.0)
     assert all(d.ents[name] == ent for name, ent in snapshot.items() if name != "copy")
+    # Native Circle properties are Center/Radius, never TEXT/LINE substitutes.
+    args = ["H566_vongtron", [0.0, 90.0, 0.0], 3.125,
+            "S", "G", "SRC", "TXT", "Km35+0.00", [0.0, 0.0, 0.0], 0.0]
+    circle = invoke("cp-reg-tag-put", *args)
+    assert circle and invoke("cp-reg-com-val", e["vla-get-center"](circle)) == [0.0, 90.0, 0.0]
+    assert e["vla-get-radius"](circle) == 3.125
+    for prop in ("textstring", "height", "startpoint", "endpoint", "insertionpoint"):
+        try:
+            e["vla-get-" + prop](circle)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError("Circle stub accepted non-circle property " + prop)
+    markers = invoke("cp-reg-marks")
+    assert len(markers) == 1 and markers[0][1:3] == ["TAG", circle], markers
+    original = copy.deepcopy(d.ents[circle])
+    for typ, layer, role, accepted in (
+        ("CIRCLE", "h566_VongTron", "TAG", True),
+        ("CIRCLE", "H566_SRC", "TAG", False),
+        ("CIRCLE", "H566_lytrinh", "TAG", False),
+        ("CIRCLE", "H566_vongtron", "TOP", False),
+        ("CIRCLE", "H566_vongtron", "BOTTOM", False),
+        ("TEXT", "H566_vongtron", "TAG", False),
+        ("SOLID", "H566_vongtron", "TOP", False),
+        ("LINE", "H566_vongtron", "GUIDE", False),
+        ("TEXT", "H566_SRC", "TAG", True),
+        ("TEXT", "H566_lytrinh", "TAG", True),
+    ):
+        ent = copy.deepcopy(original)
+        ent.update(typ=typ, lay=layer)
+        ent["pairs"] = [(0, typ) if p[0] == 0 else (8, layer) if p[0] == 8 else p
+                        for p in ent["pairs"]]
+        for p in ent["pairs"]:
+            if p[0] == -3:
+                p[1][2] = (1000, role)
+        d.ents[circle] = ent
+        out.com_reads.clear()
+        assert bool(invoke("cp-reg-marks")) == accepted, (typ, layer, role)
+        assert not any(api in ("TextString", "Height", "StartPoint", "EndPoint")
+                       and n == circle for api, n in out.com_reads)
+    d.ents[circle] = original
+    print("PASS: Circle Center/Radius, exact TAG/type/layer ownership and legacy TEXT compatibility")
     print("PASS: no production native entity reads; requested-field ActiveX metadata/style, "
           "LINE points, 2D/heavy coordinates, signed bulges, fitted/closed/variable-width guards, "
           "text alignment/content/OCS, read failures, liveness and exact owner identity; "

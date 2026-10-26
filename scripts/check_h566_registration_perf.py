@@ -168,7 +168,7 @@ def registration(count, background):
                             ("Text TK", "TEXTK")],
               "*gui-rows*": [("Lý trình", kl.Ename("s0")), ("Dóng TK", kl.Ename("g0")),
                              ("Text TK", kl.Ename("tk0"))],
-              "*cpdg-off*": 0., "*cpdg-tk-off*": 0.})
+              "*cpdg-off*": 0., "*cpdg-tk-off*": 0., "*cpdg-rad*": 3.125})
     counts = {"obstacle_assoc_steps": 0, "obstacle_checks": 0, "disjoint_checks": 0,
               "source_cache_visits": 0, "background_box_tests": 0}
     car, meet = e["car"], h.pop("bc-meet")
@@ -310,73 +310,32 @@ def box_index():
 
 
 def indexed_registration():
-    # Compare the indexed path to the unchanged flat-cache path, including
-    # a wide retired tag whose old box would block another source station.
-    for blocked in (False, True):
-        baseline = kl.Drawing()
+    # The surviving command-local marker index equals the standalone reader.
+    for indexed in (False, True):
+        site = kl.Drawing()
         for i, x in enumerate((100., 200.)):
-            baseline.add(f"g{i}", "LINE", "DONG", (x, 0., x, 100.))
-            baseline.add(f"s{i}", "TEXT", "LYTRINH", (x - .6, 98., x + .6, 100.),
-                         text=f"Km121+{i}.00", text_x=x)
-        assert kl.register_guide(baseline, "g0", "s0")
-        old_tags = [name for name, ent in baseline.ents.items()
-                    if ent["typ"] == "TEXT" and ent["lay"].startswith("H566_")]
-        assert len(old_tags) == 1
-        baseline.ents[old_tags[0]]["box"] = (201., 101., 240., 140.)
-        if blocked:
-            baseline.add("fill", "HATCH", "FILL", (101., 101., 140., 140.))
-        results = []
-        for indexed in (False, True):
-            site = copy.deepcopy(baseline)
-            original = {n: copy.deepcopy(ent) for n, ent in site.ents.items()
-                        if not ent["lay"].startswith("H566_")}
-            h, e, out = kl.drawing_host(site)
-            e.update({"*gui-from*": True, "*reg-batch*": True,
-                      "*gui-zone*": [kl.Ename(n) for n in site.ents]})
-            e["*reg-marks*"] = ev.invoke("cp-reg-marks", [], e, h)
-            e["*reg-tags*"] = ev.invoke("cp-reg-tag-boxes", [e["*reg-marks*"]], e, h)
-            e["*reg-obs*"] = [[kl.Ename(n), kl.Ename(n), *ent["box"]]
-                              for n, ent in site.ents.items()]
+            site.add(f"g{i}", "LINE", "DONG", (x, 0., x, 100.))
+            site.add(f"s{i}", "TEXT", "LYTRINH", (x - .6, 98., x + .6, 100.),
+                     text=f"Km121+{i}.00", text_x=x)
+        assert kl.register_guide(site, "g0", "s0")
+        original = copy.deepcopy({n: ent for n, ent in site.ents.items()
+                                  if not ent["lay"].startswith("H566_")})
+        h, e, out = kl.drawing_host(site)
+        e.update({"*reg-batch*": indexed, "*cpdg-rad*": 3.125})
+        e["*reg-marks*"] = ev.invoke("cp-reg-marks", [], e, h)
+        for g, s in (("g0", "s0"), ("g1", "s1"), ("g0", "s0")):
+            assert ev.invoke("cp-reg-one", [kl.Ename(g), kl.Ename(s)], e, h)
+            marks = ev.invoke("cp-reg-marks", [], e, h)
             if indexed:
-                items = [row[1:] for row in reversed(e["*reg-obs*"])]
-                e["*reg-tree*"] = [True, ev.invoke("cp-reg-box-index", [items], e, h)]
-            outcomes = [ev.invoke("cp-reg-one", [kl.Ename(g), kl.Ename(s)], e, h)
-                        for g, s in (("g0", "s0"), ("g1", "s1"), ("g0", "s0"))]
-            assert all(site.ents[n] == ent for n, ent in original.items())
-            assert all(str(row[0]) in site.ents for row in e.get("*reg-added*") or [])
-            assert all(str(row[0]) in site.ents for row in e["*reg-tags*"][1:])
-            if indexed and not blocked:
-                assert kl.Ename(old_tags[0]) in e["*reg-drop*"]
-            assert e.get("*reg-skip*") is None, "row exclusions escaped dynamic scope"
-            results.append((site.ents, out.created, outcomes,
-                            [str(n) for n in out.notes if "Bỏ qua đăng ký" in str(n)]))
-        assert results[0] == results[1], (blocked, results)
+                assert sorted(e["*reg-marks*"]) == sorted(marks)
+        assert len(marks) == 6 and sum(m[1] == "TAG" for m in marks) == 2
+        assert all(site.ents[n] == ent for n, ent in original.items())
 
 
 def indexed_clearance():
-    # Reuse all four 32-attempt, geometry-change and Escape oracles with the
-    # flat obstacle list replaced by the actual measured-box index.
-    host = kl.drawing_host
-    def indexed_host(site):
-        h, e, out = host(site)
-        put = e["cp-reg-tag-put"]
-        def indexed_put(*args):
-            values = list(args)
-            tree, skip = e.get("*reg-tree*"), e.get("*reg-skip*")
-            e["*reg-tree*"] = [True, ev.invoke("cp-reg-box-index", [values[3]], e, h)]
-            e["*reg-skip*"] = [kl.Ename("own-guide")]
-            values[3] = None
-            try:
-                return put(*values)
-            finally:
-                e["*reg-tree*"], e["*reg-skip*"] = tree, skip
-        e["cp-reg-tag-put"] = indexed_put
-        return h, e, out
-    kl.drawing_host = indexed_host
-    try:
-        kl.case_registration_clearance_reads()
-    finally:
-        kl.drawing_host = host
+    # Spatial/obstacle predicates remain independent, not registration prerequisites.
+    kl.case_registration_clearance_reads()
+    kl.case_registration_proxy_evidence()
 
 
 def thresholds():
@@ -395,24 +354,7 @@ def thresholds():
                 expected = {x for x in xs if ev.invoke("kg-near", [x, tab, tx, off], e, h)}
                 actual = ev.invoke("kg-near-xs", [xs, tab, tx, off], e, h)
                 assert set(actual or []) == expected, (xs, tx, off, actual, expected)
-    # A missing old tag box must stop, not silently stop blocking other labels.
-    site = kl.Drawing()
-    site.add("old", "TEXT", "H566_lytrinh", (10., 20., 110., 24.), text="H566")
-    h, e, out = kl.drawing_host(site)
-    marks = [["key", "TAG", kl.Ename("old")]]
-    got = ev.invoke("cp-reg-tag-boxes", [marks], e, h)
-    assert got == [True, [kl.Ename("old"), kl.Ename("old"), 10., 20., 110., 24.]], got
-    catch = e["vl-catch-all-apply"]
-    e["vl-catch-all-apply"] = lambda fn, args: (kl.CatchError() if fn == "bc-ent-box"
-                                               else catch(fn, args))
-    try:
-        ev.invoke("cp-reg-tag-boxes", [marks], e, h)
-    except RuntimeError as exc:
-        assert str(exc) == "H566 stopped"
-    else:
-        raise AssertionError("unreadable old tag was silently omitted")
-    assert not out.created
-    # A failed NEW cache read happens before retirement: the old set survives.
+    # A failed circle read-back precedes retirement; old output stays exact.
     site = kl.Drawing()
     site.add("g", "LINE", "DONG", (100., 0., 100., 100.))
     site.add("s", "TEXT", "LYTRINH", (99.4, 98., 100.6, 100.),
@@ -420,25 +362,19 @@ def thresholds():
     assert kl.register_guide(site, "g", "s")
     before = copy.deepcopy(site.ents)
     h, e, out = kl.drawing_host(site)
-    e.update({"*gui-from*": True, "*gui-zone*": [kl.Ename(n) for n in site.ents],
-              "*reg-batch*": True})
+    e.update({"*reg-batch*": True, "*cpdg-rad*": 3.125})
     e["*reg-marks*"] = ev.invoke("cp-reg-marks", [], e, h)
-    e["*reg-tags*"] = ev.invoke("cp-reg-tag-boxes", [e["*reg-marks*"]], e, h)
-    e["*reg-obs*"] = [[kl.Ename(n), kl.Ename(n), *ent["box"]] for n, ent in site.ents.items()]
-    e["*reg-tree*"] = [True, ev.invoke("cp-reg-box-index",
-                                      [[row[1:] for row in reversed(e["*reg-obs*"])]], e, h)]
-    catch, measured = e["vl-catch-all-apply"], []
-    def fail_new_box(fn, args=None):
-        if (fn == "bc-ent-box" and args[0] in out.created
-                and site.ents[args[0]]["typ"] == "TEXT"):
-            measured.append(args[0])
-            if len(measured) == 2:
-                return kl.CatchError()
-        return catch(fn, args)
-    e["vl-catch-all-apply"] = fail_new_box
+    original_index = copy.deepcopy(e["*reg-marks*"])
+    make = e["entmake"]
+    def fail_circle(pairs):
+        result = make(pairs)
+        if any(p[0] == 0 and p[1] == "CIRCLE" for p in pairs):
+            out.xdata_modes[out.created[-1]] = "error"
+        return result
+    e["entmake"] = fail_circle
     assert not ev.invoke("cp-reg-one", [kl.Ename("g"), kl.Ename("s")], e, h)
-    assert len(measured) == 2 and not out.created, (measured, out.created)
-    assert site.ents == before, "failed cache measurement retired the old registration"
+    assert not out.created and site.ents == before
+    assert e["*reg-marks*"] == original_index
 
 
 def main():
@@ -450,22 +386,22 @@ def main():
     pairs = [(n, matching(n)) for n in (12, 24, 96)]
     tags = registration(16, 512)
     print("Matching work:", pairs)
-    print("Owned-tag obstacle lookup work:", tags)
+    print("Registration placement work (must be zero):", tags)
     for n, counts in pairs:
         assert counts["numeric_assoc_steps"] <= 4 * n * n, counts
         assert counts["tk_checks"] == 0, counts
         assert counts["row_band_tests"] <= n, counts
         assert counts["tolerance_builds"] <= 2, counts
         assert counts["label_bound_reads"] <= 64 * n, counts
-    assert tags["obstacle_assoc_steps"] <= 2 * 16 * 16, tags
+    assert all(v == 0 for v in tags.values()), tags
     assert tags["disjoint_checks"] == 0, tags
     assert tags["source_cache_visits"] <= 4 * 512, tags
     assert tags["background_box_tests"] <= 4 * 512, tags
     print("Measured-box broad phase:", broad_phase())
     print("Exact TK sweep max bounded subtraction calls:", tk_sweep())
     print("PASS: indexed boxes/axis queries equal ordered flat oracles with duplicates; "
-          "registration replacement, retired-wide-tag and failure outputs match the flat path; "
-          "all 32 attempts/geometry-change/Escape checks pass through the index; "
+          "owned-marker index replacement/failure outputs match the persisted reader; "
+          "circle registration performs no obstacle-placement work; "
           "whole-zone per-row copies removed; exact first blocker/padding/contact and "
           "source immutability preserved")
     print("OFFLINE ONLY: bounded operation counts, not native timings or Undo acceptance")

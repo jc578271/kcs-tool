@@ -60,6 +60,15 @@ class Text(str):
     """Plain string literal, distinct from a Lisp symbol."""
 
 
+class VlaxSymbol(str):
+    """An evaluated VLAX constant such as :vlax-true.
+
+    Native vla-get-* returns these Boolean symbols; only vlax-get returns the
+    numeric -1/0. Keeping them distinct makes a comparison with the raw number
+    fail, so the numeric-literal defect cannot pass offline.
+    """
+
+
 def read_form(text: str):
     tokens = iter(re.findall(r'"(?:\\.|[^"\\])*"|;[^\n]*|[()]|\x27|[^\s()\x27";]+', text))
 
@@ -379,7 +388,72 @@ def walk(form):
             yield from walk(child)
 
 
+def case_registration_circle_sources():
+    """Annotation circles stay readable as markers, never as engineering sources."""
+    import copy
+    import check_kl_export as kl
+
+    d = kl.Drawing()
+    d.add("guide", "LINE", "DONG", (0.0, 0.0, 0.0, 90.0))
+    d.add("station", "TEXT", "LYTRINH", (-1.0, 89.0, 1.0, 91.0),
+          text="Km35+0.00", text_x=0.0)
+    assert kl.register_guide(d, "guide", "station")
+    d.add("area", "LWPOLYLINE", "KL", (-1.0, 88.0, 1.0, 90.0),
+          closed=True, area=12.5)
+    d.add("ordinary", "CIRCLE", "WALL", (-2.0, 87.0, 2.0, 91.0), area=7.0)
+    d.ents["ordinary"]["pairs"].extend([(10, [0.0, 89.0, 0.0]), (40, 2.0)])
+    d.add("unowned", "CIRCLE", "h566_VongTron", (-5.0, 85.0, 5.0, 95.0), area=9999.0)
+    d.ents["unowned"]["pairs"].extend([(10, [0.0, 90.0, 0.0]), (40, 5.0)])
+    annotations = {n for n, ent in d.ents.items()
+                   if ent["lay"].upper() == "H566_VONGTRON"}
+    before = copy.deepcopy(d.ents)
+    h, e, out = kl.drawing_host(d)
+    h["cp-gui-lay-of"] = kl.ev.read_form(kl.load_source()("cp-gui-lay-of"))
+    invoke = lambda name, *args: kl.ev.invoke(name, list(args), e, h)
+    base_catch = e["vl-catch-all-apply"]
+
+    def catch(fn, args=None):
+        if fn == "bc-ent-box" or fn.startswith("vlax-curve-"):
+            assert not args or args[0] not in annotations, (fn, args)
+        return base_catch(fn, args)
+
+    e["vl-catch-all-apply"] = catch
+    box = [[-20.0, -10.0], [20.0, 110.0]]
+    for gui in (None, True):
+        e.update({"*gui-from*": gui, "*gui-zone*": [kl.Ename(n) for n in d.ents]})
+        for layers in (None, ["KL", "WALL", "H566_vongtron"]):
+            gathered = invoke("bc-gather", box, layers)
+            for records in gathered:
+                names = {r[0] for r in records or []}
+                assert "ordinary" in names and "area" in names, names
+                assert not names.intersection(annotations), names
+                walls = invoke("cp-bo-set", records)
+                wall_names = {e["ssname"](walls, i) for i in range(e["sslength"](walls))}
+                assert wall_names == names, (wall_names, names)
+        assert not invoke("bc-records", ["H566_vongtron"])
+        records = invoke("bc-records", ["KL", "WALL", "h566_VongTron"])
+        assert {r[0] for r in records} == {"area", "ordinary"}, records
+        assert len(invoke("cp-reg-dongs", None, ["LYTRINH"])) == 1
+        for n in annotations:
+            for textp in (None, True):
+                out.picks = [[kl.Ename(n), [0.0, 90.0]]]
+                assert invoke("cpg-pick", "source", textp) is None
+        out.lines.clear()
+        invoke("cpg-export", ["LYTRINH"], ["KL"], None, 20.0)
+        baseline = kl.row(out.lines)
+        assert baseline == ["Km35+0.00", "35000.000", "12.500"], baseline
+        out.lines.clear()
+        invoke("cpg-export", ["LYTRINH", "H566_vongtron"],
+               ["KL", "H566_vongtron"], None, 20.0)
+        cells = kl.row(out.lines)
+        assert cells[:3] == baseline and cells[3] == "", cells
+    assert d.ents == before and not out.created and not out.edmods
+    print("PASS: annotation excluded before source geometry reads; ordinary CIRCLE retained; "
+          "all-layer/selected-layer boundary sets and KL values unchanged; markers readable")
+
+
 def main() -> None:
+    case_registration_circle_sources()
     raw = SRC.read_bytes()
     assert raw.startswith(b"\xef\xbb\xbf") and raw.count(b"\xef\xbb\xbf") == 1, "one BOM required"
     assert raw.count(b"\n") == raw.count(b"\r\n"), "CRLF only"

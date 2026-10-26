@@ -6,11 +6,11 @@ current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
-stopped_at: context exhaustion at 75% (2026-10-24)
-last_updated: "2026-10-25T14:39:07.623Z"
-last_activity: 2026-10-25
-last_activity_desc: H566 indexed native total140.157s (302/297), đặt nhãn3.485s nhưng dựng chỉ mục51.953s và ghép thuần63.422s. Cache khóa midpoint và quét TK-X có thứ tự, giữ residual có dấu1e-6. RED/GREEN99 hộp10436->198 tính midpoint;128 dóng16512->510 phép trừ. Cả5 checker offline PASS; bản [khoa-hop-quet-TK] chờ native/clearance/Undo thủ công. Đã commit all theo yêu cầu: 2999e38, gồm tài liệu mối nối cống; không push. Xem debug/h566-registration-slow.md.
-state_head: 2999e3813efdf64dbb023d12d4288fc821f8d9c8
+stopped_at: context exhaustion at 76% (2026-10-26)
+last_updated: "2026-10-26T06:58:45.936Z"
+last_activity: 2026-10-26
+last_activity_desc: User confirms native circle-marker test OK and explicitly requests commit all. H566 X/elevation scan, highest-position numeric TK and H566_vongtron registration circle are complete with five offline checker PASS; parent reran KL/perf and diff check. Recording and committing all current changes on v1.4; no push requested or host action performed.
+state_head: 7e0bb797f20d6fc5038cd25cd4f5b371a78837de
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,8 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-25 - H566 latest indexed bulk run302 resolved/297 accepted: total140.157s, index build51.953s, pure matching63.422s of69.672s, dots/tags3.485s; single total0.906s. Follow-up caches the identical measured-box midpoint sort keys and sweeps sorted TK/guide X lists using the unchanged signed residual and1e-6 gate. RED/GREEN midpoint calls10436->198 at99 boxes; oracle/sweep subtraction calls16512->510 at128 guides, with exact boundary/order/duplicate/retirement/32-attempt equivalence and all five offline checkers PASS. Other pure loops and recursive sorting remain. CLI/encoding intact; [khoa-hop-quet-TK] native timing, clearance and Undo await manual UAT. Committed all current changes in 2999e38 per the new user request, including culvert-joint documentation corrections; no host/agent access or push. See .planning/debug/h566-registration-slow.md.
+Last activity: 2026-10-26 - User confirms native circle-marker test OK and explicitly requests commit all. H566 X/elevation scan, highest-position numeric TK and H566_vongtron registration circle are complete with five offline checker PASS; parent reran KL/perf and diff check. Recording and committing all current changes on v1.4; no push requested or host action performed.
+Last Activity Description: User confirms native circle-marker test OK and explicitly requests commit all. H566 X/elevation scan, highest-position numeric TK and H566_vongtron registration circle are complete with five offline checker PASS; parent reran KL/perf and diff check. Recording and committing all current changes on v1.4; no push requested or host action performed.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -560,6 +561,9 @@ None yet.
 | 261024-0hr | H566: bỏ toàn bộ entget, H566REG qua GetXData; hình học/chữ/metadata qua ActiveX, sửa bản sao bằng setter, lỗi đọc marker hủy toàn bộ lượt. Bốn checker offline và diff --check/BOM/CRLF/hash CLI PASS; chưa AutoCAD/DWG/native UAT, chưa stage/commit/push. | 2026-10-24 | uncommitted | [261024-0hr-remove-all-h566-entget-reads-using-activ](./quick/261024-0hr-remove-all-h566-entget-reads-using-activ/) |
 | 80 | Commit all: H566 bỏ toàn bộ entget, dùng GetXData và ActiveX; bốn checker offline PASS, native UAT còn chờ. Không push. | 2026-10-24 | 1dc3b9c | — |
 | 81 | Commit all: tăng tốc đăng ký H566 bằng chỉ mục hộp đo thực, cache khóa sắp xếp và quét Text TK có dấu; thêm regression offline, gồm sửa tài liệu mối nối cống. Cả 5 checker PASS; native UAT bản mới còn chờ, không push. | 2026-10-25 | 2999e38 | — |
+| 261025-uo7 | H566 Tính KL: thêm Quét X/cao độ cho hai đỉnh trên trái/phải của tứ giác, dùng Text TK tại tim và mút trên dóng đã đăng ký, X/Y 1m mỗi đơn vị. Báo lỗi/bỏ qua object không hợp lệ; xuất CSV mới, không sửa DWG. Ghép TK đúng hàng/không gian, giữ identity đăng ký, cache mỗi OwnerID. Cả 5 checker offline PASS; native AutoCAD UAT còn chờ; chưa stage/commit/push. | 2026-10-25 | uncommitted | [261025-uo7-h566-scan-quadrilateral-vertex-offsets-a](./quick/261025-uo7-h566-scan-quadrilateral-vertex-offsets-a/) |
+| 261026-egg | H566: chọn Text TK dạng số có bbox-midY cao nhất trong hàng, giữ dX có dấu; trùng Y cao nhất hoặc dùng chung vẫn từ chối. Cặp mẫu chọn 264E7F9 / 207.06; 5 checker offline PASS, native UAT còn chờ. Không commit/push. | 2026-10-26 | uncommitted | [261026-egg-h566-ch-n-text-tk-c-v-tr-y-cao-nh-t-tron](./quick/261026-egg-h566-ch-n-text-tk-c-v-tr-y-cao-nh-t-tron/) |
+| 261026-h1b | H566: thay chữ đăng ký bằng CIRCLE bán kính đã nhập trên H566_vongtron, giữ 2 mút và tâm cũ; cho phép chồng lấn, không dò vật cản. Đọc/đăng ký lại marker cũ/mới và loại vòng tròn chú thích khỏi nguồn KL. 5 checker offline PASS; native UAT còn chờ, không commit/push. | 2026-10-26 | uncommitted | [261026-h1b-h566-replace-registration-text-tag-with-](./quick/261026-h1b-h566-replace-registration-text-tag-with-/) |
 
 ## Deferred Items
 
@@ -574,6 +578,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-10-24T16:53:33.634Z
-Stopped at: context exhaustion at 75% (2026-10-24)
+Last session: 2026-10-26T06:53:29.881Z
+Stopped at: context exhaustion at 76% (2026-10-26)
 Resume file: None

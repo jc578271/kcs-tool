@@ -10,6 +10,7 @@ Run: uv run --no-sync python -X utf8 scripts/check_kl_export.py
 from pathlib import Path
 from types import SimpleNamespace
 import copy
+import csv
 import fnmatch
 import importlib.util
 import math
@@ -108,13 +109,13 @@ def without_defun(text, name):
 
 
 HELPERS = """
-h566-live-p h566-stop h566-kind h566-rgb h566-width h566-read h566-polyverts h566-tail h566-retag cp-reg-com-data
+h566-radius-p h566-live-p h566-stop h566-kind h566-rgb h566-width h566-read h566-polyverts h566-tail h566-retag cp-reg-com-data
 cpg-ati cpg-at cpg-flat-l cpg-cut-k cpg-flat cpg-oknum cpg-allnum cpg-intlen
 cpg-num cpg-station-m cpg-near cpg-own cpg-cen cpg-bind cpg-disk cpg-x-hit cpg-tim-near
 cpg-dup-x cpg-fixed cpg-cell cpg-to-m2 cpg-dq-l cpg-csv-f cpg-csv cpg-safe-lay
 cpg-dong-x cpg-dong cpg-offset cpg-off cpg-pick cpg-cens cpg-disk-demo
 cpg-tk-offset cpg-tk-off gui-tk-dx gui-tk-dx-text gui-text-keys
-cp-lay-visible-p cp-source-visible-p cp-st-visible-lays cp-st-dongs cp-st-gs cp-st-ev cp-st-resolve cp-reg-recs cp-reg-dongs cp-reg-cens
+cp-lay-visible-p cp-source-visible-p cp-st-visible-lays cp-st-dongs cp-st-gs cp-st-ev cp-st-resolve cp-reg-recs cp-reg-space-p cp-reg-dongs cp-reg-cens
 cp-reg-app cp-reg-xdata cp-reg-one cp-reg-marks cp-reg-owned cp-reg-owned-of
 cp-reg-marks-set cp-reg-app-of cp-reg-com-val cp-reg-com-ed
 cp-reg-pt-p cp-reg-xy cp-reg-top cp-reg-bot cp-reg-axis cp-reg-olay cp-reg-tlay
@@ -139,7 +140,11 @@ cp-role-items cp-curve-segs cp-seg-pairs cp-ray-at cp-pocket cp-grp-at
 cp-in-grp cp-free-pt cp-u-near cp-out-recs cp-out-here cp-lay cp-lay-bad cp-bo-seeds cp-bo-set
 cp-cmd cp-esc cp-view-get cp-view-put cp-bo-one
 bc-tail-first bc-count bc-retag cp-stage cp-bo-try cp-undo-close cp-undo-ready h566-perf
-lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-run c:CPDGX c:H566 c:H566DONGTK
+lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-run lt-gui-quad-run c:CPDGX c:H566 c:H566DONGTK
+ltq-txt ltq-csv ltq-tknum ltq-next ltq-adj ltq-opp-pair ltq-upper-pair ltq-turn
+ltq-same-p ltq-mid-p ltq-dup-p ltq-norm4 ltq-shape
+ltq-col-ys ltq-band-y-p ltq-tks ltq-sts ltq-st-col ltq-tk-for ltq-tk-top ltq-tk-own ltq-shared ltq-bind ltq-entry-of
+ltq-space-of ltq-local-rows ltq-entries ltq-diags ltq-station ltq-token ltq-line ltq-one ltq-report
 lt-gui-actions lt-gui-fill
 gui-seed gui-stat gui-stat-demo gui-dong-dx gui-src gui-picked gui-fill tb-noi-lab
 gui-common-keys gui-multi-keys gui-row-put gui-field-layers gui-lay-count
@@ -262,7 +267,9 @@ class Drawing:
                 if not any(item in names for item in wanted):
                     return False
                 continue
-            have = ent["typ"] if code == 0 else ent["lay"] if code == 8 else None
+            have = (ent["typ"] if code == 0 else ent["lay"] if code == 8
+                    else next((v for c, v in ent["pairs"] if c == 410), "Model")
+                    if code == 410 else None)
             if have is None:
                 return False
             # Native ssget accepts wildcards in the type and layer filters.
@@ -308,6 +315,11 @@ def drawing_host(drawing, store=None):
         appids=set(),
         com_reads=[],
         xdata_modes={},
+        file_path="OUT.csv",
+        existing=set(),
+        open_fail=False,
+        write_raises=False,
+        closed=0,
     )
     out.layers = {ent["lay"] for ent in drawing.ents.values()} | {"0"}
     # One store can be shared by two hosts to model a real AutoCAD restart.
@@ -426,6 +438,14 @@ def drawing_host(drawing, store=None):
 
     def catch(fn, args):
         # Symbols are lowercased by the reader.
+        if isinstance(fn, list) and fn[:1] == ["lambda"]:
+            # vl-catch-all-apply accepts a function object, not only a symbol.
+            try:
+                return apply(fn, list(args or []))
+            except AssertionError:
+                raise
+            except (IndexError, RuntimeError, StopIteration, TypeError, ValueError):
+                return CatchError()
         if fn == "getenv":
             return guarded(lambda: get_env(args[0]))
         if fn == "setenv":
@@ -592,6 +612,10 @@ def drawing_host(drawing, store=None):
             x0, y0 = xs[0], ys[0]
             width = max(len(str(field(1) or "")), 1) * h * 0.6
             box = (x0, y0, x0 + width, y0 + h)
+        elif typ == "CIRCLE":
+            radius = field(40)
+            assert isinstance(radius, (int, float)) and radius > 0.0
+            box = (xs[0] - radius, ys[0] - radius, xs[0] + radius, ys[0] + radius)
         else:
             box = (min(xs), min(ys), max(xs), max(ys))
         drawing.ents[name] = {
@@ -600,6 +624,9 @@ def drawing_host(drawing, store=None):
             "pairs": [(0, typ), (5, drawing.handle()), *pairs],
             "box": box,
         }
+        if not any(p[0] == 410 for p in pairs):
+            space = out.vars.get("CTAB", "Model") if out.vars.get("CVPORT", 2) == 1 else "Model"
+            drawing.ents[name]["pairs"].append((410, space))
         out.created.append(name)
         # Native entmake returns the definition list; entlast yields its ENAME.
         return pairs
@@ -707,9 +734,18 @@ def drawing_host(drawing, store=None):
     def property_read(name, prop):
         out.com_reads.append((prop, name))
         ent = drawing.ents[name]
+        if ent["typ"] == "CIRCLE" and prop in (
+                "TextString", "Height", "StartPoint", "EndPoint", "InsertionPoint"):
+            raise AssertionError("CIRCLE has no " + prop)
         failure = ent.get("property_error")
         if failure in (prop, "all"):
             raise RuntimeError("synthetic " + prop + " failure")
+        if prop == "Center":
+            assert ent["typ"] == "CIRCLE", ent
+            return Variant(SafeArray(field(name, 10)))
+        if prop == "Radius":
+            assert ent["typ"] == "CIRCLE", ent
+            return field(name, 40)
         if prop == "Coordinates":
             return Variant(SafeArray([x for point in vertices(name) for x in point]))
         if prop == "StartPoint":
@@ -731,13 +767,14 @@ def drawing_host(drawing, store=None):
                 raise RuntimeError("Invalid input")
             return widths[0]
         if prop == "Closed":
-            return -1 if field(name, 70, 0) & 1 else 0
+            # Native booleans are the documented VLAX constants, not bare ints.
+            return env[":vlax-true"] if field(name, 70, 0) & 1 else env[":vlax-false"]
         if prop == "Visible":
-            return 0 if field(name, 60, 0) else -1
+            return env[":vlax-false"] if field(name, 60, 0) else env[":vlax-true"]
         if prop == "Type":
             return ent.get("poly_type", 1 if field(name, 70, 0) & 6 else 0)
         if prop == "OwnerID":
-            return field(name, 410, "Model")
+            return ent.get("owner", field(name, 410, "Model"))
         code, default = {
             "Handle": (5, None), "TextString": (1, ""), "Height": (40, ent["box"][3] - ent["box"][1]),
             "Linetype": (6, "ByLayer"), "Color": (62, 256), "LinetypeScale": (48, 1.0),
@@ -922,8 +959,9 @@ def drawing_host(drawing, store=None):
             "vlax-ename->vla-object": to_object,
             "vlax-erased-p": lambda name: name not in drawing.ents,
             "vlax-release-object": lambda obj: None,
-            ":vlax-true": -1,
-            ":vlax-false": 0,
+            # vla-get-* Boolean properties return these symbols, not numbers.
+            ":vlax-true": ev.VlaxSymbol(":vlax-true"),
+            ":vlax-false": ev.VlaxSymbol(":vlax-false"),
             "vlax-vbdouble": 5,
             "vlax-make-safearray": lambda _kind, bounds: SafeArray([0.0] * (bounds[1] + 1)),
             "vlax-safearray-fill": lambda array, values: setattr(array, "values", list(values)) or array,
@@ -949,7 +987,8 @@ def drawing_host(drawing, store=None):
             "getvar": lambda name: (
                 out.vars[name]
                 if name in out.vars
-                else {"INSUNITS": 6, "EXTMIN": [0, 0], "EXTMAX": [1, 1]}.get(name)
+                else {"INSUNITS": 6, "EXTMIN": [0, 0], "EXTMAX": [1, 1],
+                      "CTAB": "Model", "CVPORT": 2}.get(name)
             ),
             "setvar": lambda name, value: out.vars.__setitem__(name, value),
             "command": command,
@@ -965,16 +1004,18 @@ def drawing_host(drawing, store=None):
             "getreal": getreal,
             "trans": lambda pt, src, dst: trans_point(out, pt, src, dst),
             "rtos": lambda value, _mode, places: f"{value:.{places}f}",
-            "getfiled": lambda *args: out.files.append(args) or "OUT.csv",
-            "open": lambda path, mode: out,
-            "write-line": lambda line, fp: fp.lines.append(line),
-            "close": lambda fp: None,
+            "vl-string-trim": lambda chars, value: value.strip(chars),
+            "getfiled": lambda *args: out.files.append(args) or out.file_path,
+            "findfile": lambda path: path if path in out.existing else None,
+            "open": lambda path, mode: None if out.open_fail else out,
+            "write-line": lambda line, fp: fp.lines.append(line) if not out.write_raises else (_ for _ in ()).throw(RuntimeError("write failed")),
+            "close": lambda fp: setattr(out, "closed", out.closed + 1),
             # Section-cell/COM geometry is not exercised here; a missing radius
             # uses the nearest-labelled-dong fallback.
             "cpg-sects": lambda box, tlay: None,
         }
     )
-    for prop in ("Coordinates", "StartPoint", "EndPoint", "Normal", "InsertionPoint",
+    for prop in ("Coordinates", "Center", "Radius", "StartPoint", "EndPoint", "Normal", "InsertionPoint",
                  "TextAlignmentPoint", "Alignment", "TrueColor", "ConstantWidth", "Closed",
                  "Visible", "Type", "OwnerID", "Handle", "TextString", "Height", "Linetype",
                  "Color", "LinetypeScale", "Lineweight", "Elevation"):
@@ -1073,6 +1114,7 @@ def drawing_host(drawing, store=None):
         "gui-lay-loop",
         "gui-show",
         "lt-gui-run",
+        "lt-gui-quad-run",
         "gui-mig-classify",
         "gui-mig-apply",
         "gui-snap-save",
@@ -1130,6 +1172,7 @@ def register_guide(drawing, guide, station, tk=True, tkoff=0.0):
         add_tk_sample(drawing, guide, tkoff)
     helpers, env, _ = drawing_host(drawing)
     env["*cpdg-tk-off*"] = tkoff
+    env["*cpdg-rad*"] = 3.125  # Explicit fixture input, never a host default.
     return ev.invoke("cp-reg-one", [Ename(guide), Ename(station)], env, helpers)
 
 
@@ -1143,6 +1186,7 @@ def register_guides(drawing, tlay, dlay, tkoff=0.0, off=0.0):
             add_tk_sample(drawing, name, tkoff)
     helpers, env, _ = drawing_host(drawing)
     env["*cpdg-tk-off*"] = tkoff
+    env["*cpdg-rad*"] = 3.125  # Explicit fixture input, never a host default.
     env["*cpdg-off*"] = off
     env["*gui-lay*"] = [("Lý trình", ",".join(tlay)),
                         ("Dóng TK", ",".join(dlay)), ("Text TK", "TEXTK")]
@@ -1450,7 +1494,7 @@ def case_marker_candidate_scan():
             return selection.names if isinstance(selection, Pickset) else selection
 
         def candidates(mode, flt):
-            assert mode == "X" and dict(flt) == {0: "TEXT,SOLID,LINE", 8: "H566_*"}, \
+            assert mode == "X" and dict(flt) == {0: "TEXT,SOLID,LINE,CIRCLE", 8: "H566_*"}, \
                 "marker candidates must not use a native XDATA predicate"
             names = select(mode, flt)
             return Pickset(names) if names else None
@@ -1576,6 +1620,309 @@ def case_marker_candidate_scan():
         assert d.ents == before and not out.created and not out.edmods
 
 
+def case_registration_circle():
+    """The shared GUI radius draws a circle at the durable original upper end."""
+    site = Drawing()
+    site.add("s", "TEXT", "LYTRINH", (-0.6, 98.0, 0.6, 100.0),
+             text="Km35+700.00", text_x=0.0)
+    site.add("g", "LINE", "DONG", (0.0, 0.0, 0.0, 90.0))
+    add_tk_sample(site, "g")
+    for name, typ in (("proxy", "ACAD_PROXY_ENTITY"), ("fill", "HATCH"),
+                      ("stroke", "LINE"), ("text", "TEXT")):
+        site.add(name, typ, "KHUNG", (-5.0, 85.0, 5.0, 95.0),
+                 text="X" if typ == "TEXT" else None)
+    before = copy.deepcopy(site.ents)
+    h, e, out = drawing_host(site)
+    for fn in ("cp-reg-tag-boxes", "cp-reg-blocker"):
+        h.pop(fn)
+        e[fn] = lambda *args: (_ for _ in ()).throw(AssertionError("obsolete registration clearance"))
+    catch = e["vl-catch-all-apply"]
+
+    def no_obstacle_box(fn, args=None):
+        if fn == "bc-ent-box" and (args[0] in ("proxy", "fill", "stroke", "text")
+                                      or args[0] in out.created):
+            raise AssertionError("registration prepared an obstacle/marker bbox")
+        return catch(fn, args)
+
+    e["vl-catch-all-apply"] = no_obstacle_box
+    assert e["*cpdg-rad*"] is None, "empty host must not supply a radius"
+    out.reals = [3.125]
+    assert e["gui-field-pick"]("Bán kính")
+    assert e["*cpdg-rad*"] == 3.125
+    e.update({"*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                            ("Text TK", "TEXTK")],
+              "*gui-rows*": [("Lý trình", Ename("s")), ("Dóng TK", Ename("g")),
+                             ("Text TK", Ename("tk:g"))],
+              "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0})
+    out.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 37,
+                     "CMDECHO": 1, "MILLISECS": 1000})
+    h.pop("cp-cmd")
+
+    def undo(args):
+        if args[0] == "_.UNDO":
+            assert args in (["_.UNDO", "_Begin"], ["_.UNDO", "_End"]), args
+            out.vars["UNDOCTL"] = 9 if args[1] == "_Begin" else 1
+        out.commands.append(args)
+        return True
+
+    e["cp-cmd"] = undo
+    h["c:giuak98"] = ev.read_form(without_defun(load_source()("c:GIUAK98"), "*error*"))
+    e["c:giuak98"] = lambda: run_body("c:giuak98", e, h)
+    out.points, out.corners = [[-10.0, -10.0]], [[10.0, 110.0]]
+    e["gui-op"]("giuak98")
+    kinds = [site.ents[n]["typ"] for n in out.created]
+    assert kinds == ["SOLID", "SOLID", "CIRCLE"], kinds
+    circle = site.ents[out.created[-1]]
+    assert circle["lay"] == "H566_vongtron", circle
+    fields = {p[0]: e["cdr"](p) for p in circle["pairs"]}
+    assert fields[10] == [0.0, 90.0, 0.0] and fields[40] == 3.125, fields
+    assert circle["box"] == (-3.125, 86.875, 3.125, 93.125)
+    assert {site.ents[n]["lay"] for n in out.created[:2]} == {"H566_lytrinh"}
+    assert all(site.ents[n] == ent for n, ent in before.items())
+    fresh_h, fresh_e, fresh_out = drawing_host(site)
+    rows = ev.invoke("cp-reg-dongs", [None, ["LYTRINH"]], fresh_e, fresh_h)
+    assert rows and rows[0][0] == [0.0, 90.0] and rows[0][3] == 0.0, rows
+    assert not any(api in ("TextString", "Height", "StartPoint") and n == out.created[-1]
+                   for api, n in fresh_out.com_reads)
+
+
+def case_registration_failure_cleanup():
+    """Partial creation, nil and raised host failures preserve the previous set."""
+    for previous in (False, True):
+        for failed in (2, 1, 3):
+            modes = ["raise", "nil", "read-back"]
+            if failed == 3:
+                modes += ["center-error", "radius-error", "center-value", "radius-value",
+                          "wrong-layer", "wrong-role", "wrong-payload"]
+            for mode in modes:
+                site = Drawing()
+                site.add("g", "LINE", "DONG", (0.0, 0.0, 0.0, 90.0))
+                site.add("s", "TEXT", "LYTRINH", (-0.6, 98.0, 0.6, 100.0),
+                         text="Km35+700.00", text_x=0.0)
+                if previous:
+                    assert register_guide(site, "g", "s", tk=False)
+                before = copy.deepcopy(site.ents)
+                h, e, out = drawing_host(site)
+                e["*cpdg-rad*"] = 6.25
+                base_make = e["entmake"]
+                attempts = []
+
+                def fail(pairs):
+                    if any(p[0] == 0 and p[1] in ("SOLID", "CIRCLE") for p in pairs):
+                        attempts.append(True)
+                        if len(attempts) == failed:
+                            if mode == "raise":
+                                raise RuntimeError("synthetic Escape")
+                            if mode == "nil":
+                                return None
+                            result = base_make(pairs)
+                            name = out.created[-1]
+                            ent = site.ents[name]
+                            if mode == "read-back":
+                                out.xdata_modes[name] = "error"
+                            elif mode in ("center-error", "radius-error"):
+                                ent["property_error"] = "Center" if mode.startswith("center") else "Radius"
+                            elif mode in ("center-value", "radius-value", "wrong-layer"):
+                                code, value = {"center-value": (10, [1.0, 90.0, 0.0]),
+                                               "radius-value": (40, 99.0),
+                                               "wrong-layer": (8, "H566_lytrinh")}[mode]
+                                ent["pairs"] = [(code, value) if p[0] == code else p
+                                                for p in ent["pairs"]]
+                                if mode == "wrong-layer":
+                                    ent["lay"] = value
+                            elif mode in ("wrong-role", "wrong-payload"):
+                                app = next(p[1] for p in ent["pairs"] if p[0] == -3)
+                                app[2 if mode == "wrong-role" else 6] = (1000, "corrupt")
+                            return result
+                    return base_make(pairs)
+
+                e["entmake"] = fail
+                try:
+                    assert not e["cp-reg-one"](Ename("g"), Ename("s"))
+                except RuntimeError:
+                    pass  # Cancellation may propagate, but only after owned cleanup.
+                assert not out.created and site.ents == before, (previous, failed, mode, out.created)
+
+
+def case_registration_radius_and_ownership():
+    """Input validation precedes mutation; spaces and protected ownership stay exact."""
+    def fixture():
+        site = Drawing()
+        site.add("g", "LINE", "DONG", (0.0, 0.0, 0.0, 90.0))
+        site.add("s", "TEXT", "LYTRINH", (-0.6, 98.0, 0.6, 100.0),
+                 text="Km35+700.00", text_x=0.0)
+        return site
+
+    for radius in (None, 0.0, -1.0, "3.125", float("nan"), float("inf"), -float("inf")):
+        site = fixture()
+        assert register_guide(site, "g", "s", tk=False)
+        before = copy.deepcopy(site.ents)
+        h, e, out = drawing_host(site)
+        e["*cpdg-rad*"] = radius
+        layers = out.layers.copy()
+        assert not e["cp-reg-one"](Ename("g"), Ename("s")), radius
+        assert not out.created and not out.appids and out.layers == layers and site.ents == before
+        out.reals = [radius]
+        e["*cpdg-rad*"] = 3.125
+        assert not e["gui-field-pick"]("Bán kính"), radius
+        assert e["*cpdg-rad*"] == 3.125
+        assert not ev.invoke("gui-snap-ok", [[["cpg-rad", radius]]], e, h) or radius is None
+        h["c:giuak98"] = ev.read_form(without_defun(load_source()("c:GIUAK98"), "*error*"))
+        e.update({"*cpdg-rad*": radius, "*gui-from*": True,
+                  "*gui-lay*": [("Dóng TK", "DONG")]})
+        out.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 37, "CMDECHO": 1})
+        run_body("c:giuak98", e, h)
+        assert not out.commands and not out.appids and not out.created and site.ents == before
+        assert out.vars["OSMODE"] == 37 and out.vars["CMDECHO"] == 1
+    for radius in (1e-300, 3.125):
+        site = fixture()
+        h, e, out = drawing_host(site)
+        out.reals = [radius]
+        assert e["gui-field-pick"]("Bán kính")
+        assert e["cp-reg-one"](Ename("g"), Ename("s"))
+        circle = site.ents[out.created[-1]]
+        assert next(e["cdr"](p) for p in circle["pairs"] if p[0] == 40) == radius
+        out.reals = [None, RuntimeError("Escape")]
+        for _ in range(2):
+            assert not e["gui-field-pick"]("Bán kính")
+            assert e["*cpdg-rad*"] == radius
+
+    # New output, its owning space, and existing retirement targets must be safe.
+    for mode in ("source-owner", "source-paper", "active-paper", "old-owner",
+                 "duplicate-remote", "old-locked", "old-frozen",
+                 "circle-locked", "circle-frozen", "dot-locked", "dot-frozen",
+                 "circle-unavailable", "dot-unavailable"):
+        site = fixture()
+        assert register_guide(site, "g", "s", tk=False)
+        old = [n for n, ent in site.ents.items() if ent["lay"].startswith("H566_")]
+        if mode == "source-owner":
+            site.ents["s"]["owner"] = "OtherModelBlock"
+        if mode == "source-paper":
+            for n in ("s", "g"):
+                site.ents[n]["pairs"].append((410, "Layout2"))
+        if mode == "old-owner":
+            site.ents[old[-1]]["owner"] = "OtherModelBlock"
+        if mode == "duplicate-remote":
+            site.ents["remote"] = copy.deepcopy(site.ents[old[0]])
+            site.ents["remote"]["owner"] = "OtherModelBlock"
+            site.ents["remote"]["box"] = (1000.0, 1000.0, 1001.0, 1001.0)
+        if mode.startswith("old-") and mode.split("-")[1] in ("locked", "frozen"):
+            # Previously accepted legacy output on a protected source-specific layer.
+            n = old[0]
+            site.ents[n]["lay"] = "H566_DONG"
+            site.ents[n]["pairs"] = [(8, "H566_DONG") if p[0] == 8 else p
+                                          for p in site.ents[n]["pairs"]]
+            site.lay_state["H566_DONG"] = mode.split("-")[1]
+        elif mode.startswith(("circle-", "dot-")):
+            layer = "H566_vongtron" if mode.startswith("circle-") else "H566_lytrinh"
+            site.lay_state[layer] = mode.split("-")[1]
+        before = copy.deepcopy(site.ents)
+        h, e, out = drawing_host(site)
+        e["*cpdg-rad*"] = 6.25
+        if mode == "active-paper":
+            out.vars.update({"CTAB": "Layout2", "CVPORT": 1})
+        if mode.endswith("-unavailable"):
+            unavailable = "H566_vongtron" if mode.startswith("circle-") else "H566_lytrinh"
+            base_search, base_make = e["tblsearch"], e["entmake"]
+            e["tblsearch"] = lambda table, name: (None if table == "LAYER" and name == unavailable
+                                                 else base_search(table, name))
+            e["entmake"] = lambda pairs: (None if (0, "LAYER") in pairs and (2, unavailable) in pairs
+                                          else base_make(pairs))
+        assert not e["cp-reg-one"](Ename("g"), Ename("s")), mode
+        assert not out.created and site.ents == before, mode
+
+
+def case_registration_persistence():
+    """Legacy/new TAGs, optional TAG, exact identity and replacement survive reload."""
+    for legacy_layer in (None, "H566_DONG", "H566_lytrinh"):
+        site = Drawing()
+        site.add("g", "LINE", "DONG", (0.0, 0.0, 2.0, 90.0))
+        # Reverse endpoint order: the saved upper endpoint, not axis/midpoint, wins.
+        site.ents["g"]["pairs"] = [(10, [2.0, 90.0, 0.0]) if p[0] == 10 else
+                                      (11, [0.0, 0.0, 0.0]) if p[0] == 11 else p
+                                      for p in site.ents["g"]["pairs"]]
+        for n in ("s", "other"):
+            site.add(n, "TEXT", "LYTRINH", (-0.6, 98.0, 0.6, 100.0),
+                     text="Km35+700.00" if n == "s" else "Km35+701.00", text_x=0.0)
+            assert register_guide(site, "g", n, tk=False)
+        site.add("engineering", "CIRCLE", "DESIGN", (-1.0, 89.0, 1.0, 91.0), closed=True, area=7.0)
+        site.add("unowned-circle", "CIRCLE", "H566_vongtron", (-1.0, 89.0, 1.0, 91.0))
+        site.add("unowned-text", "TEXT", "H566_lytrinh", (-1.0, 89.0, 1.0, 91.0), text="H566")
+        h, e, out = drawing_host(site)
+        marks = ev.invoke("cp-reg-marks", [], e, h)
+        # Resolve by original station handle, never proximity or displayed text.
+        shandle = next(p[1] for p in site.ents["s"]["pairs"] if p[0] == 5)
+        owned = [m for m in marks if m[3] == shandle]
+        tag = str(next(m[2] for m in owned if m[1] == "TAG"))
+        if legacy_layer:
+            ent = site.ents[tag]
+            ent.update(typ="TEXT", lay=legacy_layer)
+            ent["pairs"] = [(0, "TEXT") if p[0] == 0 else (8, legacy_layer) if p[0] == 8 else p
+                            for p in ent["pairs"]]
+            ent["pairs"].append((1, "H566"))
+        fresh_h, fresh_e, fresh_out = drawing_host(site)
+        assert fresh_e["*cpdg-rad*"] is None
+        rows = ev.invoke("cp-reg-dongs", [None, ["LYTRINH"]], fresh_e, fresh_h)
+        assert len(rows) == 2 and all(r[0] == [2.0, 90.0] for r in rows), rows
+        assert all(r[3] != 2.0 for r in rows), "center must not be projected onto the calibrated axis"
+        for hidden in ("off", "frozen"):
+            site.lay_state.update({"DONG": hidden, "LYTRINH": hidden, "H566_vongtron": hidden})
+            assert ev.invoke("cp-reg-dongs", [None, ["LYTRINH"]], fresh_e, fresh_h) == rows
+        site.lay_state.clear()
+        # Missing TAG remains a valid endpoint pair; a duplicate or missing dot does not.
+        saved = site.ents.pop(tag)
+        assert len(ev.invoke("cp-reg-dongs", [None, ["LYTRINH"]], fresh_e, fresh_h)) == 2
+        site.ents[tag] = saved
+        top = str(next(m[2] for m in owned if m[1] == "TOP"))
+        # The pure decoder also serves data-only work-count checks. Real
+        # consumers independently require each present role's live OwnerID.
+        for marker in owned:
+            en = str(marker[2])
+            site.ents[en]["owner"] = "OtherModelBlock"
+            assert len(ev.invoke("cp-reg-dongs", [None, ["LYTRINH"]], fresh_e, fresh_h)) == 1
+            site.ents[en].pop("owner")
+        assert ev.invoke("cp-reg-dongs", [None, ["LYTRINH"]], fresh_e, fresh_h) == rows
+        site.ents["remote-duplicate"] = copy.deepcopy(site.ents[top])
+        site.ents["remote-duplicate"]["box"] = (1000.0, 1000.0, 1001.0, 1001.0)
+        assert len(ev.invoke("cp-reg-dongs", [None, ["LYTRINH"]], fresh_e, fresh_h)) == 1
+        site.ents.pop("remote-duplicate")
+        dot = site.ents.pop(top)
+        assert len(ev.invoke("cp-reg-dongs", [None, ["LYTRINH"]], fresh_e, fresh_h)) == 1
+        site.ents[top] = dot
+        protected = {n: copy.deepcopy(ent) for n, ent in site.ents.items()
+                     if n not in {str(m[2]) for m in owned} and n != "g"}
+        # Changed endpoints and shared radius replace only the key, including legacy TAG.
+        site.ents["g"]["pairs"] = [(10, [2.0, 95.0, 0.0]) if p[0] == 10 else p
+                                      for p in site.ents["g"]["pairs"]]
+        site.ents["g"]["box"] = (0.0, 0.0, 2.0, 95.0)
+        for radius in (6.25, 9.5):
+            fresh_h, fresh_e, fresh_out = drawing_host(site)
+            fresh_e["*cpdg-rad*"] = radius
+            marker_names = {n for n, ent in site.ents.items() if ent["lay"].startswith("H566_")}
+            base_catch = fresh_e["vl-catch-all-apply"]
+
+            def no_placement(fn, args=None):
+                assert fn not in ("cp-reg-tag-boxes", "cp-reg-blocker"), fn
+                if fn == "bc-ent-box":
+                    assert args[0] not in marker_names and args[0] not in fresh_out.created, args
+                return base_catch(fn, args)
+
+            fresh_e["vl-catch-all-apply"] = no_placement
+            assert fresh_e["cp-reg-one"](Ename("g"), Ename("s"))
+            now = ev.invoke("cp-reg-marks", [], fresh_e, fresh_h)
+            selected = [m for m in now if m[3] == shandle]
+            assert len(now) == 6 and len(selected) == 3
+            circle = site.ents[str(next(m[2] for m in selected if m[1] == "TAG"))]
+            fields = {p[0]: fresh_e["cdr"](p) for p in circle["pairs"]}
+            assert circle["typ"] == "CIRCLE" and circle["lay"] == "H566_vongtron"
+            assert fields[10] == [2.0, 95.0, 0.0] and fields[40] == radius
+            assert all(site.ents[n] == ent for n, ent in protected.items())
+        site.ents.pop("g")
+        site.ents.pop("s")
+        fresh_h, fresh_e, _ = drawing_host(site)
+        assert len(ev.invoke("cp-reg-dongs", [None, ["LYTRINH"]], fresh_e, fresh_h)) == 2
+
+
 def case_registration_reads():
     """New dots avoid named-app entget; every read failure still verifies safely."""
     args = ["H566_lytrinh", [100.0, 100.0, 0.0], 0.02,
@@ -1606,89 +1953,971 @@ def case_registration_reads():
 
 
 def case_registration_clearance_reads():
-    """All 32 placements remain exact; overlapping geometry is decoded once."""
+    """Standalone obstacles stay conservative; registration never consults them."""
     for kind in ("straight", "curved", "filled", "decode-error"):
         site = Drawing()
-        typ = "HATCH" if kind == "filled" else "LWPOLYLINE"
-        site.add("obstacle", typ, "Diachat TN", (100.0, 100.0, 500.0, 500.0))
-        points = [[100.0, 100.0], [200.0, 200.0]] + [
-            [300.0 + i, 400.0 + i % 2] for i in range(128)]
-        site.ents["obstacle"]["pairs"].extend((10, p) for p in points)
+        site.add("obstacle", "HATCH" if kind == "filled" else "LWPOLYLINE",
+                 "Diachat TN", (100.0, 100.0, 500.0, 500.0))
+        site.ents["obstacle"]["pairs"].extend([(10, [100.0, 100.0]),
+                                                  (10, [200.0, 200.0])])
         if kind == "curved":
             site.ents["obstacle"]["pairs"].insert(4, (42, 0.5))
-        before = copy.deepcopy(site.ents["obstacle"])
+        before = copy.deepcopy(site.ents)
         h, e, out = drawing_host(site)
-        h["clearance-tb-segs"] = h.pop("tb-segs")
-        h["clearance-seg-box"] = h.pop("cp-reg-seg-box-hit")
-        counts = {"decode": 0, "intersection": 0, "text": 0}
-        fail_geometry = [kind == "decode-error"]
-        normal_make = e["entmake"]
-
-        def segments(en):
-            counts["decode"] += 1
-            if fail_geometry[0]:
-                raise RuntimeError("synthetic geometry read failure")
-            return ev.invoke("clearance-tb-segs", [en], e, h)
-
-        def intersect(*args):
-            counts["intersection"] += 1
-            return ev.invoke("clearance-seg-box", list(args), e, h)
-
-        def make(pairs):
-            counts["text"] += 1
-            return normal_make(pairs)
-
-        e.update({"tb-segs": segments, "cp-reg-seg-box-hit": intersect,
-                  "entmake": make})
-        obs = [[Ename("obstacle"), 100.0, 100.0, 500.0, 500.0]]
-        args = ["H566_lytrinh", [100.0, 100.0, 0.0], 1.0, obs,
+        if kind == "decode-error":
+            h.pop("tb-segs")
+            e["tb-segs"] = lambda en: (_ for _ in ()).throw(RuntimeError("decode"))
+        item = [Ename("obstacle"), 100.0, 100.0, 500.0, 500.0]
+        assert e["cp-reg-obst-p"](item, [None, 101.0, 101.0, 103.0, 102.0], 0.25)
+        h.pop("cp-reg-blocker")
+        e["cp-reg-blocker"] = lambda *args: (_ for _ in ()).throw(AssertionError("obsolete placement"))
+        args = ["H566_vongtron", [100.0, 100.0, 0.0], 1.0,
                 "A", "B", "DONG", "LYTRINH", "Km121+380.00",
-                [100.0, 0.0, 0.0], 100.0, "Km121+380.00"]
-        assert ev.invoke("cp-reg-tag-put", args, e, h) is None
-        assert counts["text"] == 32, counts
-        assert counts["decode"] == int(kind != "filled"), counts
-        assert counts["intersection"] == (32 if kind == "straight" else 0), counts
-        assert any("32 vị trí" in str(n) and "Diachat TN" in str(n) for n in out.notes)
-        assert not out.created and site.ents["obstacle"] == before
-        assert e.get("*reg-geom*") is None, "clearance cache escaped its tag call"
-        # Same entity, different geometry: another call must not reuse stale edges.
-        site.ents["obstacle"]["typ"] = "LWPOLYLINE"
-        site.ents["obstacle"]["pairs"] = [
-            (0, "LWPOLYLINE"), (5, "C1"), (8, "Diachat TN"), (70, 0),
-            (10, [100.0, 100.0]), (10, [100.0, 500.0]), (10, [500.0, 500.0])]
-        counts.update(decode=0, intersection=0, text=0)
-        fail_geometry[0] = False
+                [100.0, 0.0, 0.0], 100.0]
         assert ev.invoke("cp-reg-tag-put", args, e, h)
-        assert counts == {"decode": 1, "intersection": 2, "text": 1}, counts
-        assert e.get("*reg-geom*") is None
-        # An error after one blocked attempt must unwind a populated cache too.
-        site.ents["obstacle"] = copy.deepcopy(before)
-        base_box = e["vl-catch-all-apply"]
-        attempts = [0]
+        assert len(out.created) == 1 and site.ents[out.created[0]]["typ"] == "CIRCLE"
+        assert all(site.ents[n] == ent for n, ent in before.items())
 
-        def cancel(fn, args=None):
-            if fn == "bc-ent-box":
-                attempts[0] += 1
-                if attempts[0] == 2:
-                    assert len(e["*reg-geom*"]) > 1, "no obstacle was cached"
-                    raise RuntimeError("synthetic Escape")
-            return base_box(fn, args)
 
-        e["vl-catch-all-apply"] = cancel
-        try:
-            ev.invoke("cp-reg-tag-put", args, e, h)
-        except RuntimeError:
-            pass
+def case_registration_proxy_evidence():
+    """Unknown proxy geometry blocks standalone clearance, never registration."""
+    site = Drawing()
+    site.add("proxy", "ACAD_PROXY_ENTITY", "8", (100.0, 100.0, 118.0, 500.0))
+    site.ents["proxy"]["object_name"] = "AcDbZombieEntity"
+    h, e, _ = drawing_host(site)
+    item = [Ename("proxy"), *site.ents["proxy"]["box"]]
+    for delta, blocked in ((-1e-7, True), (0.0, True), (1e-7, False)):
+        box = [None, 118.25 + delta, 101.0, 119.0, 102.0]
+        assert bool(e["cp-reg-obst-p"](item, box, 0.25)) == blocked
+
+
+def case_lt_gui_quad_coords():
+    """Tính KL > Quét X/cao độ: the real button writes a read-only report.
+
+    The upper pair is chosen from the actual upper edge (each left/right side's
+    higher endpoint), not the two largest Y values. x = X - registered axis X
+    and H = Text TK + Y - registered upper Y, with one metre per drawing unit.
+    """
+    body = load_source()
+    raw = (ROOT / "autolisp" / "hoang_566.dcl").read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf") and raw.count(b"\xef\xbb\xbf") == 1
+    assert raw.count(b"\n") == raw.count(b"\r\n"), "DCL CRLF only"
+    text = raw[3:].decode("utf-8")
+    lt_block = text.split("lt_gui : dialog")[1].split("layers_gui : dialog")[0]
+    assert 'key = "op_quad_coords"' in lt_block, lt_block
+    assert 'label = "Quét X/cao độ"' in lt_block, lt_block
+    actions = body("lt-gui-actions")
+    assert 'action_tile "op_quad_coords"' in actions, actions
+    assert '"quad"' in actions.replace('\\"', '"'), actions
+    assert "lt-gui-quad-run" in body("c:H566")
+
+    def handle_of(drawing, name):
+        return next(v for code, v in drawing.ents[name]["pairs"] if code == 5)
+
+    def add_quad(drawing, name, layer, points, closed=True, bulge=None, **extra):
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        drawing.add(name, "LWPOLYLINE", layer,
+                    (min(xs), min(ys), max(xs), max(ys)), closed=closed, area=100.0)
+        pairs = drawing.ents[name]["pairs"]
+        pairs.extend((10, [float(x), float(y)]) for x, y in points)
+        if bulge is not None:
+            at = next(i for i, pair in enumerate(pairs) if pair[0] == 10)
+            pairs.insert(at + 1, (42, bulge))
+        drawing.ents[name].update(extra)
+
+    # Two rows in one X column (0) plus a third section in another column.
+    # The two same-X TK labels are what the local row band must separate.
+    d = Drawing()
+    for name, text_value, x, y in (
+        ("s0", "Km35+0.00", 0.0, 100.0),
+        ("s1", "Km35+040.00", 0.0, 40.0),
+        ("s2", "Km35+100.00", 100.0, 100.0),
+        ("s3", "Km35+200.00", 200.0, 100.0),
+        ("s4", "Km35+300.00", 300.0, 100.0),
+        ("s5", "Km35+400.00", 400.0, 100.0),
+    ):
+        d.add(name, "TEXT", "LYTRINH", (x - 0.6, y - 1.0, x + 0.6, y + 1.0),
+              text=text_value, text_x=x)
+    d.add("g0", "LINE", "DONG", (0.0, 60.0, 0.0, 100.0))
+    d.add("g1", "LINE", "DONG", (0.0, -60.0, 0.0, -20.0))
+    d.add("g2", "LINE", "DONG", (100.0, 60.0, 100.0, 100.0))
+    d.add("g3", "LINE", "DONG", (200.0, 60.0, 200.0, 100.0))
+    d.add("g4", "LINE", "DONG", (300.0, 60.0, 300.0, 100.0))
+    d.add("g5", "LINE", "DONG", (400.0, 60.0, 400.0, 100.0))
+    d.add("tk0", "TEXT", "TEXTK", (-0.6, 89.0, 0.6, 91.0), text="12.500", text_x=0.0)
+    d.add("tk1", "TEXT", "TEXTK", (-0.6, -31.0, 0.6, -29.0), text="-3.25", text_x=0.0)
+    d.add("tk2", "TEXT", "TEXTK", (99.4, 89.0, 100.6, 91.0), text="0,75", text_x=100.0)
+    # q0: rectangular upper edge at Htim 12.5; left x exactly on the axis.
+    add_quad(d, "q0", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)])
+    # q1: zero elevation is valid, not blank.
+    add_quad(d, "q1", "KL", [(0.0, -40.0), (0.0, -16.75), (4.0, -16.75), (4.0, -40.0)])
+    # q2: sloped top; the two globally largest Y values are both on the left
+    # side (120 and 80) while the real upper edge is (96,120)-(104,70).
+    add_quad(d, "q2", "KL", [(96.0, 80.0), (96.0, 120.0), (104.0, 70.0), (104.0, 60.0)])
+    # q2r: same outline, reversed and rotated start vertex.
+    add_quad(d, "q2r", "KL", [(104.0, 60.0), (104.0, 70.0), (96.0, 120.0), (96.0, 80.0)])
+    d.lay_state["KL_LOCK"] = "locked"
+    add_quad(d, "qlock", "KL_LOCK", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)])
+
+    d.add("h1", "HATCH", "KL", (0.0, 80.0, 4.0, 95.0))
+    add_quad(d, "o1", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)],
+             closed=False)
+    add_quad(d, "b1", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)],
+             bulge=0.5)
+    d.add("f1", "POLYLINE", "KL", (0.0, 80.0, 4.0, 95.0), closed=True)
+    d.ents["f1"]["poly_type"] = 1
+    add_quad(d, "n5", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0),
+                             (2.0, 85.0)])
+    add_quad(d, "dup", "KL", [(0.0, 80.0), (0.0, 95.0), (0.0, 95.0), (4.0, 80.0)])
+    add_quad(d, "col", "KL", [(0.0, 80.0), (2.0, 90.0), (4.0, 100.0), (6.0, 80.0)])
+    add_quad(d, "bow", "KL", [(0.0, 80.0), (10.0, 90.0), (0.0, 90.0), (10.0, 80.0)])
+    add_quad(d, "prop", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)],
+             property_error="Coordinates")
+    add_quad(d, "badname", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)])
+    add_quad(d, "q3", "KL", [(196.0, 90.0), (196.0, 95.0), (204.0, 95.0), (204.0, 90.0)])
+    add_quad(d, "q4", "KL", [(296.0, 90.0), (296.0, 95.0), (304.0, 95.0), (304.0, 90.0)])
+    add_quad(d, "q5", "KL", [(396.0, 90.0), (396.0, 95.0), (404.0, 95.0), (404.0, 90.0)])
+    add_quad(d, "hidden", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)],
+             hidden=True)
+    d.ents["hidden"]["pairs"].append((60, 1))
+    d.lay_state["KL_OFF"] = "off"
+    d.add("offhatch", "HATCH", "KL_OFF", (0.0, 80.0, 4.0, 95.0))
+    # Missing/non-numeric and unequal-Y numeric local TK evidence.
+    d.add("tk4a", "TEXT", "TEXTK", (299.4, 88.0, 300.6, 90.0), text="2.0", text_x=300.0)
+    d.add("tk4b", "TEXT", "TEXTK", (299.4, 90.0, 300.6, 92.0), text="2.5", text_x=300.0)
+    d.add("tk5", "TEXT", "TEXTK", (399.4, 89.0, 400.6, 91.0), text="12 34", text_x=400.0)
+
+    rh, re, _ = drawing_host(d)
+    re["*cpdg-tk-off*"] = 0.0
+    for guide, station in (("g0", "s0"), ("g1", "s1"), ("g2", "s2"),
+                           ("g3", "s3"), ("g4", "s4"), ("g5", "s5")):
+        re["*cpdg-rad*"] = 3.125  # Explicit registration fixture input.
+        assert ev.invoke("cp-reg-one", [Ename(guide), Ename(station)], re, rh), (
+            guide, station)
+    h, e, out = drawing_host(d)
+    e["*cpdg-tk-off*"] = 0.0
+    e["*gui-lay*"] = [("Lý trình", "LYTRINH"), ("Text TK", "TEXTK"),
+                      ("Dóng TK", "DONG")]
+    e["*lt-kl*"] = ["KL", "KL_LOCK", "H566_vongtron"]
+    e["*cpdg-rad*"] = None
+    e["*gui-page*"] = "kl"
+    out.xdata_modes["badname"] = "property-error"
+
+    def area_lines(drawing):
+        ah, ae, ao = drawing_host(drawing)
+        ae["*cpdg-tk-off*"] = 0.0
+        ae["*cpdg-off*"] = 0.0
+        ae["*gui-lay*"] = [("Lý trình", "LYTRINH"), ("Text TK", "TEXTK")]
+        ev.invoke("cpg-export",
+                  [["LYTRINH"], ["KL", "KL_LOCK"],
+                   [[-50.0, -200.0], [450.0, 200.0]], 40.0], ae, ah)
+        return ao.lines
+
+    before = copy.deepcopy(d.ents)
+    before_area = copy.deepcopy(d.area)
+    export_before = area_lines(d)
+
+    out.points = [[-50.0, -200.0]]
+    out.corners = [[450.0, 200.0]]
+    out.scripts = [["op_quad_coords"], []]
+    run_body("c:h566", e, h)
+
+    assert d.ents == before, "the coordinate scan mutated source entities"
+    assert d.area == before_area
+    assert not out.created and not out.edmods
+    assert out.dialog_names == ["lt_gui", "lt_gui"], out.dialog_names
+    assert out.closed == 1, out.closed
+    assert out.lines[0] == "sep=,", out.lines[0]
+    header = next(csv.reader([out.lines[1]]))
+    assert header == [
+        "Ly trinh", "Layer", "Doi tuong", "X trai (m)", "Cao do trai (m)",
+        "X phai (m)", "Cao do phai (m)", "Trang thai", "Text TK", "Htim (m)",
+        "Htim raw", "Xtim (m)", "Ytim (m)",
+    ], header
+
+    rows = {}
+    for line in out.lines[2:]:
+        cells = next(csv.reader([line]))
+        assert len(cells) == 13, cells
+        rows[cells[2]] = cells
+    assert len(rows) == 18, sorted(rows)
+
+    def expect(name, station, layer, xl, hl, xr, hr, status, tk, hnum, hraw, xt, yt):
+        cells = rows[handle_of(d, name)]
+        got = [cells[0], cells[1]] + cells[3:]
+        want = [station, layer, xl, hl, xr, hr, status, tk, hnum, hraw, xt, yt]
+        assert got == want, (name, got, want)
+
+    tk0 = handle_of(d, "tk0")
+    tk1 = handle_of(d, "tk1")
+    tk2 = handle_of(d, "tk2")
+    expect("q0", "Km35+0.00", "KL", "0.000", "7.500", "4.000", "7.500",
+           "OK", tk0, "12.500", "12.500", "0.000", "100.000")
+    expect("qlock", "Km35+0.00", "KL_LOCK", "0.000", "7.500", "4.000", "7.500",
+           "OK", tk0, "12.500", "12.500", "0.000", "100.000")
+    expect("q1", "Km35+040.00", "KL", "0.000", "0.000", "4.000", "0.000",
+           "OK", tk1, "-3.250", "-3.25", "0.000", "-20.000")
+    expect("q2", "Km35+100.00", "KL", "-4.000", "20.750", "4.000", "-29.250",
+           "OK", tk2, "0.750", "0,75", "100.000", "100.000")
+    expect("q2r", "Km35+100.00", "KL", "-4.000", "20.750", "4.000", "-29.250",
+           "OK", tk2, "0.750", "0,75", "100.000", "100.000")
+
+    def failed(name, station, reason, xt="", yt="", tk="", hnum="", hraw=""):
+        cells = rows[handle_of(d, name)]
+        assert cells[0] == station, (name, cells)
+        assert cells[3:7] == ["", "", "", ""], (name, cells)
+        assert reason in cells[7], (name, cells[7], reason)
+        assert cells[8] == tk, (name, cells)
+        assert cells[9] == hnum, (name, cells)
+        assert cells[10] == hraw, (name, cells)
+        assert cells[11] == xt and cells[12] == yt, (name, cells)
+
+    for name, reason in (
+        ("h1", "không phải"), ("o1", "không đóng"), ("b1", "cung"),
+        ("f1", "fit"), ("n5", "4 đỉnh"), ("dup", "trùng"),
+        ("col", "thẳng hàng"), ("bow", "bow-tie"),
+        ("prop", "không đọc được"), ("badname", "không đọc được"),
+    ):
+        failed(name, "Km35+0.00", reason, "0.000", "100.000",
+               tk0, "12.500", "12.500")
+    failed("q3", "Km35+200.00", "không có Text TK", "200.000", "100.000")
+    expect("q4", "Km35+300.00", "KL", "-4.000", "-2.500", "4.000", "-2.500",
+           "OK", handle_of(d, "tk4b"), "2.500", "2.5", "300.000", "100.000")
+    failed("q5", "Km35+400.00", "không phải số", "400.000", "100.000",
+           handle_of(d, "tk5"), "", "12 34")
+    for skipped in ("hidden", "offhatch"):
+        assert handle_of(d, skipped) not in rows, skipped
+
+    # Existing area export is unchanged by the new scan.
+    assert area_lines(d) == export_before
+
+    # Window/registration/radius scope: a radius makes the section circle
+    # authoritative, and a valid sibling still reports.
+    mini = Drawing()
+    mini.add("ms", "TEXT", "LYTRINH", (-0.6, 99.0, 0.6, 101.0),
+             text="Km35+0.00", text_x=0.0)
+    mini.add("mg", "LINE", "DONG", (0.0, 60.0, 0.0, 100.0))
+    mini.add("mtk", "TEXT", "TEXTK", (-0.6, 89.0, 0.6, 91.0),
+             text="10.0", text_x=0.0)
+    add_quad(mini, "near", "KL", [(0.0, 90.0), (0.0, 95.0), (4.0, 95.0), (4.0, 90.0)])
+    add_quad(mini, "far", "KL", [(20.0, 80.0), (20.0, 95.0), (24.0, 95.0), (24.0, 80.0)])
+    mh, me, _ = drawing_host(mini)
+    me["*cpdg-tk-off*"] = 0.0
+    me["*cpdg-rad*"] = 3.125  # Explicit registration fixture input.
+    assert ev.invoke("cp-reg-one", [Ename("mg"), Ename("ms")], me, mh)
+    mh, me, mo = drawing_host(mini)
+    me.update({"*cpdg-tk-off*": 0.0, "*cpdg-rad*": 10.0,
+               "*gui-lay*": [("Lý trình", "LYTRINH"), ("Text TK", "TEXTK")],
+               "*lt-kl*": ["KL"]})
+    mo.points = [[-10.0, 70.0]]
+    mo.corners = [[40.0, 110.0]]
+    me["lt-gui-quad-run"]()
+    mini_rows = {}
+    for line in mo.lines[2:]:
+        cells = next(csv.reader([line]))
+        mini_rows[cells[2]] = cells
+    assert mini_rows[handle_of(mini, "near")][7] == "OK", mini_rows
+    far = mini_rows[handle_of(mini, "far")]
+    assert far[3:7] == ["", "", "", ""] and "mặt cắt" in far[7], far
+    assert mo.closed == 1, mo.closed
+
+    # Cancelled window and cancelled second corner write nothing.
+    for points, corners in (([RuntimeError("esc")], []),
+                            ([[-10.0, 70.0]], [RuntimeError("esc")])):
+        mo.files.clear()
+        mo.lines.clear()
+        mo.points = points
+        mo.corners = corners
+        me["lt-gui-quad-run"]()
+        assert not mo.files and not mo.lines, (mo.files, mo.lines)
+
+    # Existing destination, failed open and a failed write each close/write
+    # nothing and are reported instead of silently truncating.
+    for field, setup in (
+        ("existing", lambda: mo.existing.add("OUT.csv")),
+        ("open", lambda: setattr(mo, "open_fail", True)),
+        ("write", lambda: setattr(mo, "write_raises", True)),
+    ):
+        mo.existing.clear()
+        mo.open_fail = False
+        mo.write_raises = False
+        mo.lines.clear()
+        mo.closed = 0
+        mo.notes.clear()
+        mo.points = [[-10.0, 70.0]]
+        mo.corners = [[40.0, 110.0]]
+        setup()
+        me["lt-gui-quad-run"]()
+        if field == "existing":
+            assert not mo.lines and any("tồn tại" in str(n) for n in mo.notes), (
+                field, mo.notes)
+        elif field == "open":
+            assert not mo.lines and any("mở" in str(n) for n in mo.notes), (
+                field, mo.notes)
         else:
-            raise AssertionError("the injected Escape did not propagate")
-        assert e.get("*reg-geom*") is None, "clearance cache survived Escape"
+            assert mo.closed == 1 and any("Ghi file lỗi" in str(n) for n in mo.notes), (
+                field, mo.notes)
+
+
+def case_quad_hardening():
+    """Focused cases the first regression did not prove."""
+
+    def handle_of(drawing, name):
+        return next(v for code, v in drawing.ents[name]["pairs"] if code == 5)
+
+    def quad(drawing, name, layer, points, **extra):
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        drawing.add(name, "LWPOLYLINE", layer,
+                    (min(xs), min(ys), max(xs), max(ys)), closed=True, area=10.0)
+        drawing.ents[name]["pairs"].extend(
+            (10, [float(x), float(y)]) for x, y in points)
+        drawing.ents[name].update(extra)
+
+    def row(drawing, tag, x, y, station):
+        drawing.add("s" + tag, "TEXT", "LYTRINH",
+                    (x - 0.6, y + 0.5, x + 0.6, y + 1.5), text=station, text_x=x)
+        drawing.add("g" + tag, "LINE", "DONG", (x, y - 20.0, x, y))
+        return "g" + tag, "s" + tag
+
+    def run(drawing, pairs, points, corners, rad=None, ctab=None):
+        h, e, out = drawing_host(drawing)
+        e["*cpdg-tk-off*"] = 0.0
+        e["*cpdg-rad*"] = rad
+        e["*gui-lay*"] = [("Lý trình", "LYTRINH"), ("Text TK", "TEXTK")]
+        e["*lt-kl*"] = ["KL"]
+        if ctab:
+            out.vars["CTAB"] = ctab
+        for guide, station in pairs:
+            e["*cpdg-rad*"] = 3.125  # Explicit registration fixture input.
+            assert ev.invoke("cp-reg-one", [Ename(guide), Ename(station)], e, h)
+        h, e, out = drawing_host(drawing)
+        e["*cpdg-tk-off*"] = 0.0
+        e["*cpdg-rad*"] = rad
+        e["*gui-lay*"] = [("Lý trình", "LYTRINH"), ("Text TK", "TEXTK")]
+        e["*lt-kl*"] = ["KL"]
+        if ctab:
+            out.vars["CTAB"] = ctab
+        out.points, out.corners = points, corners
+        e["lt-gui-quad-run"]()
+        return out, {
+            cells[2]: cells
+            for cells in (next(csv.reader([ln])) for ln in out.lines[2:])
+        }
+
+    def text_cell(cells, index):
+        return cells[index]
+
+    # 1. Durable station identity: editing or erasing the live station text
+    # after registration cannot change the CSV station.
+    def report(drawing, ctab=None, cvport=2):
+        h, e, out = drawing_host(drawing)
+        e["*cpdg-tk-off*"] = 0.0
+        e["*gui-lay*"] = [("Lý trình", "LYTRINH"), ("Text TK", "TEXTK")]
+        e["*lt-kl*"] = ["KL"]
+        if ctab:
+            out.vars["CTAB"] = ctab
+        out.vars["CVPORT"] = cvport
+        entry_calls = []
+        h["quad-entries-core"] = h.pop("ltq-entries")
+        e["ltq-entries"] = lambda *args: (
+            entry_calls.append(args), ev.invoke("quad-entries-core", list(args), e, h))[1]
+        out.points, out.corners = [[-50.0, -200.0]], [[450.0, 200.0]]
+        e["lt-gui-quad-run"]()
+        assert len(entry_calls) <= 1, "TK ownership must be built once per drawing space"
+        return out, {
+            cells[2]: cells
+            for cells in (next(csv.reader([ln])) for ln in out.lines[2:])
+        }
+
+    for mode in ("edit", "erase"):
+        d = Drawing()
+        pairs = [row(d, "0", 0.0, 100.0, "Km1+0.00")]
+        d.add("tk0", "TEXT", "TEXTK", (-0.6, 89.0, 0.6, 91.0),
+              text="5.0", text_x=0.0)
+        quad(d, "q0", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)])
+        h, e, _ = drawing_host(d)
+        e["*cpdg-tk-off*"] = 0.0
+        for guide, station in pairs:
+            e["*cpdg-rad*"] = 3.125  # Explicit registration fixture input.
+            assert ev.invoke("cp-reg-one", [Ename(guide), Ename(station)], e, h)
+        if mode == "edit":
+            d.ents["s0"]["pairs"] = [
+                (c, "Km9+9.99" if c == 1 else v) for c, v in d.ents["s0"]["pairs"]]
+        else:
+            del d.ents["s0"]
+        out, rows = report(d)
+        cells = rows[handle_of(d, "q0")]
+        assert cells[0] == "Km1+0.00", (mode, cells)
+        assert cells[7] == "OK", (mode, cells)
+
+    # 2. Bind: an earlier far tie is cleared by a strictly nearer row, in both
+    # row orders, and a real nearest tie refuses.
+    def bind_case(order, tie=False):
+        d = Drawing()
+        pairs = []
+        d.add("tk0", "TEXT", "TEXTK", (1.4, 86.0, 2.6, 88.0),
+              text="2.0", text_x=2.0)
+        for tag, y in order:
+            pairs.append(row(d, tag, 2.0, y, "Km" + tag))
+        quad(d, "q0", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)])
+        out, rows = run(d, pairs, [[-50.0, -200.0]], [[450.0, 200.0]])
+        cells = rows[handle_of(d, "q0")]
+        return cells
+
+    near = row(Drawing(), "n", 2.0, 87.5, "")
+    assert bind_case([("n", 87.5), ("a", 107.5), ("b", 67.5)])[7] == "OK"
+    assert bind_case([("b", 67.5), ("a", 107.5), ("n", 87.5)])[7] == "OK"
+    tie_d = Drawing()
+    tie_pairs = [row(tie_d, "p", 2.0, 87.5, "KmP"), row(tie_d, "q", 2.0, 87.5, "KmQ")]
+    tie_d.add("tk0", "TEXT", "TEXTK", (1.4, 86.0, 2.6, 88.0),
+              text="2.0", text_x=2.0)
+    quad(tie_d, "q0", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)])
+    out, rows = run(tie_d, tie_pairs, [[-50.0, -200.0]], [[450.0, 200.0]])
+    tie = rows[handle_of(tie_d, "q0")]
+    assert tie[3:7] == ["", "", "", ""] and "mặt cắt" in tie[7], tie
+
+    # 3. Current-space isolation and an out-of-window midpoint neighbour.
+    d = Drawing()
+    pairs = [row(d, "M", 0.0, 100.0, "Km1+0.00")]
+    d.add("tkM", "TEXT", "TEXTK", (-0.6, 89.0, 0.6, 91.0),
+          text="5.0", text_x=0.0)
+    quad(d, "qM", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)])
+    for name, spec in (
+        ("sP", ("TEXT", "LYTRINH", (-0.6, 99.0, 0.6, 101.0), "KmP")),
+        ("gP", ("LINE", "DONG", (0.0, 60.0, 0.0, 100.0), None)),
+        ("tkP", ("TEXT", "TEXTK", (-0.6, 89.0, 0.6, 91.0), "9.0")),
+    ):
+        typ, lay, box, txt = spec
+        d.add(name, typ, lay, box, text=txt, text_x=0.0 if txt else None)
+        d.ents[name]["pairs"].append((410, "Layout1"))
+    quad(d, "qP", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)])
+    d.ents["qP"]["pairs"].append((410, "Layout1"))
+    out, rows = run(d, pairs, [[-50.0, -200.0]], [[450.0, 200.0]])
+    assert list(rows) == [handle_of(d, "qM")], rows
+    assert rows[handle_of(d, "qM")][0] == "Km1+0.00"
+    # Model space inside a floating viewport still has paper CTAB, but CVPORT > 1.
+    out, rows = report(d, ctab="Layout1", cvport=2)
+    assert list(rows) == [handle_of(d, "qM")], rows
+    assert rows[handle_of(d, "qM")][7] == "OK", rows
+
+    d = Drawing()
+    pairs = [row(d, "A", 0.0, 100.0, "KmA"), row(d, "B", 0.0, 60.0, "KmB")]
+    d.add("tkA", "TEXT", "TEXTK", (-0.6, 79.0, 0.6, 81.0),
+          text="7.0", text_x=0.0)
+    quad(d, "q0", "KL", [(0.0, 95.0), (0.0, 100.0), (4.0, 100.0), (4.0, 95.0)])
+    out, rows = run(d, pairs, [[-10.0, 90.0]], [[10.0, 110.0]])
+    mid = rows[handle_of(d, "q0")]
+    assert mid[3:7] == ["", "", "", ""] and "dùng chung" in mid[7], mid
+
+    # 4. One unreadable duplicate label cannot license the readable one.
+    d = Drawing()
+    pairs = [row(d, "A", 0.0, 100.0, "KmA")]
+    d.add("tkok", "TEXT", "TEXTK", (-0.6, 89.0, 0.6, 91.0),
+          text="5.0", text_x=0.0)
+    d.add("tkbad", "TEXT", "TEXTK", (-0.6, 89.0, 0.6, 91.0),
+          text="5.1", text_x=0.0)
+    d.ents["tkbad"]["property_error"] = "InsertionPoint"
+    quad(d, "q0", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)])
+    out, _ = run(d, pairs, [[-50.0, -200.0]], [[450.0, 200.0]])
+    assert not out.lines and any("Text TK" in str(n) for n in out.notes), out.notes
+
+    # 5. A visibility/metadata failure is one identified row; a later valid
+    # sibling still reports.
+    d = Drawing()
+    pairs = [row(d, "A", 0.0, 100.0, "KmA")]
+    d.add("tk", "TEXT", "TEXTK", (-0.6, 89.0, 0.6, 91.0),
+          text="5.0", text_x=0.0)
+    quad(d, "bad", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)],
+         property_error="Visible")
+    quad(d, "good", "KL", [(6.0, 80.0), (6.0, 95.0), (10.0, 95.0), (10.0, 80.0)])
+    out, rows = run(d, pairs, [[-50.0, -200.0]], [[450.0, 200.0]])
+    report(d)  # Multiple candidates must reuse the one per-space TK ownership map.
+    bad = next(c for c in rows.values() if c[2] == handle_of(d, "bad"))
+    assert bad[3:7] == ["", "", "", ""] and "lỗi đọc" in bad[7], bad
+    good = rows[handle_of(d, "good")]
+    assert good[7] == "OK" and good[3] == "6.000", good
+
+    # 5b. A failed Closed read is a read failure, never "known open", and a
+    # later valid sibling still reports.
+    d = Drawing()
+    pairs = [row(d, "C", 0.0, 100.0, "KmC")]
+    d.add("tkC", "TEXT", "TEXTK", (-0.6, 89.0, 0.6, 91.0),
+          text="5.0", text_x=0.0)
+    quad(d, "cerr", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)],
+         property_error="Closed")
+    quad(d, "cgood", "KL", [(6.0, 80.0), (6.0, 95.0), (10.0, 95.0), (10.0, 80.0)])
+    out, rows = run(d, pairs, [[-50.0, -200.0]], [[450.0, 200.0]])
+    cerr = rows[handle_of(d, "cerr")]
+    assert cerr[3:7] == ["", "", "", ""], cerr
+    assert "trạng thái đóng" in cerr[7], cerr
+    cgood = rows[handle_of(d, "cgood")]
+    assert cgood[7] == "OK" and cgood[3] == "6.000", cgood
+
+    # 5c. The closure gate must compare the native VLAX Boolean symbol, not the
+    # numeric -1. Reverting only that constant must reject a genuinely closed
+    # outline, while the real source accepts it and still rejects real false.
+    d = Drawing()
+    quad(d, "cclosed", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)])
+    d.add("copen", "LWPOLYLINE", "KL", (6.0, 80.0, 10.0, 95.0),
+          closed=False, area=10.0)
+    d.ents["copen"]["pairs"].extend(
+        (10, [float(x), float(y)])
+        for x, y in [(6.0, 80.0), (6.0, 95.0), (10.0, 95.0), (10.0, 80.0)])
+    h, e, _ = drawing_host(d)
+    shape = load_source()("ltq-shape")
+    assert ":vlax-true" in shape, shape
+    accepted = ev.invoke("ltq-shape", [Ename("cclosed")], e, h)
+    assert accepted[0] == "ok", accepted
+    rejected = ev.invoke("ltq-shape", [Ename("copen")], e, h)
+    assert rejected[0] == "err" and "không đóng" in rejected[1], rejected
+    numeric = shape.replace(":vlax-true", "-1")
+    assert numeric != shape
+    h["ltq-shape"] = ev.read_form(numeric)
+    wrong = ev.invoke("ltq-shape", [Ename("cclosed")], e, h)
+    assert wrong[0] == "err" and "không đóng" in wrong[1], wrong
+
+    # 6. Text fields are formula-safe and embedded line breaks survive quoting.
+    d = Drawing()
+    pairs = [row(d, "A", 0.0, 100.0, "=HYPERLINK(\"x\")")]
+    d.add("tk", "TEXT", "TEXTK", (-0.6, 89.0, 0.6, 91.0),
+          text="1\n2", text_x=0.0)
+    quad(d, "q0", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)])
+    out, rows = run(d, pairs, [[-50.0, -200.0]], [[450.0, 200.0]])
+    cells = next(c for c in rows.values() if c[2] == handle_of(d, "q0"))
+    assert cells[0].startswith("'="), cells
+    assert cells[10] == "1\n2", cells
+    for index in (0, 1, 2, 7, 8, 10):
+        assert not text_cell(cells, index).lstrip().startswith(("=", "+", "@")), cells
+        assert not text_cell(cells, index).lstrip().startswith("-") or text_cell(
+            cells, index).lstrip("-").replace(".", "", 1).isdigit(), cells
+    assert out.closed == 1
+
+
+def case_ltq_shape_normalize():
+    """Quét X/cao độ: redundant raw vertices reduce to the same four-corner
+    boundary; real bends, arcs, duplicates, backtracks and crossings still fail.
+    """
+    shape_src = load_source()("ltq-shape")
+    # The closure contract fixed in the previous cycle must stay in place.
+    assert "'vla-get-Closed" in shape_src
+    assert ":vlax-true" in shape_src
+
+    def make(points, bulges=None, name="p"):
+        d = Drawing()
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        d.add(name, "LWPOLYLINE", "KL", (min(xs), min(ys), max(xs), max(ys)),
+              closed=True, area=10.0)
+        d.ents[name]["pairs"].extend(
+            (10, [float(x), float(y)]) for x, y in points)
+        if bulges is not None:
+            d.ents[name]["bulges"] = list(bulges)
+        return d
+
+    def shape(points, bulges=None):
+        d = make(points, bulges)
+        before = copy.deepcopy(d.ents)
+        h, e, _ = drawing_host(d)
+        got = ev.invoke("ltq-shape", [Ename("p")], e, h)
+        assert d.ents == before, "ltq-shape mutated source geometry"
+        return got
+
+    base = [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)]
+    want = shape(base)
+    assert want[0] == "ok", want
+
+    def accepted(points, bulges=None):
+        got = shape(points, bulges)
+        assert got[0] == "ok" and got[1] == want[1], got
+
+    # A zero-bulge vertex strictly between its neighbours keeps the identical
+    # boundary: raw5 on one edge, raw6 on two edges.
+    accepted([(0.0, 80.0), (0.0, 87.5), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)])
+    accepted([(0.0, 80.0), (0.0, 87.5), (0.0, 95.0), (2.0, 95.0),
+              (4.0, 95.0), (4.0, 80.0)])
+    # Rotated start vertex and reversed winding are the same outline.
+    accepted([(0.0, 95.0), (2.0, 95.0), (4.0, 95.0), (4.0, 80.0),
+              (0.0, 80.0), (0.0, 87.5)])
+    accepted([(4.0, 80.0), (4.0, 95.0), (2.0, 95.0), (0.0, 95.0),
+              (0.0, 87.5), (0.0, 80.0)])
+    # One repeated closing endpoint is redundant too.
+    accepted([(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0), (0.0, 80.0)])
+
+    # Genuine five- and six-corner outlines are not reduced.
+    five = shape([(0.0, 80.0), (0.0, 95.0), (2.0, 100.0), (4.0, 95.0), (4.0, 80.0)])
+    assert five[0] == "err" and "4 đỉnh, có 5" in five[1], five
+    six = shape([(0.0, 80.0), (0.0, 90.0), (2.0, 95.0), (4.0, 90.0),
+                 (4.0, 80.0), (2.0, 75.0)])
+    assert six[0] == "err" and "4 đỉnh, có 6" in six[1], six
+
+    # A bulge anywhere in the raw record is refused before any vertex drops.
+    curved = shape([(0.0, 80.0), (0.0, 87.5), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)],
+                   [0.0, 0.5, 0.0, 0.0, 0.0])
+    assert curved[0] == "err" and "cung (bulge)" in curved[1], curved
+
+    # A collinear backtrack is not a redundant vertex.
+    back = shape([(0.0, 80.0), (0.0, 72.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)])
+    assert back[0] == "err" and "4 đỉnh, có 5" in back[1], back
+    # A nonadjacent repeat is a degenerate touch, never a removable vertex.
+    dup = shape([(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (0.0, 80.0), (4.0, 80.0)])
+    assert dup[0] == "err" and "trùng" in dup[1], dup
+    # Normalizing a redundant vertex must not hide a self-crossing boundary.
+    bow = shape([(0.0, 80.0), (10.0, 90.0), (0.0, 90.0), (5.0, 85.0), (10.0, 80.0)])
+    assert bow[0] == "err" and "bow-tie" in bow[1], bow
+
+
+def case_quad_tk_auto():
+    """Quét X/cao độ owns Text TK automatically: the saved signed X distance to
+    the registered axis plus the local station row band. Unregistered headings
+    bound the registered row, so one registration cannot open the band over six
+    same-X labels. The unique highest bbox-midpoint Y wins; a highest-Y tie
+    still refuses without a prompt or a first/nearest/numeric-height pick."""
+    def scene(station_x, tk_x, tkoff, off=None, drop_station=False,
+              edit_station=None, extra=(), unreadable_station=False,
+              tk_text="-3,25", extra_text=None, third=False, prepare=None,
+              shift=(0.0, 0.0), reverse=False):
+        d = Drawing()
+        d.add("g", "LINE", "DONG", (0.0, 80.0, 0.0, 100.0))
+        d.add("s", "TEXT", "LYTRINH",
+              (station_x - 0.6, 100.5, station_x + 0.6, 101.5),
+              text="Km36+779.98", text_x=station_x)
+        # Five neighbouring section headings that were never registered.
+        for i, y in enumerate((71.0, 41.0, 11.0, -19.0, -49.0)):
+            d.add(f"s{i+1}", "TEXT", "LYTRINH",
+                  (station_x - 0.6, y - 1.0, station_x + 0.6, y + 1.0),
+                  text=f"Km36+{779.98 - (i + 1) * 30.0:.2f}", text_x=station_x)
+        for i, y in enumerate((101.0, 71.0, 41.0, 11.0, -19.0, -49.0)):
+            d.add(f"tk{i}", "TEXT", "TEXTK",
+                  (tk_x - 0.6, y - 1.0, tk_x + 0.6, y + 1.0),
+                  text=tk_text if i == 0 else str(70 + i), text_x=tk_x)
+        extra_text = extra_text or {}
+        for name, x, y, layout in extra:
+            d.add(name, "TEXT", "TEXTK",
+                  (x - 0.6, y - 1.0, x + 0.6, y + 1.0),
+                  text=extra_text.get(name, "999"), text_x=x)
+            if layout:
+                d.ents[name]["pairs"].append((410, layout))
+        objs = [("q0", 0.0), ("q1", 6.0)] + ([("q2", 12.0)] if third else [])
+        for name, x in objs:
+            d.add(name, "LWPOLYLINE", "KL", (x, 80.0, x + 4.0, 95.0),
+                  closed=True, area=60.0)
+            d.ents[name]["pairs"].extend(
+                (10, [px, py]) for px, py in
+                [(x, 80.0), (x, 95.0), (x + 4.0, 95.0), (x + 4.0, 80.0)])
+        if prepare:
+            prepare(d)
+        dx, dy = shift
+        if dx or dy:
+            for ent in d.ents.values():
+                x0, y0, x1, y1 = ent["box"]
+                ent["box"] = (x0 + dx, y0 + dy, x1 + dx, y1 + dy)
+                ent["pairs"] = [
+                    (p[0], [p[1][0] + dx, p[1][1] + dy, *p[1][2:]])
+                    if p[0] in (10, 11) else p for p in ent["pairs"]]
+        h, e, _ = drawing_host(d)
+        e["*cpdg-tk-off*"] = tkoff
+        e["*cpdg-rad*"] = 3.125  # Explicit registration fixture input.
+        assert ev.invoke("cp-reg-one", [Ename("g"), Ename("s")], e, h)
+        if reverse:
+            d.ents = dict(reversed(list(d.ents.items())))
+        if edit_station is not None:
+            d.ents["s"]["pairs"] = [
+                (1, edit_station) if c == 1 else (c, v)
+                for c, v in d.ents["s"]["pairs"]]
+        if drop_station:
+            del d.ents["s"]
+        if unreadable_station:
+            d.ents["s1"]["property_error"] = "TextString"
+        # A fresh host models a restart: only the saved scalars remain, and the
+        # registration markers are the durable identities.
+        h, e, out = drawing_host(d)
+        native_owner = e["vla-get-ownerid"]
+        e["vla-get-ownerid"] = lambda en: d.ents[en].get("owner_id", native_owner(en))
+        e["*cpdg-tk-off*"] = tkoff
+        if off is not None:
+            e["*cpdg-off*"] = off
+        e["*gui-lay*"] = [("Lý trình", "LYTRINH"), ("Text TK", "TEXTK"),
+                          ("Dóng TK", "DONG")]
+        e["*lt-kl*"] = ["KL"]
+        e["*cpdg-rad*"] = None
+        before = copy.deepcopy(d.ents)
+        calls = []
+        h["ltq-entries-core"] = h.pop("ltq-entries")
+        e["ltq-entries"] = lambda *args: (
+            calls.append(args), ev.invoke("ltq-entries-core", list(args), e, h))[1]
+        out.points = [[-50.0 + dx, -200.0 + dy]]
+        out.corners = [[450.0 + dx, 200.0 + dy]]
+        e["lt-gui-quad-run"]()
+        assert d.ents == before, "the TK scan mutated source entities"
+        assert not out.created and not out.edmods, (out.created, out.edmods)
+        assert not out.picks, out.picks
+        assert not [p for p in out.prompts if p[0] == "picks"], out.prompts
+        return d, out, calls
+
+    def cells_of(out):
+        return list(csv.reader(out.lines[2:]))
+
+    def handle_of(drawing, name):
+        return next(v for c, v in drawing.ents[name]["pairs"] if c == 5)
+
+    def selected(drawing, out, name, value, raw):
+        rows = cells_of(out)
+        want = [handle_of(drawing, name), value, raw]
+        assert rows and all(cells[7] == "OK" and cells[8:11] == want
+                            for cells in rows), (name, rows, want)
+        notes = " ".join(str(n) for n in out.notes)
+        y = (drawing.ents[name]["box"][1] + drawing.ents[name]["box"][3]) / 2
+        assert "highest-position-Y" in notes and "chọn hình học" in notes, notes
+        assert f"handle={want[0]}" in notes and f"midY={y:.7f}" in notes, notes
+        assert f'raw="{raw}"' in notes, notes
+        return notes
+
+    # Native coordinates/handles, but synthetic entities only. Translating the
+    # entire fixture keeps the signed relation, row bounds and CSV geometry real.
+    def native_pair(drawing):
+        for name, handle in (("tk0", "1BCD7CE"), ("tktop", "264E7F9")):
+            drawing.ents[name]["pairs"] = [
+                (c, handle if c == 5 else v) for c, v in drawing.ents[name]["pairs"]]
+        x0, _, x1, _ = drawing.ents["tk0"]["box"]
+        drawing.ents["tk0"]["box"] = (x0, 96.4, x1, 98.4)
+
+    for reverse in (False, True):
+        d, out, calls = scene(0.0, 0.25, -0.25, tk_text="207.06",
+                              extra=(("tktop", 0.25, 101.0, None),),
+                              extra_text={"tktop": "207.06"}, prepare=native_pair,
+                              shift=(445245.7542094, 2442070.6812231 - 101.0),
+                              reverse=reverse)
+        assert len(calls) == 1, calls
+        notes = selected(d, out, "tktop", "207.060", "207.06")
+        assert "tkoff đã lưu=-0.2500000" in notes, notes
+        assert "Xtim đã ĐK=445245.7542094" in notes, notes
+        assert "XText cần=445246.0042094" in notes, notes
+        assert "số cùng hàng=2" in notes, notes
+        assert "midY=2442070.6812231" in notes, notes
+        assert all(cells[0] == "Km36+779.98" for cells in cells_of(out))
+        low = d.ents["tk0"]["box"]
+        assert abs((low[1] + low[3]) / 2 - 2442067.0812231) <= 1e-9, low
+        assert "ứng viên 1BCD7CE" in notes and "Y=2442067.0812231" in notes, notes
+
+    # Zero prompts. The correct label is chosen by the saved X relation plus
+    # the row band, for positive, negative and zero saved signed X distance.
+    for tkoff, tk_x in ((0.0, 0.0), (2.5, -2.5), (-2.5, 2.5)):
+        d, out, calls = scene(0.0, tk_x, tkoff)
+        chosen = next(v for c, v in d.ents["tk0"]["pairs"] if c == 5)
+        rows = cells_of(out)
+        assert len(calls) == 1, calls  # ownership built once for both objects
+        assert len(rows) == 2, out.lines
+        for cells in rows:
+            assert cells[7] == "OK", cells
+            assert cells[8:11] == [chosen, "-3.250", "-3,25"], cells
+            assert cells[3] in ("0.000", "6.000"), cells
+            assert cells[5] in ("4.000", "10.000"), cells
+            assert cells[4] == "-8.250" and cells[6] == "-8.250", cells
+
+    # Geometric position wins over parsed value, including zero, negative and
+    # comma decimals; higher nonnumeric, wrong-side, column and layout impostors
+    # never compete. Both signs must retain their saved X relation.
+    for tkoff in (-0.25, 0.25):
+        for raw, value in (("0", "0.000"), ("-0,5", "-0.500"), ("12,75", "12.750")):
+            x = -tkoff
+            d, out, _ = scene(0.0, x, tkoff, tk_text="999",
+                              extra=(("top", x, 104.0, None),
+                                     ("word", x, 108.0, None),
+                                     ("wrongside", -x, 109.0, None),
+                                     ("column", 50.0, 110.0, None),
+                                     ("paper", x, 111.0, "Layout1")),
+                              extra_text={"top": raw, "word": "tim"})
+            notes = selected(d, out, "top", value, raw)
+            assert "cùng hàng=3" in notes and "số cùng hàng=2" in notes, notes
+
+    # A tall lower-midpoint label has the highest top edge and insertion Y.
+    # Neither is the ranking coordinate; the shorter, lower-valued label wins.
+    def tall_lower(drawing):
+        drawing.ents["tk0"]["box"] = (-0.6, 80.0, 0.6, 120.0)
+        for name, y in (("tk0", 150.0), ("top", 90.0)):
+            drawing.ents[name]["pairs"] = [
+                (c, [v[0], y, *v[2:]]) if c == 10 else (c, v)
+                for c, v in drawing.ents[name]["pairs"]]
+
+    d, out, _ = scene(0.0, 0.0, 0.0, tk_text="999", prepare=tall_lower,
+                      extra=(("top", 0.0, 104.0, None),), extra_text={"top": "2"})
+    selected(d, out, "top", "2.000", "2")
+
+    # Exact/fuzzy ties at the maximum refuse in either traversal order;
+    # differences beyond tolerance choose the actual maximum.
+    for delta in (0.0, 0.5e-6, 2e-6):
+        for reverse in (False, True):
+            d, out, _ = scene(0.0, 0.0, 0.0, reverse=reverse,
+                              extra=(("top", 0.0, 101.0 + delta, None),))
+            if delta > 1e-6:
+                selected(d, out, "top", "999.000", "999")
+            else:
+                rows = cells_of(out)
+                assert rows and all("nhiều Text TK" in c[7] and c[8:11] == ["", "", ""]
+                                    for c in rows), rows
+                notes = " ".join(str(n) for n in out.notes)
+                assert "highest-position-Y" in notes and "cao nhất=2" in notes, notes
+                assert "chọn hình học" not in notes, notes
+                for name in ("tk0", "top"):
+                    assert f"ứng viên {handle_of(d, name)}" in notes, notes
+
+    # Two passes: lower ties cannot poison a later unique maximum. The chained
+    # near-ties have exactly TWO candidates within tolerance of the true maximum,
+    # never a first-seen anchor or all three connected candidates.
+    from itertools import permutations
+    for chain in (False, True):
+        for order in permutations(("tk0", "middle", "top")):
+            def reorder(drawing):
+                labels = {name: drawing.ents.pop(name) for name in order}
+                drawing.ents.update(labels)
+            d, out, _ = scene(0.0, 0.0, 0.0, prepare=reorder,
+                              extra=(("middle", 0.0, 101.0 + (0.75e-6 if chain else 0), None),
+                                     ("top", 0.0, 101.0 + (1.5e-6 if chain else 3), None)))
+            if chain:
+                rows = cells_of(out)
+                assert rows and all("nhiều Text TK" in c[7] for c in rows), (order, rows)
+                notes = " ".join(str(n) for n in out.notes)
+                assert "cao nhất=2" in notes and "chọn hình học" not in notes, notes
+            else:
+                selected(d, out, "top", "999.000", "999")
+
+    # A uniquely highest shared label is still refused, never replaced with
+    # the lower privately owned number. The other registration has no KL object.
+    def shared_upper_row(drawing):
+        drawing.add("upper-s", "TEXT", "LYTRINH", (-0.6, 340.5, 0.6, 341.5),
+                    text="Km36+800.00", text_x=0.0)
+        drawing.add("upper-g", "LINE", "DONG", (0.0, 320.0, 0.0, 340.0))
+        h, e, _ = drawing_host(drawing)
+        e["*cpdg-tk-off*"] = 0.0
+        e["*cpdg-rad*"] = 3.125  # Explicit registration fixture input.
+        assert ev.invoke("cp-reg-one", [Ename("upper-g"), Ename("upper-s")], e, h)
+
+    d, out, _ = scene(0.0, 0.0, 0.0, prepare=shared_upper_row,
+                      extra=(("shared", 0.0, 221.0, None),), extra_text={"shared": "7"})
+    rows = cells_of(out)
+    assert rows and all("dùng chung" in c[7] and c[3:7] == [""] * 4 for c in rows), rows
+    assert all(c[8:11] == [handle_of(d, "shared"), "7.000", "7"] for c in rows), rows
+    notes = " ".join(str(n) for n in out.notes)
+    assert "chọn hình học" in notes and "Text TK dùng chung nhiều mặt cắt" in notes, notes
+    assert f"handle={handle_of(d, 'shared')}" in notes, notes
+    assert notes.count("[TK] Lý trình") == 1, notes  # other owner is outside the window
+
+    # Same layout/X/row but a different OwnerID must not win geometrically.
+    d, out, _ = scene(0.0, 0.0, 0.0,
+                      extra=(("foreign", 0.0, 110.0, None),),
+                      prepare=lambda drawing: drawing.ents["foreign"].update(owner_id="other-owner"))
+    selected(d, out, "tk0", "-3.250", "-3,25")
+
+    # No eligible local label retains its attributable refusal.
+    _, out, _ = scene(0.0, 1.0, 0.0)
+    rows = cells_of(out)
+    assert rows and all("không có Text TK cục bộ" in c[7] for c in rows), rows
+
+    # The saved signed station X supplies the column when the durable source
+    # handle is erased; an edit keeps the live handle as the row identity.
+    for kwargs in ({"station_x": 3.0, "off": -3.0, "drop_station": True},
+                   {"station_x": 0.0, "edit_station": "Km36+780.00"}):
+        d, out, _ = scene(tk_x=0.0, tkoff=0.0, **{"station_x": 0.0, **kwargs})
+        for cells in cells_of(out):
+            assert cells[7] == "OK" and cells[8] != "", cells
+            assert cells[9] == "-3.250", cells
+            assert cells[0] == "Km36+779.98", cells  # durable, never a live read
+
+    # Another layout and another X column never compete with the local label.
+    d, out, _ = scene(0.0, 0.0, 0.0,
+                      extra=(("tkfar", 50.0, 101.0, None),
+                             ("tkpaper", 0.0, 101.0, "Layout1")))
+    for cells in cells_of(out):
+        assert cells[7] == "OK" and cells[9] == "-3.250", cells
+
+    # Unequal-Y numeric duplicates now select the unique highest label; the
+    # diagnostics retain every candidate and the counts, but explain the winner.
+    # One line per registered row, not per object.
+    d, out, _ = scene(0.0, 0.0, 0.0, extra=(("tkdup", 0.0, 97.0, None),),
+                      third=True)
+    rows = cells_of(out)
+    assert len(rows) == 3, rows
+    selected(d, out, "tk0", "-3.250", "-3,25")
+    assert not out.picks
+    notes = " ".join(str(n) for n in out.notes)
+    h0 = next(v for c, v in d.ents["tk0"]["pairs"] if c == 5)
+    hd = next(v for c, v in d.ents["tkdup"]["pairs"] if c == 5)
+    assert notes.count("[TK] Lý trình") == 1, notes
+    assert "Lý trình Km36+779.98" in notes, notes
+    assert "tkoff đã lưu=0.0000000" in notes, notes
+    assert "XText cần=0.0000000" in notes, notes
+    assert "cùng hàng=2" in notes and "số cùng hàng=2" in notes, notes
+    assert f"ứng viên {h0}" in notes and f"ứng viên {hd}" in notes, notes
+    assert "-3,25" in notes and "999" in notes, notes
+    assert notes.count("dX=0.0000000") >= 2, notes
+    assert "không số" not in notes, notes
+
+    # A readable non-numeric label in the same row band is not a competing
+    # elevation: the single numeric local label is used automatically.
+    d, out, _ = scene(0.0, 0.0, 0.0, extra=(("tkword", 0.0, 97.0, None),),
+                      extra_text={"tkword": "tim"})
+    rows = cells_of(out)
+    assert rows and all(cells[7] == "OK" and cells[9] == "-3.250"
+                        for cells in rows), rows
+    assert not out.picks
+    notes = " ".join(str(n) for n in out.notes)
+    assert "cùng hàng=2" in notes and "số cùng hàng=1" in notes, notes
+
+    # No numeric local label: a clear attributable refusal, never a guess.
+    d, out, _ = scene(0.0, 0.0, 0.0, tk_text="tim")
+    rows = cells_of(out)
+    assert rows and all("Text TK không phải số" in cells[7] for cells in rows), rows
+    assert all(cells[9] == "" for cells in rows), rows
+    notes = " ".join(str(n) for n in out.notes)
+    assert "ứng viên" in notes and "không số" in notes, notes
+
+    # Saved -0.25 means the registered axis is 0.25 m to the left of the Text
+    # TK (dX = Xđóng - XText). A +0.25 wrong-side impostor is not a candidate.
+    d, out, _ = scene(0.0, 0.25, -0.25,
+                      extra=(("tkimp", -0.25, 97.0, None),),
+                      extra_text={"tkimp": "-8,5"})
+    rows = cells_of(out)
+    assert rows and all(cells[7] == "OK" and cells[9] == "-3.250"
+                        for cells in rows), rows
+    chosen = next(v for c, v in d.ents["tk0"]["pairs"] if c == 5)
+    assert all(cells[8] == chosen for cells in rows), rows
+    notes = " ".join(str(n) for n in out.notes)
+    assert "tkoff đã lưu=-0.2500000" in notes, notes
+    assert "XText cần=0.2500000" in notes, notes
+    assert "cùng X toàn không gian=6" in notes, notes
+    assert "cùng hàng=1" in notes and "số cùng hàng=1" in notes, notes
+    assert "tkimp" not in notes and "-8,5" not in notes, notes
+
+    # An unreadable neighbouring heading must stop rather than silently widen
+    # the row and potentially license the wrong Text TK.
+    _, out, _ = scene(0.0, 0.0, 0.0, unreadable_station=True)
+    assert not out.lines and not out.files, out.lines
+    assert any("chữ lý trình" in str(note) for note in out.notes), out.notes
+
+    # Erased source with no saved station X: the unchanged open band admits
+    # six numeric labels, whose unique highest midpoint still wins.
+    d, out, _ = scene(0.0, 0.0, 0.0, drop_station=True)
+    notes = selected(d, out, "tk0", "-3.250", "-3,25")
+    assert "số cùng hàng=6" in notes, notes
+    assert not [p for p in out.prompts if p[0] == "picks"], out.prompts
 
 
 def main():
     case_source_visibility()
     case_marker_candidate_scan()
+    case_registration_circle()
+    case_registration_failure_cleanup()
+    case_registration_radius_and_ownership()
+    case_registration_persistence()
     case_registration_reads()
     case_registration_clearance_reads()
+    case_registration_proxy_evidence()
+    case_lt_gui_quad_coords()
+    case_quad_hardening()
+    case_ltq_shape_normalize()
+    case_quad_tk_auto()
     # PLD references open straight-chain endpoints, not the dong bounding box.
     refs = Drawing()
     refs.add("poly", "LWPOLYLINE", "DONG", (80.0, 0.0, 1000.0, 200.0), closed=False)
@@ -4117,6 +5346,7 @@ def main():
         )
         co.picks = [[Ename("rdong"), [100.0, 0.0]], [Ename("rtext"), [99.4, 99.0]]]
         co.points = [None]
+        ce["*cpdg-rad*"] = ce.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
         run_body("c:giuak98", ce, ch)
         assert any("Khoảng cách X" in str(note) and "0.600" in str(note) for note in co.notes), (
             remembered, co.notes
@@ -4156,11 +5386,10 @@ def main():
         assert "(cpg-off)" in body(name), name
     # Dynamic locals unwind caches on Escape/errors as well as normal returns.
     for name, caches in {
-        "c:GIUAK98": {"*REG-OBS*", "*REG-BATCH*", "*REG-MARKS*", "*REG-TAGS*",
-                       "*REG-TREE*", "*REG-ADDED*", "*REG-DROP*"},
-        "cp-reg-one": {"*REG-SKIP*"},
+        "c:GIUAK98": {"*REG-BATCH*", "*REG-MARKS*"},
+        "cp-reg-one": set(),
         "cp-st-dongs": {"*ST-EV*"},
-        "cp-reg-tag-put": {"*REG-GEOM*"},
+        "cp-reg-tag-put": set(),
     }.items():
         params = [str(param).upper() for param in ev.read_form(body(name))[2]]
         assert caches <= set(params[params.index("/") + 1:]), name
@@ -4231,7 +5460,7 @@ def main():
                     ("Lý trình", "LYTRINH"),
                     ("Dóng TK", "DONG"),
                     ("Text TK", "TEXTK"),
-                    ("K98", "K98"),
+                    ("K98", "K98,H566_vongtron"),
                 ],
                 "*gui-rows*": [
                     ("Lý trình", Ename("stext")),
@@ -4244,7 +5473,7 @@ def main():
                 "*cpdg-rad*": 100.0,
                 "*lt-text*": ["LYTRINH"],
                 "*lt-dong*": ["DONG"],
-                "*lt-kl*": ["K98"],
+                "*lt-kl*": ["K98", "H566_vongtron"],
             }
         )
         o.vars.update(
@@ -4550,12 +5779,13 @@ def main():
     go_.picks = [[Ename("gd1"), [100.0, 0.0]], [Ename("gt1"), [100.0, 99.0]]]
     go_.points = [None]
     gh_["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    ge_["*cpdg-rad*"] = ge_.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
     run_body("c:giuak98", ge_, gh_)
     assert len(go_.created) == 6, (go_.created, go_.notes)
     marks = [gsite.ents[name] for name in go_.created]
-    assert {ent["lay"] for ent in marks} == {"H566_lytrinh"}
+    assert {ent["lay"] for ent in marks} == {"H566_lytrinh", "H566_vongtron"}
     solids = [ent for ent in marks if ent["typ"] == "SOLID"]
-    tags = [ent for ent in marks if ent["typ"] == "TEXT"]
+    tags = [ent for ent in marks if ent["typ"] == "CIRCLE"]
     assert len(solids) == 4 and len(tags) == 2, marks
     centers = sorted(
         (round((box[0] + box[2]) / 2, 6), round((box[1] + box[3]) / 2, 6))
@@ -4564,7 +5794,7 @@ def main():
     assert centers == [(100.0, 0.0), (100.0, 50.0), (300.0, 0.0), (300.0, 50.0)], centers
     assert all(next(pair[1] for pair in ent["pairs"] if pair[0] == 62) == 2
                for ent in marks), "registration glyphs must be yellow ACI 2"
-    assert all(next(pair[1] for pair in ent["pairs"] if pair[0] == 1) == "H566"
+    assert all(next(e for e in ent["pairs"] if e[0] == 40)[1] == 3.125
                for ent in tags)
     assert not [args for args in gstreams if str(args[0]).upper() == "_.EXTEND"], gstreams
     assert go_.vars["UNDOCTL"] == 1, "GIUAK98 left its owned undo group open"
@@ -4768,6 +5998,7 @@ def main():
         "*cpdg-rad*": 120.0,
     })
     gh2["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    ge2["*cpdg-rad*"] = ge2.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
     run_body("c:giuak98", ge2, gh2)
     assert len(go2.created) == 6, (go2.created, go2.notes)
     solids2 = [gsite2.ents[name] for name in go2.created
@@ -4828,6 +6059,7 @@ def main():
         cmd_e.update({"*gui-from*": True, "*gui-lay*": [("Dóng TK", "DONG")]})
         cmd_h["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
         cmd_ops = host_ops(cmd_e, cmd_h)
+        cmd_e["*cpdg-rad*"] = cmd_e.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
         run_body("c:giuak98", cmd_e, cmd_h)
         assert cmd_ops["ssget_x"] == cmd_ops["bbox"] == 0 and not cmd_o.created
         assert any("LAYON/THAW" in str(note) for note in cmd_o.notes), cmd_o.notes
@@ -4978,6 +6210,7 @@ def main():
         "*cpdg-off*": 0.0, "*cpdg-tk-off*": 4.0, "*cpdg-rad*": 120.0,
     })
     ah2["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    ae2["*cpdg-rad*"] = ae2.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
     run_body("c:giuak98", ae2, ah2)
     assert not ao2.created and not ao2.commands, (ao2.created, ao2.notes)
     assert any("Nhiều dóng cùng khớp" in str(note) for note in ao2.notes), ao2.notes
@@ -5006,8 +6239,8 @@ def main():
     assert trows == [[[100.0, 99.0], "g1", "s1"]], trows
     assert any("Bỏ qua lý trình Km35+0.50" in str(note) for note in to.notes), to.notes
 
-    # Đăng ký reads no radius: with *CPDG-RAD* unset it still writes the marker
-    # set. Vẽ hình/Tính KL later read only persisted markers, so the source
+    # Đăng ký draws with the accepted shared radius. Consumers later read
+    # only persisted markers without needing that radius, so the source
     # Dóng TK layer may be off (here its entities are removed).
     rsite = tk_site()
     rh, re, ro = drawing_host(rsite)
@@ -5026,8 +6259,9 @@ def main():
         "*cpdg-off*": 0.0, "*cpdg-tk-off*": 4.0,
     })
     rh["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    re["*cpdg-rad*"] = re.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
     run_body("c:giuak98", re, rh)
-    assert re.get("*cpdg-rad*") is None and len(ro.created) == 6, (ro.created, ro.notes)
+    assert re.get("*cpdg-rad*") == 3.125 and len(ro.created) == 6, (ro.created, ro.notes)
     for name in ro.created:
         assert any(pair and pair[0] == -3
                    and pair[1][0] == "H566REG" for pair in rsite.ents[name]["pairs"]), name
@@ -5155,6 +6389,7 @@ def main():
                               ("Text TK", Ename("k1a"))],
                "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 30.0})
     dh["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    de["*cpdg-rad*"] = de.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
     run_body("c:giuak98", de, dh)
     dsolid = [dsite.ents[name] for name in do.created
               if dsite.ents[name]["typ"] == "SOLID"]
@@ -5422,6 +6657,7 @@ def main():
         "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 50.0,
     })
     gh3["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    ge3["*cpdg-rad*"] = ge3.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
     run_body("c:giuak98", ge3, gh3)
     assert len(go3.created) == 12, (
         [(n, [p for p in gsite.ents[n]["pairs"] if p[0] == 1000])
@@ -5485,15 +6721,15 @@ def main():
         ops = host_ops(host_env, host_helpers)
         host_helpers["c:giuak98"] = ev.read_form(
             without_defun(body("c:GIUAK98"), "*error*"))
+        host_env["*cpdg-rad*"] = host_env.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
         run_body("c:giuak98", host_env, host_helpers)
         assert len(host_out.created) == 3 * count, (len(host_out.created), host_out.notes)
         for label in ("bat-dau-dang-ky [doc-it-lap]", "doc-mau-va-hieu-chuan",
                       "ghep-ly-trinh-dong-TextTK", "[loc-hop-do-thuc]", "[chi-muc-zone]",
-                      "lap-chi-muc-hop-vat-can",
                       "doc-hop-dong-goc", "doc-truc-dong-goc",
                       "doc-ly-trinh-va-TextTK", "ghep-bang-chung-thuan",
-                      "mo-Undo-va-doc-hop-vat-can", "doc-marker-cu",
-                      "tao-cham-va-dat-nhan", "dong-Undo-va-tra-cai-dat", "tong-dang-ky"):
+                      "doc-marker-cu",
+                      "tao-cham-va-vong-tron", "dong-Undo-va-tra-cai-dat", "tong-dang-ky"):
             assert any(label in str(note) for note in host_out.notes), (label, host_out.notes)
         return ops
 
@@ -5651,9 +6887,13 @@ def main():
     umarks = ev.invoke("cp-reg-marks", [], ue, uh)
     assert len(umarks) == 3 and all(mark[5] == "DONG" for mark in umarks)
     old_markers = [str(mark[2]) for mark in umarks]
-    assert all(usite.ents[name]["lay"] == "H566_lytrinh" for name in old_markers)
+    assert {usite.ents[name]["lay"] for name in old_markers} == {"H566_lytrinh", "H566_vongtron"}
     # Previously saved V2 markers still draw and are retired on re-registration.
     for name in old_markers:
+        if usite.ents[name]["typ"] == "CIRCLE":
+            usite.ents[name]["typ"] = "TEXT"
+            usite.ents[name]["pairs"] = [(0, "TEXT") if p[0] == 0 else p for p in usite.ents[name]["pairs"]]
+            usite.ents[name]["pairs"].append((1, "H566"))
         usite.ents[name]["lay"] = "H566_DONG"
         usite.ents[name]["pairs"] = [
             (8, "H566_DONG") if pair[0] == 8 else pair
@@ -5671,7 +6911,7 @@ def main():
     uh, ue, _ = drawing_host(usite)
     umarks = ev.invoke("cp-reg-marks", [], ue, uh)
     assert len(umarks) == 3 and all(mark[5] == "DONG" for mark in umarks)
-    assert all(usite.ents[str(mark[2])]["lay"] == "H566_lytrinh" for mark in umarks)
+    assert {usite.ents[str(mark[2])]["lay"] for mark in umarks} == {"H566_lytrinh", "H566_vongtron"}
     draw_tk(usite, list(usite.ents))
     assert guide_lines(usite) == [
         ("H566_DONG", (100.0, 60.0), (100.0, 10.0))], guide_lines(usite)
@@ -5787,6 +7027,7 @@ def main():
         "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 50.0,
     })
     wgh["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    wge["*cpdg-rad*"] = wge.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
     run_body("c:giuak98", wge, wgh)
     assert len(wgo.created) == 9, (wgo.created, wgo.notes)
     wmade = sorted(
@@ -5838,6 +7079,7 @@ def main():
         "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 50.0,
     })
     bh["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    be["*cpdg-rad*"] = be.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
     run_body("c:giuak98", be, bh)
     assert len(bo.created) == 3, (bo.created, bo.notes)
 
@@ -6070,7 +7312,7 @@ def main():
             base_make = e["entmake"]
 
             def fail_tags(pairs):
-                if any(pair and pair[0] == 0 and pair[1] == "TEXT"
+                if any(pair and pair[0] == 0 and pair[1] == "CIRCLE"
                        for pair in pairs):
                     return None
                 return base_make(pairs)
@@ -6096,7 +7338,7 @@ def main():
     def iso_register(site, out):
         marks = [site.ents[name] for name in out.created]
         dots = [ent for ent in marks if ent["typ"] == "SOLID"]
-        tags = [ent for ent in marks if ent["typ"] == "TEXT"]
+        tags = [ent for ent in marks if ent["typ"] == "CIRCLE"]
         centers = sorted({
             (round((ent["box"][0] + ent["box"][2]) / 2, 6),
              round((ent["box"][1] + ent["box"][3]) / 2, 6))
@@ -6124,7 +7366,7 @@ def main():
     assert icenters == iso_centers, icenters
     assert all(pair[1] == 2 for ent in imarks for pair in ent["pairs"]
                if pair and pair[0] == 62), "a marker is not yellow"
-    assert all(ent["lay"] == "H566_lytrinh" for ent in imarks), (
+    assert all(ent["lay"] == ("H566_vongtron" if ent["typ"] == "CIRCLE" else "H566_lytrinh") for ent in imarks), (
         [ent["lay"] for ent in imarks])
     assert all(pair[1] == "H566" for ent in itags for pair in ent["pairs"]
                if pair and pair[0] == 1), "tag text is not H566"
@@ -6154,13 +7396,11 @@ def main():
     assert frozen(large, large_names) == large_before
     assert large_out.vars["UNDOCTL"] == 1
 
-    # Register reads no radius at all: nil gives the same markers.
+    # Drawing requires the accepted shared radius; discovery stays independent.
     nil_rad, _ = iso_site()
     nil_out, _ = iso_run(nil_rad, [n for n in nil_rad.ents if n != "iout"],
                          rad=None)
-    assert len(nil_out.created) == 27, (nil_out.created, nil_out.notes)
-    nmarks, ndots, ntags, ncenters = iso_register(nil_rad, nil_out)
-    assert ncenters == iso_centers and len(ndots) == 18 and len(ntags) == 9, ncenters
+    assert not nil_out.created and not nil_out.appids
 
     # A scan whose zone holds one station registers only that station, at the
     # same source endpoints.
@@ -6232,6 +7472,7 @@ def main():
                 return base_make(pairs)
 
             fe["entmake"] = fail_one_dot
+            fe["*cpdg-rad*"] = 3.125  # Explicit registration fixture input.
             assert ev.invoke("cp-reg-one", [Ename("guide"), Ename("station")], fe, fh) is None
             assert fo.created == [] and frozen(half_site, list(half_site.ents)) == before
 
@@ -6246,6 +7487,7 @@ def main():
     locked_before = frozen(locked_site, list(locked_site.ents))
     locked_site.lay_state["H566_lytrinh"] = "locked"
     lh, le, lo = drawing_host(locked_site)
+    le["*cpdg-rad*"] = 3.125  # Explicit registration fixture input.
     assert ev.invoke("cp-reg-one", [Ename("guide"), Ename("station")], le, lh) is None
     assert not lo.created
     locked_site.lay_state["H566_DONG"] = "locked"
@@ -6302,123 +7544,24 @@ def main():
                  text="TK", text_x=100.0)
         return site
 
-    # A larger old tag can reach this corridor from a distant endpoint. Its
-    # actual box, not a radius based on the new tag's height, must block it.
-    for batch in (False, True):
-        mixed_site = clearance_site()
-        mixed_site.add("distant_tag", "TEXT", "H566_lytrinh",
-                       (101.0, 101.0, 108.2, 104.0), text="H566")
-        mh, me, mo = drawing_host(mixed_site)
-        mixed_site.ents["distant_tag"]["pairs"].extend(ev.invoke(
-            "cp-reg-xdata", ["TAG", "old_station", "old_guide", "DONG",
-                             "LYTRINH", "Km120+000.00", [41.0, 41.0, 0.0],
-                             [41.0, 0.0, 0.0], 41.0], me, mh))
-        me.update({"*gui-from*": True,
-                   "*gui-zone*": [Ename(name) for name in ("cguide", "cst", "ctk")]})
-        if batch:
-            me["*reg-batch*"] = True
-            me["*reg-marks*"] = ev.invoke("cp-reg-marks", [], me, mh)
-            me["*reg-obs*"] = [
-                [Ename(name), Ename(name), *mixed_site.ents[name]["box"]]
-                for name in ("cguide", "cst", "ctk")]
-            me["*reg-tags*"] = ev.invoke("cp-reg-tag-boxes", [me["*reg-marks*"]], me, mh)
-        assert ev.invoke("cp-reg-one", [Ename("cguide"), Ename("cst")], me, mh)
-        mixed_tags = [mixed_site.ents[name] for name in mo.created
-                      if mixed_site.ents[name]["typ"] == "TEXT"]
-        assert len(mixed_tags) == 1 and mixed_tags[0]["box"][0] > 104.0, mixed_tags
-
-    # A wide current text style can also reach obstacles beyond 40 tag heights.
-    wide_site = clearance_site()
-    wide_site.add("far_fill", "HATCH", "KHUNG", (145.0, 100.0, 150.0, 134.0))
-    wh, we, wo = drawing_host(wide_site)
-    we.update({"*gui-from*": True, "*reg-batch*": True,
-               "*gui-zone*": [Ename(name) for name in wide_site.ents]})
-    we["*reg-obs*"] = [[Ename(name), Ename(name), *ent["box"]]
-                      for name, ent in wide_site.ents.items()]
-    normal_make = we["entmake"]
-
-    def wide_text(pairs):
-        result = normal_make(pairs)
-        if result and wo.created:
-            ent = wide_site.ents[wo.created[-1]]
-            if ent["typ"] == "TEXT":
-                x0, y0, _x1, y1 = ent["box"]
-                ent["box"] = (x0, y0, x0 + 100.0, y1)
-        return result
-
-    we["entmake"] = wide_text
-    assert ev.invoke("cp-reg-one", [Ename("cguide"), Ename("cst")], we, wh) is None
-    assert wo.created == [], wo.created
-
-    # Cached obstacles must not retain erased markers after a replacement.
-    retired_site = clearance_site()
-    assert register_guide(retired_site, "cguide", "cst")
-    rh, re, _ = drawing_host(retired_site)
-    re["*reg-marks*"] = ev.invoke("cp-reg-marks", [], re, rh)
-    re.update({"*reg-batch*": True, "*gui-from*": True,
-               "*gui-zone*": [Ename(name) for name in retired_site.ents]})
-    re["*reg-obs*"] = [[Ename(name), Ename(name), *ent["box"]]
-                       for name, ent in retired_site.ents.items()]
-    re["*reg-tags*"] = ev.invoke("cp-reg-tag-boxes", [re["*reg-marks*"]], re, rh)
-    old_tag_names = {item[0] for item in re["*reg-tags*"][1:]}
-    assert ev.invoke("cp-reg-one", [Ename("cguide"), Ename("cst")], re, rh)
-    assert all(str(item[0]) in retired_site.ents for item in re["*reg-obs*"])
-    assert all(str(item[0]) in retired_site.ents for item in re["*reg-tags*"][1:])
-    assert not old_tag_names.intersection(item[0] for item in re["*reg-tags*"][1:])
-
-    frame_site = clearance_site()
-    frame_site.add("frame", "LWPOLYLINE", "KHUNG", (90.0, 90.0, 200.0, 200.0),
-                   closed=True)
-    frame_site.ents["frame"]["pairs"].extend(
-        [(10, [90.0, 90.0]), (10, [200.0, 90.0]),
-         (10, [200.0, 200.0]), (10, [90.0, 200.0])])
-    frame_sources = ("cguide", "cst", "ctk", "frame")
-    frame_before = frozen(frame_site, frame_sources)
-    fh, fe, fo = drawing_host(frame_site)
-    assert ev.invoke("cp-reg-one", [Ename("cguide"), Ename("cst")], fe, fh)
-    assert len(fo.created) == 3, (fo.created, fo.notes)
-    assert frozen(frame_site, frame_sources) == frame_before
-    # The implicit closing edge is the last endpoint -> first endpoint, not
-    # a diagonal between adjacent segments. Boundary contact also blocks.
-    assert ev.invoke("cp-reg-obst-p", [[Ename("frame"), 90.0, 90.0, 200.0, 200.0],
-                                      [None, 89.5, 145.0, 90.5, 155.0], 0.0], fe, fh)
+    # Every overlap class succeeds; obsolete preparation is a failing sentinel.
+    for typ in ("HATCH", "TEXT", "LINE", "LWPOLYLINE", "ACAD_PROXY_ENTITY"):
+        site = clearance_site()
+        site.add("overlap", typ, "KHUNG", (90.0, 90.0, 200.0, 200.0),
+                 text="X" if typ == "TEXT" else None)
+        original = copy.deepcopy(site.ents)
+        h, e, out = drawing_host(site)
+        e["*cpdg-rad*"] = 3.125
+        for fn in ("cp-reg-tag-boxes", "cp-reg-blocker"):
+            h.pop(fn)
+            e[fn] = lambda *args: (_ for _ in ()).throw(AssertionError("obsolete clearance"))
+        assert ev.invoke("cp-reg-one", [Ename("cguide"), Ename("cst")], e, h)
+        assert len(out.created) == 3
+        circle = site.ents[out.created[-1]]
+        assert circle["typ"] == "CIRCLE" and circle["box"] == (96.875, 96.875, 103.125, 103.125)
+        assert all(site.ents[n] == ent for n, ent in original.items())
     for a, b in (([-1.0, 0.0], [2.0, 0.0]), ([-1.0, 1.0], [1.0, -1.0])):
-        assert ev.invoke("cp-reg-seg-box-hit", [a, b, 0.0, 0.0, 1.0, 1.0], fe, fh)
-
-    # A stroke crossing the first tag candidate still blocks that candidate;
-    # the tag moves instead of overlapping the stroke.
-    stroke_site = clearance_site()
-    stroke_site.add("stroke", "LINE", "KHUNG", (100.0, 101.5, 104.0, 101.5))
-    sh, se, so = drawing_host(stroke_site)
-    assert ev.invoke("cp-reg-one", [Ename("cguide"), Ename("cst")], se, sh)
-    stroke_tags = [stroke_site.ents[name] for name in so.created
-                   if stroke_site.ents[name]["typ"] == "TEXT"]
-    assert len(stroke_tags) == 1 and stroke_tags[0]["box"][0] > 101.5, stroke_tags
-
-    # Text is not straight-outline interior: its own box blocks the first
-    # candidate, so the tag moves.
-    tb_site = clearance_site()
-    tb_site.add("tblock", "TEXT", "KHUNG", (102.1, 102.1, 102.6, 102.6),
-                text="X", text_x=102.1)
-    th, te, to = drawing_host(tb_site)
-    assert ev.invoke("cp-reg-one", [Ename("cguide"), Ename("cst")], te, th)
-    tb_tags = [tb_site.ents[name] for name in to.created
-               if tb_site.ents[name]["typ"] == "TEXT"]
-    assert len(tb_tags) == 1 and tb_tags[0]["box"][0] > 101.5, tb_tags
-
-    # A filled/unsupported object keeps the conservative bbox refusal: an
-    # enclosing HATCH still blocks every tag position and the attempt is
-    # removed atomically.
-    fill_site = clearance_site()
-    fill_site.add("fill", "HATCH", "KHUNG", (90.0, 90.0, 200.0, 200.0))
-    fill_sources = ("cguide", "cst", "ctk", "fill")
-    fill_before = frozen(fill_site, fill_sources)
-    fh2, fe2, fo2 = drawing_host(fill_site)
-    assert ev.invoke("cp-reg-one", [Ename("cguide"), Ename("cst")],
-                     fe2, fh2) is None
-    assert fo2.created == [] and frozen(fill_site, fill_sources) == fill_before
-    assert any("bị chắn" in str(note) and "HATCH" in str(note)
-               for note in fo2.notes), fo2.notes
+        assert ev.invoke("cp-reg-seg-box-hit", [a, b, 0.0, 0.0, 1.0, 1.0], e, h)
 
     clip_h, clip_e, _ = drawing_host(Drawing())
     assert ev.invoke("kg-clip-y", [[[0.0, 2.0], [0.0, 3.0]], 0.0, 1.0],
@@ -6427,7 +7570,7 @@ def main():
                                   0.25, 0.75], clip_e, clip_h) is None
     print(success_message)
     print("PASS: nine stations on one source column: marker-only registration at the"
-          " original endpoints regardless of radius or entity order, opaque PICKSET,"
+          " original endpoints with the accepted shared radius, independent of entity order, opaque PICKSET,"
           " no copy/EXTEND, failed tag creation cleaned up; sources unchanged and one"
           " undo group closed")
     print(

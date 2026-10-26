@@ -267,6 +267,12 @@ lt_gui : dialog {
   }
   : row {
     : button {
+      key = "op_quad_coords";
+      label = "Quét X/cao độ";
+    }
+  }
+  : row {
+    : button {
       key = "clear_all";
       label = "Xóa tất cả";
     }
