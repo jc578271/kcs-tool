@@ -4,7 +4,7 @@
 ;; entity definition to pass to entmod. All entity edits use native setters.
 ;; Callers hold main entities. On conversion failure only, distinguish a
 ;; deleted remembered sample from a live object that must not be skipped.
-(defun h566-live-p (en / obj ss)
+(defun h566-object (en / obj ss)
   (if en
     (progn
       (setq obj (vl-catch-all-apply 'vlax-ename->vla-object (list en)))
@@ -13,7 +13,10 @@
           (setq ss (ssget "X"))
           (if (and ss (ssmemb en ss))
             (h566-stop "không đọc được đối tượng còn tồn tại; không bỏ qua nguồn.")))
-        (and obj (not (vlax-erased-p obj)))))))
+        (if (and obj (not (vlax-erased-p obj))) obj)))))
+
+(defun h566-live-p (en)
+  (if (h566-object en) T))
 
 (defun h566-stop (msg)
   (princ (strcat "\nH566 dừng an toàn: " msg))
@@ -57,11 +60,9 @@
     value))
 
 (defun h566-read (en codes / obj out code val xd)
-  (if (h566-live-p en)
+  ;; The liveness check already obtained this object; do not marshal it twice.
+  (if (setq obj (h566-object en))
     (progn
-      (setq obj (vlax-ename->vla-object en))
-      (if (not (vlax-erased-p obj))
-        (progn
           (foreach code codes
             (setq val
               (cond
@@ -91,7 +92,7 @@
                   (if (cadr xd) (list (cadr xd))))
                 (T (h566-stop "mã trường đọc không được hỗ trợ."))))
             (if val (setq out (cons (cons code val) out))))
-          (reverse out))))))
+          (reverse out))))
 
 ;; LW vertices are XY OCS; heavy 2D vertices are XYZ-shaped OCS (Z ignored).
 ;; Fitted polylines expose control points, so never treat them as straight edges.
@@ -1565,11 +1566,14 @@
   (setq now (getvar "MILLISECS"))
   (if (numberp now)
     (progn
-      (setq elapsed (if (numberp tick) (- (* 1.0 now) (* 1.0 tick))))
+      ;; A singleton list is an already accumulated duration, not a start tick.
+      (setq elapsed (if (numberp tick) (- (* 1.0 now) (* 1.0 tick)) (car tick)))
       (if (and elapsed (< elapsed 0.0)) (setq elapsed (+ elapsed 4294967296.0)))
-      (princ (strcat "\n[H566 time] " label
-        (if elapsed (strcat ": " (rtos (/ elapsed 1000.0) 2 3) "s") "")))))
-  now
+      (if label
+        (princ (strcat "\n[H566 time] " label
+          (if elapsed (strcat ": " (rtos (/ elapsed 1000.0) 2 3) "s") ""))))))
+  ;; nil label accumulates nested work silently, using the same wrap rule.
+  (if label now (if (numberp elapsed) elapsed 0.0))
 )
 
 (defun c:DANHCAP ( / olderr osmd cmdch picked work
@@ -3098,9 +3102,12 @@
 
 ;; kg-text-x is the alignment X. A long label must not move this point.
 ;; Justified TEXT uses group 11. Left TEXT and MTEXT use group 10.
-(defun kg-text-x (ent / obj name p)
+(defun kg-text-x (ent)
   (if (and (= (type ent) 'ENAME) (cp-source-visible-p ent))
-    (progn
+    (kg-text-x-read ent)))
+
+;; Caller has just proven visibility; keep the identical alignment/OCS rule.
+(defun kg-text-x-read (ent / obj name p)
       (setq obj (vlax-ename->vla-object ent) name (vla-get-ObjectName obj))
       (cond
         ((= name "AcDbMText") (setq p (cp-reg-com-val (vla-get-InsertionPoint obj))))
@@ -3110,7 +3117,7 @@
                            (if (= (vla-get-Alignment obj) 0)
                              (vla-get-InsertionPoint obj)
                              (vla-get-TextAlignmentPoint obj))) 0 ent))))
-      (if (and p (numberp (car p))) (car p)))))
+      (if (and p (numberp (car p))) (car p)))
 
 ;; kg-text-xs is the alignment X of each station text on lay inside the window.
 ;; p1 nil means the whole drawing.
@@ -5243,9 +5250,11 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 ;; Tính reads the same common station layers and radius as the geometry scans
 ;; and binds each row to its persisted registration: no Dóng TK layer, sample
 ;; pair or remembered calibration is consulted.
-(defun lt-gui-run (/ p1 p2 box tlay klays)
+(defun lt-gui-run (/ p1 p2 box tlay klays perf total)
+  (setq total (getvar "MILLISECS") perf total)
   (setq tlay (tb-lay-list (gui-lay-get "Lý trình")))
   (setq klays (cp-gui-names *LT-KL*))
+  (setq perf (h566-perf "KL/gui-chuan-bi" perf))
   (cond
     ( (null tlay)
       (princ "\nChưa chọn layer chữ lý trình. Tính dừng, không ghi file.") )
@@ -5266,11 +5275,13 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
               (setq box
                 (list (list (min (car p1) (car p2)) (min (cadr p1) (cadr p2)))
                       (list (max (car p1) (car p2)) (max (cadr p1) (cadr p2)))))
+              (h566-perf "KL/chon-vung" perf)
               (cpg-export tlay klays box *CPDG-RAD*)
             )
           ) )
       ) )
   )
+  (h566-perf "KL/tong-GUI-gom-chon-vung-va-hop-file" total)
   (princ)
 )
 
@@ -5599,17 +5610,15 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 
 ;; ltq-space-of returns one entity's space (OwnerID) or nil when it cannot be
 ;; established. It never guesses, so an unknown space cannot license a mix.
-(defun ltq-space-of (en / obj id)
-  (if en
-    (progn
-      (setq obj (vl-catch-all-apply 'vlax-ename->vla-object (list en)))
-      (if (not (vl-catch-all-error-p obj))
-        (setq id (vl-catch-all-apply 'vla-get-OwnerID (list obj)))
-      )
-      (if (and (not (vl-catch-all-error-p id)) id) id)
-    )
-  )
-)
+(defun ltq-space-of (en / obj id cached)
+  (if (setq cached (assoc en *LTQ-SPACES*))
+    (cdr cached)
+    (if en
+      (progn
+        (setq obj (vl-catch-all-apply 'vlax-ename->vla-object (list en)))
+        (if (not (vl-catch-all-error-p obj))
+          (setq id (vl-catch-all-apply 'vla-get-OwnerID (list obj))))
+        (if (and (not (vl-catch-all-error-p id)) id) id)))))
 
 (defun ltq-local-rows (rows osp / out r sp)
   (foreach r rows
@@ -5625,33 +5634,45 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 ;; unreadable label cannot be excluded without silently licensing another
 ;; height, so any failure stops the whole report. The geometry window and
 ;; radius never filter the labels: one may sit outside them.
-(defun ltq-tks (tklays ctab / out lay sel i en tx it ed bad)
+(defun ltq-tks (tklays ctab / out lay sel i n en tx it ed bad tick vis
+                            select-ms visible-ms align-ms box-ms text-ms)
+  (setq select-ms 0.0 visible-ms 0.0 align-ms 0.0 box-ms 0.0 text-ms 0.0)
   (foreach lay tklays
+    (setq tick (getvar "MILLISECS"))
     (setq sel (vl-catch-all-apply 'ssget
                 (list "X" (list (cons 0 "TEXT,MTEXT")
                                 (cons 8 (bc-lay-str (list lay)))
                                 (cons 410 ctab)))))
+    (setq select-ms (+ select-ms (h566-perf nil tick)))
     (if (vl-catch-all-error-p sel) (setq bad T sel nil))
-    (setq i 0)
-    (if sel
-      (while (< i (sslength sel))
-        (setq en (ssname sel i))
-        (if (cp-source-visible-p en)
-          (progn
-            (setq tx (vl-catch-all-apply 'kg-text-x (list en)))
-            (setq it (vl-catch-all-apply 'bc-ent-box (list en)))
-            (setq ed (vl-catch-all-apply 'h566-read (list en '(1 5))))
-            (if (and (not (vl-catch-all-error-p tx)) (numberp tx)
-                     (not (vl-catch-all-error-p it)) (listp it)
-                     (not (vl-catch-all-error-p ed)) ed)
-              (setq out (cons (list tx it en ed) out))
-              (setq bad T))
-          )
-        )
-        (setq i (1+ i))
-      )
-    )
-  )
+    (setq i 0 n (if sel (sslength sel) 0))
+    (while (< i n)
+      (setq en (ssname sel i) tick (getvar "MILLISECS"))
+      (setq vis (cp-source-visible-p en))
+      (setq visible-ms (+ visible-ms (h566-perf nil tick)))
+      (if vis
+        (progn
+          (setq tick (getvar "MILLISECS")
+                tx (vl-catch-all-apply 'kg-text-x-read (list en)))
+          (setq align-ms (+ align-ms (h566-perf nil tick)))
+          (setq tick (getvar "MILLISECS")
+                it (vl-catch-all-apply 'bc-ent-box (list en)))
+          (setq box-ms (+ box-ms (h566-perf nil tick)))
+          (setq tick (getvar "MILLISECS")
+                ed (vl-catch-all-apply 'h566-read (list en '(1 5))))
+          (setq text-ms (+ text-ms (h566-perf nil tick)))
+          (if (and (not (vl-catch-all-error-p tx)) (numberp tx)
+                   (not (vl-catch-all-error-p it)) (listp it)
+                   (not (vl-catch-all-error-p ed)) ed)
+            (setq out (cons (list tx it en ed) out))
+            (setq bad T))))
+      (setq i (1+ i))))
+  ;; Nested totals partition measured native work, not extra command durations.
+  (h566-perf "XH/TextTK/selection" (list select-ms))
+  (h566-perf "XH/TextTK/visibility-layer" (list visible-ms))
+  (h566-perf "XH/TextTK/alignment" (list align-ms))
+  (h566-perf "XH/TextTK/bbox" (list box-ms))
+  (h566-perf "XH/TextTK/text-handle" (list text-ms))
   (if bad
     (list "err" "không đọc được một Text TK; hủy báo cáo, không ghi file")
     (list "ok" (reverse out)))
@@ -5681,7 +5702,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
               (setq bad T)
               (if (cpg-station-m (cdr (assoc 1 ed)))
                 (progn
-                  (setq tx (vl-catch-all-apply 'kg-text-x (list en)))
+                  (setq tx (vl-catch-all-apply 'kg-text-x-read (list en)))
                   (setq it (vl-catch-all-apply 'bc-ent-box (list en)))
                   (setq owner (ltq-space-of en))
                   (if (and (not (vl-catch-all-error-p tx)) (numberp tx)
@@ -5710,8 +5731,12 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 ;; leak in. nil means the column cannot be proven from current evidence.
 (defun ltq-st-col (row sts off osp / en ax tx0 y ys st)
   (setq en (nth 2 row) ax (nth 3 row))
-  (if (and en (h566-live-p en))
-    (setq tx0 (vl-catch-all-apply 'kg-text-x (list en))))
+  ;; This report already read the live station's alignment, including OCS.
+  (setq st (vl-some (function (lambda (s) (if (equal (nth 3 s) en) s))) sts))
+  (if st
+    (setq tx0 (car st))
+    (if (and en (h566-live-p en))
+      (setq tx0 (vl-catch-all-apply 'kg-text-x (list en)))))
   (if (not (numberp tx0))
     (if (numberp off) (setq tx0 (- ax off))))
   (if (not (numberp tx0))
@@ -5733,22 +5758,35 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 ;; Text TK X distance to the registered axis, then the station row band in that
 ;; same column. The band comes from the station labels, registered or not, so
 ;; one registration no longer opens the band over every same-X label.
-(defun ltq-tk-for (row rows tks tkoff sts off osp / ax y band col out tk)
-  (setq ax (nth 3 row) col (ltq-st-col row sts off osp))
-  (setq y (if col (car col) (cadr (car row))))
-  (setq band (if (and col (cadr col))
-               (kg-st-band y (cadr col))
-               (kg-st-band y (ltq-col-ys rows ax))))
-  (foreach tk tks
-    (if (and (numberp tkoff)
-             (<= (abs (- (- ax (car tk)) tkoff)) 1e-6)
-             (ltq-band-y-p band (bc-mid (cadr tk) 1))
-             (cp-reg-same-space (cp-reg-tdot (cadr row)) (caddr tk)))
-      (setq out (cons tk out))
-    )
-  )
-  out
-)
+(defun ltq-tk-xs (ax tks tkoff / x pad)
+  (if (and *LTQ-TK-INDEX* (numberp ax) (numberp tkoff))
+    (progn
+      (setq x (- ax tkoff)
+            ;; Conservative broad phase only; the signed residual below is final.
+            pad (+ 1e-6 (* 1e-12 (max 1.0 (abs ax) (abs tkoff)))))
+      (mapcar 'car (cp-reg-box-band (cadr *LTQ-TK-INDEX*) 0
+                                   (- x pad) (+ x pad))))
+    tks))
+
+(defun ltq-tk-for (row rows tks tkoff sts off osp / ax y band col out tk cached owner)
+  (if (setq cached (assoc (cp-reg-tdot (cadr row)) *LTQ-HITS*))
+    (cdr cached)
+    (progn
+      (setq ax (nth 3 row) col (ltq-st-col row sts off osp))
+      (setq y (if col (car col) (cadr (car row))))
+      (setq band (if (and col (cadr col))
+                   (kg-st-band y (cadr col))
+                   (kg-st-band y (ltq-col-ys rows ax))))
+      (setq owner (ltq-space-of (cp-reg-tdot (cadr row))))
+      (foreach tk (ltq-tk-xs ax tks tkoff)
+        (if (and (numberp tkoff)
+                 (<= (abs (- (- ax (car tk)) tkoff)) 1e-6)
+                 (ltq-band-y-p band (bc-mid (cadr tk) 1))
+                 (if (>= (length tk) 5)
+                   (and owner (equal owner (nth 4 tk)))
+                   (cp-reg-same-space (cp-reg-tdot (cadr row)) (caddr tk))))
+          (setq out (cons tk out))))
+      out)))
 
 ;; ltq-tk-own lists every label ownership across ALL same-space registrations,
 ;; including ones outside the scan window. An exact band-boundary label is then
@@ -5791,15 +5829,18 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 ;; labels retain their candidate evidence, even when the highest Y is unique.
 ;; tkoff stays signed: dX = Xtim - XText, so expected Text X is axis - tkoff.
 ;; Raw labels are printed as text only; nothing is evaluated or written.
-(defun ltq-diags (row arows tks tkoff sts off osp / ax hits ranked numhits top tk raw h same dxx)
+(defun ltq-diags (row arows tks tkoff sts off osp / ax hits ranked numhits top tk raw h same dxx owner)
   (setq ax (nth 3 row)
         hits (ltq-tk-for row arows tks tkoff sts off osp)
         ranked (ltq-tk-top hits) numhits (length (car ranked))
-        top (cadr ranked) same 0)
-  (foreach tk tks
+        top (cadr ranked) same 0
+        owner (ltq-space-of (cp-reg-tdot (cadr row))))
+  (foreach tk (ltq-tk-xs ax tks tkoff)
     (if (and (numberp tkoff) (numberp ax)
              (<= (abs (- (- ax (car tk)) tkoff)) 1e-6)
-             (cp-reg-same-space (cp-reg-tdot (cadr row)) (caddr tk)))
+             (if (>= (length tk) 5)
+               (and owner (equal owner (nth 4 tk)))
+               (cp-reg-same-space (cp-reg-tdot (cadr row)) (caddr tk))))
       (setq same (1+ same))))
   (princ (strcat "\n[TK] Lý trình " (ltq-station (cadr row))
                  " | Xtim đã ĐK=" (if (numberp ax) (rtos ax 2 7) "?")
@@ -5935,13 +5976,12 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 ;; ltq-line is one CSV row plus its sort key. A refused object keeps its source
 ;; identity, the station/datum it reached and every number already known.
 (defun ltq-line (bind h lay entry why xl hl xr hr dec /
-                 rec ax top tkh hnum traw stxt xt yt)
+                 rec ax top tkh hnum stxt xt yt)
   (setq rec (if bind (cadr bind)))
   (setq ax (if bind (nth 3 bind)))
   (setq top (if rec (cadr (cp-reg-top rec))))
   (setq tkh (if entry (nth 2 entry)))
   (setq hnum (if entry (nth 1 entry)))
-  (setq traw (if entry (nth 3 entry)))
   (setq stxt (if rec (ltq-station rec)))
   (setq xt ax yt top)
   (list (if (numberp ax) ax -1e300)
@@ -5954,7 +5994,6 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
               (ltq-txt (if (= (type why) 'STR) why "OK"))
               (ltq-txt tkh)
               (cpg-cell hnum 3 dec)
-              (ltq-txt traw)
               (cpg-cell xt 3 dec) (cpg-cell yt 3 dec)))
 )
 
@@ -5964,7 +6003,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 ;; rechecked so a wildcard can never add an unselected layer.
 (defun ltq-one (en wr entries box rad dec kl /
                 h lay ed it in bind shape entry pair rec ax top val row
-                left right xl hl xr hr)
+                left right xl hl xr hr tick)
   (setq ed (vl-catch-all-apply 'h566-read (list en '(5 8))))
   (setq h (if (and (not (vl-catch-all-error-p ed)) ed) (cdr (assoc 5 ed))))
   (setq lay (if (and (not (vl-catch-all-error-p ed)) ed) (cdr (assoc 8 ed))))
@@ -5987,8 +6026,9 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
           (if (not in)
             nil
             (progn
-              (setq bind (ltq-bind wr it rad))
+              (setq bind (ltq-bind wr it rad) tick (getvar "MILLISECS"))
               (setq shape (ltq-shape en))
+              (h566-perf "XH/KL/shape-validation" tick)
               (setq entry (if bind (ltq-entry-of entries bind)))
               (cond
                 ( (= (car shape) "err")
@@ -6027,8 +6067,12 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 (defun ltq-report (tlay klays tklays box tkoff rad /
                    kl lay clays tks tkres sts stres off all wr row arows lrows
                    entries why sel i en line osp nok nbad stop decs seps dec sep
-                   safe path fp head body ln werr ctab cvport rows spaces cached)
+                   safe path fp head body ln werr ctab cvport rows spaces cached
+                   *LTQ-SPACES* *LTQ-HITS* *LTQ-TK-INDEX* perf total detail tick geom-ms owner-ms)
+  (setq total (getvar "MILLISECS") perf total)
   (vl-load-com)
+  ;; Read-only evidence is scoped to this report and unwinds even on error.
+  (setq *LTQ-SPACES* nil *LTQ-HITS* nil *LTQ-TK-INDEX* nil)
   (setq nok 0 nbad 0 stop nil)
   (setq kl nil)
   (foreach lay klays
@@ -6079,6 +6123,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
         (setq stop "\nKhông xác định được không gian bản vẽ hiện tại. Quét X/cao độ dừng, không ghi file."))
     )
   )
+  (setq perf (h566-perf "XH/kiem-tra-dau-vao" perf))
   (if (null stop)
     (progn
       (setq tkres (vl-catch-all-apply 'ltq-tks (list tklays ctab)))
@@ -6087,6 +6132,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   (if (and (null stop) (= (car tkres) "err"))
     (setq stop (strcat "\n" (cadr tkres) ".")))
   (if (null stop) (setq tks (cadr tkres)))
+  (setq perf (h566-perf "XH/doc-TextTK" perf))
   ;; Station headings, registered or not, bound each registered row. This is
   ;; read once per layout and reused for every space and object.
   (if (null stop)
@@ -6097,10 +6143,15 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   (if (and (null stop) (= (car stres) "err"))
     (setq stop (strcat "\n" (cadr stres) ".")))
   (if (null stop) (setq sts (cadr stres)))
-  ;; The saved signed station X calibration is needed only where a durable
-  ;; source station handle is no longer live; nil is not an error here.
-  (if (null stop) (setq off (cpg-off)))
+  (setq perf (h566-perf "XH/doc-ly-trinh" perf))
   (if (null stop) (setq all (cp-reg-dongs nil tlay)))
+  ;; Calibration is only a fallback for a station absent from the current
+  ;; snapshot. Do not rescan every source guide/label when all columns are read.
+  (if (and (null stop)
+           (vl-some (function (lambda (r)
+             (null (vl-some (function (lambda (s)
+               (equal (nth 3 s) (nth 2 r)))) sts)))) all))
+    (setq off (cpg-off)))
   (if (null stop)
     (if (null all)
       (setq stop "\nKhông thấy mặt cắt nào đã Đăng ký. Quét X/cao độ dừng, không ghi file.")
@@ -6116,19 +6167,41 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
       )
     )
   )
+  (setq perf (h566-perf "XH/marker-va-hieu-chuan-du-phong" perf))
   (if (null stop)
     (progn
+      (setq detail (getvar "MILLISECS") geom-ms 0.0 owner-ms 0.0)
+      ;; A nil OwnerID is cached refusal evidence, not a cache miss.
+      (setq tks (mapcar (function (lambda (tk)
+        (append tk (list (ltq-space-of (caddr tk)))))) tks))
+      (setq detail (h566-perf "XH/nguon/doc-owner-TK" detail))
+      ;; Only registration owners need this small alist. TK owners travel with
+      ;; their evidence, avoiding repeated searches through every drawing label.
+      (foreach row all
+        (setq en (cp-reg-tdot (cadr row)))
+        (if (null (assoc en *LTQ-SPACES*))
+          (setq *LTQ-SPACES* (cons (cons en (ltq-space-of en)) *LTQ-SPACES*))))
+      (setq detail (h566-perf "XH/nguon/doc-owner-marker" detail))
+      ;; Index every label, including outside-window/nonnumeric/unknown owners.
+      ;; Use alignment X, never bbox X; retain input ordinals and duplicate labels.
+      (setq *LTQ-TK-INDEX* (list T (cp-reg-box-index
+        (mapcar (function (lambda (tk)
+          (list tk (car tk) 0.0 (car tk) 0.0))) tks))))
+      (setq detail (h566-perf "XH/nguon/lap-chi-muc-TK" detail))
       ;; 410 pins the scan to the current layout; an ssget failure is a stop,
       ;; never an empty scan that looks like "nothing to report".
       (setq sel (vl-catch-all-apply 'ssget
                   (list "X" (list (cons 8 (bc-lay-str clays))
                                   (cons 410 ctab)))))
+      (setq detail (h566-perf "XH/nguon/chon-KL" detail))
       (if (vl-catch-all-error-p sel)
         (setq stop "\nLỗi chọn đối tượng theo layer KL. Quét X/cao độ dừng, không ghi file.")
         (setq rows nil i 0))
       (if (and (null stop) sel)
         (while (< i (sslength sel))
-          (setq en (ssname sel i) osp (ltq-space-of en) line nil)
+          (setq en (ssname sel i) tick (getvar "MILLISECS"))
+          (setq osp (ltq-space-of en) line nil)
+          (setq owner-ms (+ owner-ms (h566-perf nil tick)))
           (if (null osp)
             (setq line (ltq-line nil (ltq-token en 5) (ltq-token en 8)
                                  nil "không xác định được không gian bản vẽ"
@@ -6138,20 +6211,34 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
               (setq cached (assoc osp spaces))
               (if (null cached)
                 (progn
+                  (setq tick (getvar "MILLISECS"))
                   (setq lrows (ltq-local-rows wr osp)
                         arows (ltq-local-rows all osp)
-                        entries (ltq-entries lrows arows tks tkoff sts off osp)
+                        *LTQ-HITS* nil)
+                  (setq tick (h566-perf "XH/nguon/hang-theo-owner" tick))
+                  ;; All registrations still own labels, including outside the window.
+                  (foreach row arows
+                    (setq *LTQ-HITS* (cons
+                      (cons (cp-reg-tdot (cadr row))
+                            (ltq-tk-for row arows tks tkoff sts off osp))
+                      *LTQ-HITS*)))
+                  (setq tick (h566-perf "XH/nguon/TK-tat-ca-hang" tick))
+                  (setq entries (ltq-entries lrows arows tks tkoff sts off osp)
                         cached (list osp lrows entries)
                         spaces (cons cached spaces))
+                  (setq tick (h566-perf "XH/nguon/phan-giai-quyen-TK" tick))
                   ;; One read-only diagnostic per registered row, cached with
                   ;; the entries so every geometry object of this space reuses it.
                   (foreach row lrows
-                    (ltq-diags row arows tks tkoff sts off osp))))
+                    (ltq-diags row arows tks tkoff sts off osp))
+                  (h566-perf "XH/nguon/chan-doan-TK" tick)))
               (setq lrows (cadr cached) entries (caddr cached))
               ;; A metadata/visibility failure is one identified row, never a
               ;; reason to abandon later valid siblings.
+              (setq tick (getvar "MILLISECS"))
               (setq line (vl-catch-all-apply 'ltq-one
                            (list en lrows entries box rad dec kl)))
+              (setq geom-ms (+ geom-ms (h566-perf nil tick)))
               (if (vl-catch-all-error-p line)
                 (setq line (ltq-line nil (ltq-token en 5) (ltq-token en 8)
                                      nil "lỗi đọc thuộc tính đối tượng"
@@ -6170,24 +6257,30 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
           (setq i (1+ i))
         )
       )
+      (h566-perf "XH/nguon/KL-owner" (list owner-ms))
+      (h566-perf "XH/nguon/KL-metadata-bbox-hinh" (list geom-ms))
       (setq rows (reverse rows))
       (if (and (null stop) (null rows))
         (setq stop "\nKhông có đối tượng nào trên layer KL trong vùng quét. Quét X/cao độ dừng, không ghi file."))
     )
   )
+  (setq perf (h566-perf "XH/chon-nguon-TK-va-hinh-hoc" perf))
   (if (null stop)
     (progn
       (setq head (list "Ly trinh" "Layer" "Doi tuong"
                        "X trai (m)" "Cao do trai (m)"
                        "X phai (m)" "Cao do phai (m)"
-                       "Trang thai" "Text TK" "Htim (m)" "Htim raw"
+                       "Trang thai" "Text TK" "Htim (m)"
                        "Xtim (m)" "Ytim (m)"))
       (setq body nil)
       (foreach line rows
         (setq body (cons (ltq-csv (caddr line) sep) body)))
       (setq body (reverse body))
+      (setq perf (h566-perf "XH/tao-CSV" perf))
+      (h566-perf "XH/tong-truoc-hop-file" total)
       (setq path (vl-catch-all-apply 'getfiled
                    (list "Xuất CSV X/cao độ đỉnh trên" "" "csv" 1)))
+      (setq perf (h566-perf "XH/hop-chon-file" perf))
       (cond
         ( (vl-catch-all-error-p path)
           (princ "\nLỗi hộp chọn file. Quét X/cao độ dừng, không ghi file.") )
@@ -6221,15 +6314,19 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
     )
   )
   (if stop (princ stop))
+  (h566-perf "XH/ghi-CSV-hoac-dung" perf)
+  (h566-perf "XH/tong-gom-hop-file" total)
   (princ)
 )
 
 ;; Quét X/cao độ validates the same common inputs as Tính, then reads only.
-(defun lt-gui-quad-run (/ tlay klays tklays tkoff p1 p2 box)
+(defun lt-gui-quad-run (/ tlay klays tklays tkoff p1 p2 box perf total)
+  (setq total (getvar "MILLISECS") perf total)
   (setq tlay (tb-lay-list (gui-lay-get "Lý trình")))
   (setq klays (cp-gui-names *LT-KL*))
   (setq tklays (tb-lay-list (gui-lay-get "Text TK")))
   (setq tkoff (cpg-tk-off))
+  (setq perf (h566-perf "XH/gui-va-hieu-chuan-TextTK" perf))
   (cond
     ( (null tlay)
       (princ "\nChưa chọn layer chữ lý trình. Quét X/cao độ dừng, không ghi file.") )
@@ -6254,6 +6351,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
               (setq box
                 (list (list (min (car p1) (car p2)) (min (cadr p1) (cadr p2)))
                       (list (max (car p1) (car p2)) (max (cadr p1) (cadr p2)))))
+              (h566-perf "XH/chon-vung" perf)
               (ltq-report tlay klays tklays box tkoff *CPDG-RAD*)
             )
           )
@@ -6261,6 +6359,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
       )
     )
   )
+  (h566-perf "XH/tong-GUI-gom-chon-vung-va-hop-file" total)
   (princ)
 )
 
@@ -7976,7 +8075,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 )
 
 (defun cp-source-visible-p (en / ed)
-  (and en (h566-live-p en) (setq ed (h566-read en '(8 60)))
+  (and en (setq ed (h566-read en '(8 60)))
        (= 0 (cdr (assoc 60 ed)))
        (/= (strcase (cdr (assoc 8 ed))) "H566_VONGTRON")
        (cp-lay-visible-p (cdr (assoc 8 ed)))))
@@ -9502,7 +9601,8 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                    bgap nbad nskip ndrop nreg n1 r rows keep prevr drops ins
                    unit ulab warn seps decs sep dec path fp nrow head notes it
                    sel i j txts txs rrows drows anchors areas cells iv0 ivs safe stop
-                   fields sects cens lanes c aax ax)
+                   fields sects cens lanes c aax ax perf total)
+  (setq total (getvar "MILLISECS") perf total)
   (vl-load-com)
   (setq nbad 0 nskip 0 ndrop 0 nreg 0 nrow 0 stop nil)
   (setq tlay (cp-st-visible-lays tlay))
@@ -9520,6 +9620,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
       (setq stop "\nChưa chọn layer KL. Tính dừng, không ghi file.") )
   )
 
+  (setq perf (h566-perf "KL/kiem-tra-dau-vao" perf))
   ;; Reuse one validated registration scan for both labels and circle ownership.
   ;; Station handle -> persisted axis X, without source Dóng TK or samples.
   (setq rrows (if (null stop) (cp-reg-dongs box tlay)) aax nil)
@@ -9530,6 +9631,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
     )
   )
 
+  (setq perf (h566-perf "KL/marker-va-truc-da-dang-ky" perf))
   ;; Station text: TEXT and MTEXT only. An ATTRIB lives inside a block.
   (if (null stop)
     (progn
@@ -9543,7 +9645,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
           (setq it nil dx nil)
           (if (cp-source-visible-p en)
             (setq it (vl-catch-all-apply 'bc-ent-box (list en))
-                  dx (vl-catch-all-apply 'kg-text-x (list en))))
+                  dx (vl-catch-all-apply 'kg-text-x-read (list en))))
           (if (and (not (vl-catch-all-error-p it))
                    (not (vl-catch-all-error-p dx)) (numberp dx))
             (progn
@@ -9609,12 +9711,17 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
     )
   )
 
+  (setq perf (h566-perf "KL/doc-ly-trinh-va-ghep-truc" perf))
   ;; Sum closed KL outlines on a scanned dóng. The box may miss the window.
   (if (null stop)
     (progn
       (setq recs (bc-records kl))
+      (setq perf (h566-perf "KL/doc-hop-nguon-KL" perf))
       (setq areas nil)
-      (setq sects (cpg-sects box tlay))
+      ;; Circle binding never consumes section cells or unrelated source geometry.
+      (setq sects (if (not (and (numberp rad) (> rad 0.0)))
+                    (cpg-sects box tlay)))
+      (setq perf (h566-perf "KL/chia-o-khi-khong-ban-kinh" perf))
       (foreach it recs
         (setq dx (cpg-near (bc-mid it 0) drows))
         ;; The station's own upper endpoint, never a label-Y reconstruction.
@@ -9673,6 +9780,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
     )
   )
 
+  (setq perf (h566-perf "KL/dien-tich-gan-mat-cat-va-REGION" perf))
   ;; One row per dong: the nearest station text, then each layer's (area count).
   (if (null stop)
     (progn
@@ -9752,6 +9860,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
     )
   )
 
+  (setq perf (h566-perf "KL/cong-va-sap-dong" perf))
   ;; INSUNITS labels the areas. The CSV is stations and m2 only.
   (if (null stop)
     (progn
@@ -9806,7 +9915,10 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
       )
       (if safe
         (progn
+          (setq perf (h566-perf "KL/chuan-bi-CSV" perf))
+          (h566-perf "KL/tong-truoc-hop-file" total)
           (setq path (getfiled "Xuất CSV Ly Trinh" "" "csv" 1))
+          (setq perf (h566-perf "KL/hop-chon-file" perf))
           (setq fp (if path (open path "w") nil))
           (cond
             ( (null fp)
@@ -9842,6 +9954,8 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
     )
   )
   (if stop (princ stop))
+  (h566-perf "KL/tao-ghi-CSV-hoac-dung" perf)
+  (h566-perf "KL/tong-gom-hop-file" total)
   (princ)
 )
 

@@ -6,11 +6,11 @@ current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
-stopped_at: context exhaustion at 76% (2026-10-26)
-last_updated: "2026-10-26T06:58:45.936Z"
+stopped_at: context exhaustion at 95% (2026-10-26)
+last_updated: "2026-10-26T11:44:10.763Z"
 last_activity: 2026-10-26
-last_activity_desc: User confirms native circle-marker test OK and explicitly requests commit all. H566 X/elevation scan, highest-position numeric TK and H566_vongtron registration circle are complete with five offline checker PASS; parent reran KL/perf and diff check. Recording and committing all current changes on v1.4; no push requested or host action performed.
-state_head: 7e0bb797f20d6fc5038cd25cd4f5b371a78837de
+last_activity_desc: Commit all requested for H566 export optimizations, removal of Htim raw, regressions and debug records. All five scoped offline checkers and diff check PASS. Native performance/output acceptance remains pending in .planning/debug/h566-export-slow.md; commit authorization is not native confirmation. No host access or push.
+state_head: 541a5a3f1c64d713bb0af66356eafb1088a9c1b2
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,8 +35,8 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-26 - User confirms native circle-marker test OK and explicitly requests commit all. H566 X/elevation scan, highest-position numeric TK and H566_vongtron registration circle are complete with five offline checker PASS; parent reran KL/perf and diff check. Recording and committing all current changes on v1.4; no push requested or host action performed.
-Last Activity Description: User confirms native circle-marker test OK and explicitly requests commit all. H566 X/elevation scan, highest-position numeric TK and H566_vongtron registration circle are complete with five offline checker PASS; parent reran KL/perf and diff check. Recording and committing all current changes on v1.4; no push requested or host action performed.
+Last activity: 2026-10-26 - Commit all requested for H566 export optimizations, removal of Htim raw, regressions and debug records. All five scoped offline checkers and diff check PASS. Native performance/output acceptance remains pending in .planning/debug/h566-export-slow.md; commit authorization is not native confirmation. No host access or push.
+Last Activity Description: Commit all requested for H566 export optimizations, removal of Htim raw, regressions and debug records. All five scoped offline checkers and diff check PASS. Native performance/output acceptance remains pending in .planning/debug/h566-export-slow.md; commit authorization is not native confirmation. No host access or push.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -564,6 +564,8 @@ None yet.
 | 261025-uo7 | H566 Tính KL: thêm Quét X/cao độ cho hai đỉnh trên trái/phải của tứ giác, dùng Text TK tại tim và mút trên dóng đã đăng ký, X/Y 1m mỗi đơn vị. Báo lỗi/bỏ qua object không hợp lệ; xuất CSV mới, không sửa DWG. Ghép TK đúng hàng/không gian, giữ identity đăng ký, cache mỗi OwnerID. Cả 5 checker offline PASS; native AutoCAD UAT còn chờ; chưa stage/commit/push. | 2026-10-25 | uncommitted | [261025-uo7-h566-scan-quadrilateral-vertex-offsets-a](./quick/261025-uo7-h566-scan-quadrilateral-vertex-offsets-a/) |
 | 261026-egg | H566: chọn Text TK dạng số có bbox-midY cao nhất trong hàng, giữ dX có dấu; trùng Y cao nhất hoặc dùng chung vẫn từ chối. Cặp mẫu chọn 264E7F9 / 207.06; 5 checker offline PASS, native UAT còn chờ. Không commit/push. | 2026-10-26 | uncommitted | [261026-egg-h566-ch-n-text-tk-c-v-tr-y-cao-nh-t-tron](./quick/261026-egg-h566-ch-n-text-tk-c-v-tr-y-cao-nh-t-tron/) |
 | 261026-h1b | H566: thay chữ đăng ký bằng CIRCLE bán kính đã nhập trên H566_vongtron, giữ 2 mút và tâm cũ; cho phép chồng lấn, không dò vật cản. Đọc/đăng ký lại marker cũ/mới và loại vòng tròn chú thích khỏi nguồn KL. 5 checker offline PASS; native UAT còn chờ, không commit/push. | 2026-10-26 | uncommitted | [261026-h1b-h566-replace-registration-text-tag-with-](./quick/261026-h1b-h566-replace-registration-text-tag-with-/) |
+| 85 | GSD fast: bỏ cột Htim raw khỏi bảng X/cao độ mở bằng Excel, còn 12 cột; giữ phép tính và raw nội bộ/log. Checker KL và diff --check PASS; chưa commit. | 2026-10-26 | uncommitted | — |
+| 86 | Commit all: bỏ Htim raw, giảm đọc ActiveX lặp và dùng chỉ mục Text TK theo lệnh; thêm log chi tiết và regression 81 lý trình. 5 checker offline PASS; native tốc độ/CSV còn chờ xác nhận. Không push. | 2026-10-26 | this commit | — |
 
 ## Deferred Items
 
@@ -578,6 +580,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-10-26T06:53:29.881Z
-Stopped at: context exhaustion at 76% (2026-10-26)
+Last session: 2026-10-26T09:19:44.656Z
+Stopped at: context exhaustion at 95% (2026-10-26)
 Resume file: None

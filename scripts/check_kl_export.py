@@ -109,7 +109,7 @@ def without_defun(text, name):
 
 
 HELPERS = """
-h566-radius-p h566-live-p h566-stop h566-kind h566-rgb h566-width h566-read h566-polyverts h566-tail h566-retag cp-reg-com-data
+h566-radius-p h566-object h566-live-p h566-stop h566-kind h566-rgb h566-width h566-read h566-polyverts h566-tail h566-retag cp-reg-com-data
 cpg-ati cpg-at cpg-flat-l cpg-cut-k cpg-flat cpg-oknum cpg-allnum cpg-intlen
 cpg-num cpg-station-m cpg-near cpg-own cpg-cen cpg-bind cpg-disk cpg-x-hit cpg-tim-near
 cpg-dup-x cpg-fixed cpg-cell cpg-to-m2 cpg-dq-l cpg-csv-f cpg-csv cpg-safe-lay
@@ -125,7 +125,7 @@ cp-reg-blocker cp-reg-box-index cp-reg-box-node cp-reg-box-hits cp-reg-box-query
 cp-reg-item-name cp-reg-say cp-reg-dot cp-reg-tag-put cp-reg-tag-boxes
 cp-reg-axis-at cp-reg-cen-at cp-reg-same-space cp-reg-in-zone
 cp-st-tk-hit cp-st-tk-xs cp-k98-only-in-circles gui-zone-has
-kg-text-x kg-text-xs kg-chain kg-chain-x kg-low-end kg-clip-y kg-st-band kg-band-meet kg-row-band kg-limit-copy kg-bnd-set kg-sep kg-keep kg-near kg-near-tab kg-near-xs kg-hit kg-segs
+kg-text-x kg-text-x-read kg-text-xs kg-chain kg-chain-x kg-low-end kg-clip-y kg-st-band kg-band-meet kg-row-band kg-limit-copy kg-bnd-set kg-sep kg-keep kg-near kg-near-tab kg-near-xs kg-hit kg-segs
 tb-pt tb-segs tb-lwverts tb-heavyverts tb-closed-p tb-keep tb-drop tb-h566-lay tb-ce-pairs tb-cur-ed tb-poly-data tb-line-data
 bc-lo bc-hi bc-mid bc-meet bc-lay-esc bc-lay-str bc-lay-has bc-records
 bc-keep-p bc-in bc-grow bc-union bc-area bc-cover bc-gather bc-cells
@@ -143,7 +143,7 @@ bc-tail-first bc-count bc-retag cp-stage cp-bo-try cp-undo-close cp-undo-ready h
 lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-run lt-gui-quad-run c:CPDGX c:H566 c:H566DONGTK
 ltq-txt ltq-csv ltq-tknum ltq-next ltq-adj ltq-opp-pair ltq-upper-pair ltq-turn
 ltq-same-p ltq-mid-p ltq-dup-p ltq-norm4 ltq-shape
-ltq-col-ys ltq-band-y-p ltq-tks ltq-sts ltq-st-col ltq-tk-for ltq-tk-top ltq-tk-own ltq-shared ltq-bind ltq-entry-of
+ltq-col-ys ltq-band-y-p ltq-tks ltq-sts ltq-st-col ltq-tk-xs ltq-tk-for ltq-tk-top ltq-tk-own ltq-shared ltq-bind ltq-entry-of
 ltq-space-of ltq-local-rows ltq-entries ltq-diags ltq-station ltq-token ltq-line ltq-one ltq-report
 lt-gui-actions lt-gui-fill
 gui-seed gui-stat gui-stat-demo gui-dong-dx gui-src gui-picked gui-fill tb-noi-lab
@@ -1044,6 +1044,9 @@ def drawing_host(drawing, store=None):
                 "*gui-win*",
                 "*gui-zone*",
                 "*st-ev*",
+                "*ltq-spaces*",
+                "*ltq-hits*",
+                "*ltq-tk-index*",
                 "*reg-obs*",
                 "*reg-geom*",
                 "*reg-batch*",
@@ -2133,45 +2136,44 @@ def case_lt_gui_quad_coords():
     assert header == [
         "Ly trinh", "Layer", "Doi tuong", "X trai (m)", "Cao do trai (m)",
         "X phai (m)", "Cao do phai (m)", "Trang thai", "Text TK", "Htim (m)",
-        "Htim raw", "Xtim (m)", "Ytim (m)",
+        "Xtim (m)", "Ytim (m)",
     ], header
 
     rows = {}
     for line in out.lines[2:]:
         cells = next(csv.reader([line]))
-        assert len(cells) == 13, cells
+        assert len(cells) == 12, cells
         rows[cells[2]] = cells
     assert len(rows) == 18, sorted(rows)
 
-    def expect(name, station, layer, xl, hl, xr, hr, status, tk, hnum, hraw, xt, yt):
+    def expect(name, station, layer, xl, hl, xr, hr, status, tk, hnum, xt, yt):
         cells = rows[handle_of(d, name)]
         got = [cells[0], cells[1]] + cells[3:]
-        want = [station, layer, xl, hl, xr, hr, status, tk, hnum, hraw, xt, yt]
+        want = [station, layer, xl, hl, xr, hr, status, tk, hnum, xt, yt]
         assert got == want, (name, got, want)
 
     tk0 = handle_of(d, "tk0")
     tk1 = handle_of(d, "tk1")
     tk2 = handle_of(d, "tk2")
     expect("q0", "Km35+0.00", "KL", "0.000", "7.500", "4.000", "7.500",
-           "OK", tk0, "12.500", "12.500", "0.000", "100.000")
+           "OK", tk0, "12.500", "0.000", "100.000")
     expect("qlock", "Km35+0.00", "KL_LOCK", "0.000", "7.500", "4.000", "7.500",
-           "OK", tk0, "12.500", "12.500", "0.000", "100.000")
+           "OK", tk0, "12.500", "0.000", "100.000")
     expect("q1", "Km35+040.00", "KL", "0.000", "0.000", "4.000", "0.000",
-           "OK", tk1, "-3.250", "-3.25", "0.000", "-20.000")
+           "OK", tk1, "-3.250", "0.000", "-20.000")
     expect("q2", "Km35+100.00", "KL", "-4.000", "20.750", "4.000", "-29.250",
-           "OK", tk2, "0.750", "0,75", "100.000", "100.000")
+           "OK", tk2, "0.750", "100.000", "100.000")
     expect("q2r", "Km35+100.00", "KL", "-4.000", "20.750", "4.000", "-29.250",
-           "OK", tk2, "0.750", "0,75", "100.000", "100.000")
+           "OK", tk2, "0.750", "100.000", "100.000")
 
-    def failed(name, station, reason, xt="", yt="", tk="", hnum="", hraw=""):
+    def failed(name, station, reason, xt="", yt="", tk="", hnum=""):
         cells = rows[handle_of(d, name)]
         assert cells[0] == station, (name, cells)
         assert cells[3:7] == ["", "", "", ""], (name, cells)
         assert reason in cells[7], (name, cells[7], reason)
         assert cells[8] == tk, (name, cells)
         assert cells[9] == hnum, (name, cells)
-        assert cells[10] == hraw, (name, cells)
-        assert cells[11] == xt and cells[12] == yt, (name, cells)
+        assert cells[10] == xt and cells[11] == yt, (name, cells)
 
     for name, reason in (
         ("h1", "không phải"), ("o1", "không đóng"), ("b1", "cung"),
@@ -2180,12 +2182,12 @@ def case_lt_gui_quad_coords():
         ("prop", "không đọc được"), ("badname", "không đọc được"),
     ):
         failed(name, "Km35+0.00", reason, "0.000", "100.000",
-               tk0, "12.500", "12.500")
+               tk0, "12.500")
     failed("q3", "Km35+200.00", "không có Text TK", "200.000", "100.000")
     expect("q4", "Km35+300.00", "KL", "-4.000", "-2.500", "4.000", "-2.500",
-           "OK", handle_of(d, "tk4b"), "2.500", "2.5", "300.000", "100.000")
+           "OK", handle_of(d, "tk4b"), "2.500", "300.000", "100.000")
     failed("q5", "Km35+400.00", "không phải số", "400.000", "100.000",
-           handle_of(d, "tk5"), "", "12 34")
+           handle_of(d, "tk5"), "")
     for skipped in ("hidden", "offhatch"):
         assert handle_of(d, skipped) not in rows, skipped
 
@@ -2480,15 +2482,15 @@ def case_quad_hardening():
 
     # 6. Text fields are formula-safe and embedded line breaks survive quoting.
     d = Drawing()
-    pairs = [row(d, "A", 0.0, 100.0, "=HYPERLINK(\"x\")")]
+    pairs = [row(d, "A", 0.0, 100.0, "=HYPERLINK(\"x\")\nsection")]
     d.add("tk", "TEXT", "TEXTK", (-0.6, 89.0, 0.6, 91.0),
           text="1\n2", text_x=0.0)
     quad(d, "q0", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)])
     out, rows = run(d, pairs, [[-50.0, -200.0]], [[450.0, 200.0]])
     cells = next(c for c in rows.values() if c[2] == handle_of(d, "q0"))
     assert cells[0].startswith("'="), cells
-    assert cells[10] == "1\n2", cells
-    for index in (0, 1, 2, 7, 8, 10):
+    assert "\nsection" in cells[0] and "1\n2" not in cells, cells
+    for index in (0, 1, 2, 7, 8):
         assert not text_cell(cells, index).lstrip().startswith(("=", "+", "@")), cells
         assert not text_cell(cells, index).lstrip().startswith("-") or text_cell(
             cells, index).lstrip("-").replace(".", "", 1).isdigit(), cells
@@ -2657,15 +2659,18 @@ def case_quad_tk_auto():
         return d, out, calls
 
     def cells_of(out):
-        return list(csv.reader(out.lines[2:]))
+        rows = list(csv.reader(out.lines[2:]))
+        assert "Htim raw" not in next(csv.reader([out.lines[1]]))
+        assert all(len(cells) == 12 for cells in rows), rows
+        return rows
 
     def handle_of(drawing, name):
         return next(v for c, v in drawing.ents[name]["pairs"] if c == 5)
 
     def selected(drawing, out, name, value, raw):
         rows = cells_of(out)
-        want = [handle_of(drawing, name), value, raw]
-        assert rows and all(cells[7] == "OK" and cells[8:11] == want
+        want = [handle_of(drawing, name), value]
+        assert rows and all(cells[7] == "OK" and cells[8:10] == want
                             for cells in rows), (name, rows, want)
         notes = " ".join(str(n) for n in out.notes)
         y = (drawing.ents[name]["box"][1] + drawing.ents[name]["box"][3]) / 2
@@ -2711,7 +2716,7 @@ def case_quad_tk_auto():
         assert len(rows) == 2, out.lines
         for cells in rows:
             assert cells[7] == "OK", cells
-            assert cells[8:11] == [chosen, "-3.250", "-3,25"], cells
+            assert cells[8:10] == [chosen, "-3.250"], cells
             assert cells[3] in ("0.000", "6.000"), cells
             assert cells[5] in ("4.000", "10.000"), cells
             assert cells[4] == "-8.250" and cells[6] == "-8.250", cells
@@ -2755,7 +2760,7 @@ def case_quad_tk_auto():
                 selected(d, out, "top", "999.000", "999")
             else:
                 rows = cells_of(out)
-                assert rows and all("nhiều Text TK" in c[7] and c[8:11] == ["", "", ""]
+                assert rows and all("nhiều Text TK" in c[7] and c[8:10] == ["", ""]
                                     for c in rows), rows
                 notes = " ".join(str(n) for n in out.notes)
                 assert "highest-position-Y" in notes and "cao nhất=2" in notes, notes
@@ -2798,7 +2803,7 @@ def case_quad_tk_auto():
                       extra=(("shared", 0.0, 221.0, None),), extra_text={"shared": "7"})
     rows = cells_of(out)
     assert rows and all("dùng chung" in c[7] and c[3:7] == [""] * 4 for c in rows), rows
-    assert all(c[8:11] == [handle_of(d, "shared"), "7.000", "7"] for c in rows), rows
+    assert all(c[8:10] == [handle_of(d, "shared"), "7.000"] for c in rows), rows
     notes = " ".join(str(n) for n in out.notes)
     assert "chọn hình học" in notes and "Text TK dùng chung nhiều mặt cắt" in notes, notes
     assert f"handle={handle_of(d, 'shared')}" in notes, notes
