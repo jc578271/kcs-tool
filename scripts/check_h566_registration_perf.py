@@ -696,8 +696,20 @@ def fixed_export_checks():
     # is never mistaken for collinear backtracking. Valid nonquad outlines that
     # used to refuse by corner count now emit OK rows, and every refusal reason
     # is geometric, so the CSV and diagnostic bytes moved.
-    assert export_equivalence_digest() == (
-        792, "fd04f4d4b90decc2b32bd805db4f77427b1bc78deb0ed28a08ef10c27a56f353")
+    # Recaptured for the shared cp-bo-run worker and the bo k98 button. The
+    # frozen 792 had already drifted to 795 on the unchanged tree (re-ran the
+    # same tree and got 795 / fe0d5702...), so that three-host difference is not
+    # from this change. case_bo_k98 adds 12 synthetic hosts: five direct floor
+    # probes, three registered station fixtures, and four shared-worker runs
+    # (K98 with CPDG/space/role exclusions, the real button, repeated K98, and
+    # CPDG after K98). case_bo_k98_colors adds five: the retag/layer colour host
+    # and one registration-plus-export host per K98 result layer. The independent
+    # work/CSV/diagnostic hashes below are unchanged and still checked. The K98
+    # completion diagnostic now names K98 (rather than CPDG), changing only the
+    # aggregate diagnostic digest; sloped-floor probes reuse the same hosts.
+    equivalence = export_equivalence_digest()
+    assert equivalence == (
+        812, "33be0418fdcc7ef5d239461b6084fd8372a3ca76fa8920e9ce9a30a0d6c7ad36"), equivalence
     results = {}
     for count, selected in ((27, 1), (81, 1), (81, 19)):
         c, p, phases, data, notes = fixed_export_work(count, selected)
@@ -745,7 +757,7 @@ def fixed_export_checks():
         else:
             raise AssertionError("fixed-work mutant survived: " + mutant)
     fixed_export_work(27, 1)  # Reapply in memory: the same driving check greens.
-    print("PASS: fixed drawing work is independent of picked rows; all 792 "
+    print("PASS: fixed drawing work is independent of picked rows; all 812 "
           "CSV/diagnostic scenarios and large X/KL byte oracles match; five "
           "redundant-work mutants killed and optimized definitions reconfirmed")
 

@@ -130,14 +130,14 @@ tb-pt tb-segs tb-lwverts tb-heavyverts tb-closed-p tb-keep tb-drop tb-h566-lay t
 bc-lo bc-hi bc-mid bc-meet bc-lay-esc bc-lay-str bc-lay-has bc-records
 bc-keep-p bc-in bc-grow bc-union bc-area bc-cover bc-gather bc-cells
 bc-widths bc-median bc-seed-span bc-axis-span bc-pack bc-has-wide bc-bands bc-proj
-tb-v- tb-dot tb-cross tb-len tb-at kb-src-segs kb-bottom kb-inpt kb-k98-lays kb-out-sides
+tb-v- tb-dot tb-cross tb-len tb-at kb-src-segs kb-bottom kb-floors kb-inpt kb-k98-lays kb-out-sides
 cp-cen cp-u-pt cp-u-span cp-u-cell cp-near-tim cp-cell-tim cp-cell-rec
-cp-cens-box cp-k98-class cp-k98-buckets cp-k98-jobs cp-wall-drop
+cp-cens-box cp-k98-class cp-k98-buckets cp-k98-jobs cp-k98-bot cp-k98-bot-jobs cp-k98-map-lay cp-wall-drop
 cp-k98-handle cp-k98-geom-before cp-k98-gap-before
 cp-k98-in-circles cp-k98-gap cp-k98-has cp-k98-pick cp-k98-ok
 cp-xy cp-flat cp-clip cp-item-box cp-union-flat cp-zoom-box cp-zoom-pt cp-zoom-back
 cp-role-items cp-curve-segs cp-seg-pairs cp-ray-at cp-pocket cp-grp-at
-cp-in-grp cp-free-pt cp-u-near cp-out-recs cp-out-here cp-lay cp-lay-bad cp-bo-seeds cp-bo-set
+cp-in-grp cp-free-pt cp-u-near cp-out-recs cp-out-buckets cp-out-at cp-k98-taken cp-out-here cp-lay cp-lay-bad cp-bo-seeds cp-bo-set cp-mat-aci cp-inside cp-hit
 cp-cmd cp-esc cp-view-get cp-view-put cp-bo-one
 bc-tail-first bc-count bc-retag cp-stage cp-bo-try cp-undo-close cp-undo-ready h566-perf
 lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-run lt-gui-quad-run c:CPDGX c:H566 c:H566DONGTK
@@ -1136,10 +1136,15 @@ def drawing_host(drawing, store=None):
         "cp-k98-class",
         "cp-k98-ok",
         "cp-k98-jobs",
+        "cp-k98-bot-jobs",
+        "cp-out-buckets",
         "cp-k98-buckets",
         "kb-out-sides",
     ):
         env[name] = global_defun(name)
+    # The one native-boundary lifecycle owns an inner *error* defun; load it
+    # with that handler removed, exactly like the existing command bodies.
+    helpers["cp-bo-run"] = ev.read_form(without_defun(body("cp-bo-run"), "*error*"))
     return helpers, env, out
 
 
@@ -3319,8 +3324,385 @@ def case_hidden_source_keeps_calibration():
     assert ev.invoke("gui-tk-dx-text", [], e3, h3) == ""
 
 
+# ---- bo k98: actual floor seeds, local CPDG exclusion, K98 role layers. ----
+# Every assertion below runs the production Lisp against the synthetic host.
+# No DWG, drawing copy or native command is read or executed.
+
+def k98_u(drawing, name, x0, x1, y0=-20.0, y1=-19.0, reverse=False):
+    """One open U whose horizontal bottom is the only floor segment."""
+    drawing.add(name, "LWPOLYLINE", "K98", (x0, y0, x1, y1), closed=False)
+    pts = [(x0, y1), (x0, y0), (x1, y0), (x1, y1)]
+    if reverse:
+        pts.reverse()
+    drawing.ents[name]["pairs"].extend((10, [x, y]) for x, y in pts)
+    return [name, x0, y0, x1, y1]
+
+
+def k98_out(drawing, name, layer, pts, space=None):
+    """One closed pre-run result outline made of real vertices."""
+    xs = [point[0] for point in pts]
+    ys = [point[1] for point in pts]
+    drawing.add(name, "LWPOLYLINE", layer, (min(xs), min(ys), max(xs), max(ys)),
+                closed=True)
+    drawing.ents[name]["pairs"].extend((10, [x, y]) for x, y in pts)
+    if space is not None:
+        drawing.ents[name]["pairs"].append((410, space))
+
+
+def k98_rect(x0, y0, x1, y1):
+    return [(x0, y0), (x0, y1), (x1, y1), (x1, y0)]
+
+
+def bo_site():
+    site = Drawing()
+    site.add("stext", "TEXT", "LYTRINH", (-0.6, -1.0, 0.6, 0.0),
+             text="Km35+0.00", text_x=0.0)
+    site.add("sdong", "LINE", "DONG", (0.0, -100.0, 0.0, 0.0))
+    site.add("stk", "TEXT", "TEXTK", (-0.6, -1.0, 0.6, 0.0),
+             text="TK", text_x=0.0)
+    for name, x0, x1 in (("lout", -10.0, -6.0), ("lin", -3.0, 0.0),
+                         ("rin", 0.0, 3.0), ("rout", 8.0, 16.0)):
+        k98_u(site, name, x0, x1)
+    register_guide(site, "sdong", "stext", tk=False)
+    return site
+
+
+def bo_cmd(out, site, stream):
+    """Record native commands; answer each accepted boundary with one outline."""
+    def command(args):
+        args = list(args)
+        stream.append(args)
+        verb = str(args[0]).upper()
+        if verb == "_.UNDO":
+            mark = str(args[1]).upper() if len(args) > 1 else ""
+            if mark in ("_BEGIN", "BEGIN", "_BE", "BE"):
+                out.vars["UNDOCTL"] = out.vars.get("UNDOCTL", 0) | 8
+            else:
+                out.vars["UNDOCTL"] = out.vars.get("UNDOCTL", 0) & ~8
+            return True
+        if verb in ("_.U", "U"):
+            out.vars["CMDACTIVE"] = 0
+            return True
+        if verb == "_.-BOUNDARY":
+            # Every accepted boundary appends one live entity; names must stay
+            # unique across runs on the same drawing.
+            site.nent += 1
+            name = f"bo{site.nent}"
+            site.ents[name] = {
+                "typ": "LWPOLYLINE", "lay": "0",
+                "pairs": [(0, "LWPOLYLINE"), (5, site.handle()), (8, "0")],
+                "box": (-1.0, -1.0, 1.0, 1.0),
+            }
+            out.created.append(name)
+        return True
+    return command
+
+
+def bo_host(site):
+    helpers, env, out = drawing_host(site)
+    env.update({
+        "*gui-from*": True,
+        "*gui-win*": [[-50.0, -100.0], [50.0, 100.0]],
+        "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                      ("Text TK", "TEXTK"), ("K98", "K98,H566_vongtron")],
+        "*gui-rows*": [("Lý trình", Ename("stext")), ("Dóng TK", Ename("sdong"))],
+        "*gui-zone*": [Ename(name) for name in site.ents],
+        "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 100.0,
+        "*ltq-spaces*": None,
+    })
+    out.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0, "CMDECHO": 1,
+                     "TRIMEXTENDMODE": 0, "CECOLOR": "BYLAYER", "HPGAPTOL": 0.0})
+    helpers.pop("cp-cmd", None)
+    stream = []
+    env["cp-cmd"] = bo_cmd(out, site, stream)
+    return helpers, env, out, stream
+
+
+def bo_run(site, kind):
+    helpers, env, out, stream = bo_host(site)
+    env["kind"] = kind
+    run_body("cp-bo-run", env, helpers)
+    return helpers, env, out, stream
+
+
+def bo_requests(stream):
+    return [args for args in stream if str(args[0]).upper() == "_.-BOUNDARY"]
+
+
+def bo_frozen(site, names):
+    return {name: repr((site.ents[name]["pairs"], site.ents[name]["box"]))
+            for name in names}
+
+
+def bo_layer(site, name):
+    return next(str(pair[1]) for pair in site.ents[str(name)]["pairs"] if pair[0] == 8)
+
+
+def case_bo_k98():
+    # The seed is the actual floor line raised a fixed hairline. A 30-wide,
+    # 0.15-thin U must not scale that rise with its diagonal: the old formula
+    # would jump 0.30 up and land inside a CPDG region above the K98.
+    wide = Drawing()
+    wide_rec = k98_u(wide, "wide", 0.0, 30.0, y0=-20.0, y1=-19.85)
+    rev = Drawing()
+    rev_rec = k98_u(rev, "wide", 0.0, 30.0, y0=-20.0, y1=-19.85, reverse=True)
+    stair = Drawing()
+    stair.add("step", "LWPOLYLINE", "K98", (0.0, -20.0, 30.0, -19.0), closed=False)
+    stair.ents["step"]["pairs"].extend([
+        (10, [0.0, -19.0]), (10, [0.0, -20.0]), (10, [10.0, -20.0]),
+        (10, [10.0, -19.5]), (10, [30.0, -19.5]), (10, [30.0, -19.0])])
+    vee = Drawing()
+    vee.add("v", "LWPOLYLINE", "K98", (0.0, -20.0, 30.0, -19.0), closed=False)
+    vee.ents["v"]["pairs"].extend([
+        (10, [0.0, -19.0]), (10, [15.0, -20.0]), (10, [30.0, -19.0])])
+    wall = Drawing()
+    wall.add("wall", "LWPOLYLINE", "K98", (0.0, -20.0, 0.0, -19.0), closed=False)
+    wall.ents["wall"]["pairs"].extend([(10, [0.0, -19.0]), (10, [0.0, -20.0])])
+    wh, we, _ = drawing_host(wide)
+    rh, re, _ = drawing_host(rev)
+    sh, se, _ = drawing_host(stair)
+    vh, ve, _ = drawing_host(vee)
+    bh, be, _ = drawing_host(wall)
+    seed = ev.invoke("cp-k98-bot", [wide_rec], we, wh)
+    assert seed is not None, "a wide U has a readable floor"
+    assert round(seed[0], 6) == 15.0 and round(seed[1] - (-20.0), 9) == 0.01, seed
+    assert round(seed[1], 6) < round(((-20.0 + -19.85) / 2.0), 6), (
+        "the seed must sit above the floor, not at the U box centre")
+    assert ev.invoke("cp-k98-bot", [rev_rec], re, rh) == seed, "vertex order is irrelevant"
+    # Connected sloped floors can have unequal segment midpoint heights.
+    # Probe both a split straight floor and an asymmetric two-slope floor.
+    base_pairs = [pair for pair in wide.ents["wide"]["pairs"] if pair[0] != 10]
+    for floor_pts, expected_y in (
+        ([[0.0, -19.85], [0.0, -20.0], [10.0, -19.98],
+          [30.0, -19.94], [30.0, -19.85]], -19.96),
+        ([[0.0, -19.85], [0.0, -19.95], [10.0, -20.0],
+          [30.0, -19.9], [30.0, -19.85]], -19.965),
+    ):
+        wide.ents["wide"]["pairs"] = base_pairs + [(10, point) for point in floor_pts]
+        slope_seed = ev.invoke("cp-k98-bot", [wide_rec], we, wh)
+        assert slope_seed is not None and abs(slope_seed[1] - expected_y) < 1e-9, slope_seed
+        wide.ents["wide"]["pairs"] = base_pairs + [(10, point) for point in reversed(floor_pts)]
+        assert ev.invoke("cp-k98-bot", [wide_rec], we, wh) == slope_seed
+    for helper, locals_ in (("kb-bottom", ("sa",)), ("cp-k98-bot", ("sa",))):
+        params = ev.read_form(load_source()(helper))[2]
+        assert all(name in params[params.index("/") + 1:] for name in locals_), helper
+    assert ev.invoke("cp-k98-bot", [["step", 0.0, -20.0, 30.0, -19.0]], se, sh) is None, (
+        "a competing floor height refuses")
+    vseed = ev.invoke("cp-k98-bot", [["v", 0.0, -20.0, 30.0, -19.0]], ve, vh)
+    assert vseed is not None and round(vseed[1] - (-20.0), 9) == 0.01, vseed
+    assert ev.invoke("cp-k98-bot", [["wall", 0.0, -20.0, 0.0, -19.0]], be, bh) is None, (
+        "a missing floor refuses instead of falling back to the box centre")
+
+    # ---- One K98 run: real seeds, local exclusion, K98 role layers. ----
+    site = bo_site()
+    # This CPDG TC region contains lin's shifted seed: that K98 job is skipped.
+    k98_out(site, "cpdg_lin", "566_CPDG_TC", k98_rect(-3.0, -20.5, 0.0, -19.5))
+    # A concave LDXKC outline whose box contains lout's seed but whose actual
+    # region does not: the bounding box alone must not suppress it.
+    k98_out(site, "cpdg_concave", "566_CPDG_LDXKC",
+            [(-10.0, -20.5), (-6.0, -20.5), (-6.0, -20.2), (-9.5, -20.2),
+             (-9.5, -19.0), (-10.0, -19.0)])
+    # The same XY as rin's seed, but in another drawing space.
+    k98_out(site, "cpdg_space", "566_CPDG_TC", k98_rect(0.0, -20.5, 3.0, -19.5),
+            space="Layout2")
+    # A TC outline over rout's seed is the wrong role for an LDXKC job.
+    k98_out(site, "cpdg_role", "566_CPDG_TC", k98_rect(8.0, -20.5, 16.0, -19.5))
+    sources = ("stext", "sdong", "stk", "lout", "lin", "rin", "rout")
+    prior = ("cpdg_lin", "cpdg_concave", "cpdg_space", "cpdg_role")
+    before = bo_frozen(site, sources + prior)
+    helpers, env, out, stream = bo_host(site)
+    made = []
+    base_make = env["entmake"]
+
+    def record_layer(pairs):
+        made.append(list(pairs))
+        return base_make(pairs)
+
+    env["entmake"] = record_layer
+    env["kind"] = "K98"
+    run_body("cp-bo-run", env, helpers)
+
+    requests = bo_requests(stream)
+    assert len(requests) == 3, (stream, out.notes)
+    seeds = sorted(tuple(round(value, 6) for value in request[7])
+                   for request in requests)
+    assert seeds == [(-8.0, -19.99, 0.0), (1.5, -19.99, 0.0),
+                     (12.0, -19.99, 0.0)], seeds
+    owners = {-8.0: "lout", 1.5: "rin", 12.0: "rout"}
+    for request in requests:
+        assert request[1:4] == ["_A", "_B", "_N"], request
+        assert request[5] == "" and request[6] == "" and request[8] == "", request
+        bset = [str(name) for name in request[4]]
+        source = owners[round(request[7][0], 6)]
+        assert source in bset, (source, bset)
+        assert all(bo_layer(site, name) not in (
+            "566_CPDG_LDXKC", "566_CPDG_TC", "566_K98_LDXKC", "566_K98_TC")
+            for name in bset), bset
+    made_layers = {}
+    for pairs in made:
+        if any(pair[0] == 0 and pair[1] == "LAYER" for pair in pairs):
+            layer = next(pair[1] for pair in pairs if pair[0] == 2)
+            made_layers[layer] = next(pair[1] for pair in pairs if pair[0] == 62)
+    assert made_layers == {"566_K98_LDXKC": 6, "566_K98_TC": 6}, made_layers
+    created_lays = sorted(bo_layer(site, name) for name in out.created)
+    assert created_lays == ["566_K98_LDXKC", "566_K98_LDXKC", "566_K98_TC"], created_lays
+    for name in out.created:
+        pairs = site.ents[str(name)]["pairs"]
+        assert (62, 6) in pairs, pairs
+        assert not any(pair[0] == 420 for pair in pairs), pairs
+    assert all(abs(request[7][0] - (-1.5)) > 1e-6 for request in requests), (
+        "a matching CPDG region must skip the K98 job")
+    assert any("đã bo 3" in str(note) and "để nguyên 1" in str(note)
+               for note in out.notes), out.notes
+    assert bo_frozen(site, sources + prior) == before, "a source or prior result changed"
+
+    # ---- The real bo k98 button captures and dispatches the real wrapper. ----
+    ui = bo_site()
+    uh, ue, uo, ustream = bo_host(ui)
+    wrapper = load_source()("c:BOK98")
+    assert '(cp-bo-run "K98")' in wrapper, wrapper
+    mode = ev.read_form(wrapper)[3][1]
+
+    def dispatch():
+        # The mode comes from the real wrapper; the shared worker runs in place
+        # so its dynamic *CP-K98-WHY* writes survive like native AutoLISP.
+        ue["kind"] = mode
+        run_body("cp-bo-run", ue, uh)
+
+    ue["c:bok98"] = dispatch
+    # Normal GUI entry starts with no ambient zone; gui-op's local zone owns the
+    # captured set and unwinds back to nil when the button returns.
+    ue["*gui-zone*"] = None
+    uo.points = [list(ue["*gui-win*"][0])]
+    uo.corners = [list(ue["*gui-win*"][1])]
+    ue["gui-op"]("bok98")
+    urequests = bo_requests(ustream)
+    assert len(urequests) == 4, (ustream, uo.notes)
+    useeds = sorted(tuple(round(value, 6) for value in request[7])
+                    for request in urequests)
+    assert useeds == [(-8.0, -19.99, 0.0), (-1.5, -19.99, 0.0),
+                      (1.5, -19.99, 0.0), (12.0, -19.99, 0.0)], useeds
+    assert ue["*gui-from*"] is None and ue["*gui-win*"] is None
+    assert ue["*gui-zone*"] is None
+
+    # ---- Prior K98 results: same-role duplicates are skipped, and CPDG stays
+    # ---- on its own centre seeds and layers after a K98 run.
+    dups = bo_site()
+    k98_out(dups, "old_tc", "566_K98_TC", k98_rect(-3.0, -20.5, 0.0, -19.5))
+    k98_out(dups, "old_concave", "566_K98_LDXKC",
+            [(-10.0, -20.5), (-6.0, -20.5), (-6.0, -20.2), (-9.5, -20.2),
+             (-9.5, -19.0), (-10.0, -19.0)])
+    dbefore = bo_frozen(dups, ("lout", "lin", "rin", "rout", "old_tc", "old_concave"))
+    dh, de, do, dstream = bo_host(dups)
+    de["kind"] = "K98"
+    run_body("cp-bo-run", de, dh)
+    drequests = bo_requests(dstream)
+    assert len(drequests) == 3, (dstream, do.notes)
+    dseeds = sorted(round(request[7][0], 6) for request in drequests)
+    assert dseeds == [-8.0, 1.5, 12.0], dseeds
+    assert all(abs(request[7][0] - (-1.5)) > 1e-6 for request in drequests), (
+        "an earlier K98 result at the same seed must not be duplicated")
+    assert any("để nguyên 1" in str(note) for note in do.notes), do.notes
+    assert bo_frozen(dups, ("lout", "lin", "rin", "rout", "old_tc", "old_concave")) == dbefore
+
+    ch, ce, co, cstream = bo_host(dups)
+    ce["kind"] = "CPDG"
+    run_body("cp-bo-run", ce, ch)
+    crequests = bo_requests(cstream)
+    assert len(crequests) == 4, (cstream, co.notes)
+    assert all(abs(request[7][1] - (-19.5)) < 1e-6 for request in crequests), (
+        "CPDG keeps its existing box-centre seed")
+    clayers = sorted(bo_layer(dups, name) for name in co.created)
+    assert clayers == ["566_CPDG_LDXKC", "566_CPDG_LDXKC",
+                       "566_CPDG_TC", "566_CPDG_TC"], clayers
+    for request in crequests:
+        assert all(bo_layer(dups, str(name)) not in ("566_K98_LDXKC", "566_K98_TC")
+                   for name in request[4]), request
+    assert bo_frozen(dups, ("lout", "lin", "rin", "rout", "old_tc", "old_concave")) == dbefore
+
+    print("PASS: bo k98 uses the actual U floor raised a fixed 0.01 (never the box"
+          " centre or a diagonal-scaled jump), refuses missing/competing floors,"
+          " reuses the real dialog capture and wrapper, skips only matching"
+          " same-space/same-role CPDG or earlier K98 results at the shifted seed,"
+          " honours concave and wrong-role/other-space outlines, emits both K98"
+          " role layers in ACI 6, and leaves CPDG on its centre seeds after K98")
+    print("OFFLINE ONLY: bounded Lisp/host stubs; AutoCAD was not run and no"
+          " drawing, DWG or native boundary was touched")
+
+
+def case_bo_k98_colors():
+    site = Drawing()
+    for name, layer in (("a", "566_CPDG_LDXKC"), ("b", "566_CPDG_TC"),
+                        ("c", "566_K98_LDXKC"), ("d", "566_K98_TC"),
+                        ("e", "H566_BO")):
+        site.add(name, "LWPOLYLINE", "0", (0.0, 0.0, 1.0, 1.0), closed=True)
+        site.ents[name]["pairs"].append((420, 0xFFFFFF))
+    helpers, env, _ = drawing_host(site)
+    for name, layer, aci in (("a", "566_CPDG_LDXKC", 4), ("b", "566_CPDG_TC", 4),
+                             ("c", "566_K98_LDXKC", 6), ("d", "566_K98_TC", 6),
+                             ("e", "H566_BO", 7)):
+        ev.invoke("h566-retag", [Ename(name), layer], env, helpers)
+        pairs = site.ents[name]["pairs"]
+        assert (62, aci) in pairs, (name, pairs)
+        assert not any(pair[0] == 420 for pair in pairs), (
+            "an inherited TrueColor must not override the material ACI")
+        assert bo_layer(site, name) == layer, name
+    for layer, aci in (("566_CPDG_LDXKC", 4), ("566_CPDG_TC", 4),
+                       ("566_K98_LDXKC", 6), ("566_K98_TC", 6), ("H566_BO", 7)):
+        assert ev.invoke("cp-mat-aci", [layer], env, helpers) == aci, layer
+
+    # New material layers get the same visible colour, and an existing result
+    # layer is reused without recolouring it.
+    made = []
+    base_make = env["entmake"]
+
+    def record(pairs):
+        made.append(list(pairs))
+        return base_make(pairs)
+
+    env["entmake"] = record
+    for layer in ("566_CPDG_LDXKC", "566_CPDG_TC", "566_K98_LDXKC", "566_K98_TC"):
+        assert ev.invoke("cp-lay", [layer, ev.invoke("cp-mat-aci", [layer], env, helpers)],
+                         env, helpers) == layer
+    colors = {}
+    for pairs in made:
+        layer = next(pair[1] for pair in pairs if pair[0] == 2)
+        colors[layer] = next(pair[1] for pair in pairs if pair[0] == 62)
+    assert colors == {"566_CPDG_LDXKC": 4, "566_CPDG_TC": 4,
+                      "566_K98_LDXKC": 6, "566_K98_TC": 6}, colors
+    assert ev.invoke("cp-lay", ["566_K98_TC", 6], env, helpers) == "566_K98_TC"
+    assert len(made) == 4, "an existing layer is reused, not recreated"
+
+    # Generic selected-layer KL export reads each K98 result layer on its own.
+    def export_site(layer, area, name):
+        drawing = Drawing()
+        drawing.add("txt", "TEXT", "LYTRINH", (34999.4, 100.0, 35000.6, 102.0),
+                    text="Km35+0.00")
+        drawing.add("dong", "LINE", "DONG", (35000.0, 0.0, 35000.0, 100.0))
+        drawing.add(name, "LWPOLYLINE", layer, (34988.0, 60.0, 35000.0, 80.0),
+                    closed=True, area=area)
+        return drawing
+
+    for layer, area in (("566_K98_LDXKC", 240.0), ("566_K98_TC", 120.0)):
+        drawing = export_site(layer, area, "out")
+        frozen = repr((drawing.ents["out"]["pairs"], drawing.ents["out"]["box"]))
+        cells = row(run(drawing, ["LYTRINH"], ["DONG"], [layer],
+                        [[34980.0, 95.0], [35020.0, 110.0]], 40.0))
+        assert cells == ["Km35+0.00", "35000.000", "%.3f" % area], (layer, cells)
+        assert repr((drawing.ents["out"]["pairs"], drawing.ents["out"]["box"])) == frozen
+
+    print("PASS: new CPDG results are sky blue/cyan ACI 4, new K98 results ACI 6, the shared"
+          " BOCAT caller stays ACI 7, inherited TrueColor is cleared, new"
+          " material layers carry the same colour while existing layers are"
+          " reused, and each K98 result layer exports independently without"
+          " touching its source")
+    print("OFFLINE ONLY: bounded Lisp/host stubs; AutoCAD and Excel were not run")
+
+
 def main():
     case_source_visibility()
+    case_bo_k98()
+    case_bo_k98_colors()
     case_marker_candidate_scan()
     case_registration_circle()
     case_registration_failure_cleanup()
@@ -4024,7 +4406,7 @@ def main():
     # The shared capture now requires a confirmed zoom before it will hand a
     # zone to any command, so an idle host is part of the fixture.
     out.vars.update({"CMDACTIVE": 0})
-    for key in ("giuak98", "bienk98", "danhcap", "cpdg"):
+    for key in ("giuak98", "bienk98", "danhcap", "cpdg", "bok98"):
         calls = []
         env["c:" + key] = lambda *args, _calls=calls: _calls.append(list(args))
         env["*gui-tick*"] = [("cpdg", "1"), ("danhcap", "1")]
@@ -4063,7 +4445,7 @@ def main():
     # selection. The command itself is still dispatched without a guard.
     assert op_body.count("vl-catch-all-apply") == 2, "only the window prompts are guarded"
     assert "(gui-capture p1 p2)" in op_body
-    for call in ("(c:GIUAK98)", "(c:BIENK98)", "(c:DANHCAP)", "(c:CPDG)"):
+    for call in ("(c:GIUAK98)", "(c:BIENK98)", "(c:DANHCAP)", "(c:BOK98)", "(c:CPDG)"):
         assert call in op_body, call
     # The shared capture keeps native Crossing semantics: it may move the view,
     # never the zone, and never widens the scan to the whole database.
@@ -4116,8 +4498,9 @@ def main():
                 "f_lytrinh", "c_lytrinh", "f_dong", "c_dong",
                 "f_texttk", "c_texttk", "v_texttk", "v_dx_tk",
                 "f_rad", "f_kl", "run", "clear_all",
-                "op_dangky", "op_bienk98", "op_danhcap", "op_cpdg"):
+                "op_dangky", "op_bienk98", "op_danhcap", "op_bok98", "op_cpdg"):
         assert 'key = "%s"' % key in dtext, key
+    assert 'label = "bo k98"' in dtext, "bo k98 button label"
     assert 'key = "op_giuak98"' not in dtext, "Đăng ký replaces the old dóng TK button"
     # One shared radius input, edited on Lý trình only. Vẽ hình and Tính KL read
     # the stored value for object filtering; they never edit it.
@@ -4743,7 +5126,9 @@ def main():
     # wiring: one spec per outward pair, one kb-bottom call, one EXTEND loop.
     body = load_source()
     bien = body("c:BIENK98")
-    cpdg = body("c:CPDG")
+    cpdg = body("cp-bo-run")
+    assert '(cp-bo-run "CPDG")' in body("c:CPDG"), "CPDG names its mode"
+    assert '(cp-bo-run "K98")' in body("c:BOK98"), "bo k98 names its mode"
     params = ev.read_form(bien)[2]
     assert "lay" in params[params.index("/") + 1 :]
     params = ev.read_form(body("cp-k98-class"))[2]
@@ -5121,7 +5506,7 @@ def main():
         assert name in live.ents and (8, "SRC") in pairs and (62, 7) in pairs, (name, pairs)
     for name in ("new1", "new2"):
         pairs = live.ents[name]["pairs"]
-        assert (8, "566_CPDG_TC") in pairs and (62, 7) in pairs, (name, pairs)
+        assert (8, "566_CPDG_TC") in pairs and (62, 4) in pairs, (name, pairs)
 
     # One capture attempt, pending marked before the zoom, and no per-U return
     # when a snapshot exists; the legacy return stays after its native bo.
@@ -5146,12 +5531,12 @@ def main():
         start, end = ev.defun_span(code, "*error*")
         return source[start:end]
 
-    for name in ("c:BIENK98", "c:GIUAK98", "c:CPDG"):
+    for name in ("c:BIENK98", "c:GIUAK98", "cp-bo-run"):
         err = handler_text(name, body(name))
         assert "cp-esc" not in err, name
         assert "vla-EndUndoMark" not in err, name
         assert "cp-undo-close" in err and "(getvar \"CMDACTIVE\") 0" in err, name
-    err = handler_text("c:CPDG", cpdg)
+    err = handler_text("cp-bo-run", cpdg)
     assert err.index("(if vneed") < err.index("cp-undo-close"), err
     # One restore call site per exit, each guarded by the shared pending flag.
     assert cpdg.count("(cp-view-put vget)") == 2
@@ -5192,13 +5577,13 @@ def main():
     assert '(command "_.UNDO"' not in bien
     assert "cp-k98-demo" not in SRC.read_bytes().decode("utf-8")
     for name in ("kb-k98-lays", "gui-field-bind", "gui-field-pick", "gui-fill",
-                 "c:CPDG", "c:BIENK98"):
+                 "cp-bo-run", "c:BIENK98"):
         for old in ("K98 TC", "K98 LDXKC"):
             assert old not in body(name), (name, old)
 
     # The retired surfaces and the distance-to-tim split are gone from every
     # production helper; both callers use the shared gap classifier.
-    for name in ("cp-k98-class", "cp-k98-jobs", "kb-out-sides", "c:CPDG", "c:BIENK98"):
+    for name in ("cp-k98-class", "cp-k98-jobs", "kb-out-sides", "cp-bo-run", "c:BIENK98"):
         for old in ("cp-tim-gap", "cp-tim-on", "cp-tim-keep", "cp-tim-xs",
                     "cp-lay-segs", "cp-under-p", "kb-clusters"):
             assert old not in body(name), (name, old)
@@ -5818,7 +6203,7 @@ def main():
     dongs = body("cp-reg-dongs")
     assert "cp-reg-recs" in dongs and "cp-st-resolve" not in dongs
     assert "cp-st-ev" not in dongs and "*ST-EV*" not in dongs
-    for name in ("c:CPDG", "c:BIENK98", "c:DANHCAP"):
+    for name in ("cp-bo-run", "c:BIENK98", "c:DANHCAP"):
         assert "(cpg-off)" not in body(name), name
         assert "(cpg-tk-off)" not in body(name), name
         assert "(gui-src \"Lý trình\")" not in body(name), name
@@ -6094,8 +6479,8 @@ def main():
         return base_put_layer(name, layer)
 
     ce["vla-put-layer"] = record_layer
-    ch["c:cpdg"] = ev.read_form(without_defun(body("c:CPDG"), "*error*"))
-    run_body("c:cpdg", ce, ch)
+    ch["cp-bo-run"] = ev.read_form(without_defun(body("cp-bo-run"), "*error*"))
+    ev.invoke("cp-bo-run", ["CPDG"], ce, ch)
     requests = [args for args in streams if str(args[0]).upper() == "_.-BOUNDARY"]
     assert len(requests) == 4, (streams, co.notes)
     for request in requests:
@@ -6132,8 +6517,8 @@ def main():
     assert "sdong" not in zone and "stext" in zone, zone
     ce["*gui-zone*"] = [Ename(name) for name in zone]
     ce["cp-cmd"] = native_cmd(co, site, streams)
-    ch["c:cpdg"] = ev.read_form(without_defun(body("c:CPDG"), "*error*"))
-    run_body("c:cpdg", ce, ch)
+    ch["cp-bo-run"] = ev.read_form(without_defun(body("cp-bo-run"), "*error*"))
+    ev.invoke("cp-bo-run", ["CPDG"], ce, ch)
     requests = [args for args in streams if args[0] == "_.-BOUNDARY"]
     assert len(requests) == 4 and co.created, (streams, co.notes)
     assert any("CPDG đã bo 4" in str(note) for note in co.notes), co.notes
@@ -6142,7 +6527,7 @@ def main():
     assert co.vars["UNDOCTL"] == 1
 
     # The two K98 command bodies must intersect native membership AND radius.
-    for command in ("c:CPDG", "c:BIENK98"):
+    for command in ("cp-bo-run", "c:BIENK98"):
         site = k98_site()
         for name, lay, x, y in (("frontage", "K98", 30.0, -20.0),
                                 ("corner", "K98", 80.0, 80.0)):
@@ -6158,8 +6543,10 @@ def main():
                             if str(en) not in ("frontage", "sidewall")]
         e["cp-cmd"] = native_cmd(o, site, streams)
         h[command.lower()] = ev.read_form(without_defun(body(command), "*error*"))
+        if command == "cp-bo-run":
+            e["kind"] = "CPDG"
         run_body(command.lower(), e, h)
-        if command == "c:CPDG":
+        if command == "cp-bo-run":
             requests = [args for args in streams if args[0] == "_.-BOUNDARY"]
             assert len(requests) == 4, (streams, o.notes)
             assert all(str(rec[0]) not in ("frontage", "corner", "sidewall")
@@ -6245,7 +6632,7 @@ def main():
 
     for name, note in (("c:BIENK98", "lệnh còn bận"),
                        ("c:GIUAK98", "lệnh còn bận"),
-                       ("c:CPDG", "CPDG còn bận")):
+                       ("cp-bo-run", "CPDG còn bận")):
         busy = run_error(
             name,
             {"msg": "boom", "olderr": None, "mode": None, "uopen": True,
@@ -6267,8 +6654,8 @@ def main():
              AssertionError("refused CPDG must not read layers"))}
     )
     refuse_o.vars.update({"UNDOCTL": 9, "CMDACTIVE": 0, "OSMODE": 0, "CMDECHO": 1})
-    refuse_h["c:cpdg"] = ev.read_form(without_defun(body("c:CPDG"), "*error*"))
-    run_body("c:cpdg", refuse_e, refuse_h)
+    refuse_h["cp-bo-run"] = ev.read_form(without_defun(body("cp-bo-run"), "*error*"))
+    ev.invoke("cp-bo-run", ["CPDG"], refuse_e, refuse_h)
     assert any("CPDG cần UNDO All" in str(line) for line in refuse_o.notes), (
         refuse_o.notes)
     assert not refuse_o.created and not refuse_o.edmods and not refuse_o.commands, refuse_o
@@ -6897,7 +7284,7 @@ def main():
     kept = ev.invoke("cp-k98-only-in-circles", [[inside, outside], [[100.0, 99.0]], 120.0],
                      ze, zh)
     assert [rec[0] for rec in kept] == ["gi"], kept
-    assert "cp-k98-only-in-circles" in body("c:CPDG")
+    assert "cp-k98-only-in-circles" in body("cp-bo-run")
 
     # An empty native capture refuses an operation rather than scanning everything.
     eh, ee, eo = drawing_host(Drawing())

@@ -11,6 +11,7 @@ Use the named MCP servers / `uv run kcs` before reaching for ad-hoc Python.
 |------|--------------|
 | Bóc khối lượng cống tròn | Trước mọi bóc cống tròn, đọc `docs/cong-tron.md`. Số đã có thì excel-mcp, đường dẫn tuyệt đối. Không bịa m³. Hàng dưới vẫn là danh mục PDF, không phải m³. |
 | Cống tròn: danh mục từ PDF `templates/cong_tron` ra Excel | MCP `kcs` tool `pipe_catalog(source, xlsx)`, hoặc `uv run kcs pipe --catalog --source <pdf> --xlsx <new.xlsx>`. **Một lần gọi.** Không viết `scratch/inspect_*.py`, không tự lật từng trang. File ra là đường kính / lý trình / số cửa, **không phải m³**. Không bịa khối lượng bê tông. |
+| Tổng hợp Cống hộp & HCDS giao khoán | Trước mọi tổng hợp cống hộp và HCDS giao khoán, đọc `docs/cong-hop-hcds.md`. Chỉ lấy dữ liệu từ các sheet `visible`, đơn vị thuê khoán là Công ty 564 (MST: 2900871998), đơn giá theo Phụ lục HĐ số 1020/2024/HĐ-HL, định dạng chuẩn 4 sheet như ban đầu. |
 | Inspect or export `.xlsx` in this repo | MCP server id `excel-mcp` — tools `get_workbook_metadata`, `read_data_from_excel`, `write_data_to_excel`, `create_workbook`. Pass **absolute Windows paths**. |
 | KCS runs, quantities, approvals, dossier | MCP server id `kcs`, or `uv run kcs` from this repo. Same `kcs_core`. Do not reimplement quantities in a side script. |
 | DWG open / DXF export / draw | MCP server id `autocad-mcp`. Open source drawings read-only; write only `SaveAs` copies under `out/` or `runs/`. **Never QSAVE the source DWG.** |

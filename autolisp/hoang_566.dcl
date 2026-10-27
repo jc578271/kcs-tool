@@ -202,6 +202,10 @@ kcs_gui : dialog {
       label = "nối nét thấp";
     }
     : button {
+      key = "op_bok98";
+      label = "bo k98";
+    }
+    : button {
       key = "op_cpdg";
       label = "cpdg";
     }

@@ -130,10 +130,21 @@
             (if (and main (ssmemb en main)) (setq out (cons en out))))))))
   out)
 
+;; cp-mat-aci is the visible color of one material result layer.
+(defun cp-mat-aci (layer)
+  (cond
+    ( (member layer '("566_CPDG_LDXKC" "566_CPDG_TC")) 4 )
+    ( (member layer '("566_K98_LDXKC" "566_K98_TC")) 6 )
+    ( T 7 )))
+
+;; h566-retag is the one output setter. A material result keeps its own ACI
+;; even when the new entity inherited a TrueColor; H566_BO stays white.
+;; Setting the ACI clears any inherited TrueColor, so the visible color cannot
+;; keep a stale RGB value even on an already-existing layer.
 (defun h566-retag (en layer / obj)
   (setq obj (vlax-ename->vla-object en))
   (vla-put-Layer obj layer)
-  (vla-put-Color obj 7))
+  (vla-put-Color obj (cp-mat-aci layer)))
 
 ;; ---------------------------------------------------------------------------
 ;; c:DANHCAP walks the picked lines and draws the lower path where they split.
@@ -1809,11 +1820,10 @@
 ;; geometry pay for an all-drawing pairwise scan. Each source entity is one
 ;; object now.
 
-;; kb-bottom returns inner then outer of the edge bottom on this side.
-;; side is -1 for the left end and +1 for the right end.
-;; A floor is a flat segment with no other flat segment below its middle.
-;; The chosen floor is the one farthest toward that side, then the lower one.
-(defun kb-bottom (segs side / hors sa a b dx dy xm ym floors best sb x0 x1 yq cover outer inner score)
+;; kb-floors returns flat segments with no other flat segment below their
+;; middle, or every flat segment when none is uncovered. Segment order follows
+;; the input scan (reversed), exactly as kb-bottom consumed it.
+(defun kb-floors (segs / hors sa a b dx dy xm ym cover sb x0 x1 yq out)
   (setq hors nil)
   (foreach sa segs
     (setq a (car sa) b (cadr sa))
@@ -1822,7 +1832,7 @@
       (setq hors (cons sa hors))
     )
   )
-  (setq floors nil)
+  (setq out nil)
   (foreach sa hors
     (setq a (car sa) b (cadr sa))
     (setq xm (/ (+ (car a) (car b)) 2.0))
@@ -1844,9 +1854,16 @@
         )
       )
     )
-    (if (null cover) (setq floors (cons sa floors)))
+    (if (null cover) (setq out (cons sa out)))
   )
-  (if (null floors) (setq floors hors))
+  (if out out hors)
+)
+
+;; kb-bottom returns inner then outer of the edge bottom on this side.
+;; side is -1 for the left end and +1 for the right end.
+;; The chosen floor is the one farthest toward that side, then the lower one.
+(defun kb-bottom (segs side / floors best sa a b score inner outer)
+  (setq floors (kb-floors segs))
   (setq best nil)
   (foreach sa floors
     (setq a (car sa) b (cadr sa))
@@ -4425,6 +4442,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   (action_tile "f_k98" "(gui-request \"pld\" \"K98\" \"layers\")")
   (action_tile "op_bienk98" "(gui-request \"pld\" \"bienk98\" \"op\")")
   (action_tile "op_danhcap" "(gui-request \"pld\" \"danhcap\" \"op\")")
+  (action_tile "op_bok98" "(gui-request \"pld\" \"bok98\" \"op\")")
   (action_tile "op_cpdg" "(gui-request \"pld\" \"cpdg\" \"op\")")
   (action_tile "op_dongtk" "(gui-request \"pld\" \"dongtk\" \"op\")")
 )
@@ -4570,7 +4588,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 ;; window prompts are guarded; the native command owns its own *error* cleanup,
 ;; so a native failure propagates instead of being claimed as success here.
 (defun gui-op (key / p1 p2 zone *GUI-ZONE*)
-  (if (not (member key (list "giuak98" "bienk98" "danhcap" "cpdg" "dongtk")))
+  (if (not (member key (list "giuak98" "bienk98" "danhcap" "cpdg" "dongtk" "bok98")))
     (princ "\nThao tác không hợp lệ. Không chạy lệnh.")
     (progn
       (setq p1 (vl-catch-all-apply 'getpoint
@@ -4598,6 +4616,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                     ( (= key "bienk98") (c:BIENK98) )
                     ( (= key "danhcap") (c:DANHCAP) )
                     ( (= key "dongtk") (c:H566DONGTK) )
+                    ( (= key "bok98") (c:BOK98) )
                     ( T (c:CPDG) )
                   )
                   (setq *GUI-ZONE* nil)
@@ -6751,14 +6770,15 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 )
 
 ;; cp-lay creates the named layer if needed and returns it, or nil when it is still missing.
-(defun cp-lay (name)
+;; An existing layer is reused as it is; a new material layer gets its own ACI.
+(defun cp-lay (name aci)
   (if (null (tblsearch "LAYER" name))
     (entmake (list (cons 0 "LAYER")
                    (cons 100 "AcDbSymbolTableRecord")
                    (cons 100 "AcDbLayerTableRecord")
                    (cons 2 name)
                    (cons 70 0)
-                   (cons 62 7)
+                   (cons 62 aci)
                    (cons 6 "Continuous")))
   )
   (if (tblsearch "LAYER" name) name nil)
@@ -8625,6 +8645,75 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   (if *CP-K98-WHY* nil (reverse jobs))
 )
 
+;; cp-k98-map-lay renames only the K98 output; the role rule stays shared.
+(defun cp-k98-map-lay (role)
+  (if (equal role "566_CPDG_LDXKC") "566_K98_LDXKC" "566_K98_TC")
+)
+
+;; cp-k98-bot raises the actual floor at its horizontal midpoint by 0.01.
+;; A connected floor may be sloped or have intermediate vertices. Separate or
+;; overlapping floors refuse; vertex direction never selects a different seed.
+(defun cp-k98-bot (it / fl i sa a b x0 x1 prev bad xm yy)
+  (setq i 0)
+  (foreach sa (kb-floors (if it (tb-segs (car it))))
+    (setq fl (cons (list (min (car (car sa)) (car (cadr sa))) i sa) fl)
+          i (1+ i)))
+  ;; The index keeps vl-sort from dropping competing equal-X floors.
+  (setq fl (mapcar 'caddr (vl-sort fl '(lambda (a b)
+             (or (< (car a) (car b))
+                 (and (= (car a) (car b)) (< (cadr a) (cadr b))))))))
+  (foreach sa fl
+    (if (< (car (car sa)) (car (cadr sa)))
+      (setq a (car sa) b (cadr sa))
+      (setq a (cadr sa) b (car sa)))
+    (if (and prev (not (equal a prev 1e-6))) (setq bad T))
+    (if (null x0) (setq x0 (car a)))
+    (setq x1 (car b) prev b)
+  )
+  (if (and fl (not bad))
+    (progn
+      (setq xm (/ (+ x0 x1) 2.0))
+      (foreach sa fl
+        (setq a (car sa) b (cadr sa))
+        (if (and (<= (min (car a) (car b)) xm)
+                 (>= (max (car a) (car b)) xm)
+                 (> (abs (- (car b) (car a))) 1e-12))
+          (setq yy (+ (cadr a) (* (/ (- xm (car a)) (- (car b) (car a)))
+                                  (- (cadr b) (cadr a))))))
+      )
+      (if (numberp yy) (list xm (+ yy 0.01) 0.0))
+    )
+  )
+)
+
+;; cp-k98-bot-jobs is the K98 drawing half of the one role contract. It reuses
+;; CPDG's buckets and classifier, keeps the CPDG role for the local exclusion,
+;; and emits (K98-layer bottom-seed record owner-centre CPDG-role).
+(defun cp-k98-bot-jobs (items cens rad rows / jobs b seed pairs pair tx)
+  (setq jobs nil *CP-K98-WHY* nil)
+  (setq b (cp-k98-buckets items cens rad rows))
+  (if b
+    (foreach b b
+      (if (null *CP-K98-WHY*)
+        (progn
+          (setq tx (cadr b) pairs (cp-k98-class (cddr b) tx))
+          (if (null pairs)
+            (if (null *CP-K98-WHY*) (setq *CP-K98-WHY* "khong-phan-loai"))
+            (foreach pair pairs
+              (if (setq seed (cp-k98-bot (cdr pair)))
+                (setq jobs (cons (list (cp-k98-map-lay (car pair)) seed
+                                       (cdr pair) (car b) (car pair)) jobs))
+                (setq *CP-K98-WHY* "thieu-day-k98")
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  (if *CP-K98-WHY* nil (reverse jobs))
+)
+
 (defun cp-seg-pairs (items / it sa s out)
   (setq out nil)
   (foreach it items
@@ -8760,23 +8849,73 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
              (or (null (assoc 60 ed)) (= 0 (cdr (assoc 60 ed))))
              (member (cdr (assoc 0 ed)) (list "LINE" "ARC" "SPLINE" "LWPOLYLINE" "POLYLINE"))
              (not (bc-lay-has lay (list tlay "566_CPDG" "566_CPDG_LDXKC"
-                                        "566_CPDG_TC" "566_CPDG_OFF"))))
+                                        "566_CPDG_TC" "566_CPDG_OFF"
+                                        "566_K98_LDXKC" "566_K98_TC"))))
       (setq out (cons it out))
     )
   )
   (reverse out)
 )
 
-;; cp-out-recs is the pre-run snapshot of the two CPDG output layers.
-(defun cp-out-recs (recs / out it ed)
+;; cp-out-recs is the pre-run snapshot of the requested result layers.
+(defun cp-out-recs (recs lays / out it ed)
   (setq out nil)
   (foreach it recs
     (setq ed (if it (h566-read (car it) '(8)) nil))
-    (if (and ed (bc-lay-has (cdr (assoc 8 ed)) (list "566_CPDG_LDXKC" "566_CPDG_TC")))
+    (if (and ed (bc-lay-has (cdr (assoc 8 ed)) lays))
       (setq out (cons it out))
     )
   )
   (reverse out)
+)
+
+;; cp-out-buckets assigns pre-run results to their registered station with the
+;; one nearest-circle rule and keeps each record's own layer. Unreadable layer
+;; or ambiguous ownership refuses instead of licensing a free region.
+(defun cp-out-buckets (recs cens rad rows / b out r ed lay)
+  (setq out nil)
+  (foreach b (cp-k98-buckets recs cens rad rows)
+    (foreach r (cddr b)
+      (setq ed (h566-read (car r) '(8))
+            lay (if ed (cdr (assoc 8 ed)) nil))
+      (if lay
+        (setq out (cons (list (car b) lay r) out))
+        (setq *CP-K98-WHY* "khong-doc-duoc-layer-ket-qua"))
+    )
+  )
+  (if *CP-K98-WHY* nil (reverse out))
+)
+
+;; cp-out-at is T when pt is inside or on a pre-run result of the same role,
+;; station owner and drawing space. Actual closed-outline segments decide it,
+;; so a concave box alone never suppresses. An unreadable outline or an unknown
+;; space is not evidence of a free region.
+(defun cp-out-at (rows pt role owner it gap / hit row sp1 sp2 segs)
+  (setq hit nil)
+  (foreach row rows
+    (if (and (null hit) (equal (cadr row) role) (equal (car row) owner 1e-6))
+      (progn
+        (setq sp1 (ltq-space-of (car it))
+              sp2 (ltq-space-of (car (caddr row))))
+        (if (or (null sp1) (null sp2) (equal sp1 sp2))
+          (progn
+            (setq segs (cp-curve-segs (car (caddr row))))
+            (if (or (null segs) (cp-inside pt segs) (cp-hit pt segs gap))
+              (setq hit T)
+            )
+          )
+        )
+      )
+    )
+  )
+  hit
+)
+
+;; cp-k98-taken is T when this K98 seed already lies in the same role's CPDG
+;; outline or an earlier result of this station/space.
+(defun cp-k98-taken (rows seed job it)
+  (or (cp-out-at rows seed (nth 4 job) (nth 3 job) it 1e-6)
+      (cp-out-at rows seed (car job) (nth 3 job) it 1e-6))
 )
 
 ;; cp-out-here is T when this U center already sits in a CPDG outline.
@@ -8918,10 +9057,13 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   (list owned sent)
 )
 
-(defun c:CPDG ( / olderr osmd cmdch uopen hang cap
-                  outlay lays txtlay cens rrows notim cwin
+;; cp-bo-run is the one native-boundary lifecycle for both material buttons.
+;; kind is explicit: "CPDG" keeps the centre seeds and CPDG result layers;
+;; "K98" uses the actual floor midpoint and the two K98 result layers.
+(defun cp-bo-run (kind / olderr osmd cmdch uopen hang cap
+                  outlay outlays lays txtlay cens rrows notim cwin
                   p1 p2 box i lay
-                  gather inrecs recs cells old-out jobs job it
+                  gather inrecs recs cells old-out jobs job it obuck
                   nmiss nleft nmade njob njobs
                   seed cov cell cbox pick pkt grp far bset nnew zoomed oldgap caught
                   vget vtry vneed
@@ -8929,6 +9071,9 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 
   (setq olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") clay (getvar "CLAYER"))
+  (setq outlays (if (equal kind "K98")
+                  (list "566_K98_LDXKC" "566_K98_TC")
+                  (list "566_CPDG_LDXKC" "566_CPDG_TC")))
   (setq uopen nil hang nil cap nil vget nil vtry nil vneed nil *cp-in-err* nil)
   (defun *error* (msg)
     (setq *cp-in-err* T)
@@ -8977,6 +9122,8 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 
 
   (cond
+    ( (not (member kind '("CPDG" "K98")))
+      (princ "\nThao tác bo không hợp lệ. Không chạy lệnh.") )
     ( (not (cp-undo-ready (getvar "UNDOCTL")))
       (princ "\nCPDG cần UNDO All và không có nhóm UNDO đang mở. CPDG dừng, chưa sửa hình học.") )
     ( T
@@ -8989,7 +9136,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
           (princ "\nChưa có layer nào. CPDG dừng.") )
         ( (progn
             (setq bad nil)
-            (foreach lay (list "566_CPDG_LDXKC" "566_CPDG_TC")
+            (foreach lay outlays
               (setq ltab (tblsearch "LAYER" lay))
               (setq f70 (if ltab (cdr (assoc 70 ltab)) nil))
               (if (and ltab (or (not (numberp f70))
@@ -9053,11 +9200,24 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                                  (cadr gather) cens *CPDG-RAD*))
                   (setq recs (cp-wall-drop inrecs nil))
                   (setq cells (bc-cells recs))
-                  (setq old-out (cp-out-recs inrecs))
+                  ;; K98 also snapshots the CPDG results: an existing CPDG
+                  ;; outline at the shifted seed suppresses this K98 job.
+                  (setq old-out (cp-out-recs inrecs
+                                  (if (equal kind "K98")
+                                    (append outlays (list "566_CPDG_LDXKC" "566_CPDG_TC"))
+                                    outlays)))
                   (cp-stage "đọc U")
-                  (setq jobs (cp-k98-jobs
-                               (cp-role-items nil lays inrecs)
-                               cens *CPDG-RAD* rrows))
+                  (setq jobs (if (equal kind "K98")
+                               (cp-k98-bot-jobs (cp-role-items nil lays inrecs)
+                                                cens *CPDG-RAD* rrows)
+                               (cp-k98-jobs (cp-role-items nil lays inrecs)
+                                            cens *CPDG-RAD* rrows)))
+                  ;; One nearest-circle ownership pass for the pre-run results.
+                  ;; Ambiguous ownership refuses before any boundary.
+                  (if (and (equal kind "K98") jobs)
+                    (progn
+                      (setq obuck (cp-out-buckets old-out cens *CPDG-RAD* rrows))
+                      (if *CP-K98-WHY* (setq jobs nil))))
                 )
               )
               (if (> (length jobs) 2000)
@@ -9089,7 +9249,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                     (setq nmiss 0 nleft 0 nmade 0)
                     ;; ponytail: a missing layer is not a change until creation succeeds.
                     (setq chg nil newlays nil)
-                    (foreach lay (list "566_CPDG_LDXKC" "566_CPDG_TC")
+                    (foreach lay outlays
                       (if (null (tblsearch "LAYER" lay)) (setq newlays (cons lay newlays))))
                     (setq uopen (and (cp-undo-ready (getvar "UNDOCTL"))
                                      (= (getvar "CMDACTIVE") 0)
@@ -9097,8 +9257,10 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                                      (= (getvar "CMDACTIVE") 0)
                                      (= 8 (logand (getvar "UNDOCTL") 8))))
                     (setq bad (or (not uopen)
-                                  (not (and (cp-lay "566_CPDG_LDXKC")
-                                            (cp-lay "566_CPDG_TC")))))
+                                  (not (and (cp-lay (car outlays)
+                                                    (cp-mat-aci (car outlays)))
+                                            (cp-lay (cadr outlays)
+                                                    (cp-mat-aci (cadr outlays)))))))
                     (setq chg (vl-some '(lambda (name) (tblsearch "LAYER" name)) newlays))
                     (setvar "OSMODE" 0)
                     (setvar "CMDECHO" 0)
@@ -9145,7 +9307,9 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                                           (princ (strcat "\nBỏ qua tâm U X=" (rtos (car seed) 2 3)
                                                          " Y=" (rtos (cadr seed) 2 3)
                                                          ", ngoài vùng mặt cắt.")) )
-                                        ( (cp-out-here old-out seed)
+                                        ( (if (equal kind "K98")
+                                            (cp-k98-taken obuck seed job it)
+                                            (cp-out-here old-out seed))
                                           (setq nleft (1+ nleft)) )
                                         ( T
                                           (setq pick seed)
@@ -9254,8 +9418,9 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                             (princ "\nKiểm tra lại bản vẽ trước khi dùng số liệu.")
                           )
                           (progn
-                            (princ (strcat "\nCPDG đã bo " (itoa nmade)
-                                           " đường trên 566_CPDG_LDXKC và 566_CPDG_TC, bỏ qua " (itoa nmiss)
+                            (princ (strcat "\n" kind " đã bo " (itoa nmade)
+                                           " đường trên " (car outlays) " và " (cadr outlays)
+                                           ", bỏ qua " (itoa nmiss)
                                            ", để nguyên " (itoa nleft) "."))
                             (if uopen
                               (princ "\nChưa xác nhận đóng nhóm CPDG; kiểm tra bản sao trước khi tiếp tục.")
@@ -9284,6 +9449,10 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   (setq *CPDG-FROM* nil)
   (princ)
 )
+
+;; One shared lifecycle; each public command names its material explicitly.
+(defun c:CPDG () (cp-bo-run "CPDG"))
+(defun c:BOK98 () (cp-bo-run "K98"))
 
 ;; ---- CPDGX: read-only CSV export of 566_CPDG_LDXKC and 566_CPDG_TC with stations. ----
 

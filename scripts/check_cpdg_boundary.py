@@ -361,7 +361,7 @@ def host(layers=(), fail=None, ctl=53, begin_ok=True, end_ok=True, end_effect=Tr
         assert args == ["_.U"], args
         return True  # Sent only; no emulation of native restoration.
 
-    def create(name):
+    def create(name, _aci=None):
         if name == fail:
             return None
         if name not in state["layers"]:
@@ -506,6 +506,7 @@ def main() -> None:
         "cp-gui-names",
         "cp-undo-ready",
         "cp-undo-close",
+        "cp-mat-aci",
     )
     helpers = {}
     missing = []
@@ -549,7 +550,9 @@ def main() -> None:
                  "_.EXTEND", "_.COPY"):
         assert gone not in dong, "Draw must not rediscover the source: " + gone
 
-    cpdg = body("c:CPDG")
+    cpdg = body("cp-bo-run")
+    assert '(cp-bo-run "CPDG")' in body("c:CPDG"), "CPDG names its own mode"
+    assert '(cp-bo-run "K98")' in body("c:BOK98"), "bo k98 names its own mode"
     assert cpdg.count("(cp-undo-close ") >= 2, "all exits must share the guard"
     assert '"_.U"' not in cpdg and '(command "_.UNDO"' not in cpdg, "no unguarded undo"
     assert "cp-st-cens" not in text, "the radius-filtered scanner is gone"
@@ -568,7 +571,7 @@ def main() -> None:
     assert "(setq marks (cp-reg-marks))" in dongs and "(cp-reg-recs marks)" in dongs
     assert "cp-st-resolve" not in dongs
     assert "cp-st-ev" not in dongs and "(cpg-off)" not in dongs
-    for name in ("c:CPDG", "c:BIENK98", "c:DANHCAP", "lt-gui-run"):
+    for name in ("cp-bo-run", "c:BIENK98", "c:DANHCAP", "lt-gui-run"):
         assert "(cpg-off)" not in body(name), name
         assert "(cpg-tk-off)" not in body(name), name
     reg = body("c:GIUAK98")
@@ -668,7 +671,8 @@ def main() -> None:
     assert truth(invoke("cp-out-here", [snapshot, [0.5, 0.5, 0.0]], env, helpers))
     assert not truth(invoke("cp-out-here", [snapshot, [1.5, 1.5, 0.0]], env, helpers))
     assert not truth(invoke("cp-out-here", [[], [0.5, 0.5, 0.0]], env, helpers))
-    outs = invoke("cp-out-recs", [records], env, helpers)
+    outs = invoke("cp-out-recs", [records, ["566_CPDG_LDXKC", "566_CPDG_TC"]],
+                  env, helpers)
     assert [item[0] for item in outs] == ["out1", "out2"]
     assert truth(invoke("cp-out-here", [outs, [0.5, 0.5, 0.0]], env, helpers))
 
@@ -729,6 +733,8 @@ def main() -> None:
     ]
     for existing, fail, ctl, begin_ok, writes in cases:
         state, env = host(existing, fail, ctl, begin_ok)
+        # The shared worker computes its material layer pair before this block.
+        env["outlays"] = list(targets)
         for form in startup:
             evaluate(form, env, helpers)
         changed = writes > 0

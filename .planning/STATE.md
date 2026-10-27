@@ -6,11 +6,11 @@ current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
-stopped_at: context exhaustion at 77% (2026-10-26)
-last_updated: "2026-10-26T18:37:23.964Z"
+stopped_at: context exhaustion at 75% (2026-10-27)
+last_updated: "2026-10-27T04:34:21.286Z"
 last_activity: 2026-10-27
-last_activity_desc: H566 select highest vertices at left/right X boundaries without a four-corner gate; preserve 179-180 degree reduction, raw logs and calibration. Actual-Lisp endpoint/invalid-ring regressions and 792-host KL suite PASS; uncommitted, no native AutoCAD UAT.
-state_head: 88f3721747a80ccb21bd0eebf07a8ca5204169b8
+last_activity_desc: Bo K98 from registered U floor midpoint +0.01, local CPDG exclusion, separate LDXKC/TC layers, blue CPDG and purple K98; uncommitted, native AutoCAD UAT not run.
+state_head: 182cad03cd7d8c8f1fddbf0b048293b31556f706
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,8 +35,8 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-27 - Completed quick task 261027-0a6: H566 select highest vertices at left/right X boundaries without a four-corner gate; preserve 179-180 degree reduction, raw logs and calibration. Actual-Lisp endpoint/invalid-ring regressions and 792-host KL suite PASS; uncommitted, no native AutoCAD UAT.
-Last Activity Description: H566 select highest vertices at left/right X boundaries without a four-corner gate; preserve 179-180 degree reduction, raw logs and calibration. Actual-Lisp endpoint/invalid-ring regressions and 792-host KL suite PASS; uncommitted, no native AutoCAD UAT.
+Last activity: 2026-10-27 - Completed quick task 261027-cu6: Bo K98 from registered U floor midpoint +0.01, local CPDG exclusion, separate LDXKC/TC layers, blue CPDG and purple K98; uncommitted, native AutoCAD UAT not run.
+Last Activity Description: Bo K98 from registered U floor midpoint +0.01, local CPDG exclusion, separate LDXKC/TC layers, blue CPDG and purple K98; uncommitted, native AutoCAD UAT not run.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -569,6 +569,8 @@ None yet.
 | 87 | H566 log every raw vertex angle and XY before simplification; offline checks; uncommitted, no AutoCAD | 2026-10-26 | — | — |
 | 88 | H566 treat 179-180 degree intermediate vertices as straight; preserve 4-corner upper-pair selection; actual logged 5/6-vertex regressions and 656-host checks PASS; uncommitted, no AutoCAD | 2026-10-26 | — | — |
 | 261027-0a6 | H566 select highest vertices at left/right X boundaries without a four-corner gate; preserve 179-180 degree reduction, raw logs and calibration. Actual-Lisp endpoint/invalid-ring regressions and 792-host KL suite PASS; uncommitted, no native AutoCAD UAT. | 2026-10-27 | — | [261027-0a6](./quick/261027-0a6-h566-select-upper-left-right-vertices-of/) |
+| 261027-cu6 | Bo K98 from registered U floor midpoint +0.01, local CPDG exclusion, separate LDXKC/TC layers, blue CPDG and purple K98; uncommitted, native AutoCAD UAT not run | 2026-10-27 | — | [261027-cu6-autolisp-bo-k98-from-registered-u-profil](./quick/261027-cu6-autolisp-bo-k98-from-registered-u-profil/) |
+| 91 | CPDG doi xanh da troi/cyan ACI 4 thay ACI 5; K98 giu tim ACI 6; color regression PASS; uncommitted, no AutoCAD | 2026-10-27 | — | — |
 
 ## Deferred Items
 
@@ -583,6 +585,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-10-26T16:17:48.760Z
-Stopped at: context exhaustion at 77% (2026-10-26)
+Last session: 2026-10-27T04:12:52.379Z
+Stopped at: context exhaustion at 75% (2026-10-27)
 Resume file: None
