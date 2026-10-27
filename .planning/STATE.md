@@ -6,11 +6,11 @@ current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
-stopped_at: context exhaustion at 75% (2026-10-27)
-last_updated: "2026-10-27T04:34:21.286Z"
+stopped_at: context exhaustion at 98% (2026-10-27)
+last_updated: "2026-10-27T09:15:40.935Z"
 last_activity: 2026-10-27
-last_activity_desc: Bo K98 from registered U floor midpoint +0.01, local CPDG exclusion, separate LDXKC/TC layers, blue CPDG and purple K98; uncommitted, native AutoCAD UAT not run.
-state_head: 182cad03cd7d8c8f1fddbf0b048293b31556f706
+last_activity_desc: Bo K98 dịch lên cố định 0.1 thay 0.01; DAP giữ dịch xuống 0.1. Kiểm thử offline K98, màu và DAP PASS; diff --check sạch; native AutoCAD chưa chạy, chưa commit/push.
+state_head: f07b1bc0a2e5b1073e971b8c5c21f448c80739b3
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,8 +35,8 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-27 - Completed quick task 261027-cu6: Bo K98 from registered U floor midpoint +0.01, local CPDG exclusion, separate LDXKC/TC layers, blue CPDG and purple K98; uncommitted, native AutoCAD UAT not run.
-Last Activity Description: Bo K98 from registered U floor midpoint +0.01, local CPDG exclusion, separate LDXKC/TC layers, blue CPDG and purple K98; uncommitted, native AutoCAD UAT not run.
+Last activity: 2026-10-27 - Debug dap-boundary-point-on-object (offline fix, awaiting human verification): DAP cố định dịch xuống 0.01 không hỏi, bỏ zoom siết sát bị báo lỗi native, dùng đủ biên cục bộ thay tập ray và fit theo toàn nhóm; hai checker offline PASS, native AutoCAD còn chờ xác nhận trên bản sao; chưa commit/push.
+Last Activity Description: DAP cố định dịch xuống 0.01 không hỏi, bỏ zoom siết sát bị báo lỗi native, dùng đủ biên cục bộ thay tập ray và fit theo toàn nhóm; hai checker offline PASS, native AutoCAD còn chờ xác nhận trên bản sao; chưa commit/push.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -571,6 +571,12 @@ None yet.
 | 261027-0a6 | H566 select highest vertices at left/right X boundaries without a four-corner gate; preserve 179-180 degree reduction, raw logs and calibration. Actual-Lisp endpoint/invalid-ring regressions and 792-host KL suite PASS; uncommitted, no native AutoCAD UAT. | 2026-10-27 | — | [261027-0a6](./quick/261027-0a6-h566-select-upper-left-right-vertices-of/) |
 | 261027-cu6 | Bo K98 from registered U floor midpoint +0.01, local CPDG exclusion, separate LDXKC/TC layers, blue CPDG and purple K98; uncommitted, native AutoCAD UAT not run | 2026-10-27 | — | [261027-cu6-autolisp-bo-k98-from-registered-u-profil](./quick/261027-cu6-autolisp-bo-k98-from-registered-u-profil/) |
 | 91 | CPDG doi xanh da troi/cyan ACI 4 thay ACI 5; K98 giu tim ACI 6; color regression PASS; uncommitted, no AutoCAD | 2026-10-27 | — | — |
+| 261027-gej | H566 bo lớp đắp từ Taluy, midpoint theo X dịch xuống d (mặc định 0.01), đường mới xanh ACI 3 trên 566_LOPDAP; hai checker offline PASS, chưa kiểm tra native AutoCAD, chưa commit/push. | 2026-10-27 | uncommitted | [261027-gej-add-green-fill-layer-boundary-button-usi](./quick/261027-gej-add-green-fill-layer-boundary-button-usi/) |
+| 261027-hjp | Taluy multiple input: bật cờ DCL, thêm layer không ghi đè danh sách cũ; kiểm thử hai layer qua binding, persistence và Bo lớp đắp PASS; native UI chưa chạy, chưa commit/push. | 2026-10-27 | uncommitted | [261027-hjp-make-taluy-a-multiple-layer-input-in-h56](./quick/261027-hjp-make-taluy-a-multiple-layer-input-in-h56/) |
+| 94 | Debug DAP 2 điểm/1 đường: đo khoảng hở và siết view trước BO, giữ nguyên seed và tập biên; hai checker offline PASS, nguyên nhân native/dung sai còn chờ kiểm tra trên bản sao; chưa commit/push. | 2026-10-27 | uncommitted | [dap-boundary-point-on-object](./debug/dap-boundary-point-on-object.md) |
+| 95 | DAP mặc định -0.01 không hỏi; bỏ zoom siết sát, dùng đủ biên cục bộ thay tập ray và fit theo toàn nhóm để không cắt góc. Hai checker offline PASS; native AutoCAD còn chờ xác nhận; chưa commit/push. | 2026-10-27 | uncommitted | [dap-boundary-point-on-object](./debug/dap-boundary-point-on-object.md) |
+| 96 | DAP thử dịch điểm bo xuống cố định 0.1, không hỏi nhập; giữ K98 +0.01, Taluy multiple và ACI 3. check_kl_export PASS; check_cpdg_boundary FAIL tại assertion run label local, không liên quan offset; diff --check sạch. Native AutoCAD chưa chạy; chưa commit/push. | 2026-10-27 | uncommitted | — |
+| 97 | Bo K98 dịch lên cố định 0.1 thay 0.01; Bo lớp đắp giữ -0.1. Ba kiểm thử offline K98, màu và DAP PASS; diff --check sạch; chưa chạy AutoCAD, chưa commit/push. | 2026-10-27 | uncommitted | — |
 
 ## Deferred Items
 
@@ -585,6 +591,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-10-27T04:12:52.379Z
-Stopped at: context exhaustion at 75% (2026-10-27)
+Last session: 2026-10-27T08:57:34.935Z
+Stopped at: context exhaustion at 98% (2026-10-27)
 Resume file: None

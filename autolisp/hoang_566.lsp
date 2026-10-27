@@ -135,6 +135,7 @@
   (cond
     ( (member layer '("566_CPDG_LDXKC" "566_CPDG_TC")) 4 )
     ( (member layer '("566_K98_LDXKC" "566_K98_TC")) 6 )
+    ( (member layer '("566_LOPDAP")) 3 )
     ( T 7 )))
 
 ;; h566-retag is the one output setter. A material result keeps its own ACI
@@ -4106,7 +4107,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 (defun tb-noi-lab () "Nối nét thấp")
 
 (defun gui-common-keys ()
-  (list "Đường tự nhiên" (tb-noi-lab) "K98" "Dóng TK" "Lý trình" "Text TK")
+  (list "Đường tự nhiên" (tb-noi-lab) "K98" "Taluy" "Dóng TK" "Lý trình" "Text TK")
 )
 
 ;; Text TK is the independently picked label beside the centreline guide. It is
@@ -4116,7 +4117,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 )
 
 (defun gui-multi-keys ()
-  (list (tb-noi-lab) "K98")
+  (list (tb-noi-lab) "K98" "Taluy")
 )
 
 ;; gui-seed folds the two old row names onto the canonical keys and drops unsafe
@@ -4267,7 +4268,10 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
         (progn
           (setq ed (h566-read (car sel) '(8)))
           (setq lay (if ed (cdr (assoc 8 ed)) nil))
-          (if lay (gui-lay-put lab lay))
+          (if lay
+            (if (member lab (gui-multi-keys))
+              (gui-lay-add lab lay)
+              (gui-lay-put lab lay)))
           (gui-row-put lab (car sel))
           T
         )
@@ -4440,9 +4444,11 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   (gui-tabs)
   (action_tile "f_noinet" "(gui-request \"pld\" \"Nối nét thấp\" \"layers\")")
   (action_tile "f_k98" "(gui-request \"pld\" \"K98\" \"layers\")")
+  (action_tile "f_taluy" "(gui-request \"pld\" \"Taluy\" \"layers\")")
   (action_tile "op_bienk98" "(gui-request \"pld\" \"bienk98\" \"op\")")
   (action_tile "op_danhcap" "(gui-request \"pld\" \"danhcap\" \"op\")")
   (action_tile "op_bok98" "(gui-request \"pld\" \"bok98\" \"op\")")
+  (action_tile "op_bolopdap" "(gui-request \"pld\" \"bolopdap\" \"op\")")
   (action_tile "op_cpdg" "(gui-request \"pld\" \"cpdg\" \"op\")")
   (action_tile "op_dongtk" "(gui-request \"pld\" \"dongtk\" \"op\")")
 )
@@ -4469,6 +4475,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 (defun gui-fill ()
   (gui-lay-count-fill "f_noinet" (tb-noi-lab))
   (gui-lay-count-fill "f_k98" "K98")
+  (gui-lay-count-fill "f_taluy" "Taluy")
 )
 
 (defun station-gui-fill ()
@@ -4588,7 +4595,8 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 ;; window prompts are guarded; the native command owns its own *error* cleanup,
 ;; so a native failure propagates instead of being claimed as success here.
 (defun gui-op (key / p1 p2 zone *GUI-ZONE*)
-  (if (not (member key (list "giuak98" "bienk98" "danhcap" "cpdg" "dongtk" "bok98")))
+  (if (not (member key (list "giuak98" "bienk98" "danhcap" "cpdg" "dongtk"
+                             "bok98" "bolopdap")))
     (princ "\nThao tác không hợp lệ. Không chạy lệnh.")
     (progn
       (setq p1 (vl-catch-all-apply 'getpoint
@@ -4617,6 +4625,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                     ( (= key "danhcap") (c:DANHCAP) )
                     ( (= key "dongtk") (c:H566DONGTK) )
                     ( (= key "bok98") (c:BOK98) )
+                    ( (= key "bolopdap") (c:BOLOPDAP) )
                     ( T (c:CPDG) )
                   )
                   (setq *GUI-ZONE* nil)
@@ -7384,8 +7393,9 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   )
 )
 
-;; ponytail: zoom the picked walls, not a disk of the nearest hit. Corners sit past that disk.
-(defun cp-zoom-pt (pt far cell grp / b px py r)
+;; cp-zoom-pt fits every picked wall's extent, plus the seed, so each traced
+;; corner stays visible. It never tightens the view beyond that fit.
+(defun cp-zoom-pt (pt far cell grp / b px py r ok)
   (setq b (cp-item-box grp))
   (if (and pt (cp-xy pt))
     (progn
@@ -7395,7 +7405,10 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
     )
   )
   (if b
-    (cp-zoom-box (cp-clip b (cp-flat (bc-grow cell 1.0))))
+    (progn
+      (setq ok (cp-zoom-box (cp-clip b (cp-flat (bc-grow cell 1.0)))))
+      ok
+    )
   )
 )
 
@@ -8650,10 +8663,11 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   (if (equal role "566_CPDG_LDXKC") "566_K98_LDXKC" "566_K98_TC")
 )
 
-;; cp-k98-bot raises the actual floor at its horizontal midpoint by 0.01.
-;; A connected floor may be sloped or have intermediate vertices. Separate or
-;; overlapping floors refuse; vertex direction never selects a different seed.
-(defun cp-k98-bot (it / fl i sa a b x0 x1 prev bad xm yy)
+;; cp-k98-bot moves the actual floor at its horizontal midpoint by the signed
+;; offset off: K98 raises it (+0.1), the fill layer lowers it (-d). A connected
+;; floor may be sloped or have intermediate vertices. Separate or overlapping
+;; floors refuse; vertex direction never selects a different seed.
+(defun cp-k98-bot (it off / fl i sa a b x0 x1 prev bad xm yy)
   (setq i 0)
   (foreach sa (kb-floors (if it (tb-segs (car it))))
     (setq fl (cons (list (min (car (car sa)) (car (cadr sa))) i sa) fl)
@@ -8681,7 +8695,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
           (setq yy (+ (cadr a) (* (/ (- xm (car a)) (- (car b) (car a)))
                                   (- (cadr b) (cadr a))))))
       )
-      (if (numberp yy) (list xm (+ yy 0.01) 0.0))
+      (if (numberp yy) (list xm (+ yy (if (numberp off) off 0.1)) 0.0))
     )
   )
 )
@@ -8700,13 +8714,51 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
           (if (null pairs)
             (if (null *CP-K98-WHY*) (setq *CP-K98-WHY* "khong-phan-loai"))
             (foreach pair pairs
-              (if (setq seed (cp-k98-bot (cdr pair)))
+              (if (setq seed (cp-k98-bot (cdr pair) 0.1))
                 (setq jobs (cons (list (cp-k98-map-lay (car pair)) seed
                                        (cdr pair) (car b) (car pair)) jobs))
                 (setq *CP-K98-WHY* "thieu-day-k98")
               )
             )
           )
+        )
+      )
+    )
+  )
+  (if *CP-K98-WHY* nil (reverse jobs))
+)
+
+;; cp-dap-items keeps one scanned curve on a listed Taluy layer when tb-segs can
+;; read it. There is no U or role gate: the fill layer is any open straight
+;; source on the list, not one of the two K98 role objects.
+(defun cp-dap-items (lays recs / out it ed lay)
+  (setq out nil)
+  (foreach it recs
+    (setq ed (if it (h566-read (car it) '(0 8)) nil))
+    (setq lay (if ed (cdr (assoc 8 ed)) nil))
+    (if (and ed lay (bc-lay-has lay lays)
+             (member (cdr (assoc 0 ed)) (list "LINE" "LWPOLYLINE" "POLYLINE"))
+             (not (tb-closed-p (car it)))
+             (cp-source-visible-p (car it))
+             (tb-segs (car it)))
+      (setq out (cons it out))
+    )
+  )
+  (reverse out)
+)
+
+;; cp-dap-jobs is the fill-layer drawing half. Each Taluy source becomes one
+;; 566_LOPDAP job at its actual floor midpoint moved by off. Only the shared
+;; station-circle ownership rule applies; an ambiguous owner or an unreadable
+;; floor refuses the whole request instead of guessing a point.
+(defun cp-dap-jobs (items cens rad rows off / jobs b seed it)
+  (setq jobs nil *CP-K98-WHY* nil)
+  (foreach b (cp-k98-buckets items cens rad rows)
+    (if (null *CP-K98-WHY*)
+      (foreach it (cddr b)
+        (if (setq seed (cp-k98-bot it off))
+          (setq jobs (cons (list "566_LOPDAP" seed it (car b)) jobs))
+          (setq *CP-K98-WHY* "thieu-day-dap")
         )
       )
     )
@@ -8781,6 +8833,28 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   )
 )
 
+;; cp-dap-pt is the complete local wall set that DAP hands native BOUNDARY:
+;; the covering cell plus every allowed wall that meets its grown box. The
+;; 24-ray pocket keeps only the nearest hit of each ray, so a short cap or a
+;; wall through the seed can miss every sampled ray and the face never closes.
+;; far covers the set from the seed so the fit keeps every traced corner.
+(defun cp-dap-pt (cell pt recs / ub out it r)
+  (if (and cell pt (cp-xy pt))
+    (progn
+      (setq ub (bc-grow (bc-union cell) 1.0) out cell)
+      (foreach it recs
+        (if (and it (bc-meet it ub) (not (cp-in-grp (car it) out)))
+          (setq out (cons it out))
+        )
+      )
+      (setq ub (bc-union out))
+      (setq r (max 0.5 (distance (cp-xy pt) (car ub))
+                       (distance (cp-xy pt) (cadr ub))))
+      (list out r)
+    )
+  )
+)
+
 (defun cp-grp-at (items pt / pkt)
   (setq pkt (cp-pocket items pt))
   (if pkt (car pkt) nil)
@@ -8850,7 +8924,8 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
              (member (cdr (assoc 0 ed)) (list "LINE" "ARC" "SPLINE" "LWPOLYLINE" "POLYLINE"))
              (not (bc-lay-has lay (list tlay "566_CPDG" "566_CPDG_LDXKC"
                                         "566_CPDG_TC" "566_CPDG_OFF"
-                                        "566_K98_LDXKC" "566_K98_TC"))))
+                                        "566_K98_LDXKC" "566_K98_TC"
+                                        "566_LOPDAP"))))
       (setq out (cons it out))
     )
   )
@@ -8916,6 +8991,13 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 (defun cp-k98-taken (rows seed job it)
   (or (cp-out-at rows seed (nth 4 job) (nth 3 job) it 1e-6)
       (cp-out-at rows seed (car job) (nth 3 job) it 1e-6))
+)
+
+;; cp-dap-taken is T when this fill-layer seed already lies in an earlier
+;; 566_LOPDAP outline of the same station and drawing space. The one result
+;; layer is its own role.
+(defun cp-dap-taken (rows seed job it)
+  (cp-out-at rows seed (car job) (nth 3 job) it 1e-6)
 )
 
 ;; cp-out-here is T when this U center already sits in a CPDG outline.
@@ -9057,9 +9139,11 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   (list owned sent)
 )
 
-;; cp-bo-run is the one native-boundary lifecycle for both material buttons.
+;; cp-bo-run is the one native-boundary lifecycle for all material buttons.
 ;; kind is explicit: "CPDG" keeps the centre seeds and CPDG result layers;
-;; "K98" uses the actual floor midpoint and the two K98 result layers.
+;; "K98" uses the actual floor midpoint and the two K98 result layers; "DAP"
+;; uses the Taluy list, the same floor midpoint lowered by a fixed 0.1 and one
+;; green 566_LOPDAP layer. DAP never prompts for that offset.
 (defun cp-bo-run (kind / olderr osmd cmdch uopen hang cap
                   outlay outlays lays txtlay cens rrows notim cwin
                   p1 p2 box i lay
@@ -9071,9 +9155,10 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 
   (setq olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") clay (getvar "CLAYER"))
-  (setq outlays (if (equal kind "K98")
-                  (list "566_K98_LDXKC" "566_K98_TC")
-                  (list "566_CPDG_LDXKC" "566_CPDG_TC")))
+  (setq outlays (cond
+                  ( (equal kind "K98") (list "566_K98_LDXKC" "566_K98_TC") )
+                  ( (equal kind "DAP") (list "566_LOPDAP") )
+                  ( T (list "566_CPDG_LDXKC" "566_CPDG_TC"))))
   (setq uopen nil hang nil cap nil vget nil vtry nil vneed nil *cp-in-err* nil)
   (defun *error* (msg)
     (setq *cp-in-err* T)
@@ -9122,14 +9207,19 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 
 
   (cond
-    ( (not (member kind '("CPDG" "K98")))
+    ( (not (member kind '("CPDG" "K98" "DAP")))
       (princ "\nThao tác bo không hợp lệ. Không chạy lệnh.") )
     ( (not (cp-undo-ready (getvar "UNDOCTL")))
       (princ "\nCPDG cần UNDO All và không có nhóm UNDO đang mở. CPDG dừng, chưa sửa hình học.") )
     ( T
       (if *GUI-FROM*
-        (setq lays (kb-k98-lays))
-        (setq lays (tb-pick-lays "\nChọn layer K98 (Enter để xong): "))
+        (setq lays (if (equal kind "DAP")
+                     (tb-lay-list (gui-lay-get "Taluy"))
+                     (kb-k98-lays)))
+        (setq lays (tb-pick-lays
+                     (if (equal kind "DAP")
+                       "\nChọn layer Taluy (Enter để xong): "
+                       "\nChọn layer K98 (Enter để xong): ")))
       )
       (cond
         ( (null lays)
@@ -9207,14 +9297,19 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                                     (append outlays (list "566_CPDG_LDXKC" "566_CPDG_TC"))
                                     outlays)))
                   (cp-stage "đọc U")
-                  (setq jobs (if (equal kind "K98")
-                               (cp-k98-bot-jobs (cp-role-items nil lays inrecs)
-                                                cens *CPDG-RAD* rrows)
-                               (cp-k98-jobs (cp-role-items nil lays inrecs)
-                                            cens *CPDG-RAD* rrows)))
+                  (setq jobs (cond
+                               ( (equal kind "K98")
+                                 (cp-k98-bot-jobs (cp-role-items nil lays inrecs)
+                                                  cens *CPDG-RAD* rrows) )
+                               ( (equal kind "DAP")
+                                 (cp-dap-jobs (cp-dap-items lays inrecs)
+                                              cens *CPDG-RAD* rrows -0.1) )
+                               ( T
+                                 (cp-k98-jobs (cp-role-items nil lays inrecs)
+                                              cens *CPDG-RAD* rrows))))
                   ;; One nearest-circle ownership pass for the pre-run results.
                   ;; Ambiguous ownership refuses before any boundary.
-                  (if (and (equal kind "K98") jobs)
+                  (if (and (member kind '("K98" "DAP")) jobs)
                     (progn
                       (setq obuck (cp-out-buckets old-out cens *CPDG-RAD* rrows))
                       (if *CP-K98-WHY* (setq jobs nil))))
@@ -9241,9 +9336,14 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                   (princ "\nKhông thấy nét mặt cắt trong cửa sổ. CPDG dừng.") )
                 ( (null jobs)
                   (if *CP-K98-WHY*
-                    (princ (strcat "\nKhông phân loại được object U: " *CP-K98-WHY*
-                                   ". CPDG dừng, chưa sửa hình học."))
-                    (princ "\nKhông thấy object U trong cửa sổ. CPDG dừng.")) )
+                    (princ (strcat "\nKhông "
+                                   (if (equal kind "DAP")
+                                     "đọc được đáy Taluy: "
+                                     "phân loại được object U: ")
+                                   *CP-K98-WHY* ". CPDG dừng, chưa sửa hình học."))
+                    (princ (if (equal kind "DAP")
+                             "\nKhông thấy nguồn Taluy trong cửa sổ. CPDG dừng."
+                             "\nKhông thấy object U trong cửa sổ. CPDG dừng."))) )
                 ( T
                   (progn
                     (setq nmiss 0 nleft 0 nmade 0)
@@ -9257,10 +9357,9 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                                      (= (getvar "CMDACTIVE") 0)
                                      (= 8 (logand (getvar "UNDOCTL") 8))))
                     (setq bad (or (not uopen)
-                                  (not (and (cp-lay (car outlays)
-                                                    (cp-mat-aci (car outlays)))
-                                            (cp-lay (cadr outlays)
-                                                    (cp-mat-aci (cadr outlays)))))))
+                                  (vl-some '(lambda (lay)
+                                              (not (cp-lay lay (cp-mat-aci lay))))
+                                           outlays)))
                     (setq chg (vl-some '(lambda (name) (tblsearch "LAYER" name)) newlays))
                     (setvar "OSMODE" 0)
                     (setvar "CMDECHO" 0)
@@ -9307,14 +9406,19 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                                           (princ (strcat "\nBỏ qua tâm U X=" (rtos (car seed) 2 3)
                                                          " Y=" (rtos (cadr seed) 2 3)
                                                          ", ngoài vùng mặt cắt.")) )
-                                        ( (if (equal kind "K98")
-                                            (cp-k98-taken obuck seed job it)
-                                            (cp-out-here old-out seed))
+                                        ( (cond
+                                            ( (equal kind "K98")
+                                              (cp-k98-taken obuck seed job it) )
+                                            ( (equal kind "DAP")
+                                              (cp-dap-taken obuck seed job it) )
+                                            ( T (cp-out-here old-out seed)) )
                                           (setq nleft (1+ nleft)) )
                                         ( T
                                           (setq pick seed)
                                           (cp-stage "tìm bao")
-                                          (setq pkt (cp-pocket cell pick))
+                                          (setq pkt (if (equal kind "DAP")
+                                                      (cp-dap-pt cell pick recs)
+                                                      (cp-pocket cell pick)))
                                           (setq grp (if pkt (car pkt) nil))
                                           (setq far (if pkt (cadr pkt) nil))
                                           (if (null grp)
@@ -9331,7 +9435,12 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                                               (cp-stage "zoom")
                                               ;; A snapshot can restore even a partial zoom + Esc.
                                               (setq vneed (if vget T nil))
-                                              (setq zoomed (cp-zoom-pt pick far cbox grp))
+                                              (setq zoomed
+                                                (cp-zoom-pt pick far
+                                                  ;; DAP may add walls outside the covering cell;
+                                                  ;; fit the chosen group itself so no corner is clipped.
+                                                  (if (equal kind "DAP") (bc-union grp) cbox)
+                                                  grp))
                                               (if (and (null vget) zoomed) (setq vneed T))
                                               (setq oldgap (vl-catch-all-apply 'getvar (list "HPGAPTOL")))
                                               (cp-stage "bo")
@@ -9419,7 +9528,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                           )
                           (progn
                             (princ (strcat "\n" kind " đã bo " (itoa nmade)
-                                           " đường trên " (car outlays) " và " (cadr outlays)
+                                           " đường trên " (cp-gui-join outlays)
                                            ", bỏ qua " (itoa nmiss)
                                            ", để nguyên " (itoa nleft) "."))
                             (if uopen
@@ -9453,6 +9562,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 ;; One shared lifecycle; each public command names its material explicitly.
 (defun c:CPDG () (cp-bo-run "CPDG"))
 (defun c:BOK98 () (cp-bo-run "K98"))
+(defun c:BOLOPDAP () (cp-bo-run "DAP"))
 
 ;; ---- CPDGX: read-only CSV export of 566_CPDG_LDXKC and 566_CPDG_TC with stations. ----
 

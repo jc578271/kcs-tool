@@ -291,6 +291,8 @@ def environment():
     return {
         "nil": None,
         "t": True,
+        # Unset AutoLISP globals read as nil: the log tag falls back to CPDG.
+        "*cp-log-tag*": None,
         "=": lambda a, b: a == b,
         "/=": lambda a, b: a != b,
         ">=": lambda a, b: a >= b,
@@ -555,7 +557,30 @@ def main() -> None:
     assert '(cp-bo-run "K98")' in body("c:BOK98"), "bo k98 names its own mode"
     assert cpdg.count("(cp-undo-close ") >= 2, "all exits must share the guard"
     assert '"_.U"' not in cpdg and '(command "_.UNDO"' not in cpdg, "no unguarded undo"
+    # DAP uses a fixed 0.1 offset, never a prompt. The unverified view
+    # tightening is gone: the fit keeps every local wall extent.
+    assert "cp-dap-off" not in text and "cp-gap-pt" not in text, "prompt/guard removed"
+    assert "(cp-dap-pt cell pick recs)" in cpdg, "DAP hands native the complete cell"
+    assert "cens *CPDG-RAD* rrows -0.1)" in cpdg, "DAP lowers the floor midpoint by a fixed 0.1"
+    zoom_pt = body("cp-zoom-pt")
+    assert "VIEWSIZE" not in zoom_pt and "SCREENSIZE" not in zoom_pt
+    assert "cp-union-flat b" in zoom_pt and "cp-item-box grp" in zoom_pt
     assert "cp-st-cens" not in text, "the radius-filtered scanner is gone"
+    # The run label is a dynamic local: every exit restores it without a sticky
+    # global, and DAP worker lines name the run instead of saying CPDG.
+    assert "*cp-log-tag*" in read_form(cpdg)[2], "the run label must be a local"
+    assert "oldtag" not in cpdg, "no sticky global save/restore"
+    assert '(strcat "\\n" (cp-tag) ' in cpdg, "worker prefixes name the run"
+    assert '"\\nCPDG' not in cpdg, "a DAP run must never report CPDG"
+    # Coverage is a DCS measurement: the raw view values form the rectangle and
+    # every WCS seed/wall corner is transformed 0 -> 2 before comparing.
+    assert "cp-nearest-wall" not in text, "a bbox gap is not a wall distance"
+    assert "VIEWSIZE" in body("cp-view-rect") and "SCREENSIZE" in body("cp-view-rect")
+    assert "0 2)" in body("cp-dcs-pt"), "coverage transforms WCS to DCS"
+    assert "cp-dcs-pt" in body("cp-cover-all") and '"unavailable"' in body("cp-cover-all")
+    assert "cp-dap-say" in cpdg and 'cover "clipped"' in cpdg, (
+        "a measured clip must skip native BOUNDARY")
+    assert '"unavailable"' in body("cp-dap-say"), "an unreadable view is reported"
     # One resolver, two consumers: Đăng ký scans the source layer and writes
     # H566REG markers; Vẽ hình and Tính KL read only those markers.
     for name in ("cp-st-resolve", "cp-st-dongs", "cp-reg-recs",

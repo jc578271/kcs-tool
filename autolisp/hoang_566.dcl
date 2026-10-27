@@ -191,6 +191,23 @@ kcs_gui : dialog {
     }
   }
   : row {
+    : text {
+      label = "Taluy";
+      width = 16;
+    }
+    : list_box {
+      key = "f_taluy";
+      width = 8;
+      height = 2;
+      fixed_width = true;
+      fixed_height = true;
+      multiple_select = true;
+    }
+    : text {
+      label = "layer";
+    }
+  }
+  : row {
     : button {
       key = "op_bienk98";
       label = "mở rộng đáy k98";
@@ -204,6 +221,10 @@ kcs_gui : dialog {
     : button {
       key = "op_bok98";
       label = "bo k98";
+    }
+    : button {
+      key = "op_bolopdap";
+      label = "bo lớp đắp";
     }
     : button {
       key = "op_cpdg";

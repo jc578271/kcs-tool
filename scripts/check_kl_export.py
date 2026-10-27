@@ -133,10 +133,11 @@ bc-widths bc-median bc-seed-span bc-axis-span bc-pack bc-has-wide bc-bands bc-pr
 tb-v- tb-dot tb-cross tb-len tb-at kb-src-segs kb-bottom kb-floors kb-inpt kb-k98-lays kb-out-sides
 cp-cen cp-u-pt cp-u-span cp-u-cell cp-near-tim cp-cell-tim cp-cell-rec
 cp-cens-box cp-k98-class cp-k98-buckets cp-k98-jobs cp-k98-bot cp-k98-bot-jobs cp-k98-map-lay cp-wall-drop
+cp-dap-items cp-dap-jobs cp-dap-taken
 cp-k98-handle cp-k98-geom-before cp-k98-gap-before
 cp-k98-in-circles cp-k98-gap cp-k98-has cp-k98-pick cp-k98-ok
 cp-xy cp-flat cp-clip cp-item-box cp-union-flat cp-zoom-box cp-zoom-pt cp-zoom-back
-cp-role-items cp-curve-segs cp-seg-pairs cp-ray-at cp-pocket cp-grp-at
+cp-role-items cp-curve-segs cp-seg-pairs cp-ray-at cp-pocket cp-dap-pt cp-grp-at
 cp-in-grp cp-free-pt cp-u-near cp-out-recs cp-out-buckets cp-out-at cp-k98-taken cp-out-here cp-lay cp-lay-bad cp-bo-seeds cp-bo-set cp-mat-aci cp-inside cp-hit
 cp-cmd cp-esc cp-view-get cp-view-put cp-bo-one
 bc-tail-first bc-count bc-retag cp-stage cp-bo-try cp-undo-close cp-undo-ready h566-perf
@@ -1137,6 +1138,7 @@ def drawing_host(drawing, store=None):
         "cp-k98-ok",
         "cp-k98-jobs",
         "cp-k98-bot-jobs",
+        "cp-dap-jobs",
         "cp-out-buckets",
         "cp-k98-buckets",
         "kb-out-sides",
@@ -3367,6 +3369,23 @@ def bo_site():
     return site
 
 
+def ent_pts(ent):
+    """Real vertices of one stub entity, in drawing order."""
+    if ent["typ"] == "LINE":
+        return [next(pair[1] for pair in ent["pairs"] if pair[0] == 10),
+                next(pair[1] for pair in ent["pairs"] if pair[0] == 11)]
+    return [pair[1] for pair in ent["pairs"] if pair[0] == 10]
+
+
+def pt_seg_gap(pt, a, b):
+    """Exact 2D distance from one point to one segment."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = dx * dx + dy * dy
+    t = 0.0 if length <= 1e-18 else max(
+        0.0, min(1.0, ((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dy) / length))
+    return ((pt[0] - a[0] - t * dx) ** 2 + (pt[1] - a[1] - t * dy) ** 2) ** 0.5
+
+
 def bo_cmd(out, site, stream):
     """Record native commands; answer each accepted boundary with one outline."""
     def command(args):
@@ -3404,7 +3423,8 @@ def bo_host(site):
         "*gui-from*": True,
         "*gui-win*": [[-50.0, -100.0], [50.0, 100.0]],
         "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
-                      ("Text TK", "TEXTK"), ("K98", "K98,H566_vongtron")],
+                      ("Text TK", "TEXTK"), ("K98", "K98,H566_vongtron"),
+                      ("Taluy", "TALUY")],
         "*gui-rows*": [("Lý trình", Ename("stext")), ("Dóng TK", Ename("sdong"))],
         "*gui-zone*": [Ename(name) for name in site.ents],
         "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 100.0,
@@ -3413,8 +3433,39 @@ def bo_host(site):
     out.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0, "CMDECHO": 1,
                      "TRIMEXTENDMODE": 0, "CECOLOR": "BYLAYER", "HPGAPTOL": 0.0})
     helpers.pop("cp-cmd", None)
+
+    def closest(en, pt):
+        # Real stub geometry, not the far-away sentinel: the exact 1e-6 preflight
+        # and the view-size guard must measure the same curves the job picked.
+        pts, best = ent_pts(site.ents[str(en)]), None
+        for a, b in zip(pts, pts[1:]):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            length = dx * dx + dy * dy
+            t = 0.0 if length <= 1e-18 else max(
+                0.0, min(1.0, ((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dy) / length))
+            gap = pt_seg_gap(pt, a, b)
+            if best is None or gap < best[0]:
+                best = (gap, [a[0] + t * dx, a[1] + t * dy, 0.0])
+        return best[1] if best else [1e6, 1e6, 0.0]
+
+    env["vlax-curve-getclosestpointto"] = closest
     stream = []
     env["cp-cmd"] = bo_cmd(out, site, stream)
+    native = env["command"]
+
+    def command(*args):
+        verb = [str(item).upper() for item in args[:2]]
+        screen = out.vars.get("SCREENSIZE") or [1600, 900]
+        if verb[:1] == ["_.ZOOM"] and len(args) >= 4:
+            if verb[1] == "_W":
+                width = abs(args[2][0] - args[3][0])
+                height = abs(args[2][1] - args[3][1])
+                out.vars["VIEWSIZE"] = max(height, width * screen[1] / screen[0])
+            else:
+                out.vars["VIEWSIZE"] = abs(args[3])
+        return native(*args)
+
+    env["command"] = command
     return helpers, env, out, stream
 
 
@@ -3439,7 +3490,7 @@ def bo_layer(site, name):
 
 
 def case_bo_k98():
-    # The seed is the actual floor line raised a fixed hairline. A 30-wide,
+    # The seed is the actual floor line raised a fixed 0.1. A 30-wide,
     # 0.15-thin U must not scale that rise with its diagonal: the old formula
     # would jump 0.30 up and land inside a CPDG region above the K98.
     wide = Drawing()
@@ -3463,34 +3514,35 @@ def case_bo_k98():
     sh, se, _ = drawing_host(stair)
     vh, ve, _ = drawing_host(vee)
     bh, be, _ = drawing_host(wall)
-    seed = ev.invoke("cp-k98-bot", [wide_rec], we, wh)
+    seed = ev.invoke("cp-k98-bot", [wide_rec, 0.1], we, wh)
     assert seed is not None, "a wide U has a readable floor"
-    assert round(seed[0], 6) == 15.0 and round(seed[1] - (-20.0), 9) == 0.01, seed
-    assert round(seed[1], 6) < round(((-20.0 + -19.85) / 2.0), 6), (
+    assert round(seed[0], 6) == 15.0 and round(seed[1] - (-20.0), 9) == 0.1, seed
+    assert round(seed[1], 6) != round(((-20.0 + -19.85) / 2.0), 6), (
         "the seed must sit above the floor, not at the U box centre")
-    assert ev.invoke("cp-k98-bot", [rev_rec], re, rh) == seed, "vertex order is irrelevant"
+    assert ev.invoke("cp-k98-bot", [wide_rec, None], we, wh) == seed, "default rise is 0.1"
+    assert ev.invoke("cp-k98-bot", [rev_rec, 0.1], re, rh) == seed, "vertex order is irrelevant"
     # Connected sloped floors can have unequal segment midpoint heights.
     # Probe both a split straight floor and an asymmetric two-slope floor.
     base_pairs = [pair for pair in wide.ents["wide"]["pairs"] if pair[0] != 10]
     for floor_pts, expected_y in (
         ([[0.0, -19.85], [0.0, -20.0], [10.0, -19.98],
-          [30.0, -19.94], [30.0, -19.85]], -19.96),
+          [30.0, -19.94], [30.0, -19.85]], -19.87),
         ([[0.0, -19.85], [0.0, -19.95], [10.0, -20.0],
-          [30.0, -19.9], [30.0, -19.85]], -19.965),
+          [30.0, -19.9], [30.0, -19.85]], -19.875),
     ):
         wide.ents["wide"]["pairs"] = base_pairs + [(10, point) for point in floor_pts]
-        slope_seed = ev.invoke("cp-k98-bot", [wide_rec], we, wh)
+        slope_seed = ev.invoke("cp-k98-bot", [wide_rec, 0.1], we, wh)
         assert slope_seed is not None and abs(slope_seed[1] - expected_y) < 1e-9, slope_seed
         wide.ents["wide"]["pairs"] = base_pairs + [(10, point) for point in reversed(floor_pts)]
-        assert ev.invoke("cp-k98-bot", [wide_rec], we, wh) == slope_seed
+        assert ev.invoke("cp-k98-bot", [wide_rec, 0.1], we, wh) == slope_seed
     for helper, locals_ in (("kb-bottom", ("sa",)), ("cp-k98-bot", ("sa",))):
         params = ev.read_form(load_source()(helper))[2]
         assert all(name in params[params.index("/") + 1:] for name in locals_), helper
-    assert ev.invoke("cp-k98-bot", [["step", 0.0, -20.0, 30.0, -19.0]], se, sh) is None, (
+    assert ev.invoke("cp-k98-bot", [["step", 0.0, -20.0, 30.0, -19.0], 0.1], se, sh) is None, (
         "a competing floor height refuses")
-    vseed = ev.invoke("cp-k98-bot", [["v", 0.0, -20.0, 30.0, -19.0]], ve, vh)
-    assert vseed is not None and round(vseed[1] - (-20.0), 9) == 0.01, vseed
-    assert ev.invoke("cp-k98-bot", [["wall", 0.0, -20.0, 0.0, -19.0]], be, bh) is None, (
+    vseed = ev.invoke("cp-k98-bot", [["v", 0.0, -20.0, 30.0, -19.0], 0.1], ve, vh)
+    assert vseed is not None and round(vseed[1] - (-20.0), 9) == 0.1, vseed
+    assert ev.invoke("cp-k98-bot", [["wall", 0.0, -20.0, 0.0, -19.0], 0.1], be, bh) is None, (
         "a missing floor refuses instead of falling back to the box centre")
 
     # ---- One K98 run: real seeds, local exclusion, K98 role layers. ----
@@ -3526,8 +3578,8 @@ def case_bo_k98():
     assert len(requests) == 3, (stream, out.notes)
     seeds = sorted(tuple(round(value, 6) for value in request[7])
                    for request in requests)
-    assert seeds == [(-8.0, -19.99, 0.0), (1.5, -19.99, 0.0),
-                     (12.0, -19.99, 0.0)], seeds
+    assert seeds == [(-8.0, -19.9, 0.0), (1.5, -19.9, 0.0),
+                     (12.0, -19.9, 0.0)], seeds
     owners = {-8.0: "lout", 1.5: "rin", 12.0: "rout"}
     for request in requests:
         assert request[1:4] == ["_A", "_B", "_N"], request
@@ -3580,8 +3632,8 @@ def case_bo_k98():
     assert len(urequests) == 4, (ustream, uo.notes)
     useeds = sorted(tuple(round(value, 6) for value in request[7])
                     for request in urequests)
-    assert useeds == [(-8.0, -19.99, 0.0), (-1.5, -19.99, 0.0),
-                      (1.5, -19.99, 0.0), (12.0, -19.99, 0.0)], useeds
+    assert useeds == [(-8.0, -19.9, 0.0), (-1.5, -19.9, 0.0),
+                      (1.5, -19.9, 0.0), (12.0, -19.9, 0.0)], useeds
     assert ue["*gui-from*"] is None and ue["*gui-win*"] is None
     assert ue["*gui-zone*"] is None
 
@@ -3620,7 +3672,7 @@ def case_bo_k98():
                    for name in request[4]), request
     assert bo_frozen(dups, ("lout", "lin", "rin", "rout", "old_tc", "old_concave")) == dbefore
 
-    print("PASS: bo k98 uses the actual U floor raised a fixed 0.01 (never the box"
+    print("PASS: bo k98 uses the actual U floor raised a fixed 0.1 (never the box"
           " centre or a diagonal-scaled jump), refuses missing/competing floors,"
           " reuses the real dialog capture and wrapper, skips only matching"
           " same-space/same-role CPDG or earlier K98 results at the shifted seed,"
@@ -3699,10 +3751,332 @@ def case_bo_k98_colors():
     print("OFFLINE ONLY: bounded Lisp/host stubs; AutoCAD and Excel were not run")
 
 
+# ---- bo lop dap: Taluy floor midpoint shifted down, green 566_LOPDAP. ----
+
+def dap_site(reverse=False, sloped=False):
+    """The shared K98 section plus one open Taluy source on its own layer."""
+    site = bo_site()
+    if sloped:
+        pts = [(0.0, -19.0), (0.0, -20.0), (10.0, -19.98),
+               (30.0, -19.94), (30.0, -19.0)]
+    else:
+        pts = [(0.0, -19.0), (0.0, -20.0), (30.0, -20.0), (30.0, -19.0)]
+    if reverse:
+        pts = list(reversed(pts))
+    xs = [point[0] for point in pts]
+    ys = [point[1] for point in pts]
+    site.add("taluy", "LWPOLYLINE", "TALUY", (min(xs), min(ys), max(xs), max(ys)),
+             closed=False)
+    site.ents["taluy"]["pairs"].extend((10, [x, y]) for x, y in pts)
+    return site
+
+
+def dap_run(site, answers=()):
+    helpers, env, out, stream = bo_host(site)
+    env["kind"] = "DAP"
+    out.reals = list(answers)
+    run_body("cp-bo-run", env, helpers)
+    return helpers, env, out, stream
+
+
+def dap_seed(stream):
+    requests = bo_requests(stream)
+    assert len(requests) == 1, (stream, )
+    return [round(value, 6) for value in requests[0][7]]
+
+
+def case_dap_complete_cell():
+    """The 24-ray pocket can drop a short closing cap; DAP must hand the whole cell.
+
+    Real fixture geometry: a chamfered closed cell. The cap sits between two
+    sampled rays, so cp-pocket keeps 4 of its 5 walls and native BOUNDARY would
+    see an unclosed face. cp-dap-pt keeps all 5, and the fitted view holds every
+    wall extent and the seed. This is fixture geometry, not a native run.
+    """
+    d = Drawing()
+    segs = (
+        ("low", (10.0, -0.5), (13.95, -0.5)),
+        ("cap", (13.95, -0.5), (14.0, -0.45)),
+        ("right", (14.0, -0.45), (14.0, 2.0)),
+        ("floor", (10.0, 0.0), (14.0, 0.0)),
+        ("left", (10.0, -0.5), (10.0, 2.0)),
+    )
+    for name, a, b in segs:
+        d.add(name, "LINE", "SEC", (min(a[0], b[0]), min(a[1], b[1]),
+                                    max(a[0], b[0]), max(a[1], b[1])))
+        d.ents[name]["pairs"].extend([(10, list(a)), (11, list(b))])
+    recs = [[Ename(name), *d.ents[name]["box"]] for name in d.ents]
+    h, e, _ = drawing_host(d)
+    seed = [12.0, -0.1, 0.0]
+    pocket = ev.invoke("cp-pocket", [recs, seed], e, h)
+    assert pocket is not None, "the fixture cell must produce a ray pocket"
+    assert len(pocket[0]) == 4, pocket[0]
+    assert not any(str(item[0]) == "cap" for item in pocket[0]), (
+        "the short cap must be the segment the sampled rays omit", pocket[0])
+    full = ev.invoke("cp-dap-pt", [recs, seed, recs], e, h)
+    assert full is not None and len(full[0]) == 5, full
+    assert any(str(item[0]) == "cap" for item in full[0]), full[0]
+    # End-to-end: the DAP BOUNDARY request must carry that closing cap.
+    site = bo_site()
+    site.add("taluy", "LINE", "TALUY", (10.0, 0.0, 14.0, 0.0))
+    for name, a, b in segs:
+        if name == "floor":
+            continue
+        site.add(name, "LINE", "SEC", (min(a[0], b[0]), min(a[1], b[1]),
+                                       max(a[0], b[0]), max(a[1], b[1])))
+        site.ents[name]["pairs"].extend([(10, list(a)), (11, list(b))])
+    _, _, dout, dstream = dap_run(site)
+    requests = bo_requests(dstream)
+    assert len(requests) == 1, (requests, dout.notes)
+    assert [round(value, 6) for value in requests[0][7]] == [12.0, -0.1, 0.0], requests
+    names = [str(name) for name in requests[0][4]]
+    assert "cap" in names, ("complete local cell required", names, dout.notes)
+    # The fit must contain every wall extent of the complete set and the seed.
+    sent = []
+    e["getvar"] = lambda _name: 0
+    e["setvar"] = lambda *_args: None
+    e["trans"] = lambda point, source, target: point
+    e["command"] = lambda *args: sent.append(list(args)) or True
+    cbox = [[10.0, -0.5], [14.0, 2.0]]
+    assert ev.invoke("cp-zoom-pt", [seed, full[1], cbox, full[0]], e, h)
+    zoom = sent[-1]
+    (wx0, wy0), (wx1, wy1) = zoom[2][:2], zoom[3][:2]
+    for item in full[0]:
+        assert wx0 <= item[1] and wy0 <= item[2], (item, zoom)
+        assert wx1 >= item[3] and wy1 >= item[4], (item, zoom)
+    # Caller contract: DAP adds walls outside the covering cell, so the zoom
+    # must be given the chosen group own box. The original left/right cell
+    # grown by 1 clips a cap reaching x=16.5; the full group box does not.
+    assert '(if (equal kind "DAP") (bc-union grp) cbox)' in load_source()("cp-bo-run"), (
+        "DAP zoom must fit the chosen group, not the covering cell")
+    wide = [["left", 10.0, -0.5, 10.0, 2.0], ["right", 14.0, -0.45, 14.0, 2.0],
+            ["cap", 14.0, -0.45, 16.5, 2.0]]
+    sent.clear()
+    assert ev.invoke("cp-zoom-pt", [seed, full[1],
+                                    ev.invoke("bc-union", [wide], e, h), wide], e, h)
+    assert sent[-1][3][0] >= 16.5, ("the chosen group must stay on screen", sent[-1])
+    sent.clear()
+    assert ev.invoke("cp-zoom-pt", [seed, full[1],
+                                    ev.invoke("bc-union", [wide[:2]], e, h), wide], e, h)
+    assert sent[-1][3][0] < 16.5, ("the covering cell alone would clip the cap", sent[-1])
+    assert wx0 <= seed[0] <= wx1 and wy0 <= seed[1] <= wy1, zoom
+    print("PASS: DAP hands BOUNDARY the complete local cell; the 24-ray subset"
+          " drops a short chamfer cap, and the fit keeps every wall corner")
+
+
+def case_bo_lopdap():
+    assert "cp-dap-off" not in load_source()("cp-bo-run"), "DAP must not prompt for an offset"
+    assert "(cp-dap-pt cell pick recs)" in load_source()("cp-bo-run"), "DAP hands the whole cell"
+    assert "cens *CPDG-RAD* rrows -0.1)" in load_source()("cp-bo-run"), "DAP uses a fixed 0.1 offset"
+    params = ev.read_form(load_source()("cp-dap-jobs"))[2]
+    assert "it" in params[params.index("/") + 1:], "Taluy loop must not overwrite caller state"
+    sources = ("stext", "sdong", "stk", "taluy", "lout", "lin", "rin", "rout")
+    site = dap_site()
+    before = bo_frozen(site, sources)
+    _, _, out, stream = dap_run(site, [None])
+    # A fixed 0.1: the seed is the actual floor midpoint at mid-X interpolated
+    # on the chain, lowered, never the U or box centre. No prompt, no reals.
+    assert dap_seed(stream) == [15.0, -20.1, 0.0], stream
+    assert out.reals == [None], out.reals
+    assert not any(kind == "reals" for kind, _ in out.prompts), out.prompts
+    assert not any("dịch xuống" in str(args) for _kind, args in out.prompts), out.prompts
+    assert any("đã bo 1" in str(note) and "566_LOPDAP" in str(note)
+               for note in out.notes), out.notes
+    created = [str(name) for name in out.created]
+    assert len(created) == 1, created
+    pairs = site.ents[created[0]]["pairs"]
+    assert (8, "566_LOPDAP") in pairs and (62, 3) in pairs, pairs
+    assert not any(pair[0] == 420 for pair in pairs), pairs
+    assert bo_frozen(site, sources) == before, "a source or prior result changed"
+
+    # A queued real cannot move the seed, and vertex order does not change the
+    # interpolated midpoint.
+    custom = dap_site()
+    _, _, cout, cstream = dap_run(custom, [0.025])
+    assert dap_seed(cstream) == [15.0, -20.1, 0.0], cstream
+    assert cout.reals == [0.025] and not cout.prompts, cout.prompts
+    rev = dap_site(reverse=True)
+    _, _, _, rstream = dap_run(rev, [None])
+    assert dap_seed(rstream) == [15.0, -20.1, 0.0], rstream
+    slope = dap_site(sloped=True)
+    _, _, _, sstream = dap_run(slope, [None])
+    assert dap_seed(sstream) == [15.0, -20.07, 0.0], sstream
+    line = bo_site()
+    line.add("taluy", "LINE", "TALUY", (0.0, -20.0, 30.0, -19.0))
+    _, _, _, lstream = dap_run(line, [None])
+    assert dap_seed(lstream) == [15.0, -19.6, 0.0], lstream
+
+    # No Taluy layer, no readable floor and no source in the station circles
+    # are three separate refusals that never widen to a fallback point.
+    missing = bo_site()
+    mh, me, mo, mstream = bo_host(missing)
+    me["*gui-lay*"] = [pair for pair in me["*gui-lay*"] if pair[0] != "Taluy"]
+    me["kind"] = "DAP"
+    run_body("cp-bo-run", me, mh)
+    assert bo_requests(mstream) == [] and not mo.created
+    assert not any(kind == "reals" for kind, _ in mo.prompts), mo.prompts
+
+    flat = bo_site()
+    flat.add("taluy", "LINE", "TALUY", (0.0, -20.0, 0.0, -19.0))
+    _, _, fout, fstream = dap_run(flat, [None])
+    assert bo_requests(fstream) == [] and not fout.created
+    assert any("thieu-day-dap" in str(note) for note in fout.notes), fout.notes
+
+    far = bo_site()
+    far.add("taluy", "LWPOLYLINE", "TALUY", (500.0, -20.0, 530.0, -19.0),
+            closed=False)
+    far.ents["taluy"]["pairs"].extend([
+        (10, [500.0, -19.0]), (10, [500.0, -20.0]),
+        (10, [530.0, -20.0]), (10, [530.0, -19.0])])
+    _, _, xout, xstream = dap_run(far, [None])
+    assert bo_requests(xstream) == [] and not xout.created
+    assert any("Taluy" in str(note) for note in xout.notes), xout.notes
+
+    # An earlier DAP outline suppresses only its own seed; a wrong drawing space
+    # or another layer is not a duplicate.
+    prior = dap_site()
+    k98_out(prior, "old_dap", "566_LOPDAP", k98_rect(13.0, -20.5, 17.0, -19.5))
+    pb = bo_frozen(prior, sources + ("old_dap",))
+    _, _, pout, pstream = dap_run(prior, [None])
+    assert bo_requests(pstream) == [], pstream
+    assert any("không tạo được đường bo nào" in str(note) for note in pout.notes), pout.notes
+    assert bo_frozen(prior, sources + ("old_dap",)) == pb
+
+    other = dap_site()
+    k98_out(other, "old_space", "566_LOPDAP",
+            k98_rect(13.0, -20.5, 17.0, -19.5), space="Layout2")
+    _, _, oout, ostream = dap_run(other, [None])
+    assert dap_seed(ostream) == [15.0, -20.1, 0.0], ostream
+
+    # A frozen or locked result layer refuses before any command.
+    locked = dap_site()
+    lh, le, lo, lstream = bo_host(locked)
+    le["kind"] = "DAP"
+    lo.layers.add("566_LOPDAP")
+    locked.lay_state["566_LOPDAP"] = "locked"
+    lo.reals = [None]
+    run_body("cp-bo-run", le, lh)
+    assert bo_requests(lstream) == [] and not lo.created
+    assert any("khóa" in str(note) for note in lo.notes), lo.notes
+
+    # The one setter clears an inherited TrueColor on the new layer.
+    d = Drawing()
+    d.add("green", "LWPOLYLINE", "0", (0.0, 0.0, 1.0, 1.0), closed=True)
+    d.ents["green"]["pairs"].append((420, 0xFFFFFF))
+    gh, ge, _ = drawing_host(d)
+    ev.invoke("h566-retag", [Ename("green"), "566_LOPDAP"], ge, gh)
+    gpairs = d.ents["green"]["pairs"]
+    assert (62, 3) in gpairs and not any(pair[0] == 420 for pair in gpairs), gpairs
+    assert ev.invoke("cp-mat-aci", ["566_LOPDAP"], ge, gh) == 3
+
+    # ---- Two Taluy inputs retained through binding, persistence and DAP. ----
+    # A generic pick on a multi-layer row appends; a single-layer row replaces.
+    pick = Drawing()
+    pick.add("tal1", "LINE", "TAL1", (0.0, -20.0, 30.0, -19.0))
+    pick.add("tal2", "LINE", "TAL2", (0.0, -30.0, 30.0, -29.0))
+    pick.add("ht1", "LINE", "HT1", (0.0, 0.0, 10.0, 0.0))
+    pick.add("ht2", "LINE", "HT2", (0.0, 1.0, 10.0, 1.0))
+    phost, penv, pout = drawing_host(pick)
+    penv.update({"*gui-lay*": [], "*gui-rows*": [], "*gui-tick*": None})
+    for name, want in (("tal1", "TAL1"), ("tal2", "TAL1,TAL2")):
+        pout.picks = [[Ename(name), [5.0, -5.0]]]
+        assert penv["gui-field-bind"]("Taluy") is True
+        assert ev.invoke("gui-lay-get", ["Taluy"], penv, phost) == want
+    # A case-insensitive repeat does not grow the accepted list.
+    pout.picks = [[Ename("tal1"), [5.0, -5.0]]]
+    assert penv["gui-field-bind"]("Taluy") is True
+    assert ev.invoke("gui-lay-get", ["Taluy"], penv, phost) == "TAL1,TAL2"
+    # Cancelling a generic pick keeps the accepted list.
+    pout.picks = [RuntimeError("esc")]
+    assert not penv["gui-field-bind"]("Taluy")
+    assert ev.invoke("gui-lay-get", ["Taluy"], penv, phost) == "TAL1,TAL2"
+    # A single-layer field is still replace-only.
+    for name, want in (("ht1", "HT1"), ("ht2", "HT2")):
+        pout.picks = [[Ename(name), [5.0, 0.0]]]
+        assert penv["gui-field-bind"]("Đường tự nhiên") is True
+        assert ev.invoke("gui-lay-get", ["Đường tự nhiên"], penv, phost) == want
+    # The modal add commits on Enter and discards its whole draft on Esc.
+    penv["*gui-lay*"] = [("Taluy", "TAL1")]
+    pout.picks = [[Ename("tal2"), [5.0, -5.0]], None]
+    assert ev.invoke("gui-lay-add-live", ["Taluy"], penv, phost) is True
+    assert ev.invoke("gui-lay-get", ["Taluy"], penv, phost) == "TAL1,TAL2"
+    penv["*gui-lay*"] = [("Taluy", "TAL1")]
+    pout.picks = [RuntimeError("esc")]
+    assert not ev.invoke("gui-lay-add-live", ["Taluy"], penv, phost)
+    assert ev.invoke("gui-lay-get", ["Taluy"], penv, phost) == "TAL1"
+    # The accepted list survives the existing snapshot save/reload.
+    store = {}
+    ph2, pe2, _ = drawing_host(pick, store)
+    pe2.update({"*gui-lay*": [("Taluy", "TAL1,TAL2")], "*gui-rows*": []})
+    assert pe2["gui-snap-save"]()
+    fh, fe, _ = drawing_host(pick, store)
+    fe.update({"*gui-lay*": [], "*gui-rows*": []})
+    fe["gui-snap-load"]()
+    assert ev.invoke("gui-lay-get", ["Taluy"], fe, fh) == "TAL1,TAL2"
+
+    # Bo lớp đắp consumes both configured layers and leaves sources frozen.
+    two = bo_site()
+    for name, layer, y in (("tal1", "TAL1", -20.0), ("tal2", "TAL2", -30.0)):
+        two.add(name, "LWPOLYLINE", layer, (0.0, y, 30.0, y + 1.0), closed=False)
+        two.ents[name]["pairs"].extend([
+            (10, [0.0, y + 1.0]), (10, [0.0, y]),
+            (10, [30.0, y]), (10, [30.0, y + 1.0])])
+    kept = ("stext", "sdong", "stk", "lout", "lin", "rin", "rout",
+            "tal1", "tal2")
+    before2 = bo_frozen(two, kept)
+    th, te, tout, tstream = bo_host(two)
+    te["*gui-lay*"] = [pair if pair[0] != "Taluy" else ("Taluy", "TAL1,TAL2")
+                       for pair in te["*gui-lay*"]]
+    te["kind"] = "DAP"
+    tout.reals = [None]
+    run_body("cp-bo-run", te, th)
+    seeds = sorted(tuple(round(value, 6) for value in req[7])
+                   for req in bo_requests(tstream))
+    assert seeds == [(15.0, -30.1, 0.0), (15.0, -20.1, 0.0)], tstream
+    assert len(tout.created) == 2, tout.created
+    assert bo_frozen(two, kept) == before2, "a source changed"
+
+    # The real button routes through the real wrapper and the shared worker.
+    ui = dap_site()
+    uh, ue, uo, ustream = bo_host(ui)
+    wrapper = load_source()("c:BOLOPDAP")
+    assert '(cp-bo-run "DAP")' in wrapper, wrapper
+    mode = ev.read_form(wrapper)[3][1]
+
+    def dispatch():
+        ue["kind"] = mode
+        run_body("cp-bo-run", ue, uh)
+
+    ue["c:bolopdap"] = dispatch
+    ue["*gui-zone*"] = None
+    uo.points = [list(ue["*gui-win*"][0])]
+    uo.corners = [list(ue["*gui-win*"][1])]
+    uo.reals = [None]
+    actions = load_source()("gui-actions")
+    assert 'action_tile "f_taluy"' in actions and '\\"Taluy\\"' in actions, actions
+    assert 'action_tile "op_bolopdap"' in actions, actions
+    assert 'gui-request \\"pld\\" \\"bolopdap\\" \\"op\\"' in actions, actions
+    ue["gui-op"]("bolopdap")
+    assert dap_seed(ustream) == [15.0, -20.1, 0.0], ustream
+    assert ue["*gui-from*"] is None and ue["*gui-win*"] is None
+    assert ue["*gui-zone*"] is None
+
+    print("PASS: bo lớp đắp takes its own Taluy layer list, seeds one BOUNDARY at"
+          " the actual floor midpoint at mid-X lowered by a fixed 0.1 with no"
+          " prompt, keeps the new outline on 566_LOPDAP in ACI 3,"
+          " refuses missing/ambiguous/out-of-circle/unreadable sources,"
+          " skips only same-space earlier DAP outlines, and"
+          " leaves sources, CPDG, K98 and BOCAT behaviour unchanged")
+    print("OFFLINE ONLY: bounded Lisp/host stubs; AutoCAD was not run and no"
+          " drawing, DWG, native boundary, colour or undo group was touched")
+
+
 def main():
     case_source_visibility()
     case_bo_k98()
     case_bo_k98_colors()
+    case_bo_lopdap()
+    case_dap_complete_cell()
     case_marker_candidate_scan()
     case_registration_circle()
     case_registration_failure_cleanup()
@@ -4203,6 +4577,7 @@ def main():
         ("Đường tự nhiên", "HT"),
         ("Nối nét thấp", "NOI"),
         ("K98", "A,B"),
+        ("Taluy", "TAL1,TAL2"),
         ("Dóng TK", "DONG"),
         ("Lý trình", "LYTRINH"),
     ]
@@ -4211,7 +4586,7 @@ def main():
     # h566-layer-count-zero: each multi-layer value is a single-item list_box
     # under the original f_* key, so the digits themselves are clickable. A
     # button would paint only its DCL label and could never show the count.
-    counts = {"f_noinet": "1", "f_k98": "2"}
+    counts = {"f_noinet": "1", "f_k98": "2", "f_taluy": "2"}
     out.tiles.clear()
     out.displayed.clear()
     out.lists.clear()
@@ -4382,7 +4757,7 @@ def main():
     ce["gui-snap-once"]()
     ce["gui-seed"]()
     assert ev.invoke("gui-lay-get", ["K98"], ce, ch) == ""
-    assert len(ce["*gui-lay*"]) == 6
+    assert len(ce["*gui-lay*"]) == 7
     assert ce["*cpdg-rad*"] is None and ce["*cpdg-off*"] is None
     assert ce["*lt-kl*"] is None and ce["*gui-tick*"] is None
     out.prompts.clear()
@@ -4406,7 +4781,7 @@ def main():
     # The shared capture now requires a confirmed zoom before it will hand a
     # zone to any command, so an idle host is part of the fixture.
     out.vars.update({"CMDACTIVE": 0})
-    for key in ("giuak98", "bienk98", "danhcap", "cpdg", "bok98"):
+    for key in ("giuak98", "bienk98", "danhcap", "cpdg", "bok98", "bolopdap"):
         calls = []
         env["c:" + key] = lambda *args, _calls=calls: _calls.append(list(args))
         env["*gui-tick*"] = [("cpdg", "1"), ("danhcap", "1")]
@@ -4445,7 +4820,8 @@ def main():
     # selection. The command itself is still dispatched without a guard.
     assert op_body.count("vl-catch-all-apply") == 2, "only the window prompts are guarded"
     assert "(gui-capture p1 p2)" in op_body
-    for call in ("(c:GIUAK98)", "(c:BIENK98)", "(c:DANHCAP)", "(c:BOK98)", "(c:CPDG)"):
+    for call in ("(c:GIUAK98)", "(c:BIENK98)", "(c:DANHCAP)", "(c:BOK98)",
+                 "(c:BOLOPDAP)", "(c:CPDG)"):
         assert call in op_body, call
     # The shared capture keeps native Crossing semantics: it may move the view,
     # never the zone, and never widens the scan to the whole database.
@@ -4494,13 +4870,15 @@ def main():
         assert dtext.count('label = "%s"' % label) >= 3, label
     assert 'label = "Xóa hết"' in dtext
     assert "Xóa trường" not in dtext, "the list button clears the whole field"
-    for key in ("f_noinet", "f_k98", "remove",
+    for key in ("f_noinet", "f_k98", "f_taluy", "remove",
                 "f_lytrinh", "c_lytrinh", "f_dong", "c_dong",
                 "f_texttk", "c_texttk", "v_texttk", "v_dx_tk",
                 "f_rad", "f_kl", "run", "clear_all",
-                "op_dangky", "op_bienk98", "op_danhcap", "op_bok98", "op_cpdg"):
+                "op_dangky", "op_bienk98", "op_danhcap", "op_bok98",
+                "op_bolopdap", "op_cpdg"):
         assert 'key = "%s"' % key in dtext, key
     assert 'label = "bo k98"' in dtext, "bo k98 button label"
+    assert 'label = "bo lớp đắp"' in dtext, "bo lớp đắp button label"
     assert 'key = "op_giuak98"' not in dtext, "Đăng ký replaces the old dóng TK button"
     # One shared radius input, edited on Lý trình only. Vẽ hình and Tính KL read
     # the stored value for object filtering; they never edit it.
@@ -4550,10 +4928,12 @@ def main():
     # The count is the clickable value itself: a compact single-item list_box
     # under the original f_* key, never a static-zero button or a text tile.
     assert dtext.count('label = "0"') == 0, "no static count label remains"
-    for key in ("f_noinet", "f_k98", "f_kl"):
+    for key in ("f_noinet", "f_k98", "f_taluy", "f_kl"):
         control = DCL_CONTROLS[key]
         assert control["type"] == "list_box", (key, control)
-        assert control.get("multiple_select") == "false", (key, control)
+        # Only Taluy is a multi-select list; the others stay single-layer.
+        want = "true" if key == "f_taluy" else "false"
+        assert control.get("multiple_select") == want, (key, control)
         assert control.get("height") == "2", (key, control)
         assert control.get("fixed_width") == "true", (key, control)
         assert control.get("fixed_height") == "true", (key, control)
@@ -5512,7 +5892,7 @@ def main():
     # when a snapshot exists; the legacy return stays after its native bo.
     assert cpdg.count("(setq vget (cp-view-get))") == 1
     assert "(if (not vtry)" in cpdg
-    zoom_at = cpdg.index("(cp-zoom-pt pick far cbox grp)")
+    zoom_at = cpdg.index("(cp-zoom-pt pick far")
     assert cpdg.index('(cp-stage "zoom")') < cpdg.index("(setq vneed (if vget T nil))") < zoom_at
     assert zoom_at < cpdg.index("(setq vneed T)") < cpdg.index("(cp-bo-one pick bset outlay)")
     bo_at = cpdg.index("(cp-bo-one pick bset outlay)")
@@ -5664,7 +6044,7 @@ def main():
     env2["gui-snap-load"]()
     for label, layers in layer_sets:
         assert ev.invoke("gui-lay-get", [label], env2, helpers2) == layers, label
-    assert len(env2["*gui-lay*"]) == 6
+    assert len(env2["*gui-lay*"]) == 7
     assert env2["*gui-rows*"] is None and env2["*gui-tick*"] is None
     assert env2["*cpdg-rad*"] == 12.5 and env2["*cpdg-off*"] == 0.6
     assert env2["*lt-kl*"] == ["566_CPDG_TC", "566_CPDG_LDXKC"]
@@ -5695,7 +6075,7 @@ def main():
     fresh["gui-snap-once"]()
     assert fresh["*gui-page*"] == "pld" and fresh["*cpdg-rad*"] == 12.5
     assert ev.invoke("gui-lay-get", ["K98"], fresh, fh) == "K98A,K98B"
-    assert len(fresh["*gui-lay*"]) == 6
+    assert len(fresh["*gui-lay*"]) == 7
     assert all(fresh[key] is None for key in ("*lt-text*", "*lt-dong*", "*lt-kl*"))
 
     # Opening the dialog seeds the count without dropping the restored values.
