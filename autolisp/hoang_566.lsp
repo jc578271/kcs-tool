@@ -4923,12 +4923,19 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
       )
       (setq out (append out (list (list "cpg-rad"
         (if (h566-radius-p *CPDG-RAD*) *CPDG-RAD* nil)))))
-      ;; The X calibration is a scalar, never an ENAME.
+      ;; The X calibration is a scalar, never an ENAME. A live measurement
+      ;; seeds the in-session memory when no value is recorded yet, so a later
+      ;; hidden or off source still shows and stores the last accepted pair.
+      ;; Only an explicit pick or clear replaces that memory, with nil.
       (setq val (vl-catch-all-apply 'gui-dong-dx nil))
-      (if (not (numberp val)) (setq val *CPDG-OFF*))
+      (if (numberp val)
+        (if (null *CPDG-OFF*) (setq *CPDG-OFF* val))
+        (setq val *CPDG-OFF*))
       (setq out (append out (list (list "cpg-off" (if (numberp val) val nil)))))
       (setq val (vl-catch-all-apply 'gui-tk-dx nil))
-      (if (not (numberp val)) (setq val *CPDG-TK-OFF*))
+      (if (numberp val)
+        (if (null *CPDG-TK-OFF*) (setq *CPDG-TK-OFF* val))
+        (setq val *CPDG-TK-OFF*))
       (setq out (append out (list (list "cpg-tk-off" (if (numberp val) val nil)))))
       (setq out (append out (list (list "lt-kl"
         (if (gui-snap-lt-ok *LT-KL* nil) *LT-KL* nil)))))

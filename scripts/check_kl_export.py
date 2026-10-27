@@ -3238,6 +3238,87 @@ def case_quad_calibration_recovery():
                    for note in out4.notes), out4.notes
 
 
+def case_hidden_source_keeps_calibration():
+    """Specified oracle: LAYOFF of Dóng TK / Lý trình / Text TK keeps the two
+    read-only X rows and the saved cpg-off/cpg-tk-off values. An explicit
+    sample change or clear still replaces them, so the cache is never stale.
+    """
+    def scene():
+        d = Drawing()
+        d.add("g", "LINE", "DONG", (100.0, 0.0, 100.0, 100.0))
+        d.add("s", "TEXT", "LYTRINH", (99.0, 98.0, 101.0, 100.0),
+              text="Km35+0.00", text_x=100.0)
+        d.add("k", "TEXT", "TEXTK", (94.0, 88.0, 96.0, 92.0),
+              text="TK", text_x=95.0)
+        d.add("k2", "TEXT", "TEXTK", (92.0, 78.0, 94.0, 82.0),
+              text="TK2", text_x=93.0)
+        return d
+
+    def host(d, store):
+        h, e, out = drawing_host(d, store)
+        e.update({
+            "*gui-rows*": [("Dóng TK", Ename("g")), ("Lý trình", Ename("s")),
+                           ("Text TK", Ename("k"))],
+            "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                          ("Text TK", "TEXTK")],
+            "*cpdg-off*": None, "*cpdg-tk-off*": None,
+            "*h566-gui-ver*": 1,
+        })
+        return h, e, out
+
+    store = {}
+    d = scene()
+    before = copy.deepcopy(d.ents)
+    h, e, _ = host(d, store)
+    assert e["gui-snap-save"]()
+    assert e["*cpdg-off*"] == 0.0 and e["*cpdg-tk-off*"] == 5.0
+    saved = store["H566_GUI_SETTINGS_V1"]
+    assert '("cpg-off" 0.0)' in saved and '("cpg-tk-off" 5.0)' in saved, saved
+    assert ev.invoke("gui-dx-text", [], e, h) == "0.000"
+    assert ev.invoke("gui-tk-dx-text", [], e, h) == "5.000"
+
+    # LAYOFF every source: both rows keep the recorded values and the next
+    # save must not overwrite the stored scalars with nil.
+    d.lay_state.update({"DONG": "off", "LYTRINH": "off", "TEXTK": "off"})
+    assert ev.invoke("gui-dx-text", [], e, h) == "0.000"
+    assert ev.invoke("gui-tk-dx-text", [], e, h) == "5.000"
+    assert e["gui-snap-save"]()
+    saved = store["H566_GUI_SETTINGS_V1"]
+    assert '("cpg-off" 0.0)' in saved and '("cpg-tk-off" 5.0)' in saved, saved
+    assert d.ents == before, "source entities changed"
+    assert d.lay_state == {"DONG": "off", "LYTRINH": "off", "TEXTK": "off"}
+
+    # A fresh session with the same off layers still shows the saved values.
+    d2 = scene()
+    d2.lay_state.update({"DONG": "off", "LYTRINH": "off", "TEXTK": "off"})
+    h2, e2, _ = host(d2, store)
+    e2["gui-snap-load"]()
+    assert ev.invoke("gui-dx-text", [], e2, h2) == "0.000"
+    assert ev.invoke("gui-tk-dx-text", [], e2, h2) == "5.000"
+
+    # An explicit new Text TK sample clears the memory first (as gui-field-pick
+    # does), so the new pair replaces the old value instead of reviving it.
+    d3 = scene()
+    d3.lay_state["LYTRINH"] = "off"
+    h3, e3, _ = host(d3, store)
+    e3["gui-snap-load"]()
+    e3["*gui-rows*"] = [("Dóng TK", Ename("g")), ("Lý trình", Ename("s")),
+                        ("Text TK", Ename("k2"))]
+    e3["*cpdg-tk-off*"] = None
+    assert e3["gui-snap-save"]()
+    assert e3["*cpdg-tk-off*"] == 7.0
+    assert '("cpg-tk-off" 7.0)' in store["H566_GUI_SETTINGS_V1"]
+
+    # An explicit clear removes the row and the scalar, so the saved value
+    # becomes nil and the row stays blank.
+    e3["*gui-rows*"] = [("Dóng TK", Ename("g")), ("Lý trình", Ename("s"))]
+    e3["*cpdg-tk-off*"] = None
+    assert e3["gui-snap-save"]()
+    assert e3["*cpdg-tk-off*"] is None
+    assert '("cpg-tk-off" nil)' in store["H566_GUI_SETTINGS_V1"]
+    assert ev.invoke("gui-tk-dx-text", [], e3, h3) == ""
+
+
 def main():
     case_source_visibility()
     case_marker_candidate_scan()
@@ -3253,6 +3334,7 @@ def main():
     case_ltq_shape_normalize()
     case_quad_tk_auto()
     case_quad_calibration_recovery()
+    case_hidden_source_keeps_calibration()
     # PLD references open straight-chain endpoints, not the dong bounding box.
     refs = Drawing()
     refs.add("poly", "LWPOLYLINE", "DONG", (80.0, 0.0, 1000.0, 200.0), closed=False)
