@@ -6,11 +6,11 @@ current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
-stopped_at: context exhaustion at 95% (2026-10-26)
-last_updated: "2026-10-26T11:44:10.763Z"
-last_activity: 2026-10-26
-last_activity_desc: Commit all requested for H566 export optimizations, removal of Htim raw, regressions and debug records. All five scoped offline checkers and diff check PASS. Native performance/output acceptance remains pending in .planning/debug/h566-export-slow.md; commit authorization is not native confirmation. No host access or push.
-state_head: 541a5a3f1c64d713bb0af66356eafb1088a9c1b2
+stopped_at: context exhaustion at 77% (2026-10-26)
+last_updated: "2026-10-26T18:37:23.964Z"
+last_activity: 2026-10-27
+last_activity_desc: H566 select highest vertices at left/right X boundaries without a four-corner gate; preserve 179-180 degree reduction, raw logs and calibration. Actual-Lisp endpoint/invalid-ring regressions and 792-host KL suite PASS; uncommitted, no native AutoCAD UAT.
+state_head: 88f3721747a80ccb21bd0eebf07a8ca5204169b8
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,8 +35,8 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-26 - Commit all requested for H566 export optimizations, removal of Htim raw, regressions and debug records. All five scoped offline checkers and diff check PASS. Native performance/output acceptance remains pending in .planning/debug/h566-export-slow.md; commit authorization is not native confirmation. No host access or push.
-Last Activity Description: Commit all requested for H566 export optimizations, removal of Htim raw, regressions and debug records. All five scoped offline checkers and diff check PASS. Native performance/output acceptance remains pending in .planning/debug/h566-export-slow.md; commit authorization is not native confirmation. No host access or push.
+Last activity: 2026-10-27 - Completed quick task 261027-0a6: H566 select highest vertices at left/right X boundaries without a four-corner gate; preserve 179-180 degree reduction, raw logs and calibration. Actual-Lisp endpoint/invalid-ring regressions and 792-host KL suite PASS; uncommitted, no native AutoCAD UAT.
+Last Activity Description: H566 select highest vertices at left/right X boundaries without a four-corner gate; preserve 179-180 degree reduction, raw logs and calibration. Actual-Lisp endpoint/invalid-ring regressions and 792-host KL suite PASS; uncommitted, no native AutoCAD UAT.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -566,6 +566,9 @@ None yet.
 | 261026-h1b | H566: thay chữ đăng ký bằng CIRCLE bán kính đã nhập trên H566_vongtron, giữ 2 mút và tâm cũ; cho phép chồng lấn, không dò vật cản. Đọc/đăng ký lại marker cũ/mới và loại vòng tròn chú thích khỏi nguồn KL. 5 checker offline PASS; native UAT còn chờ, không commit/push. | 2026-10-26 | uncommitted | [261026-h1b-h566-replace-registration-text-tag-with-](./quick/261026-h1b-h566-replace-registration-text-tag-with-/) |
 | 85 | GSD fast: bỏ cột Htim raw khỏi bảng X/cao độ mở bằng Excel, còn 12 cột; giữ phép tính và raw nội bộ/log. Checker KL và diff --check PASS; chưa commit. | 2026-10-26 | uncommitted | — |
 | 86 | Commit all: bỏ Htim raw, giảm đọc ActiveX lặp và dùng chỉ mục Text TK theo lệnh; thêm log chi tiết và regression 81 lý trình. 5 checker offline PASS; native tốc độ/CSV còn chờ xác nhận. Không push. | 2026-10-26 | this commit | — |
+| 87 | H566 log every raw vertex angle and XY before simplification; offline checks; uncommitted, no AutoCAD | 2026-10-26 | — | — |
+| 88 | H566 treat 179-180 degree intermediate vertices as straight; preserve 4-corner upper-pair selection; actual logged 5/6-vertex regressions and 656-host checks PASS; uncommitted, no AutoCAD | 2026-10-26 | — | — |
+| 261027-0a6 | H566 select highest vertices at left/right X boundaries without a four-corner gate; preserve 179-180 degree reduction, raw logs and calibration. Actual-Lisp endpoint/invalid-ring regressions and 792-host KL suite PASS; uncommitted, no native AutoCAD UAT. | 2026-10-27 | — | [261027-0a6](./quick/261027-0a6-h566-select-upper-left-right-vertices-of/) |
 
 ## Deferred Items
 
@@ -580,6 +583,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-10-26T09:19:44.656Z
-Stopped at: context exhaustion at 95% (2026-10-26)
+Last session: 2026-10-26T16:17:48.760Z
+Stopped at: context exhaustion at 77% (2026-10-26)
 Resume file: None

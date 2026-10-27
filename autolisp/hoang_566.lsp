@@ -5359,52 +5359,28 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   )
 )
 
-(defun ltq-next (i)
-  (if (= i 3) 0 (1+ i))
-)
-
-(defun ltq-adj (i j)
-  (or (= (ltq-next i) j) (= (ltq-next j) i))
-)
-
-;; ltq-opp-pair tests one pair of opposite edges as the left/right sides. The
-;; pair only qualifies when their X ranges are separated, each side has one
-;; strictly higher endpoint, and those endpoints sit on one actual edge.
-(defun ltq-opp-pair (vs i / ia ib ja jb pa pb qa qb xa xb ha hb hp hq)
-  (setq ia i ib (ltq-next i) ja (ltq-next ib) jb (ltq-next ja))
-  (setq pa (nth ia vs) pb (nth ib vs) qa (nth ja vs) qb (nth jb vs))
-  (setq xa (list (min (car pa) (car pb)) (max (car pa) (car pb))))
-  (setq xb (list (min (car qa) (car qb)) (max (car qa) (car qb))))
-  (if (or (< (cadr xa) (- (car xb) 1e-9))
-          (< (cadr xb) (- (car xa) 1e-9)))
+;; ltq-upper-pair returns the boundary endpoints: the highest native-Y vertex
+;; on the minimum-X boundary and the highest on the maximum-X boundary. Height
+;; is never ranked globally, so an interior peak cannot replace either
+;; endpoint, and an X tie inside 1e-9 picks the highest Y. No separated
+;; left/right boundary is an unidentified upper edge, never a guess.
+(defun ltq-upper-pair (vs / xmin xmax li ri p)
+  (setq xmin (car (car vs)) xmax xmin)
+  (foreach p (cdr vs)
+    (if (< (car p) xmin) (setq xmin (car p)))
+    (if (> (car p) xmax) (setq xmax (car p))))
+  (if (> (- xmax xmin) 1e-9)
     (progn
-      (setq ha (cond
-                 ( (< (cadr pa) (cadr pb)) ib )
-                 ( (< (cadr pb) (cadr pa)) ia )))
-      (setq hb (cond
-                 ( (< (cadr qa) (cadr qb)) jb )
-                 ( (< (cadr qb) (cadr qa)) ja )))
-      (if (and ha hb (ltq-adj ha hb))
-        (progn
-          (setq hp (nth ha vs) hq (nth hb vs))
-          (if (< (car hp) (car hq))
-            (list hp hq)
-            (list hq hp)
-          )
-        )
-      )
+      (foreach p vs
+        (if (and (<= (abs (- (car p) xmin)) 1e-9)
+                 (or (null li) (> (cadr p) (cadr li))))
+          (setq li p)))
+      (foreach p vs
+        (if (and (<= (abs (- (car p) xmax)) 1e-9)
+                 (or (null ri) (> (cadr p) (cadr ri))))
+          (setq ri p)))
+      (list li ri)
     )
-  )
-)
-
-;; ltq-upper-pair needs exactly one qualifying opposite pair. A shape with
-;; none or with two is an ambiguous upper edge, never a guess.
-(defun ltq-upper-pair (vs / p q)
-  (setq p (ltq-opp-pair vs 0) q (ltq-opp-pair vs 1))
-  (cond
-    ( (and p q) nil )
-    ( p p )
-    ( q q )
   )
 )
 
@@ -5419,16 +5395,14 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   (< (distance a b) 1e-9)
 )
 
-;; ltq-mid-p: b lies strictly between a and c on one straight line. The dot
-;; test also refuses a backtrack or a doubled-back edge, which only look
-;; collinear to a plain turn check.
+;; ltq-mid-p: ignore intermediate corners from 179 to 180 degrees for shape
+;; recognition. Forward vectors may turn at most 1 degree; no backtracking.
 (defun ltq-mid-p (a b c / u v)
-  (setq u (list (- (car b) (car a)) (- (cadr b) (cadr a)))
-        v (list (- (car c) (car b)) (- (cadr c) (cadr b))))
+  (setq u (tb-v- b a) v (tb-v- c b))
   (and (> (distance a b) 1e-9)
        (> (distance b c) 1e-9)
-       (<= (abs (- (* (car u) (cadr v)) (* (cadr u) (car v)))) 1e-9)
-       (> (+ (* (car u) (car v)) (* (cadr u) (cadr v))) 0.0))
+       (> (tb-dot u v) 0.0)
+       (<= (atan (abs (tb-cross u v)) (tb-dot u v)) (/ pi 180.0)))
 )
 
 ;; ltq-dup-p: any two remaining raw vertices name the same point. The one
@@ -5444,11 +5418,79 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   out
 )
 
-;; ltq-norm4 reduces a closed outline to its true corners. Only a repeated
-;; closing endpoint and zero-bulge vertices strictly between their neighbours
-;; are dropped, so the boundary is the identical simple four-sided geometry.
-;; Returns ("ok" corners) or ("err" reason); nothing is drawn, erased or edited.
-(defun ltq-norm4 (pts / work changed n i prev nxt keep)
+;; ltq-ring-error validates one ring of at least three meaningful vertices. It
+;; drops the one allowed repeated closing endpoint, then refuses a zero edge or
+;; repeated vertex, an adjacent collinear reversal/overlap (a genuine sharp
+;; corner has a nonzero cross and stays valid), any intersection or touch
+;; between nonadjacent edges including the closing seam, and zero area. The area
+;; is a first-vertex triangle fan, so it cannot cancel at native drawing
+;; magnitudes. flat adds the degenerate-straight gate, which is only correct on
+;; the reduced ring: a removable forward-collinear raw vertex must survive it.
+;; Returns a reason string or nil. Read-only.
+(defun ltq-ring-error (pts flat / work n i j a b c u v ar bad)
+  (setq work pts)
+  (if (and (> (length work) 1)
+           (ltq-same-p (car work) (nth (1- (length work)) work)))
+    (setq work (reverse (cdr (reverse work)))))
+  (setq n (length work))
+  (cond
+    ( (< n 3)
+      (strcat "cần ít nhất 3 đỉnh, có " (itoa n)) )
+    ( (ltq-dup-p work)
+      "đỉnh trùng nhau hoặc cạnh dài 0" )
+    ( T
+      (setq i 0)
+      (while (and (< i n) (not bad))
+        (setq a (nth (if (= i 0) (1- n) (1- i)) work)
+              b (nth i work)
+              c (nth (if (= i (1- n)) 0 (1+ i)) work)
+              u (tb-v- b a) v (tb-v- c b))
+        (cond
+          ( (and (< (tb-dot u v) 0.0)
+                 (<= (abs (ltq-turn a b c)) 1e-9))
+            (setq bad "cạnh trùng ngược hoặc chồng lên nhau (quay đầu)") )
+          ( (and flat (<= (abs (ltq-turn a b c)) 1e-9))
+            (setq bad "đỉnh thẳng hàng") )
+        )
+        (setq i (1+ i)))
+      (cond
+        ( bad bad )
+        ( T
+          ;; Every cyclic edge pair except the two adjacent ones is examined, so
+          ;; a late index or the closing seam can never hide a crossing.
+          (setq i 0)
+          (while (and (< i n) (not bad))
+            (setq j (1+ i))
+            (while (and (< j n) (not bad))
+              (if (and (/= j (1+ i))
+                       (not (and (= i 0) (= j (1- n))))
+                       (cp-reg-seg-cross (nth i work)
+                                         (nth (if (= i (1- n)) 0 (1+ i)) work)
+                                         (nth j work)
+                                         (nth (if (= j (1- n)) 0 (1+ j)) work)))
+                (setq bad "cạnh chéo nhau (bow-tie)"))
+              (setq j (1+ j)))
+            (setq i (1+ i)))
+          (cond
+            ( bad bad )
+            ( T
+              (setq ar 0.0 i 1)
+              (while (< i (1- n))
+                (setq ar (+ ar (tb-cross (tb-v- (nth i work) (nth 0 work))
+                                         (tb-v- (nth (1+ i) work) (nth 0 work))))
+                      i (1+ i)))
+              (if (<= (abs (/ ar 2.0)) 1e-12) "diện tích 0") )
+          ) ) ) )
+  )
+)
+
+;; ltq-norm reduces the calculation ring to a fixed point, dropping the repeated
+;; closing endpoint and every zero-bulge vertex whose forward turn is within one
+;; degree of straight (ltq-mid-p). The source is unchanged; only this
+;; calculation outline uses the angular tolerance. Fewer than three meaningful
+;; vertices is degeneracy, never a retained corner to meet a count. Returns
+;; ("ok" ring) or ("err" reason); nothing is drawn, erased or edited.
+(defun ltq-norm (pts / work changed n i prev nxt keep)
   (setq work pts)
   (if (and (> (length work) 1)
            (ltq-same-p (car work) (nth (1- (length work)) work)))
@@ -5457,9 +5499,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
     (list "err" "đỉnh trùng nhau hoặc cạnh dài 0")
     (progn
       (setq changed T)
-      ;; A raw four-vertex record is never reduced: a collinear vertex there is
-      ;; a triangle, and the existing straight-corner gate reports it.
-      (while (and changed (> (length work) 4))
+      (while (and changed (>= (length work) 3))
         (setq changed nil i 0 n (length work) keep nil)
         (while (< i n)
           (setq prev (nth (if (= i 0) (1- n) (1- i)) work)
@@ -5470,19 +5510,45 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
           (setq i (1+ i)))
         (if changed (setq work (reverse keep))))
       (cond
-        ( (/= (length work) 4)
-          (list "err" (strcat "cần đúng 4 đỉnh, có "
-                              (itoa (length work)) " góc thực sau kiểm tra ("
+        ( (< (length work) 3)
+          (list "err" (strcat "suy biến: còn " (itoa (length work))
+                              " đỉnh sau khi bỏ đỉnh thẳng ("
                               (itoa (length pts)) " đỉnh gốc)")) )
         ( T (list "ok" work)) )
     )
   )
 )
 
+;; Log every raw vertex before normalization. Straight = 180 degrees; a zero
+;; edge has no defined angle. An explicit closing repeat uses vertex 1's angle.
+(defun ltq-log-angles (pts / work n i j a b c u v deg)
+  (setq work pts i 0)
+  (if (and (> (length work) 1)
+           (ltq-same-p (car work) (nth (1- (length work)) work)))
+    (setq work (reverse (cdr (reverse work)))))
+  (setq n (length work))
+  (foreach b pts
+    (setq j (if (< i n) i 0)
+          a (nth (if (= j 0) (1- n) (1- j)) work)
+          c (nth (if (= j (1- n)) 0 (1+ j)) work)
+          u (tb-v- a b) v (tb-v- c b)
+          deg (if (and (not (ltq-same-p a b)) (not (ltq-same-p b c)))
+                (* (/ 180.0 pi) (atan (abs (tb-cross u v)) (tb-dot u v)))))
+    (princ (strcat "\n[GOC] dinh=" (itoa (1+ i)) "/" (itoa (length pts))
+                   " X=" (rtos (car b) 2 12) " Y=" (rtos (cadr b) 2 12)
+                   " goc-hai-canh=" (if (numberp deg) (rtos deg 2 12) "N/A (canh dai 0)")
+                   " deg"))
+    (setq i (1+ i)))
+  (princ)
+)
+
 ;; ltq-shape returns ("ok" (left right)) or ("err" reason). Only a native
-;; closed, unfitted, unbulged, simple four-corner outline in the WCS plane is
-;; accepted; nothing is repaired, closed, exploded or flattened.
-(defun ltq-shape (en / obj oname cl res vs norm n ok item nrm ar pair)
+;; closed, unfitted, unbulged, simple outline of at least three meaningful
+;; vertices in the WCS plane is accepted; nothing is repaired, closed, exploded
+;; or flattened. The raw ring is validated before the calculation-only
+;; reduction and the reduced ring is validated again, so reduction can never
+;; conceal a crossing or a flattening.
+(defun ltq-shape (en / obj oname cl res raw vs norm ok item nrm pair why)
   (setq obj (vl-catch-all-apply 'vlax-ename->vla-object (list en)))
   (cond
     ( (or (vl-catch-all-error-p obj) (null obj))
@@ -5521,6 +5587,8 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                   (cond
                     ( (not ok) (list "err" "không đọc được đỉnh polyline") )
                     ( T
+                      (setq raw (mapcar 'car res))
+                      (ltq-log-angles raw)
                       ;; Every raw bulge is checked before any vertex is
                       ;; dropped, so an arc can never be flattened away.
                       (setq ok T)
@@ -5529,64 +5597,33 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                       (cond
                         ( (not ok)
                           (list "err" "polyline có cung (bulge)") )
+                        ( (setq why (ltq-ring-error raw nil))
+                          (list "err" why) )
                         ( T
-                          (setq norm (ltq-norm4 (mapcar 'car res)))
+                          (setq norm (ltq-norm raw))
                           (cond
                             ( (/= (car norm) "ok")
                               (list "err" (cadr norm)) )
+                            ( (setq vs (cadr norm) why (ltq-ring-error vs T))
+                              (list "err" why) )
                             ( T
-                              (setq vs (cadr norm))
-                              (progn
-                          ;; The WCS XY frame is required; Elevation is never a datum.
-                          (setq nrm (vl-catch-all-apply 'h566-read (list en '(210))))
-                          (cond
-                            ( (or (vl-catch-all-error-p nrm) (not (listp nrm)))
-                              (list "err" "không đọc được pháp tuyến polyline") )
-                            ( T
-                              (setq nrm (cdr (assoc 210 nrm)))
-                              (if (and nrm
-                                       (not (and (<= (abs (car nrm)) 1e-9)
-                                                 (<= (abs (cadr nrm)) 1e-9)
-                                                 (> (caddr nrm) 0.0))))
-                                (list "err" "mặt phẳng OCS không hỗ trợ")
-                                (progn
-                                  (setq ok T)
-                                  (if (or (< (distance (nth 0 vs) (nth 1 vs)) 1e-9)
-                                          (< (distance (nth 0 vs) (nth 2 vs)) 1e-9)
-                                          (< (distance (nth 0 vs) (nth 3 vs)) 1e-9)
-                                          (< (distance (nth 1 vs) (nth 2 vs)) 1e-9)
-                                          (< (distance (nth 1 vs) (nth 3 vs)) 1e-9)
-                                          (< (distance (nth 2 vs) (nth 3 vs)) 1e-9))
-                                    (setq ok nil))
-                                  (cond
-                                    ( (not ok)
-                                      (list "err" "đỉnh trùng nhau hoặc cạnh dài 0") )
-                                    ( (or (<= (abs (ltq-turn (nth 3 vs) (nth 0 vs) (nth 1 vs))) 1e-9)
-                                          (<= (abs (ltq-turn (nth 0 vs) (nth 1 vs) (nth 2 vs))) 1e-9)
-                                          (<= (abs (ltq-turn (nth 1 vs) (nth 2 vs) (nth 3 vs))) 1e-9)
-                                          (<= (abs (ltq-turn (nth 2 vs) (nth 3 vs) (nth 0 vs))) 1e-9))
-                                      (list "err" "đỉnh thẳng hàng") )
-                                    ( (or (cp-reg-seg-cross (nth 0 vs) (nth 1 vs) (nth 2 vs) (nth 3 vs))
-                                          (cp-reg-seg-cross (nth 1 vs) (nth 2 vs) (nth 3 vs) (nth 0 vs)))
-                                      (list "err" "cạnh chéo nhau (bow-tie)") )
-                                    ( T
-                                      (setq ar (abs (/ (- (* (- (car (nth 0 vs)) (car (nth 2 vs)))
-                                                            (- (cadr (nth 1 vs)) (cadr (nth 3 vs))))
-                                                         (* (- (car (nth 1 vs)) (car (nth 3 vs)))
-                                                            (- (cadr (nth 0 vs)) (cadr (nth 2 vs)))))
-                                                      2.0)))
-                                      (cond
-                                        ( (<= ar 1e-12) (list "err" "diện tích 0") )
-                                        ( T
-                                          (setq pair (ltq-upper-pair vs))
-                                          (if (null pair)
-                                            (list "err" "cạnh trên không xác định (cần đúng một cặp đỉnh trên)")
-                                            (list "ok" pair)) ))) )
-                                )
-                              )))
-                        )
-                            )
-                          )
+                              ;; The WCS XY frame is required; Elevation is never a datum.
+                              (setq nrm (vl-catch-all-apply 'h566-read (list en '(210))))
+                              (cond
+                                ( (or (vl-catch-all-error-p nrm) (not (listp nrm)))
+                                  (list "err" "không đọc được pháp tuyến polyline") )
+                                ( T
+                                  (setq nrm (cdr (assoc 210 nrm)))
+                                  (if (and nrm
+                                           (not (and (<= (abs (car nrm)) 1e-9)
+                                                     (<= (abs (cadr nrm)) 1e-9)
+                                                     (> (caddr nrm) 0.0))))
+                                    (list "err" "mặt phẳng OCS không hỗ trợ")
+                                    (progn
+                                      (setq pair (ltq-upper-pair vs))
+                                      (if (null pair)
+                                        (list "err" "cạnh trên không xác định (biên trái/phải không tách được)")
+                                        (list "ok" pair)) ) ) ) ) ) ) )
                         )
                       )
                     )
@@ -5599,7 +5636,6 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
       )
     )
   )
-)
 
 ;; ltq-col-ys is every registration centre Y in one calibrated X column; the
 ;; whole registration set bounds a row, not only the scan window.
@@ -6036,6 +6072,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
             nil
             (progn
               (setq bind (ltq-bind wr it rad) tick (getvar "MILLISECS"))
+              (princ (strcat "\n[GOC] handle=" (ltq-txt h) " layer=" (ltq-txt lay)))
               (setq shape (ltq-shape en))
               (h566-perf "XH/KL/shape-validation" tick)
               (setq entry (if bind (ltq-entry-of entries bind)))
@@ -6329,7 +6366,9 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 )
 
 ;; Quét X/cao độ validates the same common inputs as Tính, then reads only.
-(defun lt-gui-quad-run (/ tlay klays tklays tkoff p1 p2 box perf total)
+;; A missing TK calibration is recovered with the station page's own sample
+;; picker; a cancelled or unreadable sample still stops and writes nothing.
+(defun lt-gui-quad-run (/ tlay klays tklays tkoff p1 p2 box perf total need lays rows off tko)
   (setq total (getvar "MILLISECS") perf total)
   (setq tlay (tb-lay-list (gui-lay-get "Lý trình")))
   (setq klays (cp-gui-names *LT-KL*))
@@ -6343,25 +6382,56 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
       (princ "\nChưa chọn layer KL. Quét X/cao độ dừng, không ghi file.") )
     ( (null tklays)
       (princ "\nChưa chọn layer Text TK. Quét X/cao độ dừng, không ghi file.") )
-    ( (not (numberp tkoff))
-      (princ "\nChưa có hiệu chuẩn Text TK/Dóng TK. Quét X/cao độ dừng, không ghi file.") )
     ( T
-      (setq p1 (vl-catch-all-apply 'getpoint
-                  (list "\nGóc thứ nhất của vùng quét X/cao độ: ")))
-      (cond
-        ( (or (vl-catch-all-error-p p1) (null p1))
-          (princ "\nChưa chọn vùng. Quét X/cao độ dừng, không ghi file.") )
-        ( T
-          (setq p2 (vl-catch-all-apply 'getcorner (list p1 "\nGóc còn lại: ")))
-          (if (or (vl-catch-all-error-p p2) (null p2))
-            (princ "\nChưa chọn góc thứ hai. Quét X/cao độ dừng, không ghi file.")
+      ;; One signed measurement needs both samples. Ask only for a missing
+      ;; row; re-ask both when existing rows no longer measure. A cancelled
+      ;; attempt restores both fields and offsets, not a partial sample pair.
+      (if (not (numberp tkoff))
+        (progn
+          (setq lays *GUI-LAY* rows *GUI-ROWS* off *CPDG-OFF* tko *CPDG-TK-OFF*)
+          (if (null (gui-src "Dóng TK"))
+            (setq need (append need (list "Dóng TK"))))
+          (if (null (gui-src "Text TK"))
+            (setq need (append need (list "Text TK"))))
+          (if (null need) (setq need (list "Dóng TK" "Text TK")))
+          (while (and need (gui-field-pick (car need)))
+            (setq need (cdr need))
+          )
+          (if (null need)
             (progn
-              (setq p1 (trans p1 1 0) p2 (trans p2 1 0))
-              (setq box
-                (list (list (min (car p1) (car p2)) (min (cadr p1) (cadr p2)))
-                      (list (max (car p1) (car p2)) (max (cadr p1) (cadr p2)))))
-              (h566-perf "XH/chon-vung" perf)
-              (ltq-report tlay klays tklays box tkoff *CPDG-RAD*)
+              (setq tkoff (cpg-tk-off))
+              ;; The pick may have selected another Text TK layer.
+              (setq tklays (tb-lay-list (gui-lay-get "Text TK")))
+              (if (numberp tkoff) (gui-snap-save))
+            )
+          )
+          (if (not (numberp tkoff))
+            (setq *GUI-LAY* lays *GUI-ROWS* rows
+                  *CPDG-OFF* off *CPDG-TK-OFF* tko))
+        )
+      )
+      (cond
+        ( (not (numberp tkoff))
+          (princ "\nChưa có hiệu chuẩn Text TK/Dóng TK. Quét X/cao độ dừng, không ghi file.") )
+        ( T
+          (setq p1 (vl-catch-all-apply 'getpoint
+                      (list "\nGóc thứ nhất của vùng quét X/cao độ: ")))
+          (cond
+            ( (or (vl-catch-all-error-p p1) (null p1))
+              (princ "\nChưa chọn vùng. Quét X/cao độ dừng, không ghi file.") )
+            ( T
+              (setq p2 (vl-catch-all-apply 'getcorner (list p1 "\nGóc còn lại: ")))
+              (if (or (vl-catch-all-error-p p2) (null p2))
+                (princ "\nChưa chọn góc thứ hai. Quét X/cao độ dừng, không ghi file.")
+                (progn
+                  (setq p1 (trans p1 1 0) p2 (trans p2 1 0))
+                  (setq box
+                    (list (list (min (car p1) (car p2)) (min (cadr p1) (cadr p2)))
+                          (list (max (car p1) (car p2)) (max (cadr p1) (cadr p2)))))
+                  (h566-perf "XH/chon-vung" perf)
+                  (ltq-report tlay klays tklays box tkoff *CPDG-RAD*)
+                )
+              )
             )
           )
         )

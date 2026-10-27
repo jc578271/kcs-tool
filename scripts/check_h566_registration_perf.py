@@ -683,9 +683,21 @@ def export_equivalence_digest():
 
 def fixed_export_checks():
     import hashlib
-    # Captured from the exact continuation input (before these reader/index changes).
+    # Captured from the exact continuation input (before these reader/index changes);
+    # re-captured after the native-scale collinear cases in check_kl_export.py,
+    # then after calibration recovery and the accepted 179-degree cutoff.
+    # Re-captured once more for the generalized-outline policy: 656 -> 792
+    # synthetic hosts from the genuine 3/5/6-corner rotation x winding x closing-
+    # repeat matrix (116), the new native five-corner, negative-dot spike,
+    # late-duplicate, late-cross, seam-touch, reduction-hidden-cross,
+    # all-collinear and too-few fixtures (8), the heavy unfitted 2D POLYLINE
+    # pentagon (1) and the direct ltq-norm degeneracy call (1). The additional
+    # 12 sharp-triangle rotation/winding/closing cases ensure a real acute corner
+    # is never mistaken for collinear backtracking. Valid nonquad outlines that
+    # used to refuse by corner count now emit OK rows, and every refusal reason
+    # is geometric, so the CSV and diagnostic bytes moved.
     assert export_equivalence_digest() == (
-        617, "757f4cc16eb2f9cfdc125f7fee9827a20918f970bb07be447543fd44becf5746")
+        792, "fd04f4d4b90decc2b32bd805db4f77427b1bc78deb0ed28a08ef10c27a56f353")
     results = {}
     for count, selected in ((27, 1), (81, 1), (81, 19)):
         c, p, phases, data, notes = fixed_export_work(count, selected)
@@ -733,7 +745,7 @@ def fixed_export_checks():
         else:
             raise AssertionError("fixed-work mutant survived: " + mutant)
     fixed_export_work(27, 1)  # Reapply in memory: the same driving check greens.
-    print("PASS: fixed drawing work is independent of picked rows; all 617 prior "
+    print("PASS: fixed drawing work is independent of picked rows; all 792 "
           "CSV/diagnostic scenarios and large X/KL byte oracles match; five "
           "redundant-work mutants killed and optimized definitions reconfirmed")
 

@@ -130,7 +130,7 @@ tb-pt tb-segs tb-lwverts tb-heavyverts tb-closed-p tb-keep tb-drop tb-h566-lay t
 bc-lo bc-hi bc-mid bc-meet bc-lay-esc bc-lay-str bc-lay-has bc-records
 bc-keep-p bc-in bc-grow bc-union bc-area bc-cover bc-gather bc-cells
 bc-widths bc-median bc-seed-span bc-axis-span bc-pack bc-has-wide bc-bands bc-proj
-tb-v- tb-dot tb-len tb-at kb-src-segs kb-bottom kb-inpt kb-k98-lays kb-out-sides
+tb-v- tb-dot tb-cross tb-len tb-at kb-src-segs kb-bottom kb-inpt kb-k98-lays kb-out-sides
 cp-cen cp-u-pt cp-u-span cp-u-cell cp-near-tim cp-cell-tim cp-cell-rec
 cp-cens-box cp-k98-class cp-k98-buckets cp-k98-jobs cp-wall-drop
 cp-k98-handle cp-k98-geom-before cp-k98-gap-before
@@ -141,8 +141,8 @@ cp-in-grp cp-free-pt cp-u-near cp-out-recs cp-out-here cp-lay cp-lay-bad cp-bo-s
 cp-cmd cp-esc cp-view-get cp-view-put cp-bo-one
 bc-tail-first bc-count bc-retag cp-stage cp-bo-try cp-undo-close cp-undo-ready h566-perf
 lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-run lt-gui-quad-run c:CPDGX c:H566 c:H566DONGTK
-ltq-txt ltq-csv ltq-tknum ltq-next ltq-adj ltq-opp-pair ltq-upper-pair ltq-turn
-ltq-same-p ltq-mid-p ltq-dup-p ltq-norm4 ltq-shape
+ltq-txt ltq-csv ltq-tknum ltq-upper-pair ltq-turn
+ltq-same-p ltq-mid-p ltq-dup-p ltq-ring-error ltq-norm ltq-log-angles ltq-shape
 ltq-col-ys ltq-band-y-p ltq-tks ltq-sts ltq-st-col ltq-tk-xs ltq-tk-for ltq-tk-top ltq-tk-own ltq-shared ltq-bind ltq-entry-of
 ltq-space-of ltq-local-rows ltq-entries ltq-diags ltq-station ltq-token ltq-line ltq-one ltq-report
 lt-gui-actions lt-gui-fill
@@ -286,6 +286,7 @@ def drawing_host(drawing, store=None):
     out = SimpleNamespace(
         lines=[],
         notes=[],
+        angles=[],
         picks=[],
         points=[],
         corners=[],
@@ -875,6 +876,12 @@ def drawing_host(drawing, store=None):
         drawing.ents[name]["pairs"] = [list(pair) for pair in pairs] + kept
         return pairs
 
+    def princ(*args):
+        # Vertex logs have separate assertions from frozen CSV/refusal notes.
+        for arg in args:
+            (out.angles if isinstance(arg, str) and "[GOC]" in arg
+             else out.notes).append(arg)
+
     base_type = env["type"]
     env.update(
         {
@@ -883,6 +890,7 @@ def drawing_host(drawing, store=None):
             "float": float,
             "cos": math.cos,
             "sin": math.sin,
+            "atan": lambda y, x=1.0: math.atan2(y, x),
             "pi": math.pi,
             "tblsearch": tblsearch,
             "tblnext": tblnext,
@@ -930,7 +938,7 @@ def drawing_host(drawing, store=None):
                 if fuzz is not None and isinstance(a, (int, float)) and isinstance(b, (int, float))
                 else a == b
             ),
-            "princ": lambda *args: out.notes.extend(args),
+            "princ": princ,
             "vl-load-com": lambda: None,
             "vl-sort": vl_sort,
             "mapcar": lambda fn, items: [apply(fn, [item]) for item in (items or [])],
@@ -2072,6 +2080,10 @@ def case_lt_gui_quad_coords():
     d.ents["f1"]["poly_type"] = 1
     add_quad(d, "n5", "KL", [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0),
                              (2.0, 85.0)])
+    # A genuine pentagon whose interior peak (2,100) is higher than both
+    # boundary endpoints: the peak is never the left or right vertex.
+    add_quad(d, "pent", "KL", [(0.0, 80.0), (0.0, 95.0), (2.0, 100.0),
+                               (4.0, 95.0), (4.0, 80.0)])
     add_quad(d, "dup", "KL", [(0.0, 80.0), (0.0, 95.0), (0.0, 95.0), (4.0, 80.0)])
     add_quad(d, "col", "KL", [(0.0, 80.0), (2.0, 90.0), (4.0, 100.0), (6.0, 80.0)])
     add_quad(d, "bow", "KL", [(0.0, 80.0), (10.0, 90.0), (0.0, 90.0), (10.0, 80.0)])
@@ -2144,7 +2156,7 @@ def case_lt_gui_quad_coords():
         cells = next(csv.reader([line]))
         assert len(cells) == 12, cells
         rows[cells[2]] = cells
-    assert len(rows) == 18, sorted(rows)
+    assert len(rows) == 19, sorted(rows)
 
     def expect(name, station, layer, xl, hl, xr, hr, status, tk, hnum, xt, yt):
         cells = rows[handle_of(d, name)]
@@ -2165,6 +2177,16 @@ def case_lt_gui_quad_coords():
            "OK", tk2, "0.750", "100.000", "100.000")
     expect("q2r", "Km35+100.00", "KL", "-4.000", "20.750", "4.000", "-29.250",
            "OK", tk2, "0.750", "100.000", "100.000")
+    # Pentagons are one supported outline, not a rejected count: the highest
+    # vertex on each X boundary wins, whatever the interior peak does.
+    expect("pent", "Km35+0.00", "KL", "0.000", "7.500", "4.000", "7.500",
+           "OK", tk0, "12.500", "0.000", "100.000")
+    expect("n5", "Km35+0.00", "KL", "0.000", "7.500", "4.000", "7.500",
+           "OK", tk0, "12.500", "0.000", "100.000")
+    # col reduces to a valid triangle; its interior maximum (4,100) is not a
+    # boundary endpoint, so both endpoints sit at Y=80.
+    expect("col", "Km35+0.00", "KL", "0.000", "-7.500", "6.000", "-7.500",
+           "OK", tk0, "12.500", "0.000", "100.000")
 
     def failed(name, station, reason, xt="", yt="", tk="", hnum=""):
         cells = rows[handle_of(d, name)]
@@ -2177,8 +2199,8 @@ def case_lt_gui_quad_coords():
 
     for name, reason in (
         ("h1", "không phải"), ("o1", "không đóng"), ("b1", "cung"),
-        ("f1", "fit"), ("n5", "4 đỉnh"), ("dup", "trùng"),
-        ("col", "thẳng hàng"), ("bow", "bow-tie"),
+        ("f1", "fit"), ("dup", "trùng"),
+        ("bow", "bow-tie"),
         ("prop", "không đọc được"), ("badname", "không đọc được"),
     ):
         failed(name, "Km35+0.00", reason, "0.000", "100.000",
@@ -2498,13 +2520,27 @@ def case_quad_hardening():
 
 
 def case_ltq_shape_normalize():
-    """Quét X/cao độ: redundant raw vertices reduce to the same four-corner
-    boundary; real bends, arcs, duplicates, backtracks and crossings still fail.
+    """Quét X/cao độ: every native simple outline of at least three meaningful
+    vertices is accepted. Left/right are the highest vertices on the minimum and
+    maximum X boundary, never the globally highest pair. The raw ring is refused
+    before the calculation-only 179-180 degree reduction can conceal it.
     """
     shape_src = load_source()("ltq-shape")
+    source = (ROOT / "autolisp" / "hoang_566.lsp").read_bytes()[3:].decode("utf-8")
     # The closure contract fixed in the previous cycle must stay in place.
     assert "'vla-get-Closed" in shape_src
     assert ":vlax-true" in shape_src
+    # Raw validation precedes the reduction and the reduced ring is revalidated.
+    assert "(ltq-ring-error raw nil)" in shape_src
+    assert "(ltq-ring-error vs T)" in shape_src
+    # The retired four-corner helpers have no remaining definition; the
+    # generalized ring helpers replace them.
+    for retired in ("defun ltq-next", "defun ltq-adj", "defun ltq-opp-pair",
+                    "defun ltq-norm4"):
+        assert retired not in source, retired
+    for present in ("defun ltq-ring-error", "defun ltq-norm ",
+                    "defun ltq-upper-pair"):
+        assert present in source, present
 
     def make(points, bulges=None, name="p"):
         d = Drawing()
@@ -2518,17 +2554,37 @@ def case_ltq_shape_normalize():
             d.ents[name]["bulges"] = list(bulges)
         return d
 
+    angle_logs = []
+
     def shape(points, bulges=None):
         d = make(points, bulges)
         before = copy.deepcopy(d.ents)
-        h, e, _ = drawing_host(d)
+        h, e, out = drawing_host(d)
         got = ev.invoke("ltq-shape", [Ename("p")], e, h)
         assert d.ents == before, "ltq-shape mutated source geometry"
+        angle_logs[:] = out.angles
+        # Every original vertex keeps one log line with its own index and exact
+        # formatted X/Y, including vertices the calculation ring drops and an
+        # explicit closing repeat.
+        assert len(angle_logs) == len(points), angle_logs
+        for i, line in enumerate(angle_logs):
+            assert f"dinh={i + 1}/{len(points)} " in line, line
+            assert (f" X={points[i][0]:.12f} Y={points[i][1]:.12f} " in line), (
+                i, line)
+            assert "goc-hai-canh=" in line, line
         return got
+
+    h, e, _ = drawing_host(Drawing())
+    for angle in (179.0, 179.5, 180.0, 178.99):
+        turn = math.radians(180.0 - angle)
+        got = ev.invoke("ltq-mid-p", [[-1.0, 0.0], [0.0, 0.0],
+                                    [math.cos(turn), math.sin(turn)]], e, h)
+        assert bool(got) == (angle >= 179.0), (angle, got)
 
     base = [(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)]
     want = shape(base)
     assert want[0] == "ok", want
+    assert all("goc-hai-canh=90.000000000000 deg" in line for line in angle_logs), angle_logs
 
     def accepted(points, bulges=None):
         got = shape(points, bulges)
@@ -2539,6 +2595,8 @@ def case_ltq_shape_normalize():
     accepted([(0.0, 80.0), (0.0, 87.5), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)])
     accepted([(0.0, 80.0), (0.0, 87.5), (0.0, 95.0), (2.0, 95.0),
               (4.0, 95.0), (4.0, 80.0)])
+    assert [float(re.search(r"goc-hai-canh=([0-9.]+) deg", line).group(1))
+            for line in angle_logs] == [90.0, 180.0, 90.0, 180.0, 90.0, 90.0], angle_logs
     # Rotated start vertex and reversed winding are the same outline.
     accepted([(0.0, 95.0), (2.0, 95.0), (4.0, 95.0), (4.0, 80.0),
               (0.0, 80.0), (0.0, 87.5)])
@@ -2546,28 +2604,182 @@ def case_ltq_shape_normalize():
               (0.0, 87.5), (0.0, 80.0)])
     # One repeated closing endpoint is redundant too.
     accepted([(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0), (0.0, 80.0)])
+    assert all("goc-hai-canh=90.000000000000 deg" in line for line in angle_logs), angle_logs
 
-    # Genuine five- and six-corner outlines are not reduced.
-    five = shape([(0.0, 80.0), (0.0, 95.0), (2.0, 100.0), (4.0, 95.0), (4.0, 80.0)])
-    assert five[0] == "err" and "4 đỉnh, có 5" in five[1], five
-    six = shape([(0.0, 80.0), (0.0, 90.0), (2.0, 95.0), (4.0, 90.0),
-                 (4.0, 80.0), (2.0, 75.0)])
-    assert six[0] == "err" and "4 đỉnh, có 6" in six[1], six
+    # Real drawing magnitudes (native X ~ 4.45e5, Y ~ 2.44e6): the double
+    # rounding of a vertex snapped onto a sloped edge exceeds a raw 1e-9 cross
+    # bound (t = 1/3 and 2/3 give 1.164e-9). Include snaps near each endpoint:
+    # an angular bound shrinks with the short half-edge and still rejects them.
+    n0 = (445245.7542094, 2442067.0812231)
+    n1 = (445255.7542094, 2442087.0812231)
+    n2 = (445275.7542094, 2442087.0812231)
+    n3 = (445265.7542094, 2442067.0812231)
+    native = shape([n0, n1, n2, n3])
+    assert native[0] == "ok", native
+    for t in (1e-5, 1e-4, 1.0 / 3.0, 2.0 / 3.0, 0.9999):
+        mid = (n0[0] + t * (n1[0] - n0[0]), n0[1] + t * (n1[1] - n0[1]))
+        got = shape([n0, mid, n1, n2, n3])
+        assert got[0] == "ok" and got[1] == native[1], (t, got)
+    # A genuine fifth corner at native scale, above the top edge so the ring
+    # stays simple, keeps the same boundary endpoints as the four-corner form.
+    peak = (445265.7542094, 2442095.0)
+    five_native = shape([n0, n1, peak, n2, n3])
+    assert five_native == ["ok", [list(n0), list(n2)]], five_native
+    # nc sits on the closing bottom edge, so that ring retraces the boundary
+    # instead of adding a corner: a geometric refusal, not a corner count.
+    nc = (445250.7542094, 2442067.0812231)
+    corner = shape([n0, nc, n1, n2, n3])
+    assert corner[0] == "err" and "quay đầu" in corner[1], corner
+    bent = (n0[0] + 1e-5 * (n1[0] - n0[0]),
+            n0[1] + 1e-5 * (n1[1] - n0[1]) + 1e-7)
+    corner = shape([n0, bent, n1, n2, n3])
+    assert corner[0] == "ok" and corner[1] == native[1], corner
 
-    # A bulge anywhere in the raw record is refused before any vertex drops.
+    # The redundant vertex can be the first stored one, on the closing seam:
+    # reduction wraps last->first and must not eat a real first corner. The
+    # native seam below is the sloped n0->n1 edge, where the raw cross exceeds
+    # 1e-9, so the scale-aware bound is exercised at the seam too.
+    accepted([(0.0, 87.5), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0), (0.0, 80.0)])
+    for t in (1e-5, 1e-4, 1.0 / 3.0, 2.0 / 3.0, 0.9999):
+        seam = (n0[0] + t * (n1[0] - n0[0]), n0[1] + t * (n1[1] - n0[1]))
+        got = shape([seam, n1, n2, n3, n0])
+        assert got[0] == "ok" and got[1] == native[1], (t, got)
+    # A genuine first corner survives the seam pass, rotated or at scale.
+    seam_corner = shape([(0.0, 95.0), (2.0, 100.0), (4.0, 95.0), (4.0, 80.0), (0.0, 80.0)])
+    assert seam_corner == ["ok", [[0.0, 95.0], [4.0, 95.0]]], seam_corner
+    native_corner = shape([nc, n1, n2, n3, n0])
+    assert native_corner[0] == "err" and "quay đầu" in native_corner[1], native_corner
+
+    # A near-straight extra corner is ignored, but the cutoff is not widened: a
+    # bend below 179 degrees is retained as a genuine corner and still is not an
+    # endpoint because it is not on an X boundary.
+    for angle in (179.5, 178.99):
+        rise = math.tan(math.radians(180.0 - angle))
+        got = shape([(-1.0, 80.0), (0.0, 80.0), (1.0, 80.0 + rise),
+                     (1.0, 95.0), (-1.0, 95.0)])
+        assert got == ["ok", [[-1.0, 95.0], [1.0, 95.0]]], (angle, got)
+
+    # Raw 5/6-vertex outlines supplied in the user's AutoCAD log: the retained
+    # endpoints are the logged points 3/1 and 4/2 positions, not global heights.
+    fixtures = (
+        ([(432857.1042094477, 2441077.840773150),
+          (432856.9542094476, 2441077.846773150),
+          (432854.7063180591, 2441077.936688805),
+          (432854.7063180591, 2441077.236688805),
+          (432857.1042094477, 2441077.140773149)], (0, 2, 3, 4), (2, 0)),
+        ([(432837.7542094476, 2441077.014273150),
+          (432837.7542094476, 2441077.114273149),
+          (432835.5042094477, 2441077.024273149),
+          (432835.3542094476, 2441077.018273150),
+          (432835.3542094476, 2441076.318273149),
+          (432837.7542094476, 2441076.414273150)], (1, 3, 4, 5), (3, 1)),
+    )
+    for points, corners, ends in fixtures:
+        expected = shape([points[i] for i in corners])
+        assert expected == ["ok", [list(points[ends[0]]),
+                                   list(points[ends[1]])]], expected
+        assert shape(points) == expected
+
+    # Genuine 3/5/6-corner outlines, every cyclic start and both windings, with
+    # and without one explicit closing repeat: the same boundary pair.
+    def variants(points):
+        n = len(points)
+        for winding in (list(points), list(reversed(points))):
+            for k in range(n):
+                rot = winding[k:] + winding[:k]
+                yield rot
+                yield rot + [rot[0]]
+
+    outlines = (
+        # triangle: its lowest corners are also the two boundary endpoints
+        ([(0.0, 80.0), (2.0, 100.0), (4.0, 80.0)], ((0.0, 80.0), (4.0, 80.0))),
+        # A genuine very sharp corner is not a collinear reversal/overlap.
+        ([(0.0, 0.0), (100.0, 0.0), (0.001, 0.001)],
+         ((0.0, 0.0), (100.0, 0.0))),
+        # pentagon whose interior peak is higher than both endpoints
+        ([(0.0, 80.0), (0.0, 95.0), (2.0, 100.0), (4.0, 95.0), (4.0, 80.0)],
+         ((0.0, 95.0), (4.0, 95.0))),
+        # concave hexagon with a genuine downward spike
+        ([(0.0, 80.0), (0.0, 90.0), (2.0, 95.0), (4.0, 90.0),
+          (4.0, 80.0), (2.0, 75.0)], ((0.0, 90.0), (4.0, 90.0))),
+        # X ties at both boundaries: the higher vertex on each side wins
+        ([(0.0, 80.0), (4.0, 80.0), (4.0, 95.0), (2.0, 97.0), (0.0, 95.0)],
+         ((0.0, 95.0), (4.0, 95.0))),
+        # a retained 2-degree interior peak above both boundary endpoint Ys
+        ([(0.0, 10.0), (5.0, 10.0873), (10.0, 10.0), (10.0, 0.0), (0.0, 0.0)],
+         ((0.0, 10.0), (10.0, 10.0))),
+        # a removable near-straight upper midpoint is never an endpoint either
+        ([(0.0, 10.0), (5.0, 10.02), (10.0, 10.0), (10.0, 0.0), (0.0, 0.0)],
+         ((0.0, 10.0), (10.0, 10.0))),
+    )
+    for points, ends in outlines:
+        want_pair = [list(ends[0]), list(ends[1])]
+        for variant in variants(points):
+            assert shape(variant) == ["ok", want_pair], (points, variant, ends)
+
+    # A bulge anywhere in the raw record is refused before any vertex drops,
+    # including on a vertex the angular rule would otherwise remove.
     curved = shape([(0.0, 80.0), (0.0, 87.5), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)],
                    [0.0, 0.5, 0.0, 0.0, 0.0])
     assert curved[0] == "err" and "cung (bulge)" in curved[1], curved
 
-    # A collinear backtrack is not a redundant vertex.
+    # A native unfitted 2D POLYLINE carries its vertices as VERTEX records; the
+    # same generalized rule applies through that host representation.
+    heavy = Drawing()
+    heavy.add("hp", "POLYLINE", "KL", (0.0, 80.0, 4.0, 100.0), closed=True)
+    for i, (x, y) in enumerate([(0.0, 80.0), (0.0, 95.0), (2.0, 100.0),
+                                (4.0, 95.0), (4.0, 80.0)]):
+        heavy.add(f"hv{i}", "VERTEX", "KL", (x, y, x, y))
+        heavy.ents[f"hv{i}"]["pairs"].append((10, [x, y, 0.0]))
+    heavy.add("hseq", "SEQEND", "KL", (0.0, 0.0, 0.0, 0.0))
+    heavy_before = copy.deepcopy(heavy.ents)
+    hh, he, _ = drawing_host(heavy)
+    got = ev.invoke("ltq-shape", [Ename("hp")], he, hh)
+    # Heavy 2D vertices stay XYZ-shaped, exactly as the shared reader returns them.
+    assert got == ["ok", [[0.0, 95.0, 0.0], [4.0, 95.0, 0.0]]], got
+    assert heavy.ents == heavy_before, "the heavy POLYLINE path mutated source geometry"
+
+    # An adjacent collinear backtrack/overlap is not a redundant vertex.
     back = shape([(0.0, 80.0), (0.0, 72.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0)])
-    assert back[0] == "err" and "4 đỉnh, có 5" in back[1], back
+    assert back[0] == "err" and "quay đầu" in back[1], back
+    # A genuine obtuse corner with a negative dot is not a backtrack.
+    spike = shape([(0.0, 80.0), (2.0, 75.0), (4.0, 80.0), (4.0, 95.0), (0.0, 95.0)])
+    assert spike == ["ok", [[0.0, 95.0], [4.0, 95.0]]], spike
     # A nonadjacent repeat is a degenerate touch, never a removable vertex.
     dup = shape([(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (0.0, 80.0), (4.0, 80.0)])
     assert dup[0] == "err" and "trùng" in dup[1], dup
-    # Normalizing a redundant vertex must not hide a self-crossing boundary.
+    # A late duplicate index, past the old third corner.
+    late_dup = shape([(0.0, 80.0), (0.0, 95.0), (4.0, 95.0), (4.0, 80.0),
+                      (2.0, 90.0), (4.0, 95.0)])
+    assert late_dup[0] == "err" and "trùng" in late_dup[1], late_dup
+    # Crossings at late indices and on the closing seam are refused.
     bow = shape([(0.0, 80.0), (10.0, 90.0), (0.0, 90.0), (5.0, 85.0), (10.0, 80.0)])
     assert bow[0] == "err" and "bow-tie" in bow[1], bow
+    late_cross = shape([(0.0, 0.0), (0.0, 4.0), (2.0, 6.0), (4.0, 4.0),
+                        (4.0, 0.0), (-1.0, 2.0)])
+    assert late_cross[0] == "err" and "bow-tie" in late_cross[1], late_cross
+    seam_touch = shape([(0.0, 80.0), (0.0, 95.0), (2.0, 80.0), (4.0, 95.0),
+                        (4.0, 80.0)])
+    assert seam_touch[0] == "err" and "bow-tie" in seam_touch[1], seam_touch
+    # A removable near-straight vertex cannot be dropped to hide a crossing: the
+    # second vertex is within 1 degree of straight but its raw edges cross the
+    # notch, so the raw ring must refuse before any reduction.
+    hidden = shape([(-10.0, 0.0), (0.0, 0.05), (10.0, 0.0), (10.0, 10.0),
+                    (5.0, 10.0), (5.0, 0.03), (-5.0, 0.03), (-5.0, 10.0),
+                    (-10.0, 10.0)])
+    assert hidden[0] == "err" and "bow-tie" in hidden[1], hidden
+    # Degenerate rings: all-collinear and too few vertices are geometry errors,
+    # never a corner count.
+    flat = shape([(0.0, 80.0), (2.0, 80.0), (4.0, 80.0)])
+    assert flat[0] == "err" and "quay đầu" in flat[1], flat
+    too_few = shape([(0.0, 80.0), (4.0, 80.0)])
+    assert too_few[0] == "err" and "3 đỉnh" in too_few[1], too_few
+    # The reduction refuses to leave fewer than three meaningful vertices even
+    # when it is called directly, rather than retaining a removable corner.
+    h, e, _ = drawing_host(Drawing())
+    degenerate = ev.invoke(
+        "ltq-norm", [[[0.0, 80.0], [2.0, 80.0], [4.0, 80.0]]], e, h)
+    assert degenerate[0] == "err" and "suy biến" in degenerate[1], degenerate
 
 
 def case_quad_tk_auto():
@@ -2909,6 +3121,123 @@ def case_quad_tk_auto():
     assert not [p for p in out.prompts if p[0] == "picks"], out.prompts
 
 
+def case_quad_calibration_recovery():
+    """Quét X/cao độ asks the station page's own sample picker when the Text
+    TK/Dóng TK calibration is absent, then measures and saves it. A saved zero
+    or signed scalar is reused with no prompt; a cancelled pick writes nothing.
+    """
+    def quad(drawing, name, layer, points):
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        drawing.add(name, "LWPOLYLINE", layer,
+                    (min(xs), min(ys), max(xs), max(ys)), closed=True, area=10.0)
+        drawing.ents[name]["pairs"].extend(
+            (10, [float(x), float(y)]) for x, y in points)
+
+    def scene(tkoff):
+        d = Drawing()
+        d.add("s1", "TEXT", "LYTRINH", (99.4, 100.5, 100.6, 101.5),
+              text="Km35+0.00", text_x=100.0)
+        tkx = 100.0 - tkoff
+        d.add("k1", "TEXT", "TEXTK", (tkx - 0.6, 89.0, tkx + 0.6, 91.0),
+              text="5.0", text_x=tkx)
+        d.add("g1", "LINE", "DONG", (100.0, 80.0, 100.0, 100.0))
+        quad(d, "q1", "KL", [(100.0, 80.0), (100.0, 95.0),
+                             (104.0, 95.0), (104.0, 80.0)])
+        h, e, _ = drawing_host(d)
+        e["*cpdg-tk-off*"] = tkoff
+        e["*cpdg-rad*"] = 3.125  # Explicit registration fixture input.
+        assert ev.invoke("cp-reg-one", [Ename("g1"), Ename("s1")], e, h)
+        return d
+
+    def scan(drawing, tkoff, picks=(), rows=None, store=None):
+        h, e, out = drawing_host(drawing, store)
+        h["tb-pick"] = ev.read_form(load_source()("tb-pick"))
+        e.update({"*cpdg-tk-off*": tkoff, "*cpdg-off*": 7.5, "*gui-rows*": rows,
+                  "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                                ("Text TK", "TEXTK")],
+                  "*lt-kl*": ["KL"]})
+        out.picks = list(picks)
+        out.points = [[-50.0, -200.0]]
+        out.corners = [[450.0, 200.0]]
+        e["lt-gui-quad-run"]()
+        return e, out
+
+    def picked(out):
+        return [p[1][0] for p in out.prompts if p[0] == "picks"]
+
+    def cells_of(out):
+        rows = [next(csv.reader([line])) for line in out.lines[2:]]
+        assert len(rows) == 1, out.lines
+        assert rows[0][0] == "Km35+0.00" and rows[0][7] == "OK", rows
+        assert any(f"[GOC] handle={rows[0][2]} layer=KL" in line
+                   for line in out.angles), out.angles
+        return rows[0]
+
+    def handle_of(drawing, name):
+        return next(v for code, v in drawing.ents[name]["pairs"] if code == 5)
+
+    def ok_offset(tkoff):
+        # A saved zero or signed scalar is reused exactly, with no prompt.
+        d = scene(tkoff)
+        _, out = scan(d, tkoff)
+        assert not picked(out), out.prompts
+        cells = cells_of(out)
+        assert cells[8] == handle_of(d, "k1") and cells[9] == "5.000", cells
+        assert cells[10] == "100.000", cells
+        assert "tkoff đã lưu=%.7f" % tkoff in " ".join(map(str, out.notes))
+
+    for tkoff in (0.0, -2.5):
+        ok_offset(tkoff)
+
+    # Missing pair: the two real sample picks measure the signed offset, the
+    # CSV is written and the new calibration is persisted for the next session.
+    store = {}
+    site = scene(4.0)
+    _, out = scan(site, None, picks=[[Ename("g1"), [100.0, 90.0]],
+                                     [Ename("k1"), [96.0, 90.0]]], store=store)
+    assert len(picked(out)) == 2 and "Dóng TK" in picked(out)[0] \
+        and "Text TK" in picked(out)[1], picked(out)
+    cells = cells_of(out)
+    assert cells[8] == handle_of(site, "k1") and cells[9] == "5.000", cells
+    assert cells[10] == "100.000", cells
+    saved = store["H566_GUI_SETTINGS_V1"]
+    assert '("cpg-tk-off" 4.0)' in saved and '("Text TK" "TEXTK")' in saved, saved
+
+    # A fresh session reads that saved scalar and scans without a prompt.
+    rh, re2, ro2 = drawing_host(scene(4.0), store)
+    re2["gui-snap-load"]()
+    assert re2["*cpdg-tk-off*"] == 4.0, re2["*cpdg-tk-off*"]
+    ro2.points = [[-50.0, -200.0]]
+    ro2.corners = [[450.0, 200.0]]
+    re2["lt-gui-quad-run"]()
+    assert not picked(ro2), ro2.prompts
+    assert cells_of(ro2)[10] == "100.000"
+
+    # Only the missing row is asked for; the live Dóng TK sample is kept.
+    _, out3 = scan(scene(4.0), None, rows=[("Dóng TK", Ename("g1"))],
+                   picks=[[Ename("k1"), [96.0, 90.0]]])
+    assert len(picked(out3)) == 1 and "Text TK" in picked(out3)[0], picked(out3)
+    cells_of(out3)
+
+    # Cancelling either pick, or refusing an invalid second sample, restores
+    # the whole calibration attempt rather than retaining a partial pair.
+    for picks in ([None], [[Ename("g1"), [100.0, 90.0]], None],
+                  [[Ename("g1"), [100.0, 90.0]], [Ename("g1"), [100.0, 90.0]]]):
+        cancel_store = {}
+        env4, out4 = scan(scene(4.0), None, picks=picks, store=cancel_store)
+        assert len(picked(out4)) == len(picks) and "Dóng TK" in picked(out4)[0], picked(out4)
+        assert not out4.lines and not out4.files, (out4.lines, out4.files)
+        assert env4["*cpdg-tk-off*"] is None
+        assert env4["*gui-rows*"] is None, env4["*gui-rows*"]
+        assert env4["*cpdg-off*"] == 7.5, env4["*cpdg-off*"]
+        assert env4["*gui-lay*"] == [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                                       ("Text TK", "TEXTK")], env4["*gui-lay*"]
+        assert not cancel_store, cancel_store
+        assert any("Chưa có hiệu chuẩn Text TK/Dóng TK" in str(note)
+                   for note in out4.notes), out4.notes
+
+
 def main():
     case_source_visibility()
     case_marker_candidate_scan()
@@ -2923,6 +3252,7 @@ def main():
     case_quad_hardening()
     case_ltq_shape_normalize()
     case_quad_tk_auto()
+    case_quad_calibration_recovery()
     # PLD references open straight-chain endpoints, not the dong bounding box.
     refs = Drawing()
     refs.add("poly", "LWPOLYLINE", "DONG", (80.0, 0.0, 1000.0, 200.0), closed=False)
