@@ -6,11 +6,11 @@ current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
-stopped_at: Completed quick task 261028-wci; native AutoCAD pending manual
-last_updated: "2026-10-28T17:27:06.119Z"
+stopped_at: Completed quick 261029-2vp — offline verified; native AutoCAD acceptance pending
+last_updated: "2026-10-28T21:18:08.286Z"
 last_activity: 2026-10-29
-last_activity_desc: Tách hoang_566.lsp thành 12 module theo utils/commands/screens/functions; giữ entry APPLOAD và DCL, bảo toàn 483 hàm/14 form. Layout + compare-ref PASS; hồi quy 2 PASS/3 FAIL có sẵn; native AutoCAD chưa chạy; đã commit cục bộ, chưa push.
-state_head: 2de54d11a1f467e54e18b152312ddef0ea914e6b
+last_activity_desc: Chỉ giữ H566 công khai, chuyển 9 lệnh thành hàm nội bộ và chia 44 module; bảo toàn 483 hàm/14 form. Layout/reference + GUI routing PASS; 1139 host khớp byte với baseline; hồi quy 2 PASS/3 FAIL có sẵn; native AutoCAD chờ duyệt thủ công; commit cục bộ, chưa push.
+state_head: 8f25c5a374cc4ea9d3e961498d6a7b8196542fad
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,8 +35,8 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-29 - Completed quick task 261028-wci: Tách hoang_566.lsp thành 12 module theo utils/commands/screens/functions; giữ entry APPLOAD và DCL, bảo toàn 483 hàm/14 form. Layout + compare-ref PASS; hồi quy 2 PASS/3 FAIL có sẵn; native AutoCAD chưa chạy; đã commit cục bộ, chưa push.
-Last Activity Description: Tách hoang_566.lsp thành 12 module theo utils/commands/screens/functions; giữ entry APPLOAD và DCL, bảo toàn 483 hàm/14 form. Layout + compare-ref PASS; hồi quy 2 PASS/3 FAIL có sẵn; native AutoCAD chưa chạy; đã commit cục bộ, chưa push.
+Last activity: 2026-10-29 - Completed quick task 261029-2vp: Chỉ giữ H566 công khai, chuyển 9 lệnh thành hàm nội bộ và chia 44 module; bảo toàn 483 hàm/14 form. Layout/reference + GUI routing PASS; 1139 host khớp byte với baseline; hồi quy 2 PASS/3 FAIL có sẵn; native AutoCAD chờ duyệt thủ công; commit cục bộ, chưa push.
+Last Activity Description: Chỉ giữ H566 công khai, chuyển 9 lệnh thành hàm nội bộ và chia 44 module; bảo toàn 483 hàm/14 form. Layout/reference + GUI routing PASS; 1139 host khớp byte với baseline; hồi quy 2 PASS/3 FAIL có sẵn; native AutoCAD chờ duyệt thủ công; commit cục bộ, chưa push.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -591,6 +591,7 @@ None yet.
 | 109 | GSD debug logs.txt: 9 nét thiếu nối tại đầu trái lề đất, cách đáy gần nhất 0.702127603m; native bám khung in, guard loại đúng. Sửa 1 dòng bbox gom nét theo cả Taluy/đáy đã chọn thay pocket phụ thuộc tia; không mở rộng lặp theo khung. Thêm hồi quy 9 nét thật và nối ROAD phân tích riêng, RED/GREEN hai thứ tự, full check_kl_export + check_low_line PASS. Không tạo nối giả; chưa xác nhận native hoặc nguồn nối thật có trong pool, chưa stage/commit. | 2026-10-28 | uncommitted | [dap-boundary-point-on-object](./debug/dap-boundary-point-on-object.md) |
 | 110 | GSD fast: thêm autolisp.md ghi quy tắc bbox DAP bao gồm Taluy/đáy thật trước khi gom nét nối; CLAUDE.md yêu cầu đọc khi sửa AutoLISP, kể cả /gsd-fast. Người dùng đã xác nhận ca native thành công; chỉ sửa tài liệu, chưa stage/commit. | 2026-10-28 | uncommitted | — |
 | 261028-wci | Tách hoang_566.lsp thành 12 module theo utils/commands/screens/functions; giữ entry APPLOAD và DCL, bảo toàn 483 hàm/14 form. Layout + compare-ref PASS; hồi quy 2 PASS/3 FAIL có sẵn; native AutoCAD chưa chạy. | 2026-10-29 |2de54d1| [261028-wci-nghi-n-c-u-v-t-ch-lisp-th-nh-c-c-file-nh](./quick/261028-wci-nghi-n-c-u-v-t-ch-lisp-th-nh-c-c-file-nh/) |
+| 261029-2vp | Chỉ giữ H566 công khai; chuyển 9 lệnh thành hàm nội bộ, bỏ commands/ và chia 44 module theo inputs/screens/actions/functions/utils. Proof + GUI routing PASS; 1139 mẫu khớp byte với baseline; hồi quy 2 PASS/3 FAIL cũ; native chờ duyệt thủ công. | 2026-10-29 | 8f25c5a | [261029-2vp-gui-h566-only-and-finer-autolisp-modules](./quick/261029-2vp-gui-h566-only-and-finer-autolisp-modules/) |
 
 ## Deferred Items
 
@@ -605,6 +606,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-10-28T14:35:10.308Z
-Stopped at: context exhaustion at 76% (2026-10-28)
+Last session: 2026-10-28T21:18:08.286Z
+Stopped at: Completed quick 261029-2vp — offline verified; native AutoCAD acceptance pending
 Resume file: None
