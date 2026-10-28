@@ -531,6 +531,7 @@ def loader_checks(entry_text):
 
     # Real final layout: loads exactly in parsed manifest order and succeeds.
     env, state, printed, calls, result = _run_loader(helpers, modules, files, history=[entry])
+    assert state["load_result"] is None, "a nil load result is not an error"
     assert truth(result)
     assert [windows_key(path) for path in calls] == [windows_key(path) for path in module_files]
     assert any(f"đã nạp {len(modules)} module" in text for text in printed), printed
@@ -556,11 +557,16 @@ def loader_checks(entry_text):
                for text in printed), printed
     assert any("không có rollback" in text for text in printed), printed
 
-    # Reload re-resolves the location, reruns preflight and reloads every module.
+    # Reload resets the flag, re-resolves the location and reloads every module.
     env, state, printed, calls = loader_env(short_files, history=[entry])
     env["*h566-modules*"] = short
-    assert truth(invoke("h566-loader-root", [], env, helpers))
+    state["fail"].add(windows_key(root + "/mod-b.lsp"))
+    assert not truth(invoke("h566-loader-run", [], env, helpers))
+    state["fail"].clear()
+    calls.clear()
     assert invoke("h566-loader-run", [], env, helpers) is True
+    assert [windows_key(path) for path in calls] == [
+        windows_key(root + "/" + name) for name in short]
     calls.clear()
     state["history"] = [other_entry]
     state["files"][windows_key(other_entry)] = other_entry
