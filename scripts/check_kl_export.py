@@ -5450,6 +5450,19 @@ def case_dap_bottom_guard():
 
 def case_gui_routing():
     """Real callbacks/request/op/H566 loop; only endpoints and host are stubbed."""
+    import ast
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    calls_in = lambda nodes: [n.func.id for node in nodes for n in ast.walk(node)
+                             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
+    suite = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    cli = next(n for n in tree.body if isinstance(n, ast.If)
+               and isinstance(n.test, ast.Compare) and isinstance(n.test.left, ast.Name)
+               and n.test.left.id == "__name__")
+    route = next(n for n in ast.walk(cli) if isinstance(n, ast.If)
+                 and isinstance(n.test, ast.Attribute) and n.test.attr == "gui_routing_only")
+    assert "case_gui_routing" not in calls_in(suite.body), "keep historical measurement inventory"
+    assert calls_in(route.body).count("case_gui_routing") == 1, "focused CLI must run GUI case"
+    assert calls_in(route.orelse) == ["main", "case_gui_routing"], "normal CLI must run both"
     drawing = Drawing()
     drawing.add("route-source", "LINE", "ROUTE", (1.0, 1.0, 2.0, 2.0))
     helpers, env, out = drawing_host(drawing)
@@ -5590,7 +5603,6 @@ def case_gui_routing():
 
 
 def main():
-    case_gui_routing()
     case_source_visibility()
     case_bo_k98()
     case_k98_midgap_guard()
@@ -6305,6 +6317,97 @@ def main():
     assert ev.invoke("gui-lay-get", ["K98"], env, helpers) == "A,B"
     assert env["*cpdg-rad*"] == 12.5
     assert any("Xóa tất cả" in str(note) for note in out.notes), out.notes
+
+    # Keep this historical fixture in main: the export digest observes its host's
+    # final notes as well as CSV; the standalone case adds coverage, not replacement.
+    # ---- One button runs exactly one existing operation. ----
+    # The shared capture now requires a confirmed zoom before it will hand a
+    # zone to any command, so an idle host is part of the fixture.
+    out.vars.update({"CMDACTIVE": 0})
+    for key in ("giuak98", "bienk98", "danhcap", "cpdg", "bok98", "bolopdap"):
+        calls = []
+        env["h566-op-" + key] = lambda *args, _calls=calls: _calls.append(list(args))
+        env["*gui-tick*"] = [("cpdg", "1"), ("danhcap", "1")]
+        out.points = [[0.0, 0.0]]
+        out.corners = [[10.0, 10.0]]
+        env["gui-op"](key)
+        assert calls == [[]], (key, calls)
+        assert env["*gui-from*"] is None and env["*gui-win*"] is None
+
+    # An unknown key and a cancelled window fail closed: no command, no flags.
+    for key, points, corners in (
+        ("tick", [], []),
+        ("giuak98", [RuntimeError("esc")], []),
+        ("cpdg", [[0.0, 0.0]], [RuntimeError("esc")]),
+        ("cpdg", [None], []),
+        ("cpdg", [[0.0, 0.0]], [None]),
+    ):
+        calls = []
+        env["h566-op-" + ("cpdg" if key == "tick" else key)] = lambda *args, _calls=calls: (
+            _calls.append(list(args))
+        )
+        out.points = list(points)
+        out.corners = list(corners)
+        out.notes.clear()
+        env["gui-op"](key)
+        assert calls == [], (key, calls)
+        assert env["*gui-from*"] is None and env["*gui-win*"] is None
+
+    # Only the two window prompts are guarded. The native command is dispatched
+    # directly, so its own *error* handler owns cleanup and a native failure is
+    # propagated rather than reported as GUI success.
+    op_body = load_source()("gui-op")
+    dispatch = op_body.index("(h566-op-giuak98)")
+    assert "vl-catch-all-apply" not in op_body[dispatch:], "no catch around the command"
+    # Two window prompts; the shared capture helper guards the one native
+    # selection. The command itself is still dispatched without a guard.
+    assert op_body.count("vl-catch-all-apply") == 2, "only the window prompts are guarded"
+    assert "(gui-capture p1 p2 nil)" in op_body
+    for call in ("(h566-op-giuak98)", "(h566-op-bienk98)", "(h566-op-danhcap)", "(h566-op-bok98)",
+                 "(h566-op-bolopdap)", "(h566-op-cpdg)"):
+        assert call in op_body, call
+    # The shared capture keeps native Crossing semantics: it may move the view,
+    # never the zone, and never widens the scan to the whole database.
+    cap_body = load_source()("gui-capture")
+    assert 'ssget (list "C" p1 p2 flt)' in cap_body, cap_body
+    assert cap_body.count("ssget") == 1 and 'ssget "X"' not in cap_body, cap_body
+    assert cap_body.index("cp-view-get") < cap_body.index("cp-zoom-box") < \
+        cap_body.index('ssget (list "C" p1 p2 flt)') < cap_body.index("cp-view-put"), cap_body
+    assert "cp-zoom-back" in cap_body, "a view without a snapshot still returns"
+    # Every native call on the capture path is guarded, and a zoom that did not
+    # confirm refuses the zone instead of capturing from a partial view.
+    assert cap_body.count("vl-catch-all-apply") == 5, cap_body
+    assert "(not (vl-catch-all-error-p zok)) zok" in cap_body, cap_body
+    assert "vl-catch-all-apply 'cp-view-put" in cap_body, cap_body
+    assert "vl-catch-all-apply 'cp-zoom-back" in cap_body, cap_body
+    # A native Crossing only sees on-screen geometry, so no command may take a
+    # point window of its own: the shared helper reuses the captured zone inside
+    # a GUI operation and fits the same window into view outside one.
+    win_body = load_source()("cp-window-ssget")
+    assert "*GUI-ZONE*" in win_body and "gui-capture" in win_body, win_body
+    assert "(ssget" not in win_body, win_body
+    for name in ("h566-op-danhcap", "kg-text-xs", "h566-op-dongtk"):
+        body_text = load_source()(name)
+        assert "cp-window-ssget" in body_text, name
+        assert '(ssget "C"' not in body_text, name
+        assert "'ssget (list \"C\"" not in body_text, name
+
+    def native_boom(*_args):
+        raise RuntimeError("native")
+
+    env["h566-op-giuak98"] = native_boom
+    out.points = [[0.0, 0.0]]
+    out.corners = [[1.0, 1.0]]
+    try:
+        env["gui-op"]("giuak98")
+    except RuntimeError as exc:
+        assert str(exc) == "native"
+    else:
+        raise AssertionError("a native failure must not be swallowed")
+    assert env["*gui-zone*"] is None, "native unwind must discard the captured zone"
+    # The native handler restores these on a real failure; reset the stub state.
+    env["*gui-from*"] = None
+    env["*gui-win*"] = None
 
     # Every main dialog exposes the same three literal page keys.
     dcl = (ROOT / "autolisp" / "hoang_566.dcl").read_bytes()
@@ -10226,6 +10329,7 @@ if __name__ == "__main__":
             print("OFFLINE ONLY: no AutoCAD, GUI, drawing, Excel, MCP or COM was used")
         else:
             main()
+            case_gui_routing()
     except (AssertionError, KeyError, StopIteration) as exc:
         print(f"FAIL: {exc}")
         sys.exit(1)
