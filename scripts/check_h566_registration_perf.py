@@ -212,8 +212,8 @@ def registration(count, background):
             raise AssertionError(args)
         return True
     e["cp-cmd"] = command
-    h["c:giuak98"] = ev.read_form(kl.without_defun(kl.load_source()("c:GIUAK98"), "*error*"))
-    kl.run_body("c:giuak98", e, h)
+    h["h566-op-giuak98"] = ev.read_form(kl.without_defun(kl.load_source()("h566-op-giuak98"), "*error*"))
+    kl.run_body("h566-op-giuak98", e, h)
     assert len(out.created) == 3 * count, (out.created, out.notes)
     assert all(site.ents[name] == ent for name, ent in before.items())
     for key in ("*reg-tags*", "*reg-tree*", "*reg-added*", "*reg-drop*", "*reg-skip*"):

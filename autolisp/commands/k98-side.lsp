@@ -152,7 +152,7 @@
   (if *CP-K98-WHY* nil (reverse out))
 )
 
-(defun c:BIENK98 ( / olderr osmd cmdch uopen lay lays badch wc ltab f70
+(defun h566-op-bienk98 ( / olderr osmd cmdch uopen lay lays badch wc ltab f70
                      p1 p2 w1 w2 whole box cl sa
                      items it txtlay cens rrows sides pr sb
                      cnt-skip cnt-draw specs done

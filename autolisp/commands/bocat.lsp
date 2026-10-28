@@ -466,7 +466,7 @@
   )
 )
 
-(defun c:BOCAT ( / olderr osmd cmdch uopen bc-c1 bc-c2 bc-p1
+(defun h566-op-bocat ( / olderr osmd cmdch uopen bc-c1 bc-c2 bc-p1
                   bc-box bc-list bc-pt bc-n bc-last bc-cnt
                   bc-made bc-miss bc-cap bc-hang bc-got
                   bc-it bc-items bc-all bc-groups bc-hit bc-src bc-ub

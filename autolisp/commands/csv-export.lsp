@@ -790,7 +790,7 @@
 
 ;; c:CPDGX selects a station layer, then exports its registered default layers.
 ;; It neither remeasures a source TK sample nor changes the shared GUI settings.
-(defun c:CPDGX ( / txt)
+(defun h566-op-cpdgx ( / txt)
   (setq txt (cpg-pick "\nChọn chữ lý trình mẫu: " T))
   (if txt
     (cpg-export (list (car txt))

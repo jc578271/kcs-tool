@@ -943,7 +943,7 @@
     (progn (cp-reg-say "bán kính chưa hợp lệ hoặc nguồn không hiển thị" nil nil nil) nil))
 )
 
-(defun c:GIUAK98 ( / olderr osmd cmdch uopen ent ed etyp lay badch wc ltab f70
+(defun h566-op-giuak98 ( / olderr osmd cmdch uopen ent ed etyp lay badch wc ltab f70
                      p1 p2 flt ss i e sg pts ends cnt-ns cnt-skip
                      cnt-off cnt-draw done en ustate tent ted ttyp tlay txs dx
                      off rows keep row srows w1 w2 ob perf started

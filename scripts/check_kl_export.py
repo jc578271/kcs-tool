@@ -9,6 +9,7 @@ Run: uv run --no-sync python -X utf8 scripts/check_kl_export.py
 
 from pathlib import Path
 from types import SimpleNamespace
+import argparse
 import copy
 import csv
 import fnmatch
@@ -96,7 +97,7 @@ def load_source():
 def without_defun(text, name):
     """Drop one defun defined inside a command body so the evaluator can run it.
 
-    c:DANHCAP installs its own *error* handler with an inner defun; that handler
+    h566-op-danhcap installs its own *error* handler with an inner defun; that handler
     clears transient execution flags, restores OSMODE/CMDECHO and the undo
     group, and touches none of the settings this check persists.
     """
@@ -141,7 +142,7 @@ cp-dap-path cp-dap-span cp-dap-covers cp-dap-valid cp-dap-accept tb-pts-segs tb-
 cp-in-grp cp-free-pt cp-u-near cp-out-recs cp-out-buckets cp-out-at cp-k98-taken cp-out-here cp-lay cp-lay-bad cp-bo-seeds cp-bo-set cp-mat-aci cp-inside cp-hit
 cp-cmd cp-esc cp-view-get cp-view-put cp-bo-one cp-bo-dot
 bc-tail-first bc-count bc-retag cp-stage cp-bo-try cp-undo-close cp-undo-ready h566-perf
-lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-run lt-gui-quad-run c:CPDGX c:H566 c:H566DONGTK
+lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-run lt-gui-quad-run h566-op-cpdgx c:H566 h566-op-dongtk
 ltq-txt ltq-csv ltq-tknum ltq-upper-pair ltq-turn
 ltq-same-p ltq-mid-p ltq-dup-p ltq-ring-error ltq-norm ltq-log-angles ltq-shape
 ltq-col-ys ltq-band-y-p ltq-tks ltq-sts ltq-st-col ltq-tk-xs ltq-tk-for ltq-tk-top ltq-tk-own ltq-shared ltq-bind ltq-entry-of
@@ -1695,8 +1696,8 @@ def case_registration_circle():
         return True
 
     e["cp-cmd"] = undo
-    h["c:giuak98"] = ev.read_form(without_defun(load_source()("c:GIUAK98"), "*error*"))
-    e["c:giuak98"] = lambda: run_body("c:giuak98", e, h)
+    h["h566-op-giuak98"] = ev.read_form(without_defun(load_source()("h566-op-giuak98"), "*error*"))
+    e["h566-op-giuak98"] = lambda: run_body("h566-op-giuak98", e, h)
     out.points, out.corners = [[-10.0, -10.0]], [[10.0, 110.0]]
     e["gui-op"]("giuak98")
     kinds = [site.ents[n]["typ"] for n in out.created]
@@ -1796,11 +1797,11 @@ def case_registration_radius_and_ownership():
         assert not e["gui-field-pick"]("Bán kính"), radius
         assert e["*cpdg-rad*"] == 3.125
         assert not ev.invoke("gui-snap-ok", [[["cpg-rad", radius]]], e, h) or radius is None
-        h["c:giuak98"] = ev.read_form(without_defun(load_source()("c:GIUAK98"), "*error*"))
+        h["h566-op-giuak98"] = ev.read_form(without_defun(load_source()("h566-op-giuak98"), "*error*"))
         e.update({"*cpdg-rad*": radius, "*gui-from*": True,
                   "*gui-lay*": [("Dóng TK", "DONG")]})
         out.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 37, "CMDECHO": 1})
-        run_body("c:giuak98", e, h)
+        run_body("h566-op-giuak98", e, h)
         assert not out.commands and not out.appids and not out.created and site.ents == before
         assert out.vars["OSMODE"] == 37 and out.vars["CMDECHO"] == 1
     for radius in (1e-300, 3.125):
@@ -3651,7 +3652,7 @@ def case_bo_k98():
     # ---- The real bo k98 button captures and dispatches the real wrapper. ----
     ui = k98_site()
     uh, ue, uo, ustream = bo_host(ui)
-    wrapper = load_source()("c:BOK98")
+    wrapper = load_source()("h566-op-bok98")
     assert '(cp-bo-run "K98")' in wrapper, wrapper
     mode = ev.read_form(wrapper)[3][1]
 
@@ -3661,7 +3662,7 @@ def case_bo_k98():
         ue["kind"] = mode
         run_body("cp-bo-run", ue, uh)
 
-    ue["c:bok98"] = dispatch
+    ue["h566-op-bok98"] = dispatch
     # Normal GUI entry starts with no ambient zone; gui-op's local zone owns the
     # captured set and unwinds back to nil when the button returns.
     ue["*gui-zone*"] = None
@@ -5218,7 +5219,7 @@ def case_bo_lopdap():
     # The real button routes through the real wrapper and the shared worker.
     ui = dap_site()
     uh, ue, uo, ustream = bo_host(ui)
-    wrapper = load_source()("c:BOLOPDAP")
+    wrapper = load_source()("h566-op-bolopdap")
     assert '(cp-bo-run "DAP")' in wrapper, wrapper
     mode = ev.read_form(wrapper)[3][1]
 
@@ -5226,7 +5227,7 @@ def case_bo_lopdap():
         ue["kind"] = mode
         run_body("cp-bo-run", ue, uh)
 
-    ue["c:bolopdap"] = dispatch
+    ue["h566-op-bolopdap"] = dispatch
     ue["*gui-zone*"] = None
     uo.points = [list(ue["*gui-win*"][0])]
     uo.corners = [list(ue["*gui-win*"][1])]
@@ -5447,7 +5448,149 @@ def case_dap_bottom_guard():
     print("OFFLINE ONLY: bounded Lisp/host stubs; AutoCAD was not run")
 
 
+def case_gui_routing():
+    """Real callbacks/request/op/H566 loop; only endpoints and host are stubbed."""
+    drawing = Drawing()
+    drawing.add("route-source", "LINE", "ROUTE", (1.0, 1.0, 2.0, 2.0))
+    helpers, env, out = drawing_host(drawing)
+    out.vars.update({"CMDACTIVE": 0, "OSMODE": 37, "CMDECHO": 1})
+    env["gui-seed"]()
+    calls = []
+    keys = ("giuak98", "bienk98", "danhcap", "cpdg", "dongtk", "bok98", "bolopdap")
+
+    def endpoint(key):
+        def call(*args):
+            assert env["*gui-from*"] is True
+            assert env["*gui-win*"] == [[0.0, 0.0], [10.0, 10.0]]
+            assert env["*gui-zone*"] == [Ename("route-source")]
+            calls.append((key, list(args)))
+        return call
+
+    for key in keys:
+        name = "h566-op-" + key
+        helpers.pop(name, None)  # Endpoints only: routing helpers remain real.
+        env[name] = endpoint(key)
+
+    for key in keys:
+        calls.clear()
+        env["*gui-req*"] = None
+        out.tile_actions.clear()
+        page = "station" if key == "giuak98" else "pld"
+        ev.invoke("station-gui-actions" if page == "station" else "gui-actions",
+                  [], env, helpers)
+        tile = "op_dangky" if key == "giuak98" else "op_" + key
+        callback = out.tile_actions[tile]
+        ev.evaluate(ev.read_form(callback.replace('\\"', '"')), env, helpers)
+        assert out.done == 5 and env["*gui-req*"] == [page, key, "op"]
+        assert not calls, "callback queues a request, not an operation"
+        env["*gui-tick*"] = [("cpdg", "1"), ("danhcap", "1")]
+        out.points, out.corners = [[0.0, 0.0]], [[10.0, 10.0]]
+        env["gui-op"](env["*gui-req*"][1])
+        assert calls == [(key, [])], (key, calls)
+        assert env["*gui-from*"] is None and env["*gui-win*"] is None
+        assert env["*gui-zone*"] is None and out.vars["OSMODE"] == 37
+
+    # Unknown keys and cancellation of either corner (nil or Esc) fail closed.
+    for key, points, corners in (
+        ("tick", [], []), ("", [], []), (None, [], []),
+        ("giuak98", [RuntimeError("esc")], []),
+        ("cpdg", [[0.0, 0.0]], [RuntimeError("esc")]),
+        ("cpdg", [None], []), ("cpdg", [[0.0, 0.0]], [None]),
+    ):
+        calls.clear()
+        out.prompts.clear()
+        out.points, out.corners = list(points), list(corners)
+        env["gui-op"](key)
+        assert not calls and not out.points and not out.corners, (key, calls)
+        if key in ("tick", "", None):
+            assert not out.prompts, "invalid keys must not even prompt"
+        assert env["*gui-from*"] is None and env["*gui-win*"] is None
+        assert env["*gui-zone*"] is None
+
+    # Both nil and an empty native set must refuse dispatch after real capture.
+    ssget = env["ssget"]
+    for empty in (None, []):
+        calls.clear()
+        env["ssget"] = lambda *args, value=empty: value
+        out.points, out.corners = [[0.0, 0.0]], [[10.0, 10.0]]
+        env["gui-op"]("cpdg")
+        assert not calls and env["*gui-zone*"] is None
+        assert env["*gui-from*"] is None and env["*gui-win*"] is None
+    env["ssget"] = ssget
+
+    # Retain the original shared capture/cleanup and direct-error assertions.
+    body = load_source()
+    op_body = body("gui-op")
+    dispatch = op_body.index("(h566-op-giuak98)")
+    assert "vl-catch-all-apply" not in op_body[dispatch:], "no catch around the operation"
+    assert op_body.count("vl-catch-all-apply") == 2, "only the window prompts are guarded"
+    assert "(gui-capture p1 p2 nil)" in op_body
+    for key in keys:
+        assert "(h566-op-" + key + ")" in op_body, key
+    cap_body = body("gui-capture")
+    assert 'ssget (list "C" p1 p2 flt)' in cap_body, cap_body
+    assert cap_body.count("ssget") == 1 and 'ssget "X"' not in cap_body, cap_body
+    assert cap_body.index("cp-view-get") < cap_body.index("cp-zoom-box") < \
+        cap_body.index('ssget (list "C" p1 p2 flt)') < cap_body.index("cp-view-put"), cap_body
+    assert "cp-zoom-back" in cap_body, "a view without a snapshot still returns"
+    assert cap_body.count("vl-catch-all-apply") == 5, cap_body
+    assert "(not (vl-catch-all-error-p zok)) zok" in cap_body, cap_body
+    assert "vl-catch-all-apply 'cp-view-put" in cap_body, cap_body
+    assert "vl-catch-all-apply 'cp-zoom-back" in cap_body, cap_body
+    win_body = body("cp-window-ssget")
+    assert "*GUI-ZONE*" in win_body and "gui-capture" in win_body, win_body
+    assert "(ssget" not in win_body, win_body
+    for name in ("h566-op-danhcap", "kg-text-xs", "h566-op-dongtk"):
+        body_text = body(name)
+        assert "cp-window-ssget" in body_text, name
+        assert '(ssget "C"' not in body_text, name
+        assert "'ssget (list \"C\"" not in body_text, name
+
+    # H566's actual dialog loop consumes real callback requests for every route.
+    for key in keys:
+        calls.clear()
+        env["*gui-page*"] = "station" if key == "giuak98" else "pld"
+        tile = "op_dangky" if key == "giuak98" else "op_" + key
+        out.scripts = [[tile], ["close"]]
+        out.dialog_names.clear()
+        out.points, out.corners = [[0.0, 0.0]], [[10.0, 10.0]]
+        run_body("c:h566", env, helpers)
+        dialog = "station_gui" if key == "giuak98" else "kcs_gui"
+        assert out.dialog_names == [dialog, dialog], (key, out.dialog_names)
+        assert calls == [(key, [])] and env["*gui-req*"] is None
+        assert env["*gui-zone*"] is None and env["*gui-from*"] is None
+
+    def native_boom(*_args):
+        assert env["*gui-zone*"] == [Ename("route-source")]
+        raise RuntimeError("native")
+
+    env["h566-op-giuak98"] = native_boom
+    for through_loop in (False, True):
+        env["*gui-page*"] = "station"
+        out.scripts = [["op_dangky"]]
+        out.points, out.corners = [[0.0, 0.0]], [[10.0, 10.0]]
+        writes = len(out.store_writes)
+        try:
+            if through_loop:
+                run_body("c:h566", env, helpers)
+            else:
+                env["gui-op"]("giuak98")
+        except RuntimeError as exc:
+            assert str(exc) == "native"
+        else:
+            raise AssertionError("an endpoint failure must not be swallowed")
+        assert env["*gui-zone*"] is None, "dynamic zone must unwind on error"
+        if through_loop:
+            assert len(out.store_writes) == writes + 1, "save before the operation"
+        # The real operation's native handler owns these flags; the endpoint is stubbed.
+        env["*gui-from*"] = None
+        env["*gui-win*"] = None
+    print("PASS: focused real GUI routing, seven private operations, callbacks/request/"
+          "H566 loop, invalid/cancel/empty capture/error propagation; host stubs only")
+
+
 def main():
+    case_gui_routing()
     case_source_visibility()
     case_bo_k98()
     case_k98_midgap_guard()
@@ -5790,7 +5933,7 @@ def main():
             saved_export = helpers.pop("cpg-export")
             env["cpg-export"] = lambda *args: calls.append(list(args))
             out.picks = [[Ename("text"), [box_x, 101.0]]]
-            run_body("c:cpdgx", env, helpers)
+            run_body("h566-op-cpdgx", env, helpers)
             assert not out.picks
             helpers["cpg-export"] = saved_export
             env.pop("cpg-export", None)
@@ -5816,7 +5959,7 @@ def main():
     # Also exercise CPDGX against the actual exporter, not only its arguments.
     out.lines.clear()
     out.picks = [[Ename("text"), [120.0, 101.0]]]
-    run_body("c:cpdgx", env, helpers)
+    run_body("h566-op-cpdgx", env, helpers)
     assert row(out.lines) == ["Km35+0.00", "35000.000", "", "4.000"], out.lines
 
     # The standalone export also survives missing/hidden TK and cleared samples.
@@ -5852,7 +5995,7 @@ def main():
 
         se["ssget"] = count_markers
         so.picks = [[Ename("text"), [120.0, 101.0]]]
-        run_body("c:cpdgx", se, sh)
+        run_body("h566-op-cpdgx", se, sh)
         assert row(so.lines) == ["Km35+0.00", "35000.000", "", "4.000"], (source_state, so.lines)
         assert not forbidden_calls and not so.picks, (source_state, forbidden_calls)
         assert site.ents == before_sources and not so.created, source_state
@@ -6162,95 +6305,6 @@ def main():
     assert ev.invoke("gui-lay-get", ["K98"], env, helpers) == "A,B"
     assert env["*cpdg-rad*"] == 12.5
     assert any("Xóa tất cả" in str(note) for note in out.notes), out.notes
-
-    # ---- One button runs exactly one existing operation. ----
-    # The shared capture now requires a confirmed zoom before it will hand a
-    # zone to any command, so an idle host is part of the fixture.
-    out.vars.update({"CMDACTIVE": 0})
-    for key in ("giuak98", "bienk98", "danhcap", "cpdg", "bok98", "bolopdap"):
-        calls = []
-        env["c:" + key] = lambda *args, _calls=calls: _calls.append(list(args))
-        env["*gui-tick*"] = [("cpdg", "1"), ("danhcap", "1")]
-        out.points = [[0.0, 0.0]]
-        out.corners = [[10.0, 10.0]]
-        env["gui-op"](key)
-        assert calls == [[]], (key, calls)
-        assert env["*gui-from*"] is None and env["*gui-win*"] is None
-
-    # An unknown key and a cancelled window fail closed: no command, no flags.
-    for key, points, corners in (
-        ("tick", [], []),
-        ("giuak98", [RuntimeError("esc")], []),
-        ("cpdg", [[0.0, 0.0]], [RuntimeError("esc")]),
-        ("cpdg", [None], []),
-        ("cpdg", [[0.0, 0.0]], [None]),
-    ):
-        calls = []
-        env["c:" + ("cpdg" if key == "tick" else key)] = lambda *args, _calls=calls: (
-            _calls.append(list(args))
-        )
-        out.points = list(points)
-        out.corners = list(corners)
-        out.notes.clear()
-        env["gui-op"](key)
-        assert calls == [], (key, calls)
-        assert env["*gui-from*"] is None and env["*gui-win*"] is None
-
-    # Only the two window prompts are guarded. The native command is dispatched
-    # directly, so its own *error* handler owns cleanup and a native failure is
-    # propagated rather than reported as GUI success.
-    op_body = load_source()("gui-op")
-    dispatch = op_body.index("(c:GIUAK98)")
-    assert "vl-catch-all-apply" not in op_body[dispatch:], "no catch around the command"
-    # Two window prompts; the shared capture helper guards the one native
-    # selection. The command itself is still dispatched without a guard.
-    assert op_body.count("vl-catch-all-apply") == 2, "only the window prompts are guarded"
-    assert "(gui-capture p1 p2 nil)" in op_body
-    for call in ("(c:GIUAK98)", "(c:BIENK98)", "(c:DANHCAP)", "(c:BOK98)",
-                 "(c:BOLOPDAP)", "(c:CPDG)"):
-        assert call in op_body, call
-    # The shared capture keeps native Crossing semantics: it may move the view,
-    # never the zone, and never widens the scan to the whole database.
-    cap_body = load_source()("gui-capture")
-    assert 'ssget (list "C" p1 p2 flt)' in cap_body, cap_body
-    assert cap_body.count("ssget") == 1 and 'ssget "X"' not in cap_body, cap_body
-    assert cap_body.index("cp-view-get") < cap_body.index("cp-zoom-box") < \
-        cap_body.index('ssget (list "C" p1 p2 flt)') < cap_body.index("cp-view-put"), cap_body
-    assert "cp-zoom-back" in cap_body, "a view without a snapshot still returns"
-    # Every native call on the capture path is guarded, and a zoom that did not
-    # confirm refuses the zone instead of capturing from a partial view.
-    assert cap_body.count("vl-catch-all-apply") == 5, cap_body
-    assert "(not (vl-catch-all-error-p zok)) zok" in cap_body, cap_body
-    assert "vl-catch-all-apply 'cp-view-put" in cap_body, cap_body
-    assert "vl-catch-all-apply 'cp-zoom-back" in cap_body, cap_body
-    # A native Crossing only sees on-screen geometry, so no command may take a
-    # point window of its own: the shared helper reuses the captured zone inside
-    # a GUI operation and fits the same window into view outside one.
-    win_body = load_source()("cp-window-ssget")
-    assert "*GUI-ZONE*" in win_body and "gui-capture" in win_body, win_body
-    assert "(ssget" not in win_body, win_body
-    for name in ("c:DANHCAP", "kg-text-xs", "c:H566DONGTK"):
-        body_text = load_source()(name)
-        assert "cp-window-ssget" in body_text, name
-        assert '(ssget "C"' not in body_text, name
-        assert "'ssget (list \"C\"" not in body_text, name
-
-    def native_boom(*_args):
-        raise RuntimeError("native")
-
-    env["c:giuak98"] = native_boom
-    out.points = [[0.0, 0.0]]
-    out.corners = [[1.0, 1.0]]
-    try:
-        env["gui-op"]("giuak98")
-    except RuntimeError as exc:
-        assert str(exc) == "native"
-    else:
-        raise AssertionError("a native failure must not be swallowed")
-    assert env["*gui-zone*"] is None, "native unwind must discard the captured zone"
-    # The native handler restores these on a real failure; reset the stub state.
-    env["*gui-from*"] = None
-    env["*gui-win*"] = None
 
     # Every main dialog exposes the same three literal page keys.
     dcl = (ROOT / "autolisp" / "hoang_566.dcl").read_bytes()
@@ -6902,10 +6956,10 @@ def main():
     # Both commands read only the one K98 list and classify every U. BIENK98
     # wiring: one spec per outward pair, one kb-bottom call, one EXTEND loop.
     body = load_source()
-    bien = body("c:BIENK98")
+    bien = body("h566-op-bienk98")
     cpdg = body("cp-bo-run")
-    assert '(cp-bo-run "CPDG")' in body("c:CPDG"), "CPDG names its mode"
-    assert '(cp-bo-run "K98")' in body("c:BOK98"), "bo k98 names its mode"
+    assert '(cp-bo-run "CPDG")' in body("h566-op-cpdg"), "CPDG names its mode"
+    assert '(cp-bo-run "K98")' in body("h566-op-bok98"), "bo k98 names its mode"
     params = ev.read_form(bien)[2]
     assert "lay" in params[params.index("/") + 1 :]
     params = ev.read_form(body("cp-k98-class"))[2]
@@ -7309,7 +7363,7 @@ def main():
         start, end = ev.defun_span(code, "*error*")
         return source[start:end]
 
-    for name in ("c:BIENK98", "c:GIUAK98", "cp-bo-run"):
+    for name in ("h566-op-bienk98", "h566-op-giuak98", "cp-bo-run"):
         err = handler_text(name, body(name))
         assert "cp-esc" not in err, name
         assert "vla-EndUndoMark" not in err, name
@@ -7355,20 +7409,20 @@ def main():
     assert '(command "_.UNDO"' not in bien
     assert "cp-k98-demo" not in load_text()
     for name in ("kb-k98-lays", "gui-field-bind", "gui-field-pick", "gui-fill",
-                 "cp-bo-run", "c:BIENK98"):
+                 "cp-bo-run", "h566-op-bienk98"):
         for old in ("K98 TC", "K98 LDXKC"):
             assert old not in body(name), (name, old)
 
     # The retired surfaces and the distance-to-tim split are gone from every
     # production helper; both callers use the shared gap classifier.
-    for name in ("cp-k98-class", "cp-k98-jobs", "kb-out-sides", "cp-bo-run", "c:BIENK98"):
+    for name in ("cp-k98-class", "cp-k98-jobs", "kb-out-sides", "cp-bo-run", "h566-op-bienk98"):
         for old in ("cp-tim-gap", "cp-tim-on", "cp-tim-keep", "cp-tim-xs",
                     "cp-lay-segs", "cp-under-p", "kb-clusters"):
             assert old not in body(name), (name, old)
     assert "(cp-k98-class (cddr b) tx)" in body("kb-out-sides")
     assert "cp-k98-class (cddr b) tx" in body("cp-k98-jobs")
     # GIUAK98 only writes registration markers: no guide copy, clip or EXTEND.
-    giuak = body("c:GIUAK98")
+    giuak = body("h566-op-giuak98")
     assert "(cp-reg-one (cadr row) (caddr row))" in giuak
     for old in ("_.EXTEND", "_.TRIM", "kg-bnd-set", "kg-clip-y",
                 "tb-poly-data", "tb-line-data", "_.COPY", "(entmake", "(entmod"):
@@ -7794,7 +7848,7 @@ def main():
     assert ev.invoke("gui-lay-get", ["K98"], xfe, xfh) == "A,B"
     assert any("Xóa layer" in str(note) for note in xfo.notes), xfo.notes
 
-    # c:DANHCAP persists its accepted layer list; an early stop writes nothing.
+    # h566-op-danhcap persists its accepted layer list; an early stop writes nothing.
     dan_store = {}
     dan_drawing = Drawing()
     dan_drawing.add("nl", "LINE", "NOI", (0.0, 0.0, 10.0, 0.0))
@@ -7802,7 +7856,7 @@ def main():
     # Mutate the host's own helper table so vl-catch-all-apply sees the same one.
     dan_helpers = dh3
     dan_helpers.pop("bc-lay-str", None)
-    dan_helpers["c:dancap"] = ev.read_form(without_defun(body("c:DANHCAP"), "*error*"))
+    dan_helpers["h566-op-danhcap"] = ev.read_form(without_defun(body("h566-op-danhcap"), "*error*"))
     dan_helpers["tb-low-paths"] = ev.read_form("(defun tb-low-paths (items fuzz) nil)")
     de3.update(
         {
@@ -7822,12 +7876,12 @@ def main():
             "bc-lay-str": lambda _lays: "NOI",
         }
     )
-    run_body("c:dancap", de3, dan_helpers)
+    run_body("h566-op-danhcap", de3, dan_helpers)
     assert "H566_GUI_SETTINGS_V1" in dan_store, dan_store
     assert ev.invoke("gui-lay-get", ["Nối nét thấp"], de3, dan_helpers) == "NOI"
     writes = len(do3.store_writes)
     de3["*gui-lay*"] = None
-    run_body("c:dancap", de3, dan_helpers)
+    run_body("h566-op-danhcap", de3, dan_helpers)
     assert len(do3.store_writes) == writes, "an early stop must not write"
 
     # ---- A restart keeps the CPDG calibration without any saved ENAME. ----
@@ -7910,7 +7964,7 @@ def main():
     # independent of any remembered calibration or GUI sample rows.
     for remembered in (None, 5.0):
         ch, ce, co = drawing_host(rdraw)
-        ch["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+        ch["h566-op-giuak98"] = ev.read_form(without_defun(body("h566-op-giuak98"), "*error*"))
         ch.pop("kg-text-xs")
         ce.update(
             {
@@ -7927,7 +7981,7 @@ def main():
         co.picks = [[Ename("rdong"), [100.0, 0.0]], [Ename("rtext"), [99.4, 99.0]]]
         co.points = [None]
         ce["*cpdg-rad*"] = ce.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
-        run_body("c:giuak98", ce, ch)
+        run_body("h566-op-giuak98", ce, ch)
         assert any("Khoảng cách X" in str(note) and "0.600" in str(note) for note in co.notes), (
             remembered, co.notes
         )
@@ -7962,11 +8016,11 @@ def main():
     assert len(comparisons) <= 2 * count, len(comparisons)
 
     # Registration is the only place that discovers and calibrates source TK.
-    for name in ("c:GIUAK98", "cp-st-ev"):
+    for name in ("h566-op-giuak98", "cp-st-ev"):
         assert "(cpg-off)" in body(name), name
     # Dynamic locals unwind caches on Escape/errors as well as normal returns.
     for name, caches in {
-        "c:GIUAK98": {"*REG-BATCH*", "*REG-MARKS*"},
+        "h566-op-giuak98": {"*REG-BATCH*", "*REG-MARKS*"},
         "cp-reg-one": set(),
         "cp-st-dongs": {"*ST-EV*"},
         "cp-reg-tag-put": set(),
@@ -7981,7 +8035,7 @@ def main():
     dongs = body("cp-reg-dongs")
     assert "cp-reg-recs" in dongs and "cp-st-resolve" not in dongs
     assert "cp-st-ev" not in dongs and "*ST-EV*" not in dongs
-    for name in ("cp-bo-run", "c:BIENK98", "c:DANHCAP"):
+    for name in ("cp-bo-run", "h566-op-bienk98", "h566-op-danhcap"):
         assert "(cpg-off)" not in body(name), name
         assert "(cpg-tk-off)" not in body(name), name
         assert "(gui-src \"Lý trình\")" not in body(name), name
@@ -8218,8 +8272,8 @@ def main():
     # A nonidentity UCS: the pick token must be translated from WCS, not raw.
     bo.ucs = [3.0, -2.0]
     be["cp-cmd"] = native_cmd(bo, site, streams)
-    bh["c:bienk98"] = ev.read_form(without_defun(body("c:BIENK98"), "*error*"))
-    run_body("c:bienk98", be, bh)
+    bh["h566-op-bienk98"] = ev.read_form(without_defun(body("h566-op-bienk98"), "*error*"))
+    run_body("h566-op-bienk98", be, bh)
     assert len(bo.created) == 2, bo.created
     copies = [site.ents[name] for name in bo.created]
     assert all(ent["lay"] == "H566_K98" for ent in copies), copies
@@ -8305,7 +8359,7 @@ def main():
     assert co.vars["UNDOCTL"] == 1
 
     # The two K98 command bodies must intersect native membership AND radius.
-    for command in ("cp-bo-run", "c:BIENK98"):
+    for command in ("cp-bo-run", "h566-op-bienk98"):
         site = k98_site()
         for name, lay, x, y in (("frontage", "K98", 30.0, -20.0),
                                 ("corner", "K98", 80.0, 80.0)):
@@ -8360,9 +8414,9 @@ def main():
     go_.ucs = [-4.0, 7.0]
     go_.picks = [[Ename("gd1"), [100.0, 0.0]], [Ename("gt1"), [100.0, 99.0]]]
     go_.points = [None]
-    gh_["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    gh_["h566-op-giuak98"] = ev.read_form(without_defun(body("h566-op-giuak98"), "*error*"))
     ge_["*cpdg-rad*"] = ge_.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
-    run_body("c:giuak98", ge_, gh_)
+    run_body("h566-op-giuak98", ge_, gh_)
     assert len(go_.created) == 6, (go_.created, go_.notes)
     marks = [gsite.ents[name] for name in go_.created]
     assert {ent["lay"] for ent in marks} == {"H566_lytrinh", "H566_vongtron"}
@@ -8408,8 +8462,8 @@ def main():
             ev.evaluate(expr, local, h)
         return o
 
-    for name, note in (("c:BIENK98", "lệnh còn bận"),
-                       ("c:GIUAK98", "lệnh còn bận"),
+    for name, note in (("h566-op-bienk98", "lệnh còn bận"),
+                       ("h566-op-giuak98", "lệnh còn bận"),
                        ("cp-bo-run", "CPDG còn bận")):
         busy = run_error(
             name,
@@ -8447,8 +8501,8 @@ def main():
         e["cp-cmd"] = native_cmd(o, site, streams)
         # Count actual geometry API reads, not the removed native reader.
         o.com_reads.clear()
-        h["c:bienk98"] = ev.read_form(without_defun(body("c:BIENK98"), "*error*"))
-        run_body("c:bienk98", e, h)
+        h["h566-op-bienk98"] = ev.read_form(without_defun(body("h566-op-bienk98"), "*error*"))
+        run_body("h566-op-bienk98", e, h)
         assert len(o.created) == 2, o.created
         assert len([args for args in streams
                     if str(args[0]).upper() == "_.EXTEND"]) == 1, streams
@@ -8579,9 +8633,9 @@ def main():
         "*cpdg-tk-off*": 99.0,
         "*cpdg-rad*": 120.0,
     })
-    gh2["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    gh2["h566-op-giuak98"] = ev.read_form(without_defun(body("h566-op-giuak98"), "*error*"))
     ge2["*cpdg-rad*"] = ge2.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
-    run_body("c:giuak98", ge2, gh2)
+    run_body("h566-op-giuak98", ge2, gh2)
     assert len(go2.created) == 6, (go2.created, go2.notes)
     solids2 = [gsite2.ents[name] for name in go2.created
                if gsite2.ents[name]["typ"] == "SOLID"]
@@ -8639,10 +8693,10 @@ def main():
         assert ev.invoke("cp-st-visible-lays", [["DONG", "LYTRINH"]], he, hh) == ["LYTRINH"]
         cmd_h, cmd_e, cmd_o = drawing_host(hsite)
         cmd_e.update({"*gui-from*": True, "*gui-lay*": [("Dóng TK", "DONG")]})
-        cmd_h["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+        cmd_h["h566-op-giuak98"] = ev.read_form(without_defun(body("h566-op-giuak98"), "*error*"))
         cmd_ops = host_ops(cmd_e, cmd_h)
         cmd_e["*cpdg-rad*"] = cmd_e.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
-        run_body("c:giuak98", cmd_e, cmd_h)
+        run_body("h566-op-giuak98", cmd_e, cmd_h)
         assert cmd_ops["ssget_x"] == cmd_ops["bbox"] == 0 and not cmd_o.created
         assert any("LAYON/THAW" in str(note) for note in cmd_o.notes), cmd_o.notes
         assert hsite.lay_state == {"DONG": state}
@@ -8791,9 +8845,9 @@ def main():
                        ("Text TK", Ename("k1"))],
         "*cpdg-off*": 0.0, "*cpdg-tk-off*": 4.0, "*cpdg-rad*": 120.0,
     })
-    ah2["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    ah2["h566-op-giuak98"] = ev.read_form(without_defun(body("h566-op-giuak98"), "*error*"))
     ae2["*cpdg-rad*"] = ae2.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
-    run_body("c:giuak98", ae2, ah2)
+    run_body("h566-op-giuak98", ae2, ah2)
     assert not ao2.created and not ao2.commands, (ao2.created, ao2.notes)
     assert any("Nhiều dóng cùng khớp" in str(note) for note in ao2.notes), ao2.notes
 
@@ -8840,9 +8894,9 @@ def main():
                        ("Text TK", Ename("k1"))],
         "*cpdg-off*": 0.0, "*cpdg-tk-off*": 4.0,
     })
-    rh["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    rh["h566-op-giuak98"] = ev.read_form(without_defun(body("h566-op-giuak98"), "*error*"))
     re["*cpdg-rad*"] = re.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
-    run_body("c:giuak98", re, rh)
+    run_body("h566-op-giuak98", re, rh)
     assert re.get("*cpdg-rad*") == 3.125 and len(ro.created) == 6, (ro.created, ro.notes)
     for name in ro.created:
         assert any(pair and pair[0] == -3
@@ -8970,9 +9024,9 @@ def main():
                               ("Dóng TK", Ename("ga")),
                               ("Text TK", Ename("k1a"))],
                "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 30.0})
-    dh["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    dh["h566-op-giuak98"] = ev.read_form(without_defun(body("h566-op-giuak98"), "*error*"))
     de["*cpdg-rad*"] = de.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
-    run_body("c:giuak98", de, dh)
+    run_body("h566-op-giuak98", de, dh)
     dsolid = [dsite.ents[name] for name in do.created
               if dsite.ents[name]["typ"] == "SOLID"]
     dmade = sorted((round((ent["box"][0] + ent["box"][2]) / 2, 6),
@@ -9068,7 +9122,7 @@ def main():
     eh, ee, eo = drawing_host(Drawing())
     eo.vars.update({"CMDACTIVE": 0})
     ecalls = []
-    ee["c:giuak98"] = lambda *args: ecalls.append(args)
+    ee["h566-op-giuak98"] = lambda *args: ecalls.append(args)
     eo.points = [[0.0, 0.0]]
     eo.corners = [[1.0, 1.0]]
     ee["gui-op"]("giuak98")
@@ -9099,7 +9153,7 @@ def main():
                       "VIEWSIZE": 100.0, "VIEWMODE": 0, "TILEMODE": 1,
                       "CVPORT": 2, "VIEWCTR": [250.0, 100.0]})
     cap_calls = []
-    cape["c:giuak98"] = lambda *args: cap_calls.append(args)
+    cape["h566-op-giuak98"] = lambda *args: cap_calls.append(args)
     capo.points = [[50.0, 0.0]]
     capo.corners = [[550.0, 200.0]]
     cape["gui-op"]("giuak98")
@@ -9118,7 +9172,7 @@ def main():
     # A view with no usable snapshot still restores via the previous view.
     fh, fe, fo = drawing_host(cap_site)
     fo.vars.update({"CMDACTIVE": 0, "OSMODE": 3})
-    fe["c:giuak98"] = lambda *args: None
+    fe["h566-op-giuak98"] = lambda *args: None
     fo.points = [[50.0, 0.0]]
     fo.corners = [[550.0, 200.0]]
     fe["gui-op"]("giuak98")
@@ -9238,9 +9292,9 @@ def main():
         "*gui-rows*": [("Lý trình", Ename("s0")), ("Dóng TK", Ename("g0"))],
         "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 50.0,
     })
-    gh3["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    gh3["h566-op-giuak98"] = ev.read_form(without_defun(body("h566-op-giuak98"), "*error*"))
     ge3["*cpdg-rad*"] = ge3.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
-    run_body("c:giuak98", ge3, gh3)
+    run_body("h566-op-giuak98", ge3, gh3)
     assert len(go3.created) == 12, (
         [(n, [p for p in gsite.ents[n]["pairs"] if p[0] == 1000])
          for n in go3.created], go3.notes)
@@ -9301,10 +9355,10 @@ def main():
             "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 50.0,
         })
         ops = host_ops(host_env, host_helpers)
-        host_helpers["c:giuak98"] = ev.read_form(
-            without_defun(body("c:GIUAK98"), "*error*"))
+        host_helpers["h566-op-giuak98"] = ev.read_form(
+            without_defun(body("h566-op-giuak98"), "*error*"))
         host_env["*cpdg-rad*"] = host_env.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
-        run_body("c:giuak98", host_env, host_helpers)
+        run_body("h566-op-giuak98", host_env, host_helpers)
         assert len(host_out.created) == 3 * count, (len(host_out.created), host_out.notes)
         for label in ("bat-dau-dang-ky [doc-it-lap]", "doc-mau-va-hieu-chuan",
                       "ghep-ly-trinh-dong-TextTK", "[loc-hop-do-thuc]", "[chi-muc-zone]",
@@ -9384,9 +9438,9 @@ def main():
                           ("Text TK", "TEXTK")],
             "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 50.0,
         })
-        helpers["c:h566dongtk"] = ev.read_form(
-            without_defun(body("c:H566DONGTK"), "*error*"))
-        run_body("c:h566dongtk", env, helpers)
+        helpers["h566-op-dongtk"] = ev.read_form(
+            without_defun(body("h566-op-dongtk"), "*error*"))
+        run_body("h566-op-dongtk", env, helpers)
         out.host_ops = ops
         return out
 
@@ -9608,9 +9662,9 @@ def main():
         "*gui-rows*": [("Lý trình", Ename("s0")), ("Dóng TK", Ename("g0"))],
         "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 50.0,
     })
-    wgh["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    wgh["h566-op-giuak98"] = ev.read_form(without_defun(body("h566-op-giuak98"), "*error*"))
     wge["*cpdg-rad*"] = wge.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
-    run_body("c:giuak98", wge, wgh)
+    run_body("h566-op-giuak98", wge, wgh)
     assert len(wgo.created) == 9, (wgo.created, wgo.notes)
     wmade = sorted(
         (round((wg.ents[name]["box"][0] + wg.ents[name]["box"][2]) / 2, 6),
@@ -9660,9 +9714,9 @@ def main():
         "*gui-rows*": [("Lý trình", Ename("s0")), ("Dóng TK", Ename("g0"))],
         "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 50.0,
     })
-    bh["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    bh["h566-op-giuak98"] = ev.read_form(without_defun(body("h566-op-giuak98"), "*error*"))
     be["*cpdg-rad*"] = be.get("*cpdg-rad*") or 3.125  # Accepted fixture input.
-    run_body("c:giuak98", be, bh)
+    run_body("h566-op-giuak98", be, bh)
     assert len(bo.created) == 3, (bo.created, bo.notes)
 
     # Full path: the real gui-op captures through the same visibility model;
@@ -9682,7 +9736,7 @@ def main():
         "*gui-rows*": [("Lý trình", Ename("s0")), ("Dóng TK", Ename("g0"))],
         "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 50.0,
     })
-    fh2["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
+    fh2["h566-op-giuak98"] = ev.read_form(without_defun(body("h566-op-giuak98"), "*error*"))
     fo2.points = [[190.0, 0.0]]
     # The zone must reach the TK annotations too: a TK label is a reference
     # anchor, so it may sit outside a station circle, but it still has to be in
@@ -9709,7 +9763,7 @@ def main():
     zoome["cp-zoom-box"] = zoom_boom
     zoome["ssget"] = lambda mode, *args: (
         ssget_calls.append(mode), base_ssget(mode, *args))[1]
-    zoome["c:giuak98"] = lambda *args: zoom_calls.append(args)
+    zoome["h566-op-giuak98"] = lambda *args: zoom_calls.append(args)
     zoomo.vars.update({"CMDACTIVE": 0, "OSMODE": 5, "VIEWSIZE": 100.0,
                        "VIEWMODE": 0, "TILEMODE": 1, "CVPORT": 2,
                        "VIEWCTR": [500.0, 400.0]})
@@ -9736,7 +9790,7 @@ def main():
 
     ne["cp-zoom-box"] = zoom_nil
     ne["ssget"] = lambda *args: nil_calls.append(("ssget", args))
-    ne["c:giuak98"] = lambda *args: nil_calls.append(("dispatch", args))
+    ne["h566-op-giuak98"] = lambda *args: nil_calls.append(("dispatch", args))
     no.vars.update({"CMDACTIVE": 0, "OSMODE": 5, "VIEWSIZE": 100.0,
                     "VIEWMODE": 0, "TILEMODE": 1, "CVPORT": 2,
                     "VIEWCTR": [500.0, 400.0]})
@@ -9754,7 +9808,7 @@ def main():
     sige["ssget"] = lambda mode, *args: (_ for _ in ()).throw(
         RuntimeError("selection failed"))
     dispatched = []
-    sige["c:giuak98"] = lambda *args: dispatched.append(args)
+    sige["h566-op-giuak98"] = lambda *args: dispatched.append(args)
     sigo.vars.update({"CMDACTIVE": 0, "OSMODE": 5, "VIEWSIZE": 100.0,
                       "VIEWMODE": 0, "TILEMODE": 1, "CVPORT": 2,
                       "VIEWCTR": [500.0, 400.0]})
@@ -9913,8 +9967,8 @@ def main():
                           ("Text TK", "TEXTK")],
             "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": rad,
         })
-        h["c:giuak98"] = ev.read_form(without_defun(body("c:GIUAK98"), "*error*"))
-        run_body("c:giuak98", e, h)
+        h["h566-op-giuak98"] = ev.read_form(without_defun(body("h566-op-giuak98"), "*error*"))
+        run_body("h566-op-giuak98", e, h)
         return o, streams
 
     def iso_register(site, out):
@@ -10162,8 +10216,16 @@ def main():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gui-routing-only", action="store_true",
+                        help="run the focused real GUI routing case with offline host stubs")
+    args = parser.parse_args()
     try:
-        main()
+        if args.gui_routing_only:
+            case_gui_routing()
+            print("OFFLINE ONLY: no AutoCAD, GUI, drawing, Excel, MCP or COM was used")
+        else:
+            main()
     except (AssertionError, KeyError, StopIteration) as exc:
         print(f"FAIL: {exc}")
         sys.exit(1)

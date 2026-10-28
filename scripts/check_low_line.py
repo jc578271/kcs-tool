@@ -267,7 +267,7 @@ def case_registered_command():
         for name in ("tb-open-pts tb-blocked-p tb-prefer-ed tb-lay-col tb-red-poly "
                      "tb-lays-wild tb-lays-blocked").split():
             helpers[name] = ev.read_form(body(name))
-        helpers["c:danhcap"] = ev.read_form(kl.without_defun(body("c:DANHCAP"), "*error*"))
+        helpers["h566-op-danhcap"] = ev.read_form(kl.without_defun(body("h566-op-danhcap"), "*error*"))
         if state == "missing-pair":
             for mark in ev.invoke("cp-reg-marks", [], env, helpers):
                 if mark[1] == "BOTTOM":
@@ -311,7 +311,7 @@ def case_registered_command():
             return entget(name, *apps)
 
         env["entget"] = registered_entget
-        kl.run_body("c:danhcap", env, helpers)
+        kl.run_body("h566-op-danhcap", env, helpers)
         assert not forbidden_calls, (state, forbidden_calls)
         assert all(drawing.ents[name] == ent for name, ent in before.items()), state
         assert out.vars["OSMODE"] == 16383 and out.vars["CMDECHO"] == 1
@@ -373,7 +373,7 @@ def case_offscreen_window():
     for name in ("tb-open-pts tb-blocked-p tb-prefer-ed tb-lay-col tb-red-poly "
                  "tb-lays-wild tb-lays-blocked").split():
         helpers[name] = ev.read_form(body(name))
-    helpers["c:danhcap"] = ev.read_form(kl.without_defun(body("c:DANHCAP"), "*error*"))
+    helpers["h566-op-danhcap"] = ev.read_form(kl.without_defun(body("h566-op-danhcap"), "*error*"))
     native_ssget = env["ssget"]
     env["ssget"], crossing = visibility_model(out, native_ssget)
     env.update({
@@ -387,7 +387,7 @@ def case_offscreen_window():
     })
     out.vars.update({"OSMODE": 16383, "CMDECHO": 1, "CMDACTIVE": 0})
     env["*gui-zone*"] = [kl.Ename(name) for name in native_ssget("C", *window) or []]
-    kl.run_body("c:danhcap", env, helpers)
+    kl.run_body("h566-op-danhcap", env, helpers)
     got = sorted(tuple(tuple(p[1:3]) if len(p) > 2 else tuple(p[1][:2])
                        for p in base.ents[name]["pairs"] if p[0] == 10)
                  for name in out.created)

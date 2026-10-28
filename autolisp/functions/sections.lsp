@@ -882,7 +882,7 @@
 ;; It reads only persisted markers: no source scan, no guide rediscovery and no
 ;; extension. Both dots must be selected in one drawing space. Repeating the
 ;; command replaces that key's owned GUIDE instead of duplicating it.
-(defun c:H566DONGTK (/ olderr osmd cmdch uopen p1 p2 zone recs n done made
+(defun h566-op-dongtk (/ olderr osmd cmdch uopen p1 p2 zone recs n done made
                         old en key ustate keys marks m layer)
   (setq olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)

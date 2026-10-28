@@ -868,9 +868,9 @@
 )
 
 ;; One shared lifecycle; each public command names its material explicitly.
-(defun c:CPDG () (cp-bo-run "CPDG"))
-(defun c:BOK98 () (cp-bo-run "K98"))
-(defun c:BOLOPDAP () (cp-bo-run "DAP"))
+(defun h566-op-cpdg () (cp-bo-run "CPDG"))
+(defun h566-op-bok98 () (cp-bo-run "K98"))
+(defun h566-op-bolopdap () (cp-bo-run "DAP"))
 
 ;; ---- CPDGX: read-only CSV export of 566_CPDG_LDXKC and 566_CPDG_TC with stations. ----
 

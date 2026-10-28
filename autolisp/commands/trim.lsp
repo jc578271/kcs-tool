@@ -1439,7 +1439,7 @@
   (if label now (if (numberp elapsed) elapsed 0.0))
 )
 
-(defun c:DANHCAP ( / olderr osmd cmdch picked work
+(defun h566-op-danhcap ( / olderr osmd cmdch picked work
                      p1 p2 flt ss i e ed lay all-lst
                      txtlay cens keep w1 w2
                      uopen fuzz cnt-closed

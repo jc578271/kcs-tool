@@ -674,56 +674,214 @@ def _mismatch(first, second):
     return min(len(first), len(second))
 
 
-def compare_reference(ref):
-    """One-time preservation proof against a Git reference; not a default freeze."""
-    result = subprocess.run(
-        ["git", "show", f"{ref}:autolisp/hoang_566.lsp"],
-        cwd=ROOT, check=False, capture_output=True)
+# Reference-proof allowlist only; execution and test helpers use the real names.
+COMMAND_RENAMES = {
+    "c:BOCAT": "h566-op-bocat",
+    "c:CPDGX": "h566-op-cpdgx",
+    "c:BIENK98": "h566-op-bienk98",
+    "c:DANHCAP": "h566-op-danhcap",
+    "c:CPDG": "h566-op-cpdg",
+    "c:BOK98": "h566-op-bok98",
+    "c:BOLOPDAP": "h566-op-bolopdap",
+    "c:GIUAK98": "h566-op-giuak98",
+    "c:H566DONGTK": "h566-op-dongtk",
+}
+GUI_COMMANDS = set(COMMAND_RENAMES) - {"c:BOCAT", "c:CPDGX"}
+
+
+def _reference_blob(ref, path):
+    result = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=ROOT,
+                            check=False, capture_output=True)
     assert result.returncode == 0, (
-        f"git show {ref}:autolisp/hoang_566.lsp failed: {result.stderr.decode(errors='replace')}")
+        f"git show {ref}:{path} failed: {result.stderr.decode(errors='replace')}")
     raw = result.stdout
-    assert raw.startswith(BOM) and raw.count(BOM) == 1, "reference BOM"
+    assert raw.startswith(BOM) and raw.count(BOM) == 1, f"{path}: reference BOM"
     body = raw[len(BOM):]
     if b"\r" in body:
-        assert body.count(b"\r") == body.count(b"\r\n"), "reference contains a lone CR"
-        ref_nl = "CRLF"
-        expected = body
+        assert body.count(b"\n") == body.count(b"\r\n"), f"{path}: reference mixed LF"
+        assert b"\r" not in body.replace(b"\r\n", b""), f"{path}: reference lone CR"
     else:
-        ref_nl = "LF"
-        expected = body.replace(b"\n", b"\r\n")
-    modules, pairs = _module_texts(SRC)
-    joined = "".join(text for _, text in pairs)
-    joined_bytes = joined.encode("utf-8")
-    assert joined_bytes == expected, (
-        f"module bytes differ from {ref}: offset "
-        f"{_mismatch(joined_bytes, expected)} of {len(expected)}")
-    if ref_nl == "LF":
-        assert joined_bytes.replace(b"\r\n", b"\n") == body, "converted stream differs"
-    entry_text = read_lisp_file(SRC)
-    ref_text = body.decode("utf-8")
-    ref_defuns, ref_others = top_level_inventory(strip_lisp(ref_text), ref_text)
-    mod_defuns, mod_others = top_level_inventory(strip_lisp(joined), joined)
-    assert ref_defuns == mod_defuns, (
-        f"defun order differs at {_mismatch(ref_defuns, mod_defuns)}")
-    assert len(ref_defuns) == 483, len(ref_defuns)
-    assert len([name for name in ref_defuns if name.startswith("c:")]) == 10
-    assert len(ref_others) == 14, len(ref_others)
-    assert [form.replace("\r\n", "\n") for form in mod_others] == \
-        [form.replace("\r\n", "\n") for form in ref_others], "non-defun forms differ"
+        # The sole permitted byte conversion: Git's LF blob to checkout CRLF.
+        body = body.replace(b"\n", b"\r\n")
+    return body.decode("utf-8")
+
+
+def _allow_reference_tokens(text, declarations, calls):
+    code, edits = strip_lisp(text), []
+    for start, end in top_forms(code):
+        form = read_form(text[start:end])
+        if not (isinstance(form, list) and form and form[0] == "defun"):
+            continue
+        token = re.match(r"\(defun\s+([^\s()]+)", code[start:end])
+        assert token, "reference defun declaration"
+        old = token[1]
+        if old in COMMAND_RENAMES:
+            declarations.append(old)
+            edits.append((start + token.start(1), start + token.end(1), COMMAND_RENAMES[old]))
+        if form[1] == "gui-op":
+            for call in re.finditer(r"\(\s*(c:[^\s()]+)", code[start:end]):
+                old = call[1]
+                assert old in GUI_COMMANDS, f"unapproved reference gui-op call: {old}"
+                calls.append(old)
+                edits.append((start + call.start(1), start + call.end(1), COMMAND_RENAMES[old]))
+    for start, end, replacement in sorted(edits, reverse=True):
+        text = text[:start] + replacement + text[end:]
+    return text
+
+
+def _raw_inventory(pairs):
+    """Own every byte: leading trivia + form, and EOF trivia by its last form."""
+    definitions, startup, tails = {}, [], {}
+    for path, text in pairs:
+        code, cursor, owner = strip_lisp(text), 0, None
+        for start, end in top_forms(code):
+            assert not code[cursor:start].strip(), f"{path}: out-of-form code"
+            form = read_form(text[start:end])
+            chunk = text[cursor:end]
+            if isinstance(form, list) and form and form[0] == "defun":
+                name = form[1]
+                assert name not in definitions, f"duplicate definition: {name}"
+                definitions[name] = chunk
+                owner = ("defun", name)
+            else:
+                owner = ("startup", len(startup))
+                startup.append(chunk)
+            cursor = end
+        assert owner is not None, f"{path}: module has no forms"
+        assert not code[cursor:].strip(), f"{path}: out-of-form EOF code"
+        if text[cursor:]:
+            assert owner not in tails, f"duplicate EOF owner: {owner}"
+            tails[owner] = text[cursor:]
+    return definitions, startup, tails
+
+
+def _loader_shell(text):
+    """Allow the manifest value alone to move modules; freeze all loader code."""
+    code = strip_lisp(text)
+    parse_manifest(text, SRC)
+    for start, end in top_forms(code):
+        form = read_form(text[start:end])
+        if isinstance(form, list) and form[:2] == ["setq", MANIFEST.lower()]:
+            prefix = re.match(r"\(setq\s+\*H566-MODULES\*\s+", code[start:end], re.I)
+            assert prefix, "manifest assignment prefix"
+            value_start = start + prefix.end()
+            assert text[value_start:value_start + 2] == "'(", "quoted manifest value"
+            _, value_end = top_forms(code[value_start + 1:end - 1])[0]
+            return text[:value_start], text[value_start + 1 + value_end:]
+    raise AssertionError("missing manifest")
+
+
+def _prove_reference(ref_entry, ref_pairs, entry_text, pairs):
+    declarations, calls = [], []
+    expected_pairs = [(path, _allow_reference_tokens(text, declarations, calls))
+                      for path, text in ref_pairs]
+    assert len(declarations) == 9 and set(declarations) == set(COMMAND_RENAMES), (
+        f"expected exactly nine declaration tokens: {declarations}")
+    assert len(calls) == 7 and set(calls) == GUI_COMMANDS, (
+        f"expected exactly seven gui-op call tokens: {calls}")
+    expected, ref_startup, ref_tails = _raw_inventory(expected_pairs)
+    actual, startup, tails = _raw_inventory(pairs)
+    assert len(expected) == 483 and len(ref_startup) == 14, "reference inventory"
+    assert set(actual) == set(expected), (
+        f"definition inventory differs: missing={set(expected) - set(actual)}, "
+        f"extra={set(actual) - set(expected)}")
+    for name, chunk in expected.items():
+        assert actual[name] == chunk, (
+            f"raw definition/trivia differs: {name} at {_mismatch(actual[name], chunk)}")
+    assert startup == ref_startup, "startup forms/order/raw trivia differ"
+    assert tails == ref_tails, "EOF trivia differs"
+    assert _loader_shell(entry_text) == _loader_shell(ref_entry), "loader source differs"
     entry_defuns, _ = top_level_inventory(strip_lisp(entry_text), entry_text)
-    private = [name for name in entry_defuns if name.startswith("h566-loader-")]
-    assert len(private) == 13, private
-    assert not set(private) & set(ref_defuns), "loader redefines an original defun"
-    print(f"PASS: reference {ref} preserved under explicit {ref_nl}->checkout CRLF "
-          f"conversion ({len(joined_bytes)} bytes, {len(modules)} modules, "
-          f"483 defuns, 10 commands, 14 non-defun forms)")
+    assert len(entry_defuns) == 13 and all(name.startswith("h566-loader-")
+                                          for name in entry_defuns), "13 private loader definitions"
+    assert not set(entry_defuns) & set(actual), "loader redefines an original defun"
+    command_inventory(entry_text, [text for _, text in pairs])
+
+
+def reference_negative_checks(ref_entry, ref_pairs, entry_text, pairs):
+    def reject(mutated, needle):
+        _expect_fail(lambda: _prove_reference(ref_entry, ref_pairs, entry_text, mutated), needle)
+
+    def changed(old, new):
+        hits = sum(text.count(old) for _, text in pairs)
+        assert hits == 1, (old, hits)
+        return [(path, text.replace(old, new)) for path, text in pairs]
+
+    code_pairs = [(path, strip_lisp(text)) for path, text in pairs]
+    index = next(i for i, (_, code) in enumerate(code_pairs) if "(defun gui-op " in code)
+    path, text = pairs[index]
+    start, end = defun_span(code_pairs[index][1], "gui-op")
+    raw = text[start:end]
+    reject(changed(raw, raw.replace("(princ)", "(princ nil)")), "raw definition")
+    reject(changed(raw, raw.replace('"giuak98"', '"not-giuak98"', 1)), "raw definition")
+    reject(changed(";; One button, one operation.", ";; Unapproved comment."), "raw definition")
+    reject(changed("(defun gui-op (", "(defun gui-op  ("), "raw definition")
+    reject(changed(raw, raw + "\r\n" + raw), "duplicate definition")
+    reject(changed(raw, ""), "definition inventory")
+    extra = list(pairs)
+    extra[index] = (path, text + "\r\n(defun c:EXTRA ())")
+    _expect_fail(lambda: command_inventory(entry_text, [body for _, body in extra]),
+                 "sole public command")
+    reject(extra, "definition inventory")
+    extra[index] = (path, text + ";; Edited EOF trivia\r\n")
+    reject(extra, "EOF trivia")
+    startup = []
+    for i, (path, text) in enumerate(pairs):
+        for start, end in top_forms(strip_lisp(text)):
+            form = read_form(text[start:end])
+            if form[0] != "defun":
+                startup.append((i, start, end, text[start:end]))
+    reordered = list(pairs)
+    a, b = startup[:2]
+    for i, start, end, replacement in sorted([
+            (*a[:3], b[3]), (*b[:3], a[3])], reverse=True):
+        path, text = reordered[i]
+        reordered[i] = (path, text[:start] + replacement + text[end:])
+    reject(reordered, "startup forms/order")
+    print("PASS: exact-reference negatives (body/string/comment/spacing/duplicate/missing/"
+          "second command/EOF/startup order)")
+
+
+def compare_reference(ref):
+    """Read the reference's real manifest, never mistake its loader for the program."""
+    ref_entry = _reference_blob(ref, "autolisp/hoang_566.lsp")
+    modules = parse_manifest(ref_entry, SRC)
+    assert len(modules) == 12, "reference must have its twelve original modules"
+    ref_pairs, seen = [], set()
+    for module in modules:
+        full = module_path(module, SRC.parent)
+        key = windows_key(full)
+        assert key not in seen, f"duplicate reference module: {module}"
+        seen.add(key)
+        path = full.relative_to(ROOT).as_posix()
+        ref_pairs.append((path, _reference_blob(ref, path)))
+    _, pairs = _module_texts()
+    entry_text = read_lisp_file(SRC)
+    _prove_reference(ref_entry, ref_pairs, entry_text, pairs)
+    reference_negative_checks(ref_entry, ref_pairs, entry_text, pairs)
+    print(f"PASS: reference {ref}: 483 exact defuns, 14 ordered startup forms, "
+          "leading/EOF trivia, 13 unchanged loader definitions; only nine declaration "
+          "and seven gui-op call tokens changed (Git LF->checkout CRLF only)")
+
+
+def command_inventory(entry_text, module_texts):
+    """Only H566 is public; retired command symbols cannot still be called."""
+    public, calls = [], []
+    for text in [entry_text, *module_texts]:
+        code = strip_lisp(text)
+        public.extend(name.lower() for name in re.findall(
+            r"\(defun\s+(c:[^\s()]+)", code, re.I))
+        calls.extend(re.findall(r"\(\s*(c:[^\s()]+)", code, re.I))
+    assert public == ["c:h566"], f"sole public command must be c:H566, got {public}"
+    assert not calls, f"old public command call: {calls}"
 
 
 def layout_checks(compare_ref_value=None):
     entry_text = read_lisp_file(SRC)
-    modules = parse_manifest(entry_text, SRC)
-    text = load_lsp_text()
+    modules, pairs = _module_texts()
+    text = "".join(text for _, text in pairs)
     defuns, others = top_level_inventory(strip_lisp(text), text)
+    command_inventory(entry_text, [text for _, text in pairs])
     print(f"PASS: layout {len(modules)} modules, {len(defuns)} depth-zero defuns, "
           f"{len(others)} non-defun forms, {len(text.encode('utf-8'))} body bytes")
     loader_checks(entry_text)
@@ -1043,16 +1201,16 @@ def main() -> None:
     assert '(action_tile "op_dongtk" "(gui-request \\"pld\\" \\"dongtk\\" \\"op\\")")' \
         in body("gui-actions")
     op = body("gui-op")
-    assert '"dongtk"' in op and "(c:H566DONGTK)" in op, "whitelist and dispatch"
-    dong = body("c:H566DONGTK")
+    assert '"dongtk"' in op and "(h566-op-dongtk)" in op, "whitelist and dispatch"
+    dong = body("h566-op-dongtk")
     assert "cp-reg-recs" in dong and "tb-line-data" in dong
     for gone in ("cp-st-dongs", "cp-st-resolve", "cpg-off", "bc-records",
                  "_.EXTEND", "_.COPY"):
         assert gone not in dong, "Draw must not rediscover the source: " + gone
 
     cpdg = body("cp-bo-run")
-    assert '(cp-bo-run "CPDG")' in body("c:CPDG"), "CPDG names its own mode"
-    assert '(cp-bo-run "K98")' in body("c:BOK98"), "bo k98 names its own mode"
+    assert '(cp-bo-run "CPDG")' in body("h566-op-cpdg"), "CPDG names its own mode"
+    assert '(cp-bo-run "K98")' in body("h566-op-bok98"), "bo k98 names its own mode"
     assert cpdg.count("(cp-undo-close ") >= 2, "all exits must share the guard"
     assert '"_.U"' not in cpdg and '(command "_.UNDO"' not in cpdg, "no unguarded undo"
     # DAP keeps its true Taluy/bottom midpoint, mandatory sources and tim/R view.
@@ -1102,10 +1260,10 @@ def main() -> None:
     assert "(setq marks (cp-reg-marks))" in dongs and "(cp-reg-recs marks)" in dongs
     assert "cp-st-resolve" not in dongs
     assert "cp-st-ev" not in dongs and "(cpg-off)" not in dongs
-    for name in ("cp-bo-run", "c:BIENK98", "c:DANHCAP", "lt-gui-run"):
+    for name in ("cp-bo-run", "h566-op-bienk98", "h566-op-danhcap", "lt-gui-run"):
         assert "(cpg-off)" not in body(name), name
         assert "(cpg-tk-off)" not in body(name), name
-    reg = body("c:GIUAK98")
+    reg = body("h566-op-giuak98")
     assert "(cp-reg-one (cadr row) (caddr row))" in reg, "Register writes markers"
     for gone in ("_.EXTEND", "_.TRIM", "tb-poly-data", "tb-line-data",
                  "(entmake", "(entmod"):
@@ -1388,7 +1546,7 @@ def main() -> None:
     assert truth(ok) and not direct and applied == [("command-s", ["_.U"])]
 
     # ---- CPDGX: one station-layer pick, then registered read-only CSV export. ----
-    cpdgx = body("c:CPDGX")
+    cpdgx = body("h566-op-cpdgx")
     raw_x = cpdgx
     code_x = strip_lisp(cpdgx)
     assert raw_x.count("(cpg-pick ") == 1, "CPDGX asks only for a station layer"
