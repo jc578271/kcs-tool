@@ -6,11 +6,11 @@ current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
-stopped_at: context exhaustion at 76% (2026-10-28)
-last_updated: "2026-10-28T16:09:39.741Z"
-last_activity: 2026-10-28
-last_activity_desc: Bo K98 giữ X, lấy trung điểm khoảng hở đứng dương giữa đáy K98 và đáy CPDG thật cùng X/mặt cắt/role/OwnerID, bỏ +0.1; thiếu đáy hoặc khe không dương/quá sát thì bỏ qua, tiếp tục. check_kl_export và check_low_line offline PASS; native AutoCAD chưa chạy; chưa commit/push.
-state_head: d6244f15f3a4799edff6822a390b1f3ce75536fc
+stopped_at: Completed quick task 261028-wci; native AutoCAD pending manual
+last_updated: "2026-10-28T17:27:06.119Z"
+last_activity: 2026-10-29
+last_activity_desc: Tách hoang_566.lsp thành 12 module theo utils/commands/screens/functions; giữ entry APPLOAD và DCL, bảo toàn 483 hàm/14 form. Layout + compare-ref PASS; hồi quy 2 PASS/3 FAIL có sẵn; native AutoCAD chưa chạy; đã commit cục bộ, chưa push.
+state_head: 2de54d11a1f467e54e18b152312ddef0ea914e6b
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,8 +35,8 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-28 - Completed quick task 261027-v7k: Bo K98 giữ X, lấy trung điểm khoảng hở đứng dương giữa đáy K98 và đáy CPDG thật cùng X/mặt cắt/role/OwnerID, bỏ +0.1; thiếu đáy hoặc khe không dương/quá sát thì bỏ qua, tiếp tục. check_kl_export và check_low_line offline PASS; native AutoCAD chưa chạy; chưa commit/push.
-Last Activity Description: Bo K98 giữ X, lấy trung điểm khoảng hở đứng dương giữa đáy K98 và đáy CPDG thật cùng X/mặt cắt/role/OwnerID, bỏ +0.1; thiếu đáy hoặc khe không dương/quá sát thì bỏ qua, tiếp tục. check_kl_export và check_low_line offline PASS; native AutoCAD chưa chạy; chưa commit/push.
+Last activity: 2026-10-29 - Completed quick task 261028-wci: Tách hoang_566.lsp thành 12 module theo utils/commands/screens/functions; giữ entry APPLOAD và DCL, bảo toàn 483 hàm/14 form. Layout + compare-ref PASS; hồi quy 2 PASS/3 FAIL có sẵn; native AutoCAD chưa chạy; đã commit cục bộ, chưa push.
+Last Activity Description: Tách hoang_566.lsp thành 12 module theo utils/commands/screens/functions; giữ entry APPLOAD và DCL, bảo toàn 483 hàm/14 form. Layout + compare-ref PASS; hồi quy 2 PASS/3 FAIL có sẵn; native AutoCAD chưa chạy; đã commit cục bộ, chưa push.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -590,6 +590,7 @@ None yet.
 | 108 | GSD debug DAP: từ chối contour không bám liên tục Taluy/đáy thật; cùng validator cho kết quả mới và kiểm tra đã bo, chỉ dọn ứng viên mới thuộc lượt chạy. Hồi quy đúng tọa độ log, full check_kl_export và check_low_line PASS; check_cpdg_boundary còn FAIL tiền tồn tại “the run label must be a local”. Audit thêm đủ 9 đối tượng/view; nguyên nhân native tạo biên ngoài chưa xác định, chưa xác nhận bo đúng trên AutoCAD; không stage/commit. | 2026-10-28 | uncommitted | [dap-boundary-point-on-object](./debug/dap-boundary-point-on-object.md) |
 | 109 | GSD debug logs.txt: 9 nét thiếu nối tại đầu trái lề đất, cách đáy gần nhất 0.702127603m; native bám khung in, guard loại đúng. Sửa 1 dòng bbox gom nét theo cả Taluy/đáy đã chọn thay pocket phụ thuộc tia; không mở rộng lặp theo khung. Thêm hồi quy 9 nét thật và nối ROAD phân tích riêng, RED/GREEN hai thứ tự, full check_kl_export + check_low_line PASS. Không tạo nối giả; chưa xác nhận native hoặc nguồn nối thật có trong pool, chưa stage/commit. | 2026-10-28 | uncommitted | [dap-boundary-point-on-object](./debug/dap-boundary-point-on-object.md) |
 | 110 | GSD fast: thêm autolisp.md ghi quy tắc bbox DAP bao gồm Taluy/đáy thật trước khi gom nét nối; CLAUDE.md yêu cầu đọc khi sửa AutoLISP, kể cả /gsd-fast. Người dùng đã xác nhận ca native thành công; chỉ sửa tài liệu, chưa stage/commit. | 2026-10-28 | uncommitted | — |
+| 261028-wci | Tách hoang_566.lsp thành 12 module theo utils/commands/screens/functions; giữ entry APPLOAD và DCL, bảo toàn 483 hàm/14 form. Layout + compare-ref PASS; hồi quy 2 PASS/3 FAIL có sẵn; native AutoCAD chưa chạy. | 2026-10-29 |2de54d1| [261028-wci-nghi-n-c-u-v-t-ch-lisp-th-nh-c-c-file-nh](./quick/261028-wci-nghi-n-c-u-v-t-ch-lisp-th-nh-c-c-file-nh/) |
 
 ## Deferred Items
 
