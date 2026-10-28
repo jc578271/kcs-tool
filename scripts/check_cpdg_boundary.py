@@ -557,11 +557,19 @@ def main() -> None:
     assert '(cp-bo-run "K98")' in body("c:BOK98"), "bo k98 names its own mode"
     assert cpdg.count("(cp-undo-close ") >= 2, "all exits must share the guard"
     assert '"_.U"' not in cpdg and '(command "_.UNDO"' not in cpdg, "no unguarded undo"
-    # DAP uses a fixed 0.1 offset, never a prompt. The unverified view
-    # tightening is gone: the fit keeps every local wall extent.
-    assert "cp-dap-off" not in text and "cp-gap-pt" not in text, "prompt/guard removed"
-    assert "(cp-dap-pt cell pick recs)" in cpdg, "DAP hands native the complete cell"
-    assert "cens *CPDG-RAD* rrows -0.1)" in cpdg, "DAP lowers the floor midpoint by a fixed 0.1"
+    # DAP keeps its true Taluy/bottom midpoint, mandatory sources and tim/R view.
+    assert "cp-dap-off" not in text and "cp-gap-pt" not in text, "no guessed offset"
+    run_forms = list(walk(read_form(cpdg)))
+    assert ["cp-dap-pt", "cell", "pick", "recs",
+            ["list", "it", ["nth", 4, "job"]]] in run_forms, (
+        "DAP retains the actual Taluy and hit bottom in its local boundary set")
+    assert ["setq", "seed", ["list", ["car", "seed"],
+            ["/", ["+", ["cadr", "seed"], ["cadr", "hit"]], 2.0], 0.0]] in list(
+        walk(read_form(body("cp-dap-jobs")))), "DAP uses the actual gap midpoint"
+    assert ["cp-cmd", ["list", "_.ZOOM", "_C",
+            ["trans", ["cp-xy", ["nth", 3, "job"]], 0, 1],
+            ["*", 2.0, "*cpdg-rad*"]]] in run_forms, (
+        "DAP zooms at the registered station with full input radius")
     zoom_pt = body("cp-zoom-pt")
     assert "VIEWSIZE" not in zoom_pt and "SCREENSIZE" not in zoom_pt
     assert "cp-union-flat b" in zoom_pt and "cp-item-box grp" in zoom_pt
@@ -828,9 +836,15 @@ def main() -> None:
     assert '"_A" "_B" "_N" bset' in bo_try, (
         "boundary passes an explicit boundary set"
     )
-    assert "vl-catch-all-apply" not in strip_lisp(bo_try), (
-        "applied command raises bad order function"
-    )
+    bo_forms = list(walk(read_form(bo_try)))
+    assert ["cp-cmd", ["list", "_.-BOUNDARY", "_A", "_B", "_N", "bset", "", "",
+            ["trans", "pt", 0, 1], ""]] in bo_forms, (
+        "native BOUNDARY stays behind the shared command wrapper")
+    for form in bo_forms:
+        if form and form[0] == "vl-catch-all-apply":
+            assert form[1] not in (["quote", "command"], ["function", "command"],
+                                   ["quote", "command-s"], ["function", "command-s"]), (
+                "only diagnostics, not direct native commands, may be applied here")
 
     def run_cp_cmd(tokens, have_s, in_err=False):
         direct, applied = [], []

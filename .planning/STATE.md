@@ -6,11 +6,11 @@ current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
-stopped_at: context exhaustion at 98% (2026-10-27)
-last_updated: "2026-10-27T09:15:40.935Z"
-last_activity: 2026-10-27
-last_activity_desc: Bo K98 dịch lên cố định 0.1 thay 0.01; DAP giữ dịch xuống 0.1. Kiểm thử offline K98, màu và DAP PASS; diff --check sạch; native AutoCAD chưa chạy, chưa commit/push.
-state_head: f07b1bc0a2e5b1073e971b8c5c21f448c80739b3
+stopped_at: context exhaustion at 76% (2026-10-28)
+last_updated: "2026-10-28T16:09:39.741Z"
+last_activity: 2026-10-28
+last_activity_desc: Bo K98 giữ X, lấy trung điểm khoảng hở đứng dương giữa đáy K98 và đáy CPDG thật cùng X/mặt cắt/role/OwnerID, bỏ +0.1; thiếu đáy hoặc khe không dương/quá sát thì bỏ qua, tiếp tục. check_kl_export và check_low_line offline PASS; native AutoCAD chưa chạy; chưa commit/push.
+state_head: d6244f15f3a4799edff6822a390b1f3ce75536fc
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,8 +35,8 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-27 - Debug dap-boundary-point-on-object (offline fix, awaiting human verification): DAP cố định dịch xuống 0.01 không hỏi, bỏ zoom siết sát bị báo lỗi native, dùng đủ biên cục bộ thay tập ray và fit theo toàn nhóm; hai checker offline PASS, native AutoCAD còn chờ xác nhận trên bản sao; chưa commit/push.
-Last Activity Description: DAP cố định dịch xuống 0.01 không hỏi, bỏ zoom siết sát bị báo lỗi native, dùng đủ biên cục bộ thay tập ray và fit theo toàn nhóm; hai checker offline PASS, native AutoCAD còn chờ xác nhận trên bản sao; chưa commit/push.
+Last activity: 2026-10-28 - Completed quick task 261027-v7k: Bo K98 giữ X, lấy trung điểm khoảng hở đứng dương giữa đáy K98 và đáy CPDG thật cùng X/mặt cắt/role/OwnerID, bỏ +0.1; thiếu đáy hoặc khe không dương/quá sát thì bỏ qua, tiếp tục. check_kl_export và check_low_line offline PASS; native AutoCAD chưa chạy; chưa commit/push.
+Last Activity Description: Bo K98 giữ X, lấy trung điểm khoảng hở đứng dương giữa đáy K98 và đáy CPDG thật cùng X/mặt cắt/role/OwnerID, bỏ +0.1; thiếu đáy hoặc khe không dương/quá sát thì bỏ qua, tiếp tục. check_kl_export và check_low_line offline PASS; native AutoCAD chưa chạy; chưa commit/push.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -577,6 +577,19 @@ None yet.
 | 95 | DAP mặc định -0.01 không hỏi; bỏ zoom siết sát, dùng đủ biên cục bộ thay tập ray và fit theo toàn nhóm để không cắt góc. Hai checker offline PASS; native AutoCAD còn chờ xác nhận; chưa commit/push. | 2026-10-27 | uncommitted | [dap-boundary-point-on-object](./debug/dap-boundary-point-on-object.md) |
 | 96 | DAP thử dịch điểm bo xuống cố định 0.1, không hỏi nhập; giữ K98 +0.01, Taluy multiple và ACI 3. check_kl_export PASS; check_cpdg_boundary FAIL tại assertion run label local, không liên quan offset; diff --check sạch. Native AutoCAD chưa chạy; chưa commit/push. | 2026-10-27 | uncommitted | — |
 | 97 | Bo K98 dịch lên cố định 0.1 thay 0.01; Bo lớp đắp giữ -0.1. Ba kiểm thử offline K98, màu và DAP PASS; diff --check sạch; chưa chạy AutoCAD, chưa commit/push. | 2026-10-27 | uncommitted | — |
+| 98 | Bo lớp đắp: bỏ qua Taluy thiếu đáy, tiếp tục mặt cắt khác; hồi quy offline PASS (chưa commit) | 2026-10-27 | — | — |
+| 99 | Bo lớp đắp: chỉ nhận tâm Taluy thấp hơn đầu mút trên dóng TK đã đăng ký, so trước khi dịch seed; bỏ qua bằng/cao hơn (chưa commit) | 2026-10-27 | — | — |
+| 100 | Bo Taluy: dóng đứng từ tâm bbox lấy giao gần nhất trên Taluy, dùng giao điểm xét thấp hơn tim đã đăng ký rồi hạ 0.1; hồi quy offline PASS (chưa commit) | 2026-10-27 | — | — |
+| 261027-qk9 | Thêm input layer Đáy đắp cho bo Taluy; chỉ nhận giao đứng xuống trên cạnh thật trong cùng mặt cắt/không gian và vùng chọn, giữ giao Taluy thấp hơn tim đăng ký và seed -0.1; thiếu đáy hoặc đáy quá sát thì bỏ qua, tiếp tục. check_kl_export và check_low_line offline PASS; native AutoCAD chưa chạy; chưa commit/push. | 2026-10-27 | — | [261027-qk9](./quick/261027-qk9-th-m-input-layer-y-p-cho-bo-taluy-ch-ch-/) |
+| 102 | Nối nét thấp: mọi polyline mới dùng layer cố định H566_noinetthap, không phụ thuộc layer nguồn/thứ hai; giữ nguyên nguồn và kết quả cũ. Hồi quy RED với nhiều layer nguồn, check_low_line offline PASS; native AutoCAD chưa chạy; chưa commit/push. | 2026-10-27 | — | — |
+| 103 | Bo Taluy/DAP: seed giữ X và lấy trung điểm khoảng hở đứng từ giao Taluy tới giao Đáy đắp gần nhất, bỏ offset cố định -0.1; vẫn xét giao Taluy thấp hơn tim đăng ký và bỏ qua khi không gặp đáy hoặc khe trùng/quá nhỏ. Hồi quy khe 0.015425 và tọa độ survey, 3 ca DAP, K98/màu và check_low_line offline PASS; native AutoCAD chưa chạy; chưa commit/push. | 2026-10-27 | — | — |
+| 261027-v7k | Bo K98 giữ X, lấy trung điểm khoảng hở đứng dương giữa đáy K98 và đáy CPDG thật cùng X/mặt cắt/role/OwnerID, bỏ +0.1; thiếu đáy hoặc khe không dương/quá sát thì bỏ qua, tiếp tục. check_kl_export và check_low_line offline PASS; native AutoCAD chưa chạy; chưa commit/push. | 2026-10-27 | — | [261027-v7k](./quick/261027-v7k-k98-l-y-trung-i-m-kho-ng-h-ng-d-ng-gi-a-/) |
+| 105 | DAP fast: zoom Center tại điểm bo, bán kính R/1.5 từ input (height 2R/1.5), không theo hộp nét; giữ CPDG/K98, seed và tập nét. Regression RED/GREEN với R=60/150 và Bo lớp đắp PASS offline; chưa thử AutoCAD, chưa stage/commit. | 2026-10-28 | uncommitted | — |
+| 106 | DAP fast: vẽ chấm vàng SOLID tại seed trên H566_DIEMBO, cỡ theo R; cùng nhóm UNDO, không đưa vào tập BOUNDARY/đếm nét. Giữ chấm để kiểm tra nếu bo không tạo outline; không đổi seed/zoom/tập nét. Test vị trí/màu/tách outline và native-fail giả lập PASS offline; chưa AutoCAD, chưa commit. | 2026-10-28 | uncommitted | — |
+| 107 | DAP fast: trước BOUNDARY zoom Center tại tim tuyến đã đăng ký của job, bán kính R input nguyên vẹn (height 2R); bỏ tâm seed và hệ số 1.5. Không đổi điểm bo, marker, tập nét hay CPDG/K98. Regression RED/GREEN với R=60/150 và mandatory-source PASS offline; chưa AutoCAD, chưa commit. | 2026-10-28 | uncommitted | — |
+| 108 | GSD debug DAP: từ chối contour không bám liên tục Taluy/đáy thật; cùng validator cho kết quả mới và kiểm tra đã bo, chỉ dọn ứng viên mới thuộc lượt chạy. Hồi quy đúng tọa độ log, full check_kl_export và check_low_line PASS; check_cpdg_boundary còn FAIL tiền tồn tại “the run label must be a local”. Audit thêm đủ 9 đối tượng/view; nguyên nhân native tạo biên ngoài chưa xác định, chưa xác nhận bo đúng trên AutoCAD; không stage/commit. | 2026-10-28 | uncommitted | [dap-boundary-point-on-object](./debug/dap-boundary-point-on-object.md) |
+| 109 | GSD debug logs.txt: 9 nét thiếu nối tại đầu trái lề đất, cách đáy gần nhất 0.702127603m; native bám khung in, guard loại đúng. Sửa 1 dòng bbox gom nét theo cả Taluy/đáy đã chọn thay pocket phụ thuộc tia; không mở rộng lặp theo khung. Thêm hồi quy 9 nét thật và nối ROAD phân tích riêng, RED/GREEN hai thứ tự, full check_kl_export + check_low_line PASS. Không tạo nối giả; chưa xác nhận native hoặc nguồn nối thật có trong pool, chưa stage/commit. | 2026-10-28 | uncommitted | [dap-boundary-point-on-object](./debug/dap-boundary-point-on-object.md) |
+| 110 | GSD fast: thêm autolisp.md ghi quy tắc bbox DAP bao gồm Taluy/đáy thật trước khi gom nét nối; CLAUDE.md yêu cầu đọc khi sửa AutoLISP, kể cả /gsd-fast. Người dùng đã xác nhận ca native thành công; chỉ sửa tài liệu, chưa stage/commit. | 2026-10-28 | uncommitted | — |
 
 ## Deferred Items
 
@@ -591,6 +604,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-10-27T08:57:34.935Z
-Stopped at: context exhaustion at 98% (2026-10-27)
+Last session: 2026-10-28T14:35:10.308Z
+Stopped at: context exhaustion at 76% (2026-10-28)
 Resume file: None

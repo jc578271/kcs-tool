@@ -246,7 +246,7 @@ def case_registered_command():
                  text=f"Km{35 + int(x)}+0.00", text_x=x)
         assert kl.register_guide(base, guide, station)
         base.add(f"left{x}", "LINE", "NOI", (x - 4, -2.0, x, -2.0))
-        base.add(f"right{x}", "LINE", "NOI", (x, -2.0, x + 4, -2.0))
+        base.add(f"right{x}", "LINE", f"NOI_R{int(x)}", (x, -2.0, x + 4, -2.0))
         base.add(f"secondary{x}", "TEXT", "LYTRINH",
                  (x + 7, -201.0, x + 8, -200.0), text="Km122+003.48")
     base.add("outside-circle", "LINE", "NOI", (30.0, -2.0, 34.0, -2.0))
@@ -275,7 +275,8 @@ def case_registered_command():
         env.update({
             "*gui-from*": True,
             "*gui-win*": [[-20.0, -250.0], [140.0, 20.0]],
-            "*gui-lay*": [("Lý trình", "LYTRINH"), ("Nối nét thấp", "NOI")],
+            "*gui-lay*": [("Lý trình", "LYTRINH"),
+                           ("Nối nét thấp", "NOI,NOI_R0,NOI_R100")],
             "*gui-rows*": None,
             "*cpdg-off*": None,
             "*cpdg-tk-off*": None,
@@ -318,7 +319,7 @@ def case_registered_command():
         got = []
         for name in out.created:
             ent = drawing.ents[name]
-            assert ent["typ"] == "LWPOLYLINE" and ent["lay"] == "H566_NOI", ent
+            assert ent["typ"] == "LWPOLYLINE" and ent["lay"] == "H566_noinetthap", ent
             got.append(tuple(tuple(p[1:3]) if len(p) > 2 else tuple(p[1][:2])
                              for p in ent["pairs"] if p[0] == 10))
         assert sorted(got) == (expected if valid else []), (state, got, out.notes)
@@ -326,6 +327,89 @@ def case_registered_command():
         if valid:
             assert any("đã vẽ 2 nét mới từ 4 nét thẳng" in str(note)
                        for note in out.notes), out.notes
+
+
+def case_offscreen_window():
+    """A picked window larger than the view keeps every section it owns.
+
+    A native Crossing selection only returns geometry the drawing area shows.
+    The restored view after the shared capture shows the left section only, so
+    a second selection would silently drop the right one; the captured zone and
+    the view-fitted capture must decide instead.
+    """
+    body = kl.load_source()
+    base = kl.Drawing()
+    for x in (0.0, 5000.0):
+        guide, station = f"guide{x}", f"station{x}"
+        base.add(guide, "LINE", "DONG", (x, -100.0, x, 0.0))
+        base.add(station, "TEXT", "LYTRINH", (x - 1, -201.0, x + 1, -200.0),
+                 text=f"Km{35 + int(x)}+0.00", text_x=x)
+        assert kl.register_guide(base, guide, station)
+        base.add(f"left{x}", "LINE", "NOI", (x - 4, -2.0, x, -2.0))
+        base.add(f"right{x}", "LINE", "NOI", (x, -2.0, x + 4, -2.0))
+    window = [[-20.0, -250.0], [5040.0, 20.0]]
+    expected = sorted(tuple((x + dx, -2.0) for dx in (-4, 0, 4)) for x in (0.0, 5000.0))
+
+    def visibility_model(out, base_ssget):
+        """Crossing sees only the left section until a window zoom runs."""
+        calls = []
+
+        def select(mode, *args):
+            if mode != "C":
+                return base_ssget(mode, *args)
+            calls.append(args)
+            zoomed = any(str(cmd[0]).upper() == "_.ZOOM" and str(cmd[1]).upper() == "_W"
+                         for cmd in out.commands)
+            got = base_ssget(mode, *args) or []
+            if zoomed:
+                return got
+            return [name for name in got
+                    if base.ents[name]["box"][0] < 1000.0] or None
+
+        return select, calls
+
+    # GUI: the captured zone is authoritative, so the command selects nothing.
+    helpers, env, out = host(base)
+    for name in ("tb-open-pts tb-blocked-p tb-prefer-ed tb-lay-col tb-red-poly "
+                 "tb-lays-wild tb-lays-blocked").split():
+        helpers[name] = ev.read_form(body(name))
+    helpers["c:danhcap"] = ev.read_form(kl.without_defun(body("c:DANHCAP"), "*error*"))
+    native_ssget = env["ssget"]
+    env["ssget"], crossing = visibility_model(out, native_ssget)
+    env.update({
+        "*gui-from*": True,
+        "*gui-win*": window,
+        "*gui-lay*": [("Lý trình", "LYTRINH"), ("Nối nét thấp", "NOI")],
+        "*gui-rows*": None,
+        "*cpdg-off*": None,
+        "*cpdg-tk-off*": None,
+        "*cpdg-rad*": 10.0,
+    })
+    out.vars.update({"OSMODE": 16383, "CMDECHO": 1, "CMDACTIVE": 0})
+    env["*gui-zone*"] = [kl.Ename(name) for name in native_ssget("C", *window) or []]
+    kl.run_body("c:danhcap", env, helpers)
+    got = sorted(tuple(tuple(p[1:3]) if len(p) > 2 else tuple(p[1][:2])
+                       for p in base.ents[name]["pairs"] if p[0] == 10)
+                 for name in out.created)
+    assert got == expected, (got, out.notes)
+    assert crossing == [], ("a GUI window must not re-select", crossing)
+
+    # Command line: no captured zone, so the same box is fitted into view first.
+    drawing = copy.deepcopy(base)
+    h2, e2, o2 = host(drawing)
+    native_ssget2 = e2["ssget"]
+    e2["ssget"], crossing2 = visibility_model(o2, native_ssget2)
+    e2["*gui-from*"] = None
+    o2.vars.update({"OSMODE": 16383, "CMDACTIVE": 0})
+    ss = ev.invoke("cp-window-ssget", window + [["LINE"], ["NOI"]], e2, h2)
+    assert sorted(str(name) for name in ss or []) == \
+        ["left0.0", "left5000.0", "right0.0", "right5000.0"], ss
+    assert len(crossing2) == 1, crossing2
+    verbs = [str(cmd[0]).upper() + " " + str(cmd[1]).upper() for cmd in o2.commands]
+    assert "_.ZOOM _W" in verbs, verbs
+    assert verbs[-1] in ("_.ZOOM _C", "_.ZOOM _P"), verbs
+    assert o2.vars["OSMODE"] == 16383, o2.vars
+    return got
 
 
 def case_band_equivalence():
@@ -437,6 +521,7 @@ def main():
     case_shapes(helpers, env)
     case_direction_resets(helpers, env)
     case_registered_command()
+    case_offscreen_window()
     case_band_equivalence()
     measured = case_many_sections()
     print("Many-section operation counts:", measured)
@@ -448,7 +533,9 @@ def main():
         "registered circles with source TK visible/off/frozen/deleted and rejects "
         "invalid radius, partial pairs and markers outside the captured zone, even "
         "with the retired diagnostic toggle left on; separated XY bands preserve "
-        "duplicates, input tie order and geometry without global all-pairs joining"
+        "duplicates, input tie order and geometry without global all-pairs joining; "
+        "a window larger than the view keeps its off-screen sections because the "
+        "captured zone decides and no command re-selects by Crossing"
     )
     print(
         "OFFLINE ONLY: bounded helper evaluation with a local angle/last stub; "

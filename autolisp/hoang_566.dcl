@@ -208,6 +208,23 @@ kcs_gui : dialog {
     }
   }
   : row {
+    : text {
+      label = "Đáy đắp";
+      width = 16;
+    }
+    : list_box {
+      key = "f_daydap";
+      width = 8;
+      height = 2;
+      fixed_width = true;
+      fixed_height = true;
+      multiple_select = true;
+    }
+    : text {
+      label = "layer";
+    }
+  }
+  : row {
     : button {
       key = "op_bienk98";
       label = "mở rộng đáy k98";

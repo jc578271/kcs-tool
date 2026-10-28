@@ -1546,13 +1546,13 @@
   (if (= col 0) 7 col)
 )
 
-;; tb-red-poly draws an open LWPOLYLINE in col. Color sits in the entity header.
-;; tb-poly-data keeps 62 after AcDbPolyline, and entmake then returns nil.
+;; tb-red-poly draws an open LWPOLYLINE on H566_noinetthap in col.
+;; Color sits in the header; tb-poly-data keeps 62 after AcDbPolyline and fails.
 (defun tb-red-poly (ed pts col / lay elev)
   (if (< (length pts) 2)
     nil
     (progn
-      (setq lay (tb-h566-lay (if ed (cdr (assoc 8 ed)) "0")))
+      (setq lay (tb-h566-lay "H566_noinetthap"))
       (setq elev (if ed (cdr (assoc 38 ed)) nil))
       (if (not (numberp col)) (setq col 7))
       (entmake
@@ -1653,7 +1653,8 @@
           (setq flt (list (cons 0 "LINE,ARC,SPLINE,LWPOLYLINE,POLYLINE")
                           (cons 8 (bc-lay-str work))))
           (if p1
-            (setq ss (ssget "C" p1 p2 flt))
+            (setq ss (cp-window-ssget p1 p2
+                       '("LINE" "ARC" "SPLINE" "LWPOLYLINE" "POLYLINE") work))
             (setq ss (ssget "X" flt))
           )
 
@@ -1793,7 +1794,7 @@
                              (itoa cnt-skip)
                              (if skip-typ (strcat " kiểu " skip-typ) "")
                              "."))
-              (princ "\nNét mới nằm trên layer H566_ cộng layer nguồn. Lệnh không đổi layer hiện hành.")
+              (princ "\nNét mới nằm trên layer H566_noinetthap. Lệnh không đổi layer hiện hành.")
               (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa.")
             )
           )
@@ -2513,6 +2514,9 @@
 
 ;; bc-hit-lays is the layers of objects touching the new boundary.
 ;; ponytail: a small box at each vertex. A line that misses every vertex is ignored.
+;; These micro Crossings are the one remaining viewport-limited selection: they
+;; only refine the gather, the caller falls back to every visible stroke, and a
+;; view fit per vertex would cost more than the refinement is worth.
 (defun bc-hit-lays (from / e lays news ss i en lay pts p tol it)
   (setq lays nil news nil)
   (setq news (reverse (h566-tail from)))
@@ -3143,7 +3147,7 @@
   (setq flt (list (cons 0 "TEXT,MTEXT") (cons 8 (bc-lay-str (list lay)))))
   (if (cp-lay-visible-p lay)
     (if p1
-      (setq ss (ssget "C" p1 p2 flt))
+      (setq ss (cp-window-ssget p1 p2 '("TEXT" "MTEXT") (list lay)))
       (setq ss (ssget "X" flt))))
   (setq xs nil i 0)
   (if ss
@@ -3927,7 +3931,8 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                 (progn
                   (setq flt (list (cons 0 "LINE,LWPOLYLINE,POLYLINE") (cons 8 lay)))
                   (if p1
-                    (setq ss (ssget "C" p1 p2 flt))
+                    (setq ss (cp-window-ssget p1 p2
+                               '("LINE" "LWPOLYLINE" "POLYLINE") (list lay)))
                     (setq ss (ssget "X" flt))
                   )
                   (if (null ss)
@@ -4107,7 +4112,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 (defun tb-noi-lab () "Nối nét thấp")
 
 (defun gui-common-keys ()
-  (list "Đường tự nhiên" (tb-noi-lab) "K98" "Taluy" "Dóng TK" "Lý trình" "Text TK")
+  (list "Đường tự nhiên" (tb-noi-lab) "K98" "Taluy" "Đáy đắp" "Dóng TK" "Lý trình" "Text TK")
 )
 
 ;; Text TK is the independently picked label beside the centreline guide. It is
@@ -4117,7 +4122,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 )
 
 (defun gui-multi-keys ()
-  (list (tb-noi-lab) "K98" "Taluy")
+  (list (tb-noi-lab) "K98" "Taluy" "Đáy đắp")
 )
 
 ;; gui-seed folds the two old row names onto the canonical keys and drops unsafe
@@ -4445,6 +4450,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   (action_tile "f_noinet" "(gui-request \"pld\" \"Nối nét thấp\" \"layers\")")
   (action_tile "f_k98" "(gui-request \"pld\" \"K98\" \"layers\")")
   (action_tile "f_taluy" "(gui-request \"pld\" \"Taluy\" \"layers\")")
+  (action_tile "f_daydap" "(gui-request \"pld\" \"Đáy đắp\" \"layers\")")
   (action_tile "op_bienk98" "(gui-request \"pld\" \"bienk98\" \"op\")")
   (action_tile "op_danhcap" "(gui-request \"pld\" \"danhcap\" \"op\")")
   (action_tile "op_bok98" "(gui-request \"pld\" \"bok98\" \"op\")")
@@ -4476,6 +4482,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   (gui-lay-count-fill "f_noinet" (tb-noi-lab))
   (gui-lay-count-fill "f_k98" "K98")
   (gui-lay-count-fill "f_taluy" "Taluy")
+  (gui-lay-count-fill "f_daydap" "Đáy đắp")
 )
 
 (defun station-gui-fill ()
@@ -4562,7 +4569,8 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 ;; confirmed zoom is refused. Guard native view/selection calls, restore the
 ;; saved view even after an unconfirmed zoom, and restore object snap mode.
 ;; Zoom Previous is a fallback only after a confirmed zoom, never a failed one.
-(defun gui-capture (p1 p2 / w1 w2 box osmd snap zok back zone perf)
+;; flt is the caller's ssget filter, or nil for every entity in the window.
+(defun gui-capture (p1 p2 flt / w1 w2 box osmd snap zok back zone perf)
   (setq perf (h566-perf "bat-dau-quet-vung" nil))
   (setq osmd (getvar "OSMODE"))
   (setq w1 (trans p1 1 0) w2 (trans p2 1 0))
@@ -4572,7 +4580,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   (setq zok (vl-catch-all-apply 'cp-zoom-box (list box)))
   (setq perf (h566-perf "ZOOM-Window" perf))
   (if (and (not (vl-catch-all-error-p zok)) zok)
-    (setq zone (vl-catch-all-apply 'ssget (list "C" p1 p2)))
+    (setq zone (vl-catch-all-apply 'ssget (list "C" p1 p2 flt)))
   )
   (setq perf (h566-perf "quet-vung-Crossing" perf))
   (if (and snap (not (vl-catch-all-error-p snap)))
@@ -4588,6 +4596,40 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   (h566-perf "ZOOM-tra-view" perf)
   (if (or (vl-catch-all-error-p zone)
           (vl-catch-all-error-p back) (null back)) nil zone)
+)
+
+;; cp-window-ssget is the one point-window selection the commands may use. A
+;; native Crossing only returns geometry the drawing area shows, so a window
+;; larger than the view silently loses its off-screen part. Inside a GUI
+;; operation the captured zone is already view-independent: re-apply the same
+;; type/layer filter to it and select nothing again. Outside it, fit the same
+;; box into view, select, then restore. typs and lays are exact names; nil for
+;; either means every entity.
+(defun cp-window-ssget (p1 p2 typs lays / out i en ed wt want tf a)
+  (if *GUI-FROM*
+    (progn
+      (setq out (ssadd) i 0 wt (mapcar 'strcase typs) want (mapcar 'strcase lays))
+      (if *GUI-ZONE*
+        (while (< i (sslength *GUI-ZONE*))
+          (setq en (ssname *GUI-ZONE* i) ed (h566-read en '(0 8)))
+          (if (and ed
+                   (or (null typs) (member (strcase (cdr (assoc 0 ed))) wt))
+                   (or (null lays) (member (strcase (cdr (assoc 8 ed))) want)))
+            (ssadd en out))
+          (setq i (1+ i))
+        )
+      )
+      ;; An empty set is truthy in AutoLISP; callers must see nil.
+      (if (> (sslength out) 0) out)
+    )
+    (progn
+      (foreach a typs (setq tf (if tf (strcat tf "," a) a)))
+      (gui-capture p1 p2
+        (append (if tf (list (cons 0 tf)) nil)
+                (if lays (list (cons 8 (bc-lay-str lays))) nil))
+      )
+    )
+  )
 )
 
 ;; One button, one operation. The window is complete before the flags are set,
@@ -4611,7 +4653,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
               ;; Capture the native crossing selection once, with the window in
               ;; view. This exact set, not a later global ssget, is the
               ;; authoritative source scope.
-              (setq zone (gui-capture p1 p2))
+              (setq zone (gui-capture p1 p2 nil))
               (if (or (vl-catch-all-error-p zone) (null zone)
                       (= 0 (sslength zone)))
                 (princ "\nVùng chọn rỗng hoặc không đưa được vào màn hình. Không kẻ.")
@@ -7200,6 +7242,22 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   free
 )
 
+;; A filled diagnostic dot, not a curve or an H566REG registration marker.
+(defun cp-bo-dot (pt half / x y)
+  (if (and (cp-xy pt) (numberp half) (> half 0.0)
+           (cp-lay "H566_DIEMBO" 2)
+           (not (cp-lay-bad "H566_DIEMBO")) (cp-lay-visible-p "H566_DIEMBO"))
+    (progn
+      (setq x (car pt) y (cadr pt))
+      (entmake (list (cons 0 "SOLID") (cons 8 "H566_DIEMBO") (cons 62 2)
+                    (cons 10 (list (- x half) (- y half) 0.0))
+                    (cons 11 (list (+ x half) (- y half) 0.0))
+                    (cons 12 (list (- x half) (+ y half) 0.0))
+                    (cons 13 (list (+ x half) (+ y half) 0.0))))
+    )
+  )
+)
+
 (defun cp-bo-set (walls / bset it)
   (setq bset (ssadd))
   (foreach it walls
@@ -7251,6 +7309,10 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
               (cp-stage "đếm nét sau bo")
               (setq n (bc-count last))
               (cp-stage (strcat "đếm nét mới " (itoa n)))
+              (if (equal outlay "566_LOPDAP")
+                (if (vl-catch-all-error-p
+                      (vl-catch-all-apply 'cp-dap-audit-result (list pt last)))
+                  (princ "\n[DAP-AUDIT v1] output unavailable; count/retag unchanged, NOT a verified contour.")))
               (if (> n 0)
                 (progn
                   (foreach nxt (h566-tail last)
@@ -8459,7 +8521,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
     ( (or (null p1) (null p2))
       (princ "\nChưa chọn vùng. Vẽ dóng TK dừng.") )
     ( T
-      (if (not *GUI-FROM*) (setq zone (ssget "C" p1 p2)))
+      (if (not *GUI-FROM*) (setq zone (cp-window-ssget p1 p2 nil nil)))
       ;; A lone dot or tag is not a pair; diagnose instead of pairing by
       ;; proximity. Only complete V2 keys become lines. One decoded scan serves
       ;; both this diagnostic and every key's previous guide lookup below.
@@ -8664,7 +8726,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 )
 
 ;; cp-k98-bot moves the actual floor at its horizontal midpoint by the signed
-;; offset off: K98 raises it (+0.1), the fill layer lowers it (-d). A connected
+;; utility offset off. Production K98 reads the unshifted floor (0.0). A connected
 ;; floor may be sloped or have intermediate vertices. Separate or overlapping
 ;; floors refuse; vertex direction never selects a different seed.
 (defun cp-k98-bot (it off / fl i sa a b x0 x1 prev bad xm yy)
@@ -8684,6 +8746,8 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
     (if (null x0) (setq x0 (car a)))
     (setq x1 (car b) prev b)
   )
+  (if (and bad (null *CP-K98-WHY*))
+    (setq *CP-K98-WHY* "day-k98-khong-duy-nhat"))
   (if (and fl (not bad))
     (progn
       (setq xm (/ (+ x0 x1) 2.0))
@@ -8700,24 +8764,141 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   )
 )
 
-;; cp-k98-bot-jobs is the K98 drawing half of the one role contract. It reuses
-;; CPDG's buckets and classifier, keeps the CPDG role for the local exclusion,
-;; and emits (K98-layer bottom-seed record owner-centre CPDG-role).
-(defun cp-k98-bot-jobs (items cens rad rows / jobs b seed pairs pair tx)
-  (setq jobs nil *CP-K98-WHY* nil)
-  (setq b (cp-k98-buckets items cens rad rows))
-  (if b
-    (foreach b b
-      (if (null *CP-K98-WHY*)
-        (progn
-          (setq tx (cadr b) pairs (cp-k98-class (cddr b) tx))
-          (if (null pairs)
-            (if (null *CP-K98-WHY*) (setq *CP-K98-WHY* "khong-phan-loai"))
-            (foreach pair pairs
-              (if (setq seed (cp-k98-bot (cdr pair) 0.1))
-                (setq jobs (cons (list (cp-k98-map-lay (car pair)) seed
-                                       (cdr pair) (car b) (car pair)) jobs))
-                (setq *CP-K98-WHY* "thieu-day-k98")
+;; Private per-run cache: (station CPDG-role record OwnerID actual-edges).
+;; Only pre-run, visible, straight closed CPDG contours in the marker's space
+;; supply floors. Unknown ownership/geometry refuses, never licenses a fallback.
+(defun cp-k98-cpdg-cache (outrows rows / out row it sp segs bad tail sa sb i j n)
+  (if (and (null rows) (null *CP-K98-WHY*))
+    (setq *CP-K98-WHY* "so-huu-tram-khong-xac-dinh"))
+  (foreach row rows
+    (if (and (null *CP-K98-WHY*) (null (ltq-space-of (cp-reg-tdot (cadr row)))))
+      (setq *CP-K98-WHY* "khong-doc-duoc-owner-tram-k98")))
+  (foreach row outrows
+    (if (and (null *CP-K98-WHY*)
+             (member (cadr row) '("566_CPDG_LDXKC" "566_CPDG_TC")))
+      (progn
+        (setq it (caddr row) sp (ltq-space-of (car it)))
+        (cond
+          ((null sp) (setq *CP-K98-WHY* "khong-doc-duoc-owner-cpdg"))
+          ((not (numberp (cp-reg-axis-at rows (car row))))
+            (setq *CP-K98-WHY* "so-huu-tram-khong-xac-dinh"))
+          ((and (cp-dap-owner-p it (car row) rows)
+                (cp-source-visible-p (car it)) (tb-closed-p (car it)))
+            (setq segs (kg-segs (car it)) bad (or (null segs) (< (length segs) 3))
+                  tail segs i 0 n (length segs))
+            ;; ponytail: validate each local contour once; index edges if large outlines need it.
+            (foreach sa segs
+              (if (<= (distance (car sa) (cadr sa)) 1e-8) (setq bad T))
+              (setq tail (cdr tail) j (1+ i))
+              (foreach sb tail
+                (cond
+                  ((= j (1+ i))
+                    (if (or (cp-hit (cadr sb) (list sa) 1e-8)
+                            (cp-hit (car sa) (list sb) 1e-8)) (setq bad T)))
+                  ((and (= i 0) (= j (1- n)))
+                    (if (or (cp-hit (car sb) (list sa) 1e-8)
+                            (cp-hit (cadr sa) (list sb) 1e-8)) (setq bad T)))
+                  ((cp-reg-seg-cross (car sa) (cadr sa) (car sb) (cadr sb))
+                    (setq bad T)))
+                (setq j (1+ j)))
+              (setq i (1+ i)))
+            (if bad
+              (setq *CP-K98-WHY* "hinh-hoc-cpdg-khong-xac-dinh")
+              (setq out (cons (list (car row) (cadr row) it sp segs) out))))
+        )
+      )
+    )
+  )
+  (if *CP-K98-WHY* nil (reverse out))
+)
+
+;; Probe from below EVERY real vertex, not from inside the contour at K98.
+;; Only edges whose actual X range contains pt participate (no chord/bbox Y).
+(defun cp-k98-cpdg-floor (pt segs / low sa pairs origin hit)
+  (foreach sa segs
+    (setq low (if low (min low (cadr (car sa)) (cadr (cadr sa)))
+                    (min (cadr (car sa)) (cadr (cadr sa)))))
+    (if (and (<= (min (car (car sa)) (car (cadr sa))) (car pt))
+             (<= (car pt) (max (car (car sa)) (car (cadr sa)))))
+      (setq pairs (cons (cons T sa) pairs))))
+  (if (and low pairs)
+    (progn
+      (setq origin (list (car pt) (- low 1.0) 0.0)
+            hit (cp-ray-at origin (/ pi 2.0) pairs 0.0))
+      (if hit (list (car pt) (+ (cadr origin) (cadr hit)) 0.0))))
+)
+
+;; Rank eligible actual bottoms BEFORE the signed-gap gate. The upward ray
+;; from K98 only detects blockers; its exit is never used as bottom evidence.
+(defun cp-k98-midgap (pt it cen role cache rad rows / sp pool row hit d best near gap mid blocked pairs sa)
+  (setq sp (ltq-space-of (car it)))
+  (cond
+    ((null sp) (setq *CP-K98-WHY* "khong-doc-duoc-owner-k98"))
+    ((and (or (null rows) (cp-dap-owner-p it cen rows))
+          (cp-dap-point-p pt cen rad))
+      (foreach row cache
+        (if (and (equal (car row) cen 1e-6) (equal (cadr row) role)
+                 (equal (nth 3 row) sp))
+          (progn
+            (setq hit (cp-k98-cpdg-floor pt (nth 4 row)))
+            (if (and hit (cp-dap-point-p hit cen rad))
+              (progn
+                (setq d (abs (- (cadr hit) (cadr pt))))
+                (setq pool (cons (list d hit row) pool))
+                (if (or (null best) (< d best)) (setq best d)))))))
+      (setq near 0)
+      (foreach row pool
+        (if (<= (abs (- (car row) best)) 1e-6)
+          (setq near (1+ near) hit (cadr row))))
+      (cond
+        ((> near 1) (setq *CP-K98-WHY* "day-cpdg-khong-duy-nhat"))
+        ((= near 1)
+          (setq gap (- (cadr hit) (cadr pt)))
+          (if (> gap 2e-6)
+            (progn
+              (setq mid (list (car pt) (/ (+ (cadr pt) (cadr hit)) 2.0) 0.0)
+                    blocked (or (not (cp-dap-point-p mid cen rad))
+                                (cp-hit mid (tb-segs (car it)) 1e-6)))
+              (foreach row cache
+                (if (and (equal (car row) cen 1e-6) (equal (cadr row) role)
+                         (equal (nth 3 row) sp))
+                  (progn
+                    (setq pairs nil)
+                    (foreach sa (nth 4 row) (setq pairs (cons (cons T sa) pairs)))
+                    (setq hit (cp-ray-at pt (/ pi 2.0) pairs 0.0))
+                    (if (or (cp-inside pt (nth 4 row)) (cp-hit pt (nth 4 row) 1e-6)
+                            (cp-hit mid (nth 4 row) 1e-6)
+                            (and hit (< (cadr hit) (- gap 1e-6))))
+                      (setq blocked T)))))
+              (if (not blocked) mid)))))))
+)
+
+;; Classify the full U population, then skip local misses. Jobs retain the
+;; public (K98-layer midpoint record owner-centre CPDG-role) contract.
+(defun cp-k98-bot-jobs (items cens rad rows outrows / jobs b seed pairs pair tx cache)
+  (if (null *CP-K98-WHY*)
+    (progn
+      (setq b (cp-k98-buckets items cens rad rows))
+      (if (null *CP-K98-WHY*) (setq cache (cp-k98-cpdg-cache outrows rows)))
+      (foreach b b
+        (if (null *CP-K98-WHY*)
+          (progn
+            (setq tx (cadr b) pairs (cp-k98-class (cddr b) tx))
+            (if (null pairs)
+              (if (null *CP-K98-WHY*) (setq *CP-K98-WHY* "khong-phan-loai"))
+              (foreach pair pairs
+                (if (null *CP-K98-WHY*)
+                  (progn
+                    (setq seed (cp-k98-bot (cdr pair) 0.0))
+                    (if seed
+                      (setq seed (cp-k98-midgap seed (cdr pair) (car b) (car pair)
+                                               cache rad rows)))
+                    (if seed
+                      (setq jobs (cons (list (cp-k98-map-lay (car pair)) seed
+                                             (cdr pair) (car b) (car pair)) jobs))
+                      (if (null *CP-K98-WHY*)
+                        (princ (strcat "\nBỏ qua K98 " (cp-k98-handle (cdr pair))
+                                       ": thiếu đáy hoặc không có khe CPDG dương an toàn, tiếp tục."))))))
               )
             )
           )
@@ -8728,37 +8909,206 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   (if *CP-K98-WHY* nil (reverse jobs))
 )
 
-;; cp-dap-items keeps one scanned curve on a listed Taluy layer when tb-segs can
-;; read it. There is no U or role gate: the fill layer is any open straight
-;; source on the list, not one of the two K98 role objects.
-(defun cp-dap-items (lays recs / out it ed lay)
+;; cp-dap-items keeps one scanned curve on a listed source layer when real
+;; straight edges can be read. There is no U or role gate: the fill layer is any
+;; open straight source on the list, not one of the two K98 role objects. A
+;; bottom list may also be closed; kg-segs then keeps its closing edge.
+(defun cp-dap-items (lays recs closep / out it ed lay)
   (setq out nil)
   (foreach it recs
     (setq ed (if it (h566-read (car it) '(0 8)) nil))
     (setq lay (if ed (cdr (assoc 8 ed)) nil))
     (if (and ed lay (bc-lay-has lay lays)
              (member (cdr (assoc 0 ed)) (list "LINE" "LWPOLYLINE" "POLYLINE"))
-             (not (tb-closed-p (car it)))
+             (or closep (not (tb-closed-p (car it))))
              (cp-source-visible-p (car it))
-             (tb-segs (car it)))
+             (if closep (kg-segs (car it)) (tb-segs (car it))))
       (setq out (cons it out))
     )
   )
   (reverse out)
 )
 
-;; cp-dap-jobs is the fill-layer drawing half. Each Taluy source becomes one
-;; 566_LOPDAP job at its actual floor midpoint moved by off. Only the shared
-;; station-circle ownership rule applies; an ambiguous owner or an unreadable
-;; floor refuses the whole request instead of guessing a point.
-(defun cp-dap-jobs (items cens rad rows off / jobs b seed it)
+;; cp-dap-bottom-recs prepares the read-only Đáy đắp pool. A visible locked layer
+;; is readable (cp-lay-visible-p), so the BOUNDARY wall rule cp-wall-drop, which
+;; refuses locked layers, must not decide what a bottom is. Result layers and
+;; H566_BO can never be a bottom; layer list, type, open/closed, straight-edge,
+;; region and space gates stay in cp-dap-items and cp-dap-bottom-hit.
+(defun cp-dap-bottom-recs (recs / out it ed lay)
+  (setq out nil)
+  (foreach it recs
+    (setq ed (if it (h566-read (car it) '(8)) nil))
+    (setq lay (if ed (cdr (assoc 8 ed)) nil))
+    (if (and lay
+             (not (bc-lay-has lay (list "H566_BO" "566_CPDG" "566_CPDG_LDXKC"
+                                        "566_CPDG_TC" "566_CPDG_OFF"
+                                        "566_K98_LDXKC" "566_K98_TC"
+                                        "566_LOPDAP"))))
+      (setq out (cons it out))
+    )
+  )
+  (reverse out)
+)
+
+;; Project the box centre vertically onto this Taluy only. Reuse the nearest
+;; ray hit in each direction; equally near distinct hits are ambiguous.
+(defun cp-dap-hit (it / pt pairs up down sa bad)
+  (setq pt (list (bc-mid it 0) (bc-mid it 1) 0.0)
+        pairs (cp-seg-pairs (list it)))
+  ;; An overlapping vertical segment has no unique intersection.
+  (foreach sa pairs
+    (if (and (equal (car (cadr sa)) (car pt) 1e-6)
+             (equal (car (caddr sa)) (car pt) 1e-6))
+      (setq bad T)))
+  (if (not bad)
+    (progn
+      ;; A centre already on a nonvertical segment is itself an intersection.
+      (setq up (cp-ray-at pt (/ pi 2.0) pairs -1e-9)
+            down (cp-ray-at pt (* -0.5 pi) pairs -1e-9))
+      (cond
+        ((and up down (equal (cadr up) (cadr down) 1e-6) (> (cadr up) 1e-6)) nil)
+        ((and up (or (null down) (< (cadr up) (cadr down))))
+          (list (car pt) (+ (cadr pt) (cadr up)) 0.0))
+        (down (list (car pt) (- (cadr pt) (cadr down)) 0.0))
+      )
+    )
+  )
+)
+
+;; cp-dap-bottom-hit is the nearest real bottom edge straight below the
+;; unshifted Taluy intersection, in the Taluy's own station bucket and drawing
+;; space. A bbox or an approximated arc is never evidence. An edge lying on the
+;; ray is a hit at distance 0, which the seed gate then refuses as no room.
+;; The fourth element is the record that edge belongs to: the job keeps it so
+;; its own bottom can never be dropped from the native wall set.
+(defun cp-dap-bottom-hit (it pt recs / pairs ray bot s x1 y1 x2 y2 d dv brec)
+  (setq pairs nil)
+  (foreach bot recs
+    (if (cp-reg-same-space (car it) (car bot))
+      (foreach s (kg-segs (car bot))
+        (setq pairs (cons (cons bot s) pairs))
+      )
+    )
+  )
+  (if pairs
+    (progn
+      (setq ray (cp-ray-at pt (* -0.5 pi) pairs -1e-9))
+      (if ray (setq d (cadr ray) brec (car ray)))
+      ;; A bottom edge on the ray is a hit at distance 0, not a parallel miss.
+      (foreach bot pairs
+        (setq s (cdr bot)
+              x1 (car (car s)) y1 (cadr (car s))
+              x2 (car (cadr s)) y2 (cadr (cadr s)))
+        (if (and (equal x1 (car pt) 1e-6) (equal x2 (car pt) 1e-6))
+          (progn
+            (setq dv (cond
+                       ( (and (<= (min y1 y2) (+ (cadr pt) 1e-6))
+                              (>= (max y1 y2) (- (cadr pt) 1e-6))) 0.0 )
+                       ( (< (max y1 y2) (cadr pt)) (- (cadr pt) (max y1 y2)) )))
+            (if (and dv (or (null d) (< dv d))) (setq d dv brec (car bot)))
+          )
+        )
+      )
+      (if d (list (car pt) (- (cadr pt) d) 0.0 brec))
+    )
+  )
+)
+
+;; Ownership includes the registered marker's drawing space, not only XY.
+(defun cp-dap-owner-p (it cen rows / hit row)
+  (foreach row rows
+    (if (and (equal (car row) cen 1e-6)
+             (cp-reg-same-space (car it) (cp-reg-tdot (cadr row))))
+      (setq hit T)))
+  hit)
+
+;; Entity boxes may touch a station even when the actual hit is outside it.
+(defun cp-dap-point-p (pt cen rad / w1 w2)
+  (and (<= (distance (cp-reg-xy pt) cen) rad)
+       (or (not *GUI-FROM*)
+           (and *GUI-WIN*
+                (progn
+                  (setq w1 (trans (car *GUI-WIN*) 1 0)
+                        w2 (trans (cadr *GUI-WIN*) 1 0))
+                  (cp-reg-pt-in pt
+                    (min (car w1) (car w2)) (min (cadr w1) (cadr w2))
+                    (max (car w1) (car w2)) (max (cadr w1) (cadr w2))))))))
+
+;; cp-dap-tag names one Taluy on a rejection line: handle, layer and the exact
+;; box centre the projection used. It is one entity read and never scans,
+;; computes geometry or changes the drawing.
+(defun cp-dap-tag (it / ed)
+  (setq ed (if it (h566-read (car it) '(5 8)) nil))
+  (strcat (if ed (cdr (assoc 5 ed)) "?")
+          " [" (if ed (cdr (assoc 8 ed)) "?") "]"
+          " tâm=(" (rtos (bc-mid it 0) 2 3) "," (rtos (bc-mid it 1) 2 3) ")")
+)
+
+;; A job needs a real bottom in its own station bucket: the ray straight down
+;; from the unshifted Taluy intersection must meet the nearest bottom edge.
+;; The seed is halfway between those two hits. Bottom and Taluy must share the
+;; live drawing space. A miss skips that Taluy only; bucket ownership refusal
+;; stays global. Every rejection names the Taluy and the numbers that decided
+;; it, so a native log can identify the source without a second scan.
+(defun cp-dap-jobs (items bottoms cens rad rows / jobs b bot it seed hit tag)
   (setq jobs nil *CP-K98-WHY* nil)
-  (foreach b (cp-k98-buckets items cens rad rows)
+  (foreach b (cp-k98-buckets (append items bottoms) cens rad rows)
     (if (null *CP-K98-WHY*)
-      (foreach it (cddr b)
-        (if (setq seed (cp-k98-bot it off))
-          (setq jobs (cons (list "566_LOPDAP" seed it (car b)) jobs))
-          (setq *CP-K98-WHY* "thieu-day-dap")
+      (progn
+        (setq bot nil)
+        (foreach it (cddr b)
+          (if (cp-k98-has it bottoms) (setq bot (cons it bot)))
+        )
+        (foreach it (cddr b)
+          (if (cp-k98-has it items)
+            (progn
+              (setq seed (cp-dap-hit it)
+                    tag (strcat (cp-dap-tag it)
+                                " tim=(" (rtos (car (car b)) 2 6) ","
+                                (rtos (cadr (car b)) 2 6) ")"
+                                " (" (itoa (length bot)) " đáy cùng vùng)"))
+              (if seed
+                (setq tag (strcat tag " giao=(" (rtos (car seed) 2 6) ","
+                                  (rtos (cadr seed) 2 6) ")")))
+              (cond
+                ((null seed)
+                  (princ (strcat "\nBỏ qua Taluy " tag
+                                 " không có giao điểm đứng duy nhất (thieu-day-dap), tiếp tục mặt cắt khác.")))
+                ((and rows (not (cp-dap-owner-p it (car b) rows)))
+                  (princ (strcat "\nBỏ qua Taluy " tag
+                                 " khác không gian với tim đã đăng ký ("
+                                 (rtos (car (car b)) 2 3) "," (rtos (cadr (car b)) 2 3) ").")))
+                ((not (cp-dap-point-p seed (car b) rad))
+                  (princ (strcat "\nBỏ qua giao Taluy " tag " tại ("
+                                 (rtos (car seed) 2 3) "," (rtos (cadr seed) 2 3)
+                                 ") ngoài vùng mặt cắt đã chọn.")))
+                ((>= (cadr seed) (cadr (car b)))
+                  (princ (strcat "\nBỏ qua Taluy " tag " có giao điểm "
+                                 (rtos (cadr seed) 2 3)
+                                 " không thấp hơn tim tuyến đã đăng ký "
+                                 (rtos (cadr (car b)) 2 3) ".")))
+                ((null (setq hit (cp-dap-bottom-hit it seed bot)))
+                  (princ (strcat "\nBỏ qua Taluy " tag
+                                 " không có Đáy đắp thẳng dưới giao điểm "
+                                 "(thieu-day-dap), tiếp tục mặt cắt khác.")))
+                ((not (cp-dap-point-p hit (car b) rad))
+                  (princ (strcat "\nBỏ qua giao Đáy đắp ("
+                                 (rtos (car hit) 2 3) "," (rtos (cadr hit) 2 3)
+                                 ") của Taluy " tag " ngoài vùng mặt cắt đã chọn.")))
+                ;; The midpoint needs more than 1e-6 clearance on each side.
+                ((>= (cadr hit) (- (cadr seed) 2e-6))
+                  (princ (strcat "\nBỏ qua Taluy " tag " có Đáy đắp "
+                                 (rtos (cadr hit) 2 6)
+                                 " trùng hoặc quá sát giao Taluy, không có khoảng hở an toàn, tiếp tục.")))
+                (T
+                  (setq seed (list (car seed) (/ (+ (cadr seed) (cadr hit)) 2.0) 0.0))
+                  (princ (strcat "\nTaluy " tag " đáyY=" (rtos (cadr hit) 2 6)
+                                 " đáy=" (cp-dap-tag (nth 3 hit))
+                                 " seedY=" (rtos (cadr seed) 2 6) " (nửa khoảng hở)."))
+                  (setq jobs (cons (list "566_LOPDAP" seed it (car b) (nth 3 hit)) jobs)))
+              )
+            )
+          )
         )
       )
     )
@@ -8833,15 +9183,21 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
   )
 )
 
-;; cp-dap-pt is the complete local wall set that DAP hands native BOUNDARY:
-;; the covering cell plus every allowed wall that meets its grown box. The
-;; 24-ray pocket keeps only the nearest hit of each ray, so a short cap or a
-;; wall through the seed can miss every sampled ray and the face never closes.
-;; far covers the set from the seed so the fit keeps every traced corner.
-(defun cp-dap-pt (cell pt recs / ub out it r)
-  (if (and cell pt (cp-xy pt))
+;; DAP keeps the ray pocket AND the job's actual Taluy/bottom. Peer bounds
+;; must include those defining sources: a coincident short stair can win a ray
+;; over the full bottom and cut off a real next shoulder/road link. Use one
+;; fixed source box, never recursively grow it through peers or print frames.
+;; Missing real closure still refuses; no cap, snapping or gap tolerance is added.
+(defun cp-dap-pt (cell pt recs srcs / pkt ub out it r)
+  (if (and cell pt (cp-xy pt) (setq pkt (cp-pocket cell pt)))
     (progn
-      (setq ub (bc-grow (bc-union cell) 1.0) out cell)
+      (setq out (car pkt))
+      (foreach it srcs
+        (if (and it (not (cp-in-grp (car it) out)))
+          (setq out (cons it out))
+        )
+      )
+      (setq ub (bc-union out))
       (foreach it recs
         (if (and it (bc-meet it ub) (not (cp-in-grp (car it) out)))
           (setq out (cons it out))
@@ -8854,6 +9210,189 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
     )
   )
 )
+
+;; Read-only DAP diagnostics. Never use core OCS/XY vertices as native WCS proof.
+(defun cp-dap-audit-xyz (p)
+  (if (and (cp-xy p) (numberp (caddr p)))
+    (strcat "(" (rtos (car p) 2 9) "," (rtos (cadr p) 2 9) "," (rtos (caddr p) 2 9) ")")
+    "unavailable"))
+
+;; Exact native WCS vertices for LINE/straight polyline diagnostics. An unreadable
+;; sample makes the whole read unknown; never substitute core OCS/XY coordinates.
+(defun cp-dap-audit-points (en / ed flags a b p pts bad)
+  (setq ed (entget en) flags (cdr (assoc 70 ed)))
+  (if (or (member (cdr (assoc 0 ed)) '("LINE" "LWPOLYLINE"))
+          (and (= (cdr (assoc 0 ed)) "POLYLINE")
+               (numberp flags) (= 0 (logand flags 118))))
+    (progn
+      (setq a (vl-catch-all-apply 'vlax-curve-getStartParam (list en))
+            b (vl-catch-all-apply 'vlax-curve-getEndParam (list en)))
+      (if (and (numberp a) (numberp b) (<= a b)
+               (= a (fix a)) (= b (fix b)))
+        (progn
+          (while (and (not bad) (<= a b))
+            (setq p (vl-catch-all-apply 'vlax-curve-getPointAtParam (list en a)))
+            (if (and (not (vl-catch-all-error-p p)) (cp-xy p) (numberp (caddr p)))
+              (setq pts (cons p pts))
+              (setq bad T))
+            (setq a (+ a 1.0)))
+          (if (not bad) (reverse pts)))))))
+
+;; Inspect only the request's new MAIN entities. A native island is an output
+;; too; the unchanged count/retag does NOT establish a correct DAP contour.
+;; ponytail: exact straight closed 2D-polyline XY projection only. Curves, fitted
+;; polylines or incomplete native reads stay unknown, never eight-chord guesses.
+(defun cp-dap-audit-result (pt from / news en ed flags verts pts segs p prev status text straight)
+  (setq news (h566-tail from))
+  (princ (strcat "\n[DAP-AUDIT v1] native-new=" (itoa (length news))
+                 " count/retag=ALL; diagnostic only, NOT verified Taluy-following."))
+  (foreach en news
+    (setq ed (entget en) flags (cdr (assoc 70 ed)) verts nil pts nil
+          segs nil prev nil status "unknown" text "" straight T)
+    (if (and (member (cdr (assoc 0 ed)) '("LWPOLYLINE" "POLYLINE"))
+             (numberp flags) (= 0 (logand flags 126)))
+      (progn
+        (setq verts (vl-catch-all-apply 'h566-polyverts (list en)))
+        (if (and (not (vl-catch-all-error-p verts)) verts)
+          (progn
+            (setq pts (cp-dap-audit-points en))
+            (foreach p pts
+              (setq text (strcat text " " (cp-dap-audit-xyz p)))
+              (if prev (setq segs (cons (list prev p) segs)))
+              (setq prev p))
+            (foreach p verts (if (/= (cadr p) 0.0) (setq straight nil)))
+            ;; Native samples include the closing edge only when actually closed.
+            (if (and straight (= 1 (logand flags 1)) (> (length verts) 2)
+                     (= (length pts) (1+ (length verts)))
+                     (equal (car pts) (car (reverse pts))))
+              (setq status (cond ((cp-hit pt segs 1e-6) "on/near-edge")
+                                 ((cp-inside pt segs) "inside") (T "outside"))))))))
+    (princ (strcat "\n[DAP-AUDIT v1] output=" (cdr (assoc 5 ed))
+                   " type=" (cdr (assoc 0 ed)) " layer-before=" (cdr (assoc 8 ed))
+                   " meta=" (vl-prin1-to-string
+                     (vl-remove nil (list (assoc 38 ed) (assoc 70 ed) (assoc 210 ed))))
+                   " seed-XY=" status " vertices-WCS="
+                   (if pts (strcat "(" text " )") "unavailable"))))
+  (princ))
+
+;; Native nearest-curve distances at the two real source ends, in the request
+;; set AND the gathered source pool. No snapping, closing or gap tolerance.
+;; ponytail: bbox lower bounds prune reads; this is not a closed-face validator.
+(defun cp-dap-audit-end (label en pt bset recs / it other in dx dy lb q d best pool bad row r)
+  (setq bad 0)
+  (foreach it recs
+    (setq other (car it) in (and bset (ssmemb other bset))
+          dx (max 0.0 (- (nth 1 it) (car pt)) (- (car pt) (nth 3 it)))
+          dy (max 0.0 (- (nth 2 it) (cadr pt)) (- (cadr pt) (nth 4 it)))
+          lb (sqrt (+ (* dx dx) (* dy dy))))
+    (if (and (not (equal en other))
+             (or (null pool) (< lb (nth 2 pool))
+                 (and in (or (null best) (< lb (nth 2 best)))))
+             (cp-reg-same-space en other))
+      (progn
+        (setq q (vl-catch-all-apply 'vlax-curve-getClosestPointTo (list other pt)))
+        (if (and (not (vl-catch-all-error-p q)) (cp-xy q) (numberp (caddr q)))
+          (progn
+            (setq d (distance pt q) row (list it q d))
+            (if (or (null pool) (< d (nth 2 pool))) (setq pool row))
+            (if (and in (or (null best) (< d (nth 2 best)))) (setq best row)))
+          (setq bad (1+ bad))))))
+  (foreach row (list (list "-set" best) (list "-pool" pool))
+    (setq r (cadr row))
+    (princ (strcat "\n[DAP-AUDIT v1] " label (car row) " "
+      (if r
+        (strcat (cp-dap-tag (car r))
+                " in-bset=" (if (and bset (ssmemb (car (car r)) bset)) "yes" "no")
+                " q=" (cp-dap-audit-xyz (cadr r))
+                " d3=" (rtos (nth 2 r) 2 9)
+                " dXY=" (rtos (distance (cp-xy pt) (cp-xy (cadr r))) 2 9))
+        "unavailable")
+      " unreadable=" (itoa bad))))
+  (princ))
+
+(defun cp-dap-audit (job bset recs lays / src role it en ed core p0 p1 pts p lo hi n complete v bul pool i)
+  (princ "\n[DAP-AUDIT v1] READ-ONLY; endpoint contacts are NOT proof of a closed face or correct contour.")
+  (princ (strcat " seed-WCS=" (cp-dap-audit-xyz (cadr job))
+                 " seed-UCS=" (cp-dap-audit-xyz (trans (cadr job) 0 1))
+                 " bset-count=" (itoa (if bset (sslength bset) 0))))
+  (foreach v '("UCSORG" "UCSXDIR" "UCSYDIR" "VIEWDIR" "VIEWTWIST"
+               "VIEWCTR" "VIEWSIZE" "SCREENSIZE"
+               "ELEVATION" "HPGAPTOL" "HPISLANDDETECTION" "HPISLANDDETECTIONMODE"
+               "HPBOUND" "PLINETYPE")
+    (setq p (vl-catch-all-apply 'getvar (list v)))
+    (princ (strcat " " v "=" (if (vl-catch-all-error-p p) "unavailable"
+                                 (vl-prin1-to-string p)))))
+  ;; Dump the ACTUAL native selection, not just records with overlapping boxes.
+  ;; Unknown/curved samples keep raw DXF too; vertices alone do not prove duplicates.
+  (setq i 0)
+  (repeat (if bset (sslength bset) 0)
+    (setq en (ssname bset i) ed (entget en) pts (cp-dap-audit-points en)
+          v (if (member (cdr (assoc 0 ed)) '("LWPOLYLINE" "POLYLINE"))
+              (vl-catch-all-apply 'h566-polyverts (list en))))
+    (princ (strcat "\n[DAP-AUDIT v1] bset[" (itoa i) "]="
+                   (if (assoc 5 ed) (cdr (assoc 5 ed)) "unavailable")
+                   " raw-DXF=" (vl-prin1-to-string ed)
+                   " poly-OCS/bulges=" (if (vl-catch-all-error-p v) "unavailable"
+                                        (vl-prin1-to-string v))
+                   " vertices-WCS=" (if pts
+                     (vl-prin1-to-string (mapcar 'cp-dap-audit-xyz pts)) "unavailable")))
+    (setq i (1+ i)))
+  ;; A Taluy can be several LINEs (slope + berms), not just the job's one it.
+  ;; Report selected-layer peers in this circle/space, WITHOUT asserting a chain.
+  (foreach it recs
+    (setq en (car it) ed (entget en))
+    (if (and (not (equal en (car (caddr job))))
+             (bc-lay-has (cdr (assoc 8 ed)) lays)
+             (cp-k98-in-circles it (list (nth 3 job)) *CPDG-RAD*)
+             (cp-reg-same-space en (car (caddr job))))
+      (princ (strcat "\n[DAP-AUDIT v1] Taluy-peer=" (cdr (assoc 5 ed))
+                     " in-bset=" (if (and bset (ssmemb en bset)) "yes" "no")
+                     " meta=" (vl-prin1-to-string (vl-remove nil
+                       (list (assoc 0 ed) (assoc 8 ed) (assoc 38 ed) (assoc 70 ed) (assoc 210 ed))))
+                     " vertices-WCS=" (if (setq pts (cp-dap-audit-points en))
+                       (vl-prin1-to-string (mapcar 'cp-dap-audit-xyz pts)) "unavailable")))))
+  ;; Keep every actual set member, even if its layer is not a bottom source.
+  (foreach it recs
+    (if (or (and bset (ssmemb (car it) bset)) (cp-dap-bottom-recs (list it)))
+      (setq pool (cons it pool))))
+  (setq recs (reverse pool))
+  (foreach src (list (list "Taluy" (caddr job)) (list "Day" (nth 4 job)))
+    (setq role (car src) it (cadr src) en (car it)
+          ed (entget en) core (cp-curve-segs en)
+          p0 (vl-catch-all-apply 'vlax-curve-getStartPoint (list en))
+          p1 (vl-catch-all-apply 'vlax-curve-getEndPoint (list en))
+          pts (cp-dap-audit-points en)
+          lo nil hi nil n 0 bul 0.0 complete (if pts T nil))
+    (if (and (not (vl-catch-all-error-p p0)) (cp-xy p0) (numberp (caddr p0))
+             (not (vl-catch-all-error-p p1)) (cp-xy p1) (numberp (caddr p1)))
+      (setq lo (min (caddr p0) (caddr p1)) hi (max (caddr p0) (caddr p1))))
+    ;; DAP sources are straight LINE/polyline curves, including interior Z.
+    (foreach p pts
+      (setq lo (if lo (min lo (caddr p)) (caddr p))
+            hi (if hi (max hi (caddr p)) (caddr p)) n (1+ n)))
+    (if (member (cdr (assoc 0 ed)) '("LWPOLYLINE" "POLYLINE"))
+      (foreach v (h566-polyverts en) (setq bul (max bul (abs (cadr v))))))
+    (princ (strcat "\n[DAP-AUDIT v1] " role
+      " in-bset=" (if (and bset en (ssmemb en bset)) "yes" "no")
+      " live=" (if ed "yes" "no")
+      " meta=" (vl-prin1-to-string (vl-remove nil
+                 (list (assoc 0 ed) (assoc 5 ed) (assoc 8 ed) (assoc 10 ed)
+                       (assoc 38 ed) (assoc 70 ed) (assoc 210 ed) (assoc 6 ed) (assoc 48 ed))))
+      " layer=" (vl-prin1-to-string (tblsearch "LAYER" (cdr (assoc 8 ed))))
+      " bulge-max=" (rtos bul 2 9)
+      " start=" (cp-dap-audit-xyz p0) " end=" (cp-dap-audit-xyz p1)
+      " core-start=" (cp-dap-audit-xyz (car (car core)))
+      " core-end=" (cp-dap-audit-xyz (cadr (car (reverse core))))
+      " zWCS=" (if (and complete lo hi)
+                   (strcat "(" (rtos lo 2 9) "," (rtos hi 2 9) ")") "unavailable")
+      " samples=" (itoa n) " z-complete=" (if complete "yes" "no")
+      " vertices-WCS=" (if complete
+        (vl-prin1-to-string (mapcar 'cp-dap-audit-xyz pts)) "unavailable")))
+    (if (and (not (vl-catch-all-error-p p0)) (cp-xy p0) (numberp (caddr p0)))
+      (cp-dap-audit-end (strcat role " start") en p0 bset recs))
+    (if (and (not (vl-catch-all-error-p p1)) (cp-xy p1) (numberp (caddr p1)))
+      (cp-dap-audit-end (strcat role " end") en p1 bset recs)))
+  (princ))
 
 (defun cp-grp-at (items pt / pkt)
   (setq pkt (cp-pocket items pt))
@@ -8993,12 +9532,131 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
       (cp-out-at rows seed (car job) (nth 3 job) it 1e-6))
 )
 
-;; cp-dap-taken is T when this fill-layer seed already lies in an earlier
-;; 566_LOPDAP outline of the same station and drawing space. The one result
-;; layer is its own role.
-(defun cp-dap-taken (rows seed job it)
-  (cp-out-at rows seed (car job) (nth 3 job) it 1e-6)
-)
+;; Exact straight native WCS path on the seed plane. Unknown reads/curves/fits
+;; refuse; never flatten OCS vertices or invent a closing edge.
+(defun cp-dap-path (en z / ed typ flags verts pts ok p)
+  (setq ed (entget en) typ (cdr (assoc 0 ed)) flags (cdr (assoc 70 ed))
+        pts (cp-dap-audit-points en) ok (and (numberp z) pts))
+  (cond
+    ((equal typ "LINE") (if (/= (length pts) 2) (setq ok nil)))
+    ((and (member typ '("LWPOLYLINE" "POLYLINE"))
+          (numberp flags) (= 0 (logand flags 126)))
+      (setq verts (h566-polyverts en))
+      (if (or (null verts) (/= (length pts) (+ (length verts) (logand flags 1))))
+        (setq ok nil))
+      (foreach p verts (if (/= (cadr p) 0.0) (setq ok nil)))
+      (if (and (= 1 (logand flags 1))
+               (not (equal (car pts) (car (reverse pts)) 1e-8))) (setq ok nil)))
+    (T (setq ok nil)))
+  (foreach p pts (if (not (equal (caddr p) z 1e-6)) (setq ok nil)))
+  (if ok (mapcar 'cp-xy pts)))
+
+;; Reuse continuous-chain clipping with swapped axes for the ACTUAL shared X
+;; interval. Vertical source legs exactly at its ends are not prescribed side walls.
+(defun cp-dap-span (pts lo hi / cut out sa a b)
+  (setq cut (kg-clip-y (mapcar '(lambda (p) (list (cadr p) (car p))) pts) lo hi))
+  (foreach sa (tb-pts-segs (mapcar '(lambda (p) (list (cadr p) (car p))) cut))
+    (setq a (car sa) b (cadr sa))
+    (if (and (> (distance a b) 1e-8)
+             (not (and (equal (car a) (car b) 1e-8)
+                       (or (equal (car a) lo 1e-8) (equal (car a) hi 1e-8)))))
+      (setq out (cons sa out))))
+  (reverse out))
+
+;; Cover EVERY required edge continuously, not vertices or midpoint samples.
+;; tb-ovl has a loose bench tolerance: certify BOTH overlap ends against the
+;; same straight candidate edge at the existing 1e-6 clearance before merging.
+(defun cp-dap-covers (src ring / ok sa sb len iv cuts)
+  (setq ok (if src T nil))
+  (foreach sa src
+    (setq len (distance (car sa) (cadr sa)) cuts nil)
+    (foreach sb ring
+      (setq iv (tb-ovl (car sa) (cadr sa) (car sb) (cadr sb) 1e-6))
+      (if (and iv
+               (cp-hit (tb-at (car sa) (cadr sa) (car iv) len) (list sb) 1e-6)
+               (cp-hit (tb-at (car sa) (cadr sa) (cdr iv) len) (list sb) 1e-6))
+        (setq cuts (cons iv cuts))))
+    (setq cuts (tb-merge cuts))
+    (if (not (and (= (length cuts) 1) (<= (car (car cuts)) 1e-6)
+                  (>= (cdr (car cuts)) (- len 1e-6)))) (setq ok nil)))
+  ok)
+
+;; One fail-closed predicate for new results AND pre-run duplicate suppression.
+;; ponytail: straight simple loops only; unsupported/disconnected source paths
+;; need explicit geometry support, never a guessed tolerance or closing segment.
+(defun cp-dap-valid (en job / seed z ed flags top bot pts ring lo hi bad tail sa sb i j n)
+  (setq seed (cadr job) z (caddr seed) ed (entget en) flags (cdr (assoc 70 ed)))
+  (if (and (= (getvar "CMDACTIVE") 0) (cp-xy seed) (numberp z)
+           (member (cdr (assoc 0 ed)) '("LWPOLYLINE" "POLYLINE"))
+           (numberp flags) (= 1 (logand flags 1))
+           (cp-reg-same-space en (car (caddr job)))
+           (cp-reg-same-space en (car (nth 4 job)))
+           (setq pts (cp-dap-path en z)) (> (length pts) 3)
+           (setq top (cp-dap-path (car (caddr job)) z))
+           (setq bot (cp-dap-path (car (nth 4 job)) z)))
+    (progn
+      (setq ring (tb-pts-segs pts)
+            lo (max (apply 'min (mapcar 'car top)) (apply 'min (mapcar 'car bot)))
+            hi (min (apply 'max (mapcar 'car top)) (apply 'max (mapcar 'car bot)))
+            tail ring i 0 n (length ring))
+      ;; Same simple-contour checks as the pre-run CPDG floor reader.
+      (foreach sa ring
+        (if (<= (distance (car sa) (cadr sa)) 1e-8) (setq bad T))
+        (setq tail (cdr tail) j (1+ i))
+        (foreach sb tail
+          (cond
+            ((= j (1+ i))
+              (if (or (cp-hit (cadr sb) (list sa) 1e-8)
+                      (cp-hit (car sa) (list sb) 1e-8)) (setq bad T)))
+            ((and (= i 0) (= j (1- n)))
+              (if (or (cp-hit (car sb) (list sa) 1e-8)
+                      (cp-hit (cadr sa) (list sb) 1e-8)) (setq bad T)))
+            ((cp-reg-seg-cross (car sa) (cadr sa) (car sb) (cadr sb)) (setq bad T)))
+          (setq j (1+ j)))
+        (setq i (1+ i)))
+      (and (not bad) (< lo (car seed)) (< (car seed) hi)
+           (not (cp-hit seed ring 1e-6)) (cp-inside seed ring)
+           (cp-dap-covers (cp-dap-span top lo hi) ring)
+           (cp-dap-covers (cp-dap-span bot lo hi) ring)))))
+
+;; Called only after this native request is idle, using its live pre-request
+;; marker AFTER the yellow dot. Only this exact new MAIN-entity tail is owned.
+;; A cancellation cannot accept even a geometrically valid partial result.
+(defun cp-dap-accept (from job n / news en got keep drop failed left)
+  (if (and (= (getvar "CMDACTIVE") 0) (h566-live-p from))
+    (progn
+      (setq news (vl-catch-all-apply 'h566-tail (list from)))
+      (if (not (vl-catch-all-error-p news))
+        (progn
+          (foreach en news
+            (setq got (if (and (numberp n) (> n 0))
+                        (vl-catch-all-apply 'cp-dap-valid (list en job))))
+            (if (and got (not (vl-catch-all-error-p got)))
+              (setq keep (cons en keep)) (setq drop (cons en drop))))
+          (foreach en drop
+            ;; entdel toggles erased entities: never call it twice/on a dead one.
+            (if (and (= (getvar "CMDACTIVE") 0) (h566-live-p en))
+              (vl-catch-all-apply 'entdel (list en)))
+            (if (h566-live-p en) (setq failed T)))
+          (princ (strcat "\nDAP kiểm tra Taluy/đáy: giữ " (itoa (length keep))
+                         ", loại nét mới " (itoa (length drop))
+                         (if failed "; chưa dọn hết, dừng để kiểm tra/UNDO." ".")))
+          (if failed
+            (progn
+              (setq left 0)
+              (foreach en news (if (h566-live-p en) (setq left (1+ left))))
+              (- 0 left))
+            (length keep)))))))
+
+;; Invalid PRIOR geometry stays untouched and cannot license a completed job.
+(defun cp-dap-taken (rows seed job it / hit row got)
+  (foreach row rows
+    (if (and (not hit) (equal (cadr row) (car job))
+             (equal (car row) (nth 3 job) 1e-6))
+      (progn
+        (setq got (vl-catch-all-apply 'cp-dap-valid (list (car (caddr row)) job)))
+        (if (and got (not (vl-catch-all-error-p got))) (setq hit T)))))
+  hit)
 
 ;; cp-out-here is T when this U center already sits in a CPDG outline.
 ;; Either result layer counts. A fresh outline is not in the pre-run snapshot.
@@ -9142,15 +9800,15 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
 ;; cp-bo-run is the one native-boundary lifecycle for all material buttons.
 ;; kind is explicit: "CPDG" keeps the centre seeds and CPDG result layers;
 ;; "K98" uses the actual floor midpoint and the two K98 result layers; "DAP"
-;; uses the Taluy list, the same floor midpoint lowered by a fixed 0.1 and one
-;; green 566_LOPDAP layer. DAP never prompts for that offset.
+;; uses the actual Taluy-to-bottom vertical gap midpoint and one green
+;; 566_LOPDAP layer, with DAP-only source-following result validation.
 (defun cp-bo-run (kind / olderr osmd cmdch uopen hang cap
-                  outlay outlays lays txtlay cens rrows notim cwin
+                  outlay outlays lays bottomlays txtlay cens rrows notim cwin
                   p1 p2 box i lay
                   gather inrecs recs cells old-out jobs job it obuck
-                  nmiss nleft nmade njob njobs
+                  nmiss nleft nmade ndot njob njobs
                   seed cov cell cbox pick pkt grp far bset nnew zoomed oldgap caught
-                  vget vtry vneed
+                  vget vtry vneed daplast dapfail
                   chg newlays bad ustate rolled clay keep ltab f70)
 
   (setq olderr *error*)
@@ -9221,9 +9879,19 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                        "\nChọn layer Taluy (Enter để xong): "
                        "\nChọn layer K98 (Enter để xong): ")))
       )
+      ;; DAP owns a second source list. A legacy setting that lacks it stays
+      ;; empty and refuses; no other mode reads this field.
+      (if (and (equal kind "DAP") lays)
+        (setq bottomlays
+              (if *GUI-FROM*
+                (tb-lay-list (gui-lay-get "Đáy đắp"))
+                (tb-pick-lays "\nChọn layer Đáy đắp (Enter để xong): ")))
+      )
       (cond
         ( (null lays)
           (princ "\nChưa có layer nào. CPDG dừng.") )
+        ( (and (equal kind "DAP") (null bottomlays))
+          (princ "\nChưa chọn layer Đáy đắp. CPDG dừng.") )
         ( (progn
             (setq bad nil)
             (foreach lay outlays
@@ -9290,26 +9958,30 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                                  (cadr gather) cens *CPDG-RAD*))
                   (setq recs (cp-wall-drop inrecs nil))
                   (setq cells (bc-cells recs))
-                  ;; K98 also snapshots the CPDG results: an existing CPDG
-                  ;; outline at the shifted seed suppresses this K98 job.
+                  ;; K98 needs the pre-run CPDG floors as well as the prior K98
+                  ;; exclusions. No generated contour becomes a floor or wall.
                   (setq old-out (cp-out-recs inrecs
                                   (if (equal kind "K98")
                                     (append outlays (list "566_CPDG_LDXKC" "566_CPDG_TC"))
                                     outlays)))
+                  (if (equal kind "K98")
+                    (setq obuck (cp-out-buckets old-out cens *CPDG-RAD* rrows)))
                   (cp-stage "đọc U")
                   (setq jobs (cond
                                ( (equal kind "K98")
-                                 (cp-k98-bot-jobs (cp-role-items nil lays inrecs)
-                                                  cens *CPDG-RAD* rrows) )
+                                 (if (null *CP-K98-WHY*)
+                                   (cp-k98-bot-jobs (cp-role-items nil lays inrecs)
+                                                    cens *CPDG-RAD* rrows obuck)) )
                                ( (equal kind "DAP")
-                                 (cp-dap-jobs (cp-dap-items lays inrecs)
-                                              cens *CPDG-RAD* rrows -0.1) )
+                                 (cp-dap-jobs (cp-dap-items lays inrecs nil)
+                                              (cp-dap-items bottomlays (cp-dap-bottom-recs inrecs) T)
+                                              cens *CPDG-RAD* rrows) )
                                ( T
                                  (cp-k98-jobs (cp-role-items nil lays inrecs)
                                               cens *CPDG-RAD* rrows))))
                   ;; One nearest-circle ownership pass for the pre-run results.
                   ;; Ambiguous ownership refuses before any boundary.
-                  (if (and (member kind '("K98" "DAP")) jobs)
+                  (if (and (equal kind "DAP") jobs)
                     (progn
                       (setq obuck (cp-out-buckets old-out cens *CPDG-RAD* rrows))
                       (if *CP-K98-WHY* (setq jobs nil))))
@@ -9341,15 +10013,17 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                                      "đọc được đáy Taluy: "
                                      "phân loại được object U: ")
                                    *CP-K98-WHY* ". CPDG dừng, chưa sửa hình học."))
-                    (princ (if (equal kind "DAP")
-                             "\nKhông thấy nguồn Taluy trong cửa sổ. CPDG dừng."
-                             "\nKhông thấy object U trong cửa sổ. CPDG dừng."))) )
+                    (princ (cond
+                             ((equal kind "DAP") "\nKhông có Taluy đủ điều kiện bo trong cửa sổ. CPDG dừng.")
+                             ((equal kind "K98") "\nKhông có K98 đủ điều kiện bo trong cửa sổ. CPDG dừng.")
+                             (T "\nKhông thấy object U trong cửa sổ. CPDG dừng.")))) )
                 ( T
                   (progn
-                    (setq nmiss 0 nleft 0 nmade 0)
+                    (setq nmiss 0 nleft 0 nmade 0 ndot 0)
                     ;; ponytail: a missing layer is not a change until creation succeeds.
-                    (setq chg nil newlays nil)
-                    (foreach lay outlays
+                    (setq chg nil newlays nil
+                          keep (if (equal kind "DAP") (cons "H566_DIEMBO" outlays) outlays))
+                    (foreach lay keep
                       (if (null (tblsearch "LAYER" lay)) (setq newlays (cons lay newlays))))
                     (setq uopen (and (cp-undo-ready (getvar "UNDOCTL"))
                                      (= (getvar "CMDACTIVE") 0)
@@ -9358,8 +10032,9 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                                      (= 8 (logand (getvar "UNDOCTL") 8))))
                     (setq bad (or (not uopen)
                                   (vl-some '(lambda (lay)
-                                              (not (cp-lay lay (cp-mat-aci lay))))
-                                           outlays)))
+                                              (not (cp-lay lay (if (equal lay "H566_DIEMBO")
+                                                                2 (cp-mat-aci lay)))))
+                                           keep)))
                     (setq chg (vl-some '(lambda (name) (tblsearch "LAYER" name)) newlays))
                     (setvar "OSMODE" 0)
                     (setvar "CMDECHO" 0)
@@ -9383,6 +10058,12 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                               (setq njob (1+ njob))
                               (cp-stage (strcat "điểm " (itoa njob) "/" (itoa njobs)))
                               (setq outlay (car job) seed (cadr job) it (caddr job))
+                              ;; Mark every determined DAP seed, including existing outlines.
+                              ;; The boundary captures entlast later, so dots never count as outlines.
+                              (if (equal kind "DAP")
+                                (if (cp-bo-dot seed (* 0.003 *CPDG-RAD*))
+                                  (setq ndot (1+ ndot) chg T)
+                                  (princ "\nKhông vẽ được chấm vàng điểm bo; kiểm tra layer H566_DIEMBO.")))
                                   (setq cov (if seed (bc-cover seed cells) nil))
                                   (if (and (null cov) it)
                                     (progn
@@ -9417,7 +10098,8 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                                           (setq pick seed)
                                           (cp-stage "tìm bao")
                                           (setq pkt (if (equal kind "DAP")
-                                                      (cp-dap-pt cell pick recs)
+                                                      (cp-dap-pt cell pick recs
+                                                                 (list it (nth 4 job)))
                                                       (cp-pocket cell pick)))
                                           (setq grp (if pkt (car pkt) nil))
                                           (setq far (if pkt (cadr pkt) nil))
@@ -9436,30 +10118,42 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                                               ;; A snapshot can restore even a partial zoom + Esc.
                                               (setq vneed (if vget T nil))
                                               (setq zoomed
-                                                (cp-zoom-pt pick far
-                                                  ;; DAP may add walls outside the covering cell;
-                                                  ;; fit the chosen group itself so no corner is clipped.
-                                                  (if (equal kind "DAP") (bc-union grp) cbox)
-                                                  grp))
+                                                (if (equal kind "DAP")
+                                                  ;; DAP frames the registered station at the full input radius.
+                                                  (cp-cmd (list "_.ZOOM" "_C"
+                                                                (trans (cp-xy (nth 3 job)) 0 1)
+                                                                (* 2.0 *CPDG-RAD*)))
+                                                  (cp-zoom-pt pick far cbox grp)))
                                               (if (and (null vget) zoomed) (setq vneed T))
                                               (setq oldgap (vl-catch-all-apply 'getvar (list "HPGAPTOL")))
                                               (cp-stage "bo")
-                                              (if (numberp oldgap)
-                                                (progn
+                                              (if (equal kind "DAP")
+                                                (if (vl-catch-all-error-p
+                                                      (vl-catch-all-apply 'cp-dap-audit (list job bset inrecs lays)))
+                                                  (princ "\n[DAP-AUDIT v1] unavailable: lỗi đọc chẩn đoán; không đổi yêu cầu bo.")))
+                                              ;; DAP ownership starts after the dot/audit, before this request.
+                                              (setq daplast (if (equal kind "DAP") (entlast)) dapfail nil)
+                                              (cond
+                                                ((and (equal kind "DAP") (not (h566-live-p daplast)))
+                                                  (setq nnew nil))
+                                                ((numberp oldgap)
                                                   (setq caught (vl-catch-all-apply 'setvar (list "HPGAPTOL" 0.0)))
                                                   (if (vl-catch-all-error-p caught)
                                                     (princ "\nKhông đặt được dung sai bo. Không tự nối khe.")
-                                                    (setq nnew (cp-bo-one pick bset outlay))
-                                                  )
-                                                )
-                                                (setq nnew (cp-bo-one pick bset outlay))
-                                              )
+                                                    (setq nnew (cp-bo-one pick bset outlay))))
+                                                (T (setq nnew (cp-bo-one pick bset outlay))))
                                               (if (/= (getvar "CMDACTIVE") 0) (cp-esc))
                                               (if (numberp oldgap)
                                                 (vl-catch-all-apply 'setvar (list "HPGAPTOL" oldgap)))
                                               (setq oldgap nil)
                                               (if (/= (getvar "CMDACTIVE") 0)
                                                 (setq hang T)
+                                                (progn
+                                                  (if (equal kind "DAP")
+                                                    (progn
+                                                      (setq nnew (cp-dap-accept daplast job nnew))
+                                                      (if (or (not (numberp nnew)) (< nnew 0))
+                                                        (setq dapfail T chg T))))
                                                 (if (and (numberp nnew) (> nnew 0))
                                                   (setq nmade (+ nmade nnew))
                                                   (progn
@@ -9469,12 +10163,19 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                                                     (if (and (numberp nnew) (< nnew 0))
                                                       (progn
                                                         (setq chg T)
-                                                        (princ (strcat "\nBo đã hủy; còn " (itoa (- 0 nnew))
+                                                        (princ (strcat (if (equal kind "DAP")
+                                                                         "\nDAP chưa chấp nhận; còn " "\nBo đã hủy; còn ")
+                                                                       (itoa (- 0 nnew))
                                                                        " bản ghi mới. Kiểm tra/hoàn tác nhóm trước khi dùng số liệu."))))
                                                     (princ (strcat "\nCPDG chưa bo vùng X=" (rtos (car pick) 2 3)
                                                                    " Y=" (rtos (cadr pick) 2 3)
                                                                    ", nét=" (itoa (length grp)) "."))
                                                   )
+                                                )
+                                                (if dapfail
+                                                  (progn
+                                                    (setq hang T)
+                                                    (princ "\nDAP chưa xác nhận được quyền sở hữu/dọn nét mới; dừng, giữ nhóm UNDO để kiểm tra.")))
                                                 )
                                               )
                                               ;; Legacy path only: one previous-view return after
@@ -9508,12 +10209,15 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                           )
                         )
                         (if (and (numberp nmade) (> nmade 0)) (setq chg T))
-                        ;; ponytail: no outline is not a result. Undo only a provable change in this run's group.
-                        (setq ustate (cp-undo-close uopen chg (= nmade 0)))
+                        ;; Keep diagnostic dots when DAP fails, so its seed can be inspected.
+                        (setq ustate (cp-undo-close uopen chg (and (= nmade 0) (= ndot 0))))
                         (setq uopen (car ustate) rolled (cadr ustate))
                         (if (= nmade 0)
                           (progn
                             (cond
+                              ( (> ndot 0)
+                                (princ (strcat "\nDAP chưa tạo được đường bo. Đã giữ " (itoa ndot)
+                                               " chấm vàng trên H566_DIEMBO để kiểm tra điểm bo.")) )
                               ( rolled
                                 (princ (strcat "\nCPDG không tạo được đường bo nào. Đã gửi lệnh hoàn tác nhóm của lần chạy này;"
                                                " chưa xác nhận khôi phục (bỏ qua " (itoa nmiss) ").")) )
@@ -9537,7 +10241,7 @@ Chưa nhập bán kính dương hữu hạn. Đăng ký dừng, chưa tạo mark
                           )
                         )
                         (if cap (princ "\nĐã dừng ở 2000 mặt cắt."))
-                        (if hang (princ "\nLệnh bo còn treo. CPDG dừng phần còn lại."))
+                        (if (and hang (not dapfail)) (princ "\nLệnh bo còn treo. CPDG dừng phần còn lại."))
                       )
                     )
                   )

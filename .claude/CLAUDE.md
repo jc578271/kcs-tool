@@ -248,6 +248,10 @@ Use these entry points:
 Do not make direct repo edits outside a GSD workflow unless the user explicitly asks to bypass it.
 <!-- GSD:workflow-end -->
 
+## AutoLISP rules (including /gsd-fast)
+
+Before any AutoLISP change, including work through `/gsd-fast`, read and follow repo-root `autolisp.md`. In particular, DAP's fixed peer-search bounds must include its actual mandatory Taluy/bottom sources, not just the ray pocket; never recursively enlarge those bounds through peers or print frames. This is a project-scoped requirement; it does not modify the globally installed GSD workflow.
+
 ## Antigravity / agy
 
 The agy (Antigravity CLI) agent loads repo-root `GEMINI.md` for its tool routing (excel-mcp / kcs / autocad-mcp first choice, throwaway scripts only under `scratch/`). Claude Code still uses this `CLAUDE.md`. Do not duplicate that routing table here — keep it in `GEMINI.md` so there is one source.
