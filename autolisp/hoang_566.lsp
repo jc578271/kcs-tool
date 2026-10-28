@@ -189,6 +189,17 @@
   *H566-LOAD-OK*)
 
 (setq *H566-MODULES*
-  '("commands/csv-export.lsp"))
+  '("utils/core.lsp"
+    "commands/trim.lsp"
+    "commands/k98-side.lsp"
+    "commands/bocat.lsp"
+    "functions/registration.lsp"
+    "screens/dialogs.lsp"
+    "screens/quantities.lsp"
+    "functions/geometry.lsp"
+    "functions/sections.lsp"
+    "functions/dap-sources.lsp"
+    "functions/boundary-output.lsp"
+    "commands/csv-export.lsp"))
 
 (h566-loader-run)
