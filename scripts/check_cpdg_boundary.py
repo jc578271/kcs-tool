@@ -7,11 +7,18 @@ It is not AutoLISP and is not a model of native BOUNDARY/UNDO geometry or restor
 
 from pathlib import Path
 import math
+import ntpath
+import os
 import re
+import subprocess
 import sys
+import tempfile
 
-SRC = Path(__file__).resolve().parents[1] / "autolisp" / "hoang_566.lsp"
-DCL = Path(__file__).resolve().parents[1] / "autolisp" / "hoang_566.dcl"
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "autolisp" / "hoang_566.lsp"
+DCL = ROOT / "autolisp" / "hoang_566.dcl"
+BOM = b"\xef\xbb\xbf"
+MANIFEST = "*H566-MODULES*"
 
 KCS_GUI_BASELINE = 'kcs_gui : dialog {\n  label = "Nhấp đúp tên để đăng ký";\n  : row {\n    : button {\n      key = "tab_pld";\n      label = "PLD";\n      is_enabled = false;\n    }\n    : button {\n      key = "tab_cpdg";\n      label = "CPDG";\n    }\n    : button {\n      key = "tab_lt";\n      label = "Ly Trinh";\n    }\n  }\n  : row {\n    : column {\n      : text {\n        label = "Line";\n      }\n      : list_box {\n        key = "lines";\n        width = 18;\n        height = 10;\n      }\n    }\n    : column {\n      : text {\n        label = "Status";\n      }\n      : list_box {\n        key = "stat";\n        width = 22;\n        height = 10;\n      }\n    }\n    : column {\n      : toggle {\n        key = "giuak98";\n        label = "dóng TK";\n        value = "0";\n      }\n      : toggle {\n        key = "bienk98";\n        label = "biên k98";\n        value = "0";\n      }\n      : toggle {\n        key = "danhcap";\n        label = "nối nét thấp";\n        value = "0";\n      }\n    }\n  }\n  : row {\n    : spacer {\n    }\n    : button {\n      key = "close";\n      label = "Đóng";\n      is_cancel = true;\n    }\n    : button {\n      key = "scan";\n      label = "Thêm quét";\n    }\n  }\n}\n\n'
 
@@ -97,6 +104,141 @@ def read_form(text: str):
     result = read(next(tokens))
     assert next(tokens, None) is None, "more than one form"
     return result
+
+
+def read_lisp_file(path):
+    """One BOM, CRLF only, UTF-8; return the text without the BOM."""
+    path = Path(path)
+    raw = path.read_bytes()
+    assert raw.startswith(BOM), f"{path}: one UTF-8 BOM required"
+    assert raw.count(BOM) == 1, f"{path}: exactly one UTF-8 BOM required"
+    assert raw.count(b"\n") == raw.count(b"\r\n"), f"{path}: CRLF only"
+    assert b"\r" not in raw.replace(b"\r\n", b""), f"{path}: lone CR is not allowed"
+    try:
+        return raw[len(BOM):].decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise AssertionError(f"{path}: not valid UTF-8") from exc
+
+
+def top_forms(code):
+    """Spans of depth-zero forms in stripped text (length-preserving)."""
+    spans, start, depth = [], None, 0
+    for index, char in enumerate(code):
+        if char == "(":
+            if depth == 0:
+                start = index
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            assert depth >= 0, "unexpected closing parenthesis"
+            if depth == 0:
+                assert start is not None, "closing parenthesis without a form"
+                spans.append((start, index + 1))
+                start = None
+    assert depth == 0, "unbalanced Lisp"
+    return spans
+
+
+def top_level_inventory(code, text):
+    """Depth-zero defun names and every other depth-zero form, in order."""
+    defuns, others = [], []
+    for start, end in top_forms(code):
+        form = read_form(text[start:end])
+        if isinstance(form, list) and form and form[0] == "defun":
+            defuns.append(form[1])
+        else:
+            others.append(text[start:end])
+    return defuns, others
+
+
+def parse_manifest(entry_text, entry):
+    """The one literal depth-zero *H566-MODULES* assignment, in order."""
+    code = strip_lisp(entry_text)
+    found = []
+    for start, end in top_forms(code):
+        form = read_form(entry_text[start:end])
+        if (isinstance(form, list) and len(form) > 1
+                and form[0] == "setq" and form[1] == MANIFEST.lower()):
+            found.append(form)
+    assert len(found) == 1, (
+        f"{entry}: exactly one depth-zero {MANIFEST} assignment required")
+    form = found[0]
+    assert len(form) == 3, f"{entry}: {MANIFEST} must be one literal quoted list"
+    value = form[2]
+    assert (isinstance(value, list) and len(value) == 2 and value[0] == "quote"), (
+        f"{entry}: {MANIFEST} must be a literal quoted list, not a computed value")
+    items = value[1]
+    assert isinstance(items, list) and items, f"{entry}: {MANIFEST} must not be empty"
+    modules = []
+    for item in items:
+        assert isinstance(item, Text), f"{entry}: {MANIFEST} entries must be strings"
+        modules.append(str(item))
+    return modules
+
+
+def windows_key(path):
+    return os.path.normcase(os.path.normpath(str(path)))
+
+
+def module_path(module, entry_dir):
+    """Validate one relative manifest entry and resolve it inside the tree."""
+    assert isinstance(module, str) and module.strip(), "module entry must be a nonempty string"
+    normalized = module.replace("\\", "/")
+    assert not normalized.startswith("/"), f"absolute module path: {module}"
+    assert not re.match(r"^[A-Za-z]:", normalized), f"drive module path: {module}"
+    assert ":" not in normalized, f"invalid module path: {module}"
+    parts = normalized.split("/")
+    assert all(part not in ("", ".", "..") for part in parts), f"unsafe module path: {module}"
+    assert normalized.lower().endswith(".lsp"), f"module must be .lsp: {module}"
+    root = entry_dir.resolve()
+    full = (root / normalized).resolve()
+    assert full == root or root in full.parents, f"module escapes the entry tree: {module}"
+    return full
+
+
+def _module_texts(entry=SRC):
+    """Read and validate the real entry plus every module, in manifest order."""
+    entry = Path(entry)
+    entry_text = read_lisp_file(entry)
+    modules = parse_manifest(entry_text, entry)
+    entry_dir = entry.resolve().parent
+    ordered, expected = [], {}
+    for module in modules:
+        full = module_path(module, entry_dir)
+        key = windows_key(full)
+        assert key not in expected, (
+            f"duplicate module path: {module!r} and {expected[key]!r}")
+        expected[key] = module
+        ordered.append((module, full))
+    for module, full in ordered:
+        assert full.is_file(), f"missing module: {module}"
+    listed = {windows_key(full) for _, full in ordered}
+    unlisted = [
+        path for path in entry_dir.rglob("*.lsp")
+        if path.is_file()
+        and windows_key(path) not in listed
+        and windows_key(path) != windows_key(entry)
+    ]
+    assert not unlisted, "unlisted Lisp files: " + ", ".join(str(path) for path in unlisted)
+    texts, seen = [], {}
+    for module, full in ordered:
+        text = read_lisp_file(full)
+        code = strip_lisp(text)
+        for start, end in top_forms(code):
+            form = read_form(text[start:end])
+            if isinstance(form, list) and form and form[0] == "defun":
+                name = form[1]
+                assert name not in seen, (
+                    f"duplicate depth-zero defun {name}: {seen[name]} and {module}")
+                seen[name] = module
+        texts.append(text)
+    return modules, [(full, text) for (_, full), text in zip(ordered, texts, strict=True)]
+
+
+def load_lsp_text(entry=SRC):
+    """The complete original program, reconstructed from the real manifest."""
+    _, texts = _module_texts(entry)
+    return "".join(text for _, text in texts)
 
 
 def truth(value):
@@ -230,6 +372,354 @@ def evaluate(form, env, helpers):
 
 def invoke(name, args, env, helpers):
     return evaluate([name, *[["quote", value] for value in args]], env, helpers)
+
+
+class LoadError:
+    def __init__(self, message):
+        self.message = message
+
+
+def loader_helpers(entry_text):
+    """The real private loader defuns, parsed from the actual entry file."""
+    code = strip_lisp(entry_text)
+    helpers = {}
+    for name in (
+        "h566-loader-text-p", "h566-loader-native", "h566-loader-key",
+        "h566-loader-parts", "h566-loader-module-p", "h566-loader-join",
+        "h566-loader-has-key", "h566-loader-push", "h566-loader-history",
+        "h566-loader-root", "h566-loader-plan", "h566-loader-load-all",
+        "h566-loader-run",
+    ):
+        start, end = defun_span(code, name)
+        helpers[name] = read_form(entry_text[start:end])
+    return helpers
+
+
+def loader_env(files, *, history=(), support=None, product="Software\\Autodesk\\AutoCAD\\R25.0\\ACAD-1",
+               profile="<Unnamed Profile>", load_root=None, gui_loaded=None):
+    """Host-boundary stubs for the real loader helpers; no host call is made."""
+    state = {
+        "files": {windows_key(path): path for path in files},
+        "history": list(history),
+        "support": support,
+        "product": product,
+        "profile": profile,
+        "fail": set(),
+        "load_result": None,
+    }
+    printed, calls = [], []
+
+    def findfile(name):
+        if not isinstance(name, str) or not name:
+            return None
+        normalized = name.replace("\\", "/")
+        if not os.path.dirname(normalized):
+            if os.path.basename(normalized).lower() == "hoang_566.lsp":
+                return state["support"]
+            return None
+        return state["files"].get(windows_key(name))
+
+    def registry_read(key, name):
+        expected = (f"HKEY_CURRENT_USER\\{state['product']}\\Profiles\\"
+                    f"{state['profile']}\\Dialogs\\Appload\\History")
+        if key != expected or not re.fullmatch(r"File\d+", name or ""):
+            return None
+        index = int(name[4:])
+        history = state["history"]
+        return history[index] if index < len(history) else None
+
+    def load(path):
+        calls.append(path)
+        if windows_key(path) in state["fail"]:
+            raise RuntimeError("synthetic native load refusal")
+        return state["load_result"]
+
+    def catch_apply(fn, args=None):
+        assert fn == "load", fn
+        try:
+            return load(*(args or []))
+        except Exception as exc:  # the host reports a caught load error
+            return LoadError(str(exc))
+
+    env = environment()
+    env.update({
+        "*h566-load-root*": load_root,
+        "*h566-load-ok*": None,
+        "*h566-gui-loaded*": gui_loaded,
+        "findfile": findfile,
+        "vlax-product-key": lambda: state["product"],
+        "getvar": lambda name: state["profile"] if name == "CPROFILE" else 0,
+        "vl-registry-read": registry_read,
+        "vl-load-com": lambda: None,
+        "load": load,
+        "vl-catch-all-apply": catch_apply,
+        "vl-catch-all-error-p": lambda value: isinstance(value, LoadError),
+        "vl-catch-all-error-message": lambda value: value.message,
+        "princ": lambda value: printed.append(str(value)),
+        "chr": chr,
+        "vl-string-translate": lambda source, target, text: text.translate(
+            str.maketrans(source, target)),
+        "vl-string-search": lambda needle, text: (
+            text.find(needle) if needle in text else None),
+        "vl-filename-directory": lambda path: ntpath.dirname(path) or None,
+        "vl-filename-base": lambda path: ntpath.splitext(ntpath.basename(path))[0],
+        "vl-filename-extension": lambda path: ntpath.splitext(path)[1] or None,
+    })
+    return env, state, printed, calls
+
+
+def _run_loader(helpers, manifest, files, **kwargs):
+    env, state, printed, calls = loader_env(files, **kwargs)
+    env["*h566-modules*"] = manifest
+    result = invoke("h566-loader-run", [], env, helpers)
+    return env, state, printed, calls, result
+
+
+def _expect_fail(call, needle):
+    try:
+        call()
+    except AssertionError as exc:
+        assert needle.lower() in str(exc).lower(), (needle, str(exc))
+        return
+    raise AssertionError(f"expected failure: {needle}")
+
+
+def loader_checks(entry_text):
+    """Root, preflight, error and reload control flow using the real helpers."""
+    helpers = loader_helpers(entry_text)
+    modules = parse_manifest(entry_text, SRC)
+    root = "D:\\KCS Tree Ưu Việt\\autolisp"
+    entry = root + "\\hoang_566.lsp"
+    module_files = [root + "\\" + module.replace("/", "\\") for module in modules]
+    files = [entry, *module_files]
+    assert "C:/h566" not in entry_text, "no fixed install-folder priority"
+
+    # A unique APPLOAD-history location resolves, including Unicode/space/backslash.
+    env, state, printed, calls = loader_env(files, history=[entry])
+    assert invoke("h566-loader-root", [], env, helpers) == root
+    assert not printed
+
+    # The support-path lookup resolves when history has no entry.
+    env, state, printed, calls = loader_env(files, support=entry)
+    assert invoke("h566-loader-root", [], env, helpers) == root
+
+    # A stale history entry is skipped; the existing one still resolves.
+    env, state, printed, calls = loader_env(
+        files, history=["D:\\Old Install\\autolisp\\hoang_566.lsp", entry])
+    assert invoke("h566-loader-root", [], env, helpers) == root
+
+    # Two real installations conflict: refuse instead of picking a stale copy.
+    other = "D:\\Other Install\\autolisp"
+    other_entry = other + "\\hoang_566.lsp"
+    env, state, printed, calls = loader_env(
+        files + [other_entry], history=[entry, other_entry])
+    assert invoke("h566-loader-root", [], env, helpers) is None
+    assert any("nhiều thư mục" in text for text in printed), printed
+    assert any("*H566-LOAD-ROOT*" in text for text in printed), printed
+
+    # Case/separator-equivalent history entries are one location, not ambiguity.
+    env, state, printed, calls = loader_env(
+        files, history=[entry, entry.replace("\\", "/").upper()])
+    assert invoke("h566-loader-root", [], env, helpers) == root
+
+    # An explicit root is checked and wins; an invalid override never falls back.
+    env, state, printed, calls = loader_env(files, history=[other_entry], load_root=root)
+    assert windows_key(invoke("h566-loader-root", [], env, helpers)) == windows_key(root)
+    env, state, printed, calls = loader_env(files, history=[entry], load_root="D:\\Nope")
+    assert invoke("h566-loader-root", [], env, helpers) is None
+    assert any("*H566-LOAD-ROOT*" in text for text in printed), printed
+
+    # Real final layout: loads exactly in parsed manifest order and succeeds.
+    env, state, printed, calls, result = _run_loader(helpers, modules, files, history=[entry])
+    assert truth(result)
+    assert [windows_key(path) for path in calls] == [windows_key(path) for path in module_files]
+    assert any(f"đã nạp {len(modules)} module" in text for text in printed), printed
+
+    # A missing late module fails preflight with zero load calls.
+    short = ["mod-a.lsp", "mod-b.lsp", "mod-c.lsp"]
+    short_file = root + "/mod-a.lsp"
+    env, state, printed, calls, result = _run_loader(
+        helpers, short, [entry, short_file], history=[entry])
+    assert not truth(result)
+    assert calls == [], calls
+    assert any("kiểm tra module" in text for text in printed), printed
+
+    # A caught load error stops later modules and never claims rollback.
+    short_files = [entry, root + "/mod-a.lsp", root + "/mod-b.lsp", root + "/mod-c.lsp"]
+    env, state, printed, calls = loader_env(short_files, history=[entry], load_root=root)
+    env["*h566-modules*"] = short
+    state["fail"].add(windows_key(root + "/mod-b.lsp"))
+    result = invoke("h566-loader-run", [], env, helpers)
+    assert not truth(result)
+    assert len(calls) == 2, calls
+    assert any("mod-b.lsp" in text and "synthetic native load refusal" in text
+               for text in printed), printed
+    assert any("không có rollback" in text for text in printed), printed
+
+    # Reload re-resolves the location, reruns preflight and reloads every module.
+    env, state, printed, calls = loader_env(short_files, history=[entry])
+    env["*h566-modules*"] = short
+    assert truth(invoke("h566-loader-root", [], env, helpers))
+    assert invoke("h566-loader-run", [], env, helpers) is True
+    calls.clear()
+    state["history"] = [other_entry]
+    state["files"][windows_key(other_entry)] = other_entry
+    for name in short:
+        state["files"][windows_key(other + "\\" + name)] = other + "\\" + name
+    assert invoke("h566-loader-run", [], env, helpers) is True
+    assert [windows_key(path) for path in calls] == [
+        windows_key(other + "\\" + name) for name in short]
+
+    # The original GUI snapshot guard is never reset by the loader.
+    env, state, printed, calls, result = _run_loader(
+        helpers, modules, files, history=[entry], gui_loaded=True)
+    assert truth(result) and env["*h566-gui-loaded*"] is True
+    assert "*H566-GUI-LOADED*" not in entry_text
+
+    # Manifest-path validation rejects escapes and non-Lisp entries.
+    for bad in ("/abs.lsp", "D:/x.lsp", "../x.lsp", "a/../x.lsp", "a.txt", "a//x.lsp"):
+        env, state, printed, calls = loader_env(files)
+        assert not truth(invoke("h566-loader-module-p", [bad], env, helpers)), bad
+    for good in ("commands/csv-export.lsp", "commands\\csv-export.lsp"):
+        env, state, printed, calls = loader_env(files)
+        assert truth(invoke("h566-loader-module-p", [good], env, helpers)), good
+    print("PASS: loader root/preflight/order/error/reload checks with offline host stubs")
+
+
+def _module_bytes(text):
+    return BOM + text.replace("\n", "\r\n").encode("utf-8")
+
+
+def _write_tree(directory, entry_body, files):
+    directory = Path(directory)
+    entry = directory / "hoang_566.lsp"
+    entry.write_bytes(_module_bytes(entry_body))
+    for name, body in files.items():
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(_module_bytes(body))
+    return entry
+
+
+def layout_negative_checks():
+    """Temp-tree mutations must be refused, not silently accepted."""
+    with tempfile.TemporaryDirectory() as tmp:
+        entry = _write_tree(tmp, '(setq *H566-MODULES* \'("a.lsp" "b.lsp"))\n',
+                            {"a.lsp": "(defun a ())\n", "b.lsp": "(defun b ())\n"})
+        text = load_lsp_text(entry)
+        assert text == "(defun a ())\r\n(defun b ())\r\n", repr(text[:40])
+
+    def expect(entry_body, files, needle):
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = _write_tree(tmp, entry_body, files)
+            _expect_fail(lambda: load_lsp_text(entry), needle)
+
+    expect('(setq *H566-MODULES* \'("a.lsp" "gone.lsp"))\n',
+           {"a.lsp": "(defun a ())\n"}, "missing module")
+    expect('(setq *H566-MODULES* \'("a.lsp" "A.LSP"))\n',
+           {"a.lsp": "(defun a ())\n"}, "duplicate module path")
+    expect('(setq *H566-MODULES* \'("a.lsp" "b.lsp"))\n',
+           {"a.lsp": "(defun same ())\n", "b.lsp": "(defun same ())\n"},
+           "duplicate depth-zero defun")
+    expect('(setq *H566-MODULES* \'("a.lsp"))\n',
+           {"a.lsp": "(defun a ())\n", "sub/c.lsp": "(defun c ())\n"},
+           "unlisted Lisp files")
+    for bad in ("../x.lsp", "/abs.lsp", "D:/x.lsp", "x.txt"):
+        expect(f'(setq *H566-MODULES* \'("{bad}"))\n',
+               {"a.lsp": "(defun a ())\n"}, "module")
+    expect('(princ "x")\n', {}, "exactly one depth-zero")
+    expect('(setq *H566-MODULES* \'("a.lsp"))\n(setq *H566-MODULES* \'("a.lsp"))\n',
+           {"a.lsp": "(defun a ())\n"}, "exactly one depth-zero")
+    expect('(setq *H566-MODULES* (list "a.lsp"))\n',
+           {"a.lsp": "(defun a ())\n"}, "literal quoted list")
+    expect('(setq *H566-MODULES* \'())\n', {}, "must not be empty")
+    expect('(setq *H566-MODULES* \'(1))\n', {}, "must be strings")
+    expect('(setq *H566-MODULES* \'("a.lsp"))\n',
+           {"a.lsp": "(defun a ()\n"}, "unbalanced Lisp")
+    expect('(setq *H566-MODULES* \'("a.lsp"))\n',
+           {"a.lsp": '(defun a () "abc\n'}, "unterminated Lisp string")
+
+    def raw_case(entry_raw, module_raw, needle):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            (directory / "hoang_566.lsp").write_bytes(entry_raw)
+            (directory / "a.lsp").write_bytes(module_raw)
+            _expect_fail(lambda: load_lsp_text(directory / "hoang_566.lsp"), needle)
+
+    manifest = BOM + b'(setq *H566-MODULES* \'("a.lsp"))\r\n'
+    good_module = BOM + b"(defun a ())\r\n"
+    raw_case(manifest, b"(defun a ())\r\n", "UTF-8 BOM")
+    raw_case(manifest, BOM + BOM + b"(defun a ())\r\n", "exactly one")
+    raw_case(manifest, BOM + b"(defun a ())\n", "CRLF only")
+    raw_case(manifest, BOM + b"(defun a ())\r", "lone CR")
+    raw_case(manifest, BOM + b"\xff\r\n", "not valid UTF-8")
+    print("PASS: layout negative cases (missing/duplicate/unlisted/syntax/encoding)")
+
+
+def _mismatch(first, second):
+    for index, (left, right) in enumerate(zip(first, second)):
+        if left != right:
+            return index
+    return min(len(first), len(second))
+
+
+def compare_reference(ref):
+    """One-time preservation proof against a Git reference; not a default freeze."""
+    result = subprocess.run(
+        ["git", "show", f"{ref}:autolisp/hoang_566.lsp"],
+        cwd=ROOT, check=False, capture_output=True)
+    assert result.returncode == 0, (
+        f"git show {ref}:autolisp/hoang_566.lsp failed: {result.stderr.decode(errors='replace')}")
+    raw = result.stdout
+    assert raw.startswith(BOM) and raw.count(BOM) == 1, "reference BOM"
+    body = raw[len(BOM):]
+    if b"\r" in body:
+        assert body.count(b"\r") == body.count(b"\r\n"), "reference contains a lone CR"
+        ref_nl = "CRLF"
+        expected = body
+    else:
+        ref_nl = "LF"
+        expected = body.replace(b"\n", b"\r\n")
+    modules, pairs = _module_texts(SRC)
+    joined = "".join(text for _, text in pairs)
+    joined_bytes = joined.encode("utf-8")
+    assert joined_bytes == expected, (
+        f"module bytes differ from {ref}: offset "
+        f"{_mismatch(joined_bytes, expected)} of {len(expected)}")
+    if ref_nl == "LF":
+        assert joined_bytes.replace(b"\r\n", b"\n") == body, "converted stream differs"
+    entry_text = read_lisp_file(SRC)
+    ref_text = body.decode("utf-8")
+    ref_defuns, ref_others = top_level_inventory(strip_lisp(ref_text), ref_text)
+    mod_defuns, mod_others = top_level_inventory(strip_lisp(joined), joined)
+    assert ref_defuns == mod_defuns, (
+        f"defun order differs at {_mismatch(ref_defuns, mod_defuns)}")
+    assert len(ref_defuns) == 483, len(ref_defuns)
+    assert len([name for name in ref_defuns if name.startswith("c:")]) == 10
+    assert len(ref_others) == 14, len(ref_others)
+    assert [form.replace("\r\n", "\n") for form in mod_others] == \
+        [form.replace("\r\n", "\n") for form in ref_others], "non-defun forms differ"
+    entry_defuns, _ = top_level_inventory(strip_lisp(entry_text), entry_text)
+    private = [name for name in entry_defuns if name.startswith("h566-loader-")]
+    assert len(private) == 13, private
+    assert not set(private) & set(ref_defuns), "loader redefines an original defun"
+    print(f"PASS: reference {ref} preserved under explicit {ref_nl}->checkout CRLF "
+          f"conversion ({len(joined_bytes)} bytes, {len(modules)} modules, "
+          f"483 defuns, 10 commands, 14 non-defun forms)")
+
+
+def layout_checks(compare_ref_value=None):
+    entry_text = read_lisp_file(SRC)
+    modules = parse_manifest(entry_text, SRC)
+    text = load_lsp_text()
+    defuns, others = top_level_inventory(strip_lisp(text), text)
+    print(f"PASS: layout {len(modules)} modules, {len(defuns)} depth-zero defuns, "
+          f"{len(others)} non-defun forms, {len(text.encode('utf-8'))} body bytes")
+    loader_checks(entry_text)
+    layout_negative_checks()
+    if compare_ref_value:
+        compare_reference(compare_ref_value)
+    print("OFFLINE ONLY: loader host boundaries are stubbed; AutoCAD was not run")
 
 
 def is_number(value):
@@ -477,10 +967,7 @@ def case_registration_circle_sources():
 
 def main() -> None:
     case_registration_circle_sources()
-    raw = SRC.read_bytes()
-    assert raw.startswith(b"\xef\xbb\xbf") and raw.count(b"\xef\xbb\xbf") == 1, "one BOM required"
-    assert raw.count(b"\n") == raw.count(b"\r\n"), "CRLF only"
-    text = raw[3:].decode("utf-8")
+    text = load_lsp_text()
     code = strip_lisp(text)
     depth = 0
     for c in code:
@@ -1124,8 +1611,22 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--layout-only", action="store_true",
+        help="check the ordered module layout and loader control flow offline")
+    parser.add_argument(
+        "--compare-ref", metavar="REF",
+        help="one-time preservation proof against a Git reference (layout-only)")
+    cli_args = parser.parse_args()
     try:
-        main()
+        if cli_args.layout_only:
+            layout_checks(cli_args.compare_ref)
+        else:
+            assert cli_args.compare_ref is None, "--compare-ref requires --layout-only"
+            main()
     except (AssertionError, KeyError, StopIteration) as exc:
         print(f"FAIL: {exc}")
         sys.exit(1)

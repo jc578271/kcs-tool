@@ -16,8 +16,7 @@ ev = kl.ev
 
 
 def main():
-    raw = (ROOT / "autolisp/hoang_566.lsp").read_bytes()
-    text = raw.decode("utf-8-sig")
+    text = ev.load_lsp_text()
     assert not re.search(r"\bentget\b", ev.strip_lisp(text), re.I), "native entity reader remains"
     d = kl.Drawing()
     d.add("line", "LINE", "SRC", (1.0, 2.0, 8.0, 9.0))

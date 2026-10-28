@@ -77,17 +77,14 @@ _spec.loader.exec_module(ev)
 SRC = ROOT / "autolisp" / "hoang_566.lsp"
 
 
+def load_text():
+    """The complete program from the entry manifest; one owner of the layout."""
+    return ev.load_lsp_text()
+
+
 def load_source():
-    raw = SRC.read_bytes()
-    assert raw.startswith(b"\xef\xbb\xbf") and raw.count(b"\xef\xbb\xbf") == 1, "one BOM"
-    assert raw.count(b"\n") == raw.count(b"\r\n"), "CRLF only"
-    text = raw[3:].decode("utf-8")
+    text = load_text()
     code = ev.strip_lisp(text)
-    depth = 0
-    for char in code:
-        depth += (char == "(") - (char == ")")
-        assert depth >= 0, "unexpected closing parenthesis"
-    assert depth == 0, "unbalanced Lisp"
 
     def body(name):
         start, end = ev.defun_span(code, name)
@@ -2547,7 +2544,7 @@ def case_ltq_shape_normalize():
     before the calculation-only 179-180 degree reduction can conceal it.
     """
     shape_src = load_source()("ltq-shape")
-    source = (ROOT / "autolisp" / "hoang_566.lsp").read_bytes()[3:].decode("utf-8")
+    source = load_text()
     # The closure contract fixed in the previous cycle must stay in place.
     assert "'vla-get-Closed" in shape_src
     assert ":vlax-true" in shape_src
@@ -6917,9 +6914,9 @@ def main():
     assert "le-segs" not in params and "road-segs" not in params and "ymax" not in params
     # The window selects anchors, not source bottoms; circles filter the latter.
     assert '(ssget "X" flt)' not in bien, "no all-drawing pairwise gather"
-    assert "defun kb-clusters" not in SRC.read_bytes().decode("utf-8")
-    assert "defun cp-lay-segs" not in SRC.read_bytes().decode("utf-8")
-    assert "defun cp-under-p" not in SRC.read_bytes().decode("utf-8")
+    assert "defun kb-clusters" not in load_text()
+    assert "defun cp-lay-segs" not in load_text()
+    assert "defun cp-under-p" not in load_text()
     assert "bc-records lays" in bien and "cp-k98-in-circles it cens" in bien
     assert '(ssget "C"' not in bien
     assert "kb-k98-lays" in bien and "tb-pick-lays" in bien
@@ -7356,7 +7353,7 @@ def main():
     assert "(cp-undo-ready (getvar \"UNDOCTL\"))" in bien
     assert "(cp-undo-close uopen" in bien
     assert '(command "_.UNDO"' not in bien
-    assert "cp-k98-demo" not in SRC.read_bytes().decode("utf-8")
+    assert "cp-k98-demo" not in load_text()
     for name in ("kb-k98-lays", "gui-field-bind", "gui-field-pick", "gui-fill",
                  "cp-bo-run", "c:BIENK98"):
         for old in ("K98 TC", "K98 LDXKC"):
