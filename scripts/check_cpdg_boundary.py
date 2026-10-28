@@ -487,6 +487,11 @@ def _expect_fail(call, needle):
 def loader_checks(entry_text):
     """Root, preflight, error and reload control flow using the real helpers."""
     helpers = loader_helpers(entry_text)
+    code = strip_lisp(entry_text)
+    for name, form in helpers.items():
+        start, end = defun_span(code, name)
+        for variable in re.findall(r"\(foreach\s+([^\s()]+)", code[start:end], re.I):
+            assert variable.lower() in form[2], f"{name}: foreach variable {variable} must be local"
     modules = parse_manifest(entry_text, SRC)
     root = "D:\\KCS Tree Ưu Việt\\autolisp"
     entry = root + "\\hoang_566.lsp"

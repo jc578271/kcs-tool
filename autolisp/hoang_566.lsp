@@ -53,7 +53,7 @@
         (setq rest nil))))
   (reverse out))
 
-(defun h566-loader-module-p (module / m parts bad)
+(defun h566-loader-module-p (module / m parts bad part)
   (if (h566-loader-text-p module)
     (progn
       (setq m (h566-loader-native module))
@@ -72,7 +72,7 @@
 (defun h566-loader-join (root module)
   (strcat (h566-loader-native root) "/" (h566-loader-native module)))
 
-(defun h566-loader-has-key (key dirs / hit)
+(defun h566-loader-has-key (key dirs / hit dir)
   (setq hit nil)
   (foreach dir dirs
     (if (= key (h566-loader-key dir))
@@ -114,7 +114,7 @@
         (setq raw (vl-registry-read key (strcat "File" (itoa n)))))))
   dirs)
 
-(defun h566-loader-root (/ root dirs)
+(defun h566-loader-root (/ root dirs dir)
   (setq root *H566-LOAD-ROOT*)
   (if (h566-loader-text-p root)
     (progn
@@ -139,7 +139,7 @@
           nil )
         ( T (car dirs) )))))
 
-(defun h566-loader-plan (root modules / paths missing path)
+(defun h566-loader-plan (root modules / paths missing path module)
   (setq paths nil missing nil)
   (foreach module modules
     (if (h566-loader-module-p module)
