@@ -138,6 +138,43 @@
     ( (member layer '("566_LOPDAP")) 3 )
     ( T 7 )))
 
+(defun tb-v- (a b)
+  (list (- (car a) (car b)) (- (cadr a) (cadr b)))
+)
+
+(defun tb-dot (a b)
+  (+ (* (car a) (car b)) (* (cadr a) (cadr b)))
+)
+
+(defun tb-cross (a b)
+  (- (* (car a) (cadr b)) (* (cadr a) (car b)))
+)
+
+(defun tb-len (a)
+  (sqrt (max 0.0 (tb-dot a a)))
+)
+
+;; Source visibility is not editability: a visible LOCKED layer is readable.
+;; Never change layer state, and never apply this gate to H566REG metadata.
+(defun cp-lay-visible-p (lay / rec flags color)
+  (setq rec (if lay (tblsearch "LAYER" lay))
+        flags (cdr (assoc 70 rec)) color (cdr (assoc 62 rec)))
+  (and rec (numberp flags) (= 0 (logand 1 flags))
+       (or (null color) (and (numberp color) (>= color 0))))
+)
+
+;; An H566 output layer is a role rule, not a visibility fact: an entity on it is
+;; refused as a sample because it is a marker, never because the source is hidden.
+(defun cp-output-layer-p (lay)
+  (and (= (type lay) 'STR) (= (strcase lay) "H566_VONGTRON"))
+)
+
+(defun cp-source-visible-p (en / ed)
+  (and en (setq ed (h566-read en '(8 60)))
+       (= 0 (cdr (assoc 60 ed)))
+       (not (cp-output-layer-p (cdr (assoc 8 ed))))
+       (cp-lay-visible-p (cdr (assoc 8 ed)))))
+
 ;; h566-retag is the one output setter. A material result keeps its own ACI
 ;; even when the new entity inherited a TrueColor; H566_BO stays white.
 ;; Setting the ACI clears any inherited TrueColor, so the visible color cannot

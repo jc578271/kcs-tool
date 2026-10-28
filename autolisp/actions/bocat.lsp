@@ -1,0 +1,177 @@
+﻿
+
+(defun h566-op-bocat ( / olderr osmd cmdch uopen bc-c1 bc-c2 bc-p1
+                  bc-box bc-list bc-pt bc-n bc-last bc-cnt
+                  bc-made bc-miss bc-cap bc-hang bc-got
+                  bc-it bc-items bc-all bc-groups bc-hit bc-src bc-ub
+                  bc-lays bc-lay bc-pair bc-pad bc-zbox bc-iso)
+
+  ;; install the handler before any prompt, and never bind the symbol T
+  (setq olderr *error*)
+  (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
+  (defun *error* (msg)
+    (setq *GUI-FROM* nil *GUI-WIN* nil *GUI-ZONE* nil)
+    (setq *error* olderr)
+    (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")))
+      (princ (strcat "\nBOCAT dừng vì lỗi: " msg))
+    )
+    (if uopen
+      (progn
+        (setq uopen nil)
+        (if (/= (getvar "CMDACTIVE") 0) (command nil))
+        (command "_.UNDO" "_End")
+        (command "_.U")
+      )
+    )
+    (if (numberp osmd) (setvar "OSMODE" osmd))
+    (if (numberp cmdch) (setvar "CMDECHO" cmdch))
+    (princ)
+  )
+
+  ;; osnap off so the interior pick does not land on a line
+  (setvar "OSMODE" 0)
+  (setvar "CMDECHO" 0)
+  (cond
+    ( (not (setq bc-p1 (if *GUI-FROM* (gui-mid (car *GUI-WIN*) (cadr *GUI-WIN*)) (getpoint "\nĐiểm trong vùng kín của mặt cắt: "))))
+      (princ "\nChưa chọn điểm bo. BOCAT dừng.") )
+    ( T
+      (command "_.UNDO" "_Begin")
+      (setq uopen T bc-hang nil bc-made 0 bc-miss 0 bc-cap nil bc-iso nil)
+      (setq bc-last (entlast))
+      (setq bc-cnt (bc-bo bc-p1))
+      (setq bc-made bc-cnt)
+      (if (or bc-hang (< bc-cnt 1))
+        (progn
+          (command "_.UNDO" "_End")
+          (command "_.U")
+          (setq uopen nil)
+          (princ "\nKhông thấy vùng kín. Bấm vào khoảng trống bên trong, zoom sát rồi chạy lại.")
+        )
+        (progn
+          (setq bc-lays (bc-hit-lays bc-last))
+          (if bc-lays
+            (progn
+              (princ "\nĐã thấy nét bọc trên layer ")
+              (princ (car bc-lays))
+              (foreach bc-lay (cdr bc-lays)
+                (princ ", ")
+                (princ bc-lay)
+              )
+            )
+            (princ "\nKhông tách được nét bọc. Bo theo mọi nét đang thấy.")
+          )
+          (cond
+            ( (and (not *GUI-FROM*)
+                   (setq bc-c1 (getpoint "\nZoom ra. Góc thứ nhất, hoặc Enter để lấy cả bản vẽ: "))
+                   (not (setq bc-c2 (getcorner bc-c1 "\nGóc còn lại: "))))
+              (command "_.UNDO" "_End")
+              (command "_.U")
+              (setq uopen nil)
+              (princ "\nChưa chọn góc thứ hai. BOCAT dừng.") )
+            ( T
+              (if *GUI-FROM*
+                (setq bc-c1 (car *GUI-WIN*) bc-c2 (cadr *GUI-WIN*))
+              )
+              (setq bc-box
+                (if bc-c1
+                  (list (list (min (car bc-c1) (car bc-c2)) (min (cadr bc-c1) (cadr bc-c2)))
+                        (list (max (car bc-c1) (car bc-c2)) (max (cadr bc-c1) (cadr bc-c2))))
+                  (list (list (min (car (getvar "EXTMIN")) (car bc-p1))
+                              (min (cadr (getvar "EXTMIN")) (cadr bc-p1)))
+                        (list (max (car (getvar "EXTMAX")) (car bc-p1))
+                              (max (cadr (getvar "EXTMAX")) (cadr bc-p1))))
+                )
+              )
+              (setq bc-got (bc-gather bc-box bc-lays))
+              (if (and bc-lays (null (car bc-got)) (null (cadr bc-got)))
+                (progn
+                  (princ "\nNét vừa thấy không nằm trong vùng chọn. Bo theo mọi nét đang thấy.")
+                  (setq bc-lays nil)
+                  (setq bc-got (bc-gather bc-box nil))
+                )
+              )
+              (setq bc-items (car bc-got) bc-all (cadr bc-got))
+              (setq bc-groups (bc-cells bc-items))
+              (setq bc-ub (bc-cover bc-p1 bc-groups))
+              (if (and (null bc-ub) bc-all (not (eq bc-items bc-all)))
+                (progn
+                  (setq bc-groups (bc-cells bc-all))
+                  (setq bc-ub (bc-cover bc-p1 bc-groups))
+                )
+              )
+              (setq bc-hit (if bc-ub (car bc-ub) nil))
+              (setq bc-src (if bc-ub (cdr bc-ub) nil))
+              (if (null bc-src)
+                (progn
+                  (setq bc-zbox (bc-loop-box bc-last bc-p1))
+                  (if bc-zbox
+                    (progn
+                      (setq bc-pad (* 0.1 (max (abs (- (car (cadr bc-zbox)) (car (car bc-zbox))))
+                                               (abs (- (cadr (cadr bc-zbox)) (cadr (car bc-zbox)))))))
+                      (if (< bc-pad 1e-6) (setq bc-pad 1.0))
+                      (setq bc-got (bc-gather (bc-grow bc-zbox bc-pad) bc-lays))
+                      (setq bc-ub (bc-cover bc-p1 (bc-cells (car bc-got))))
+                      (setq bc-src (if bc-ub (cdr bc-ub) bc-zbox))
+                    )
+                  )
+                )
+              )
+              (setq bc-list nil bc-n 1)
+              (if bc-src
+                (foreach bc-it bc-groups
+                  (if (and (not (eq bc-it bc-hit))
+                           (>= (bc-area (bc-union bc-it)) (* 0.2 (bc-area bc-src))))
+                    (if (< bc-n 2000)
+                      (progn
+                        (setq bc-list (cons (cons (bc-map bc-p1 bc-src (bc-union bc-it))
+                                                  (bc-union bc-it))
+                                            bc-list))
+                        (setq bc-n (1+ bc-n))
+                      )
+                      (setq bc-cap T)
+                    )
+                  )
+                )
+              )
+              (setq bc-list (reverse bc-list))
+              (if (and bc-lays bc-list)
+                (setq bc-iso (bc-lay-only bc-lays))
+              )
+              (while (and bc-list (not bc-hang))
+                (setq bc-pair (car bc-list) bc-list (cdr bc-list))
+                (setq bc-pt (car bc-pair))
+                (setq bc-ub (cdr bc-pair))
+                (setq bc-pad (* 0.1 (max (abs (- (car (cadr bc-ub)) (car (car bc-ub))))
+                                         (abs (- (cadr (cadr bc-ub)) (cadr (car bc-ub)))))))
+                (if (< bc-pad 1e-6) (setq bc-pad 1.0))
+                (setq bc-zbox (bc-grow bc-ub bc-pad))
+                (command "_.ZOOM" "_W" (car bc-zbox) (cadr bc-zbox))
+                (setq bc-cnt (bc-bo bc-pt))
+                (command "_.ZOOM" "_P")
+                (if (> bc-cnt 0)
+                  (setq bc-made (+ bc-made bc-cnt))
+                  (setq bc-miss (1+ bc-miss))
+                )
+              )
+              (if bc-iso (command "_.LAYERP"))
+              (if (/= (getvar "CMDACTIVE") 0) (command nil))
+              (command "_.UNDO" "_End")
+              (setq uopen nil)
+              (princ (strcat "\nBOCAT thấy " (itoa bc-n) " mặt cắt, tạo "
+                             (itoa bc-made) " đường bao, bỏ qua "
+                             (itoa bc-miss) " mặt cắt không kín."))
+              (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa.")
+              (if bc-cap (princ "\nĐã dừng ở 2000 mặt cắt."))
+              (if bc-hang (princ "\nLệnh bo còn treo. BOCAT dừng phần còn lại."))
+            )
+          )
+        )
+      )
+    )
+  )
+  (setq *error* olderr)
+  (if (numberp osmd) (setvar "OSMODE" osmd))
+  (if (numberp cmdch) (setvar "CMDECHO" cmdch))
+  (princ)
+)
+

@@ -664,7 +664,9 @@ def layout_negative_checks():
     raw_case(manifest, BOM + b"(defun a ())\n", "CRLF only")
     raw_case(manifest, BOM + b"(defun a ())\r", "lone CR")
     raw_case(manifest, BOM + b"\xff\r\n", "not valid UTF-8")
-    print("PASS: layout negative cases (missing/duplicate/unlisted/syntax/encoding)")
+    _expect_fail(lambda: module_line_checks(["a.lsp"], [("a.lsp", "\r\n" * 401)]),
+                 "unlisted module line overage")
+    print("PASS: layout negative cases (missing/duplicate/unlisted/syntax/encoding/size)")
 
 
 def _mismatch(first, second):
@@ -876,12 +878,84 @@ def command_inventory(entry_text, module_texts):
     assert not calls, f"old public command call: {calls}"
 
 
+def startup_dependency_checks(pairs):
+    """Every startup's transitive local callees must already be defined.
+
+    Include literal quoted targets, but not strings/comments, using the same
+    parsed forms as the reference proof; never infer order from file names.
+    """
+    ordered = [(path, read_form(text[start:end]))
+               for path, text in pairs for start, end in top_forms(strip_lisp(text))]
+    definitions = {form[1]: form[3:] for _, form in ordered if form[0] == "defun"}
+
+    def references(form):
+        return {symbol for node in walk(form) for symbol in node
+                if isinstance(symbol, str) and not isinstance(symbol, Text)
+                and symbol in definitions}
+
+    dependencies = {name: references(body) for name, body in definitions.items()}
+    available = set()
+    for path, form in ordered:
+        if form[0] == "defun":
+            available.add(form[1])
+            continue
+        pending, required = references(form), set()
+        while pending:
+            name = pending.pop()
+            if name not in required:
+                required.add(name)
+                pending.update(dependencies[name] - required)
+        missing = required - available
+        assert not missing, f"{path}: startup dependency before definition: {sorted(missing)}"
+
+
+def startup_dependency_negative_checks(pairs):
+    # Keep the startup order intact; move a real transitive demo helper only.
+    moved, mutated = None, []
+    for path, text in pairs:
+        code = strip_lisp(text)
+        if "(defun tb-weld-link " in code:
+            start, end = defun_span(code, "tb-weld-link")
+            moved, text = text[start:end], text[:start] + text[end:]
+        mutated.append((path, text))
+    assert moved is not None, "dependency negative needs the real tb-weld-link helper"
+    path, text = mutated[-1]
+    mutated[-1] = (path, text + "\r\n" + moved)
+    _expect_fail(lambda: startup_dependency_checks(mutated), "'tb-weld-link'")
+
+    # A quoted target inside a transitive callee must count as well.
+    leaf = "(defun leaf () T)\r\n"
+    callers = "(defun helper () (vl-catch-all-apply 'leaf nil))\r\n(defun demo () (helper))\r\n(demo)"
+    startup_dependency_checks([("quoted", leaf + callers)])
+    _expect_fail(lambda: startup_dependency_checks([("quoted", callers + "\r\n" + leaf)]),
+                 "'leaf'")
+    print("PASS: startup dependencies, including transitive quoted targets; "
+          "late-definition negatives rejected")
+
+
+def module_line_checks(modules, pairs):
+    exceptions = {
+        "actions/boundary.lsp": "intact 460-line cp-bo-run, undo helpers/wrappers and original trivia",
+        "functions/trim-repair.lsp": "cohesive weld/layer demos and repair helpers with original trivia",
+        "functions/csv-export.lsp": "intact CSV exporter/private action and final gui-snap-once with trivia",
+    }
+    for module, (_, text) in zip(modules, pairs, strict=True):
+        lines = len(text.splitlines())
+        assert lines <= 400 or module in exceptions, (
+            f"unlisted module line overage: {module}: {lines} > 400")
+        reason = f" (soft-limit exception: {exceptions[module]})" if lines > 400 else ""
+        print(f"LINES: {module}: {lines}{reason}")
+
+
 def layout_checks(compare_ref_value=None):
     entry_text = read_lisp_file(SRC)
     modules, pairs = _module_texts()
     text = "".join(text for _, text in pairs)
     defuns, others = top_level_inventory(strip_lisp(text), text)
     command_inventory(entry_text, [text for _, text in pairs])
+    startup_dependency_checks(pairs)
+    startup_dependency_negative_checks(pairs)
+    module_line_checks(modules, pairs)
     print(f"PASS: layout {len(modules)} modules, {len(defuns)} depth-zero defuns, "
           f"{len(others)} non-defun forms, {len(text.encode('utf-8'))} body bytes")
     loader_checks(entry_text)
