@@ -81,13 +81,25 @@
 )
 
 ;; bc-gather keeps curves inside the window. lays nil means every layer.
-(defun bc-gather (box lays / flt ss i e it items all ww wh)
+;; Inside a captured GUI operation *GUI-ZONE* is already the authoritative
+;; source scope: re-apply this same exact type/visible-layer filter to it,
+;; instead of walking the whole drawing and rejecting every off-zone entity
+;; one ssmemb at a time. Outside a GUI operation the database scan is kept.
+(defun bc-gather (box lays / flt typs ss i e it items all ww wh)
   (setq ww (- (car (cadr box)) (car (car box))))
   (setq wh (- (cadr (cadr box)) (cadr (car box))))
   (setq lays (cp-st-visible-lays (if lays lays T)))
-  (setq flt (list (cons 0 "LINE,LWPOLYLINE,POLYLINE,ARC,CIRCLE,ELLIPSE,SPLINE")
-                  (cons 8 (bc-lay-str lays))))
-  (setq ss (if lays (ssget "X" flt)))
+  ;; bc-lay-str is the existing comma-join/escaper; these type names need none.
+  (setq typs (list "LINE" "LWPOLYLINE" "POLYLINE" "ARC" "CIRCLE" "ELLIPSE" "SPLINE"))
+  (setq ss
+    (if lays
+      (if *GUI-FROM*
+        ;; The captured zone is the authority; filter it, do not re-select.
+        (cp-window-ssget nil nil typs lays)
+        (progn
+          (setq flt (list (cons 0 (bc-lay-str typs))
+                          (cons 8 (bc-lay-str lays))))
+          (ssget "X" flt)))))
   (setq items nil all nil i 0)
   (if ss
     (while (< i (sslength ss))

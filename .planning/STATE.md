@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: Completed quick 261029-2vp — offline verified; native AutoCAD acceptance pending
-last_updated: "2026-10-28T21:18:08.286Z"
+last_updated: "2026-10-29T02:59:03.418Z"
 last_activity: 2026-10-29
 last_activity_desc: Chỉ giữ H566 công khai, chuyển 9 lệnh thành hàm nội bộ và chia 44 module; bảo toàn 483 hàm/14 form. Layout/reference + GUI routing PASS; 1139 host khớp byte với baseline; hồi quy 2 PASS/3 FAIL có sẵn; native AutoCAD chờ duyệt thủ công; commit cục bộ, chưa push.
-state_head: 8f25c5a374cc4ea9d3e961498d6a7b8196542fad
+state_head: 95e12a9ce5bef0c4ae88ce43739089a8b549c542
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,7 +35,7 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-29 - Completed quick task 261029-2vp: Chỉ giữ H566 công khai, chuyển 9 lệnh thành hàm nội bộ và chia 44 module; bảo toàn 483 hàm/14 form. Layout/reference + GUI routing PASS; 1139 host khớp byte với baseline; hồi quy 2 PASS/3 FAIL có sẵn; native AutoCAD chờ duyệt thủ công; commit cục bộ, chưa push.
+Last activity: 2026-10-29 - Completed quick task 261029-c4f: Bo lớp đắp bỏ audit/log thừa, giữ thời gian và cảnh báo; thêm đo DAP/BOUNDARY, dùng chung một lượt đọc nét mới để đếm/gán layer. KL/low-line/layout/GUI offline PASS; 3 lỗi cũ giữ nguyên; native chờ người dùng, chưa deploy/commit.
 Last Activity Description: Chỉ giữ H566 công khai, chuyển 9 lệnh thành hàm nội bộ và chia 44 module; bảo toàn 483 hàm/14 form. Layout/reference + GUI routing PASS; 1139 host khớp byte với baseline; hồi quy 2 PASS/3 FAIL có sẵn; native AutoCAD chờ duyệt thủ công; commit cục bộ, chưa push.
 
 Progress: [██████████] 100% (milestone v1.1)
@@ -592,6 +592,8 @@ None yet.
 | 110 | GSD fast: thêm autolisp.md ghi quy tắc bbox DAP bao gồm Taluy/đáy thật trước khi gom nét nối; CLAUDE.md yêu cầu đọc khi sửa AutoLISP, kể cả /gsd-fast. Người dùng đã xác nhận ca native thành công; chỉ sửa tài liệu, chưa stage/commit. | 2026-10-28 | uncommitted | — |
 | 261028-wci | Tách hoang_566.lsp thành 12 module theo utils/commands/screens/functions; giữ entry APPLOAD và DCL, bảo toàn 483 hàm/14 form. Layout + compare-ref PASS; hồi quy 2 PASS/3 FAIL có sẵn; native AutoCAD chưa chạy. | 2026-10-29 |2de54d1| [261028-wci-nghi-n-c-u-v-t-ch-lisp-th-nh-c-c-file-nh](./quick/261028-wci-nghi-n-c-u-v-t-ch-lisp-th-nh-c-c-file-nh/) |
 | 261029-2vp | Chỉ giữ H566 công khai; chuyển 9 lệnh thành hàm nội bộ, bỏ commands/ và chia 44 module theo inputs/screens/actions/functions/utils. Proof + GUI routing PASS; 1139 mẫu khớp byte với baseline; hồi quy 2 PASS/3 FAIL cũ; native chờ duyệt thủ công. | 2026-10-29 | 8f25c5a | [261029-2vp-gui-h566-only-and-finer-autolisp-modules](./quick/261029-2vp-gui-h566-only-and-finer-autolisp-modules/) |
+| 113 | Cập nhật README: copy nội dung autolisp vào C:/h566, giữ các thư mục con; hướng dẫn APPLOAD entry và root override. | 2026-10-29 | 95e12a9 | — |
+| 261029-c4f | Bo lớp đắp: tắt audit tự động và log thừa, giữ thời gian/cảnh báo; đo DAP/BOUNDARY và dùng chung một lượt đọc nét mới để đếm/gán layer. KL/low-line/layout/GUI offline PASS; 3 lỗi cũ giữ nguyên; chưa native, deploy hoặc commit. | 2026-10-29 | uncommitted | [261029-c4f-quiet-autolisp-fill-layer-logs-and-remov](./quick/261029-c4f-quiet-autolisp-fill-layer-logs-and-remov/) |
 
 ## Deferred Items
 

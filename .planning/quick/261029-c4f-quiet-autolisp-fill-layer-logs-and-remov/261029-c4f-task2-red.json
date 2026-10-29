@@ -1,0 +1,10 @@
+{
+  "command": "uv --directory D:/cty566/kcs-tool run --no-sync python -X utf8 -c \"import sys,unittest; sys.path.insert(0, 'D:/cty566/kcs-tool/scripts'); import check_kl_export as c; result=unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite([unittest.FunctionTestCase(c.case_gui_routing)])); sys.exit(not result.wasSuccessful())\"",
+  "exitCode": 1,
+  "output": "unittest.case.FunctionTestCase (case_gui_routing)\nReal callbacks/request/op/H566 loop; only endpoints and host are stubbed. ... FAIL\n\n======================================================================\nFAIL: unittest.case.FunctionTestCase (case_gui_routing)\nReal callbacks/request/op/H566 loop; only endpoints and host are stubbed.\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"D:\\cty566/kcs-tool/scripts\\check_kl_export.py\", line 5557, in case_gui_routing\n    assert echoes and set(echoes) == {0}, \"internal capture commands must be quiet\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: internal capture commands must be quiet\n\n----------------------------------------------------------------------\nRan 1 test in 0.425s\n\nFAILED (failures=1)\n",
+  "targetTest": "case_gui_routing",
+  "targetFile": "scripts/check_kl_export.py",
+  "expected": "Native capture zoom/view commands observe CMDECHO=0, then dispatch observes the original CMDECHO=1.",
+  "actual": "The real GUI routing/capture path ran native commands without silencing the caller's echo.",
+  "semanticAssessment": "The intended real GUI case ran and failed on the new internal-command echo assertion, not a load, fixture, syntax, or unrelated failure. Task 2 production changes were not yet made."
+}

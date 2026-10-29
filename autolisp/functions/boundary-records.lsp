@@ -242,9 +242,10 @@
             (if (and (= (getvar "CMDACTIVE") 0) (h566-live-p en))
               (vl-catch-all-apply 'entdel (list en)))
             (if (h566-live-p en) (setq failed T)))
-          (princ (strcat "\nDAP kiểm tra Taluy/đáy: giữ " (itoa (length keep))
-                         ", loại nét mới " (itoa (length drop))
-                         (if failed "; chưa dọn hết, dừng để kiểm tra/UNDO." ".")))
+          (if (or (not *cp-quiet*) drop failed)
+            (princ (strcat "\nDAP kiểm tra Taluy/đáy: giữ " (itoa (length keep))
+                           ", loại nét mới " (itoa (length drop))
+                           (if failed "; chưa dọn hết, dừng để kiểm tra/UNDO." "."))))
           (if failed
             (progn
               (setq left 0)

@@ -344,7 +344,7 @@
 ;; already computed local wall set. An empty set, a busy host or a missing
 ;; command-s never starts a command, and a failure is not retried with the
 ;; whole drawing. Native acceptance of this token stream is unverified offline.
-(defun cp-bo-try (pt bset outlay / last n nxt ed2 ok)
+(defun cp-bo-try (pt bset outlay / last n nxt ed2 ok tick news)
   (setvar "OSMODE" 0)
   (setq last (entlast) ok nil)
   (if (or (null bset) (<= (sslength bset) 0)
@@ -356,7 +356,12 @@
       (cp-stage "gọi -BOUNDARY")
       ;; Advanced / Boundary set / New, the exact selection set, then back to
       ;; the internal point. International option tokens only; one call.
+      ;; DAP/BOUNDARY times only this native -BOUNDARY request. The DAP worker
+      ;; prints it nested inside its own DAP/bo phase and DAP/tong total, so it
+      ;; is never added to those intervals a second time.
+      (if (equal outlay "566_LOPDAP") (setq tick (getvar "MILLISECS")))
       (setq ok (cp-cmd (list "_.-BOUNDARY" "_A" "_B" "_N" bset "" "" (trans pt 0 1) "")))
+      (if (equal outlay "566_LOPDAP") (h566-perf "DAP/BOUNDARY" tick))
       (cp-stage "-BOUNDARY trả điều khiển")
       (cp-stage (strcat "sau bo CMDACTIVE=" (itoa (getvar "CMDACTIVE"))))
       (cond
@@ -364,15 +369,11 @@
           (if ok
             (progn
               (cp-stage "đếm nét sau bo")
-              (setq n (bc-count last))
+              (setq news (h566-tail last) n (length news))
               (cp-stage (strcat "đếm nét mới " (itoa n)))
-              (if (equal outlay "566_LOPDAP")
-                (if (vl-catch-all-error-p
-                      (vl-catch-all-apply 'cp-dap-audit-result (list pt last)))
-                  (princ "\n[DAP-AUDIT v1] output unavailable; count/retag unchanged, NOT a verified contour.")))
               (if (> n 0)
                 (progn
-                  (foreach nxt (h566-tail last)
+                  (foreach nxt news
                     (h566-retag nxt outlay))
                   (cp-stage "gán layer xong")
                 )
@@ -387,7 +388,7 @@
             )
           ) )
         ( T
-          (cp-stage "lệnh bo còn hoạt động; dừng đọc entity")
+          (princ "\nLệnh bo còn hoạt động; dừng đọc entity.")
           nil
         )
       )

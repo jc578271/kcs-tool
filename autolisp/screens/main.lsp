@@ -156,7 +156,6 @@
       (if (not (member *GUI-PAGE* (list "station" "pld" "kl")))
         (setq *GUI-PAGE* "station")
       )
-      (princ "\nBa trang Ly trinh / Ve hinh / Tinh KL dùng chung lý trình, dóng TK, bán kính và khoảng cách X.")
       (setq rc 1)
       (while (and rc (/= rc 0))
         (setq rc (gui-show))

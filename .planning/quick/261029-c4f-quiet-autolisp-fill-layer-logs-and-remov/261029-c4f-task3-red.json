@@ -1,0 +1,10 @@
+{
+  "command": "uv --directory D:/cty566/kcs-tool run --no-sync python -X utf8 -c \"import sys,unittest; sys.path.insert(0, 'D:/cty566/kcs-tool/scripts'); import check_kl_export as c; result=unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite([unittest.FunctionTestCase(c.case_dap_native_results)])); sys.exit(not result.wasSuccessful())\"",
+  "exitCode": 1,
+  "output": "unittest.case.FunctionTestCase (case_dap_native_results)\nReal output vertices expose blind count/retag; audit is not a contour fix. ... FAIL\n\n======================================================================\nFAIL: unittest.case.FunctionTestCase (case_dap_native_results)\nReal output vertices expose blind count/retag; audit is not a contour fix.\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"D:\\cty566/kcs-tool/scripts\\check_kl_export.py\", line 4959, in case_dap_native_results\n    assert tail_reads == [Ename(\"wall\")], (\"count/retag must share one real tail read\", label, tail_reads)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: ('count/retag must share one real tail read', 'outside-only', ['wall', 'wall'])\n\n----------------------------------------------------------------------\nRan 1 test in 0.607s\n\nFAILED (failures=1)\n",
+  "targetTest": "case_dap_native_results",
+  "targetFile": "scripts/check_kl_export.py",
+  "expected": "One successful idle native request uses one real h566-tail read for both count and retag.",
+  "actual": "The outside-only native-result case read the same live wall anchor twice.",
+  "semanticAssessment": "The intended existing native-result case ran and failed on the new one-tail-read assertion. Both recorded reads delegated to the real ownership reader. Explicit audit reads use an independent host and are not included. No Task 3 production change existed."
+}

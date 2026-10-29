@@ -23,15 +23,16 @@
 ;; moves the view only: the zone is still exactly the crossing result for
 ;; these corners, never a widened drawing-wide scan. A capture without a
 ;; confirmed zoom is refused. Guard native view/selection calls, restore the
-;; saved view even after an unconfirmed zoom, and restore object snap mode.
+;; saved view even after an unconfirmed zoom, and restore object snap/command echo.
 ;; Zoom Previous is a fallback only after a confirmed zoom, never a failed one.
 ;; flt is the caller's ssget filter, or nil for every entity in the window.
-(defun gui-capture (p1 p2 flt / w1 w2 box osmd snap zok back zone perf)
+(defun gui-capture (p1 p2 flt / w1 w2 box osmd cmdch snap zok back zone perf)
   (setq perf (h566-perf "bat-dau-quet-vung" nil))
-  (setq osmd (getvar "OSMODE"))
+  (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO"))
   (setq w1 (trans p1 1 0) w2 (trans p2 1 0))
   (setq box (list (min (car w1) (car w2)) (min (cadr w1) (cadr w2))
                   (max (car w1) (car w2)) (max (cadr w1) (cadr w2))))
+  (setvar "CMDECHO" 0)
   (setq snap (vl-catch-all-apply 'cp-view-get nil))
   (setq zok (vl-catch-all-apply 'cp-zoom-box (list box)))
   (setq perf (h566-perf "ZOOM-Window" perf))
@@ -49,6 +50,7 @@
   (if (and (numberp osmd) (/= (getvar "OSMODE") osmd))
     (setvar "OSMODE" osmd)
   )
+  (if (numberp cmdch) (setvar "CMDECHO" cmdch))
   (h566-perf "ZOOM-tra-view" perf)
   (if (or (vl-catch-all-error-p zone)
           (vl-catch-all-error-p back) (null back)) nil zone)

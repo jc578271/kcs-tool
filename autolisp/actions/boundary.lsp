@@ -28,16 +28,17 @@
 ;; "K98" uses the actual floor midpoint and the two K98 result layers; "DAP"
 ;; uses the actual Taluy-to-bottom vertical gap midpoint and one green
 ;; 566_LOPDAP layer, with DAP-only source-following result validation.
-(defun cp-bo-run (kind / olderr osmd cmdch uopen hang cap
+(defun cp-bo-run (kind / *cp-quiet* olderr osmd cmdch uopen hang cap
                   outlay outlays lays bottomlays txtlay cens rrows notim cwin
                   p1 p2 box i lay
                   gather inrecs recs cells old-out jobs job it obuck
                   nmiss nleft nmade ndot njob njobs
                   seed cov cell cbox pick pkt grp far bset nnew zoomed oldgap caught
                   vget vtry vneed daplast dapfail
-                  chg newlays bad ustate rolled clay keep ltab f70)
+                  chg newlays bad ustate rolled clay keep ltab f70
+                  dapt dapph)
 
-  (setq olderr *error*)
+  (setq *cp-quiet* (equal kind "DAP") olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") clay (getvar "CLAYER"))
   (setq outlays (cond
                   ( (equal kind "K98") (list "566_K98_LDXKC" "566_K98_TC") )
@@ -166,9 +167,17 @@
           )
           (if box
             (progn
+              ;; DAP-only clocks. The total starts after the last user input
+              ;; (layer lists and window corners), so prompt waiting is omitted.
+              ;; Each phase prints the interval since the previous boundary.
+              ;; DAP/BOUNDARY is nested inside DAP/bo and DAP/tong: it is never
+              ;; added to a phase or counted twice.
+              (setq dapt (if (equal kind "DAP") (getvar "MILLISECS") nil)
+                    dapph dapt)
               (cp-stage "đọc nét mặt cắt")
               (setq rrows (cp-reg-dongs box txtlay))
               (setq cens (if rrows (mapcar 'car rrows)))
+              (if dapt (setq dapph (h566-perf "DAP/doc-ly-trinh" dapph)))
               (if (null cens)
                 (setq notim T)
                 (progn
@@ -176,20 +185,25 @@
                   ;; BOUNDARY. The circles, not this rectangle, own the U lists.
                   (setq cwin (cp-cens-box cens *CPDG-RAD*))
                   (setq gather (bc-gather cwin nil))
+                  (if dapt (setq dapph (h566-perf "DAP/gom-net" dapph)))
                   ;; cadr keeps a line as wide as the window. car drops it as a frame,
                   ;; then no cell covers the U and every seed is skipped.
                   ;; Both the window and the station circle must admit a source
                   ;; record before it can become a wall, cell or old result.
                   (setq inrecs (cp-k98-only-in-circles
                                  (cadr gather) cens *CPDG-RAD*))
+                  (if dapt (setq dapph (h566-perf "DAP/loc-vong-tron" dapph)))
                   (setq recs (cp-wall-drop inrecs nil))
+                  (if dapt (setq dapph (h566-perf "DAP/loc-tuong-bo" dapph)))
                   (setq cells (bc-cells recs))
+                  (if dapt (setq dapph (h566-perf "DAP/chia-o" dapph)))
                   ;; K98 needs the pre-run CPDG floors as well as the prior K98
                   ;; exclusions. No generated contour becomes a floor or wall.
                   (setq old-out (cp-out-recs inrecs
                                   (if (equal kind "K98")
                                     (append outlays (list "566_CPDG_LDXKC" "566_CPDG_TC"))
                                     outlays)))
+                  (if dapt (setq dapph (h566-perf "DAP/doc-ket-qua-cu" dapph)))
                   (if (equal kind "K98")
                     (setq obuck (cp-out-buckets old-out cens *CPDG-RAD* rrows)))
                   (cp-stage "đọc U")
@@ -205,12 +219,14 @@
                                ( T
                                  (cp-k98-jobs (cp-role-items nil lays inrecs)
                                               cens *CPDG-RAD* rrows))))
+                  (if dapt (setq dapph (h566-perf "DAP/doc-U" dapph)))
                   ;; One nearest-circle ownership pass for the pre-run results.
                   ;; Ambiguous ownership refuses before any boundary.
                   (if (and (equal kind "DAP") jobs)
                     (progn
                       (setq obuck (cp-out-buckets old-out cens *CPDG-RAD* rrows))
                       (if *CP-K98-WHY* (setq jobs nil))))
+                  (if dapt (setq dapph (h566-perf "DAP/quyen-ket-qua-cu" dapph)))
                 )
               )
               (if (> (length jobs) 2000)
@@ -265,6 +281,7 @@
                     (setvar "OSMODE" 0)
                     (setvar "CMDECHO" 0)
                     (vl-catch-all-apply 'setvar (list "CLAYER" "0"))
+                    (if dapt (setq dapph (h566-perf "DAP/chuan-bi-Undo-va-lop" dapph)))
                     (if bad
                       (progn
                         (if uopen
@@ -290,6 +307,7 @@
                                 (if (cp-bo-dot seed (* 0.003 *CPDG-RAD*))
                                   (setq ndot (1+ ndot) chg T)
                                   (princ "\nKhông vẽ được chấm vàng điểm bo; kiểm tra layer H566_DIEMBO.")))
+                              (if dapt (setq dapph (h566-perf "DAP/tao-diem" dapph)))
                                   (setq cov (if seed (bc-cover seed cells) nil))
                                   (if (and (null cov) it)
                                     (progn
@@ -322,6 +340,7 @@
                                           (setq nleft (1+ nleft)) )
                                         ( T
                                           (setq pick seed)
+                                          (if dapt (setq dapph (h566-perf "DAP/chon-vung" dapph)))
                                           (cp-stage "tìm bao")
                                           (setq pkt (if (equal kind "DAP")
                                                       (cp-dap-pt cell pick recs
@@ -329,6 +348,7 @@
                                                       (cp-pocket cell pick)))
                                           (setq grp (if pkt (car pkt) nil))
                                           (setq far (if pkt (cadr pkt) nil))
+                                          (if dapt (setq dapph (h566-perf "DAP/tim-bao" dapph)))
                                           (if (null grp)
                                             (setq nmiss (1+ nmiss))
                                             (progn
@@ -352,12 +372,9 @@
                                                   (cp-zoom-pt pick far cbox grp)))
                                               (if (and (null vget) zoomed) (setq vneed T))
                                               (setq oldgap (vl-catch-all-apply 'getvar (list "HPGAPTOL")))
+                                              (if dapt (setq dapph (h566-perf "DAP/zoom" dapph)))
                                               (cp-stage "bo")
-                                              (if (equal kind "DAP")
-                                                (if (vl-catch-all-error-p
-                                                      (vl-catch-all-apply 'cp-dap-audit (list job bset inrecs lays)))
-                                                  (princ "\n[DAP-AUDIT v1] unavailable: lỗi đọc chẩn đoán; không đổi yêu cầu bo.")))
-                                              ;; DAP ownership starts after the dot/audit, before this request.
+                                              ;; DAP ownership starts after the dot, before this request.
                                               (setq daplast (if (equal kind "DAP") (entlast)) dapfail nil)
                                               (cond
                                                 ((and (equal kind "DAP") (not (h566-live-p daplast)))
@@ -372,6 +389,8 @@
                                               (if (numberp oldgap)
                                                 (vl-catch-all-apply 'setvar (list "HPGAPTOL" oldgap)))
                                               (setq oldgap nil)
+                                              ;; Includes the native request printed as DAP/BOUNDARY.
+                                              (if dapt (setq dapph (h566-perf "DAP/bo" dapph)))
                                               (if (/= (getvar "CMDACTIVE") 0)
                                                 (setq hang T)
                                                 (progn
@@ -402,6 +421,7 @@
                                                   (progn
                                                     (setq hang T)
                                                     (princ "\nDAP chưa xác nhận được quyền sở hữu/dọn nét mới; dừng, giữ nhóm UNDO để kiểm tra.")))
+                                                (if dapt (setq dapph (h566-perf "DAP/kiem-tra-ket-qua" dapph)))
                                                 )
                                               )
                                               ;; Legacy path only: one previous-view return after
@@ -434,10 +454,12 @@
                               (princ "\nChưa xác nhận khôi phục khung nhìn ban đầu; kiểm tra bản vẽ."))
                           )
                         )
+                        (if dapt (setq dapph (h566-perf "DAP/tra-khung-nhin" dapph)))
                         (if (and (numberp nmade) (> nmade 0)) (setq chg T))
                         ;; Keep diagnostic dots when DAP fails, so its seed can be inspected.
                         (setq ustate (cp-undo-close uopen chg (and (= nmade 0) (= ndot 0))))
                         (setq uopen (car ustate) rolled (cadr ustate))
+                        (if dapt (setq dapph (h566-perf "DAP/dong-nhom-Undo" dapph)))
                         (if (= nmade 0)
                           (progn
                             (cond
@@ -457,13 +479,15 @@
                             (princ "\nKiểm tra lại bản vẽ trước khi dùng số liệu.")
                           )
                           (progn
-                            (princ (strcat "\n" kind " đã bo " (itoa nmade)
-                                           " đường trên " (cp-gui-join outlays)
-                                           ", bỏ qua " (itoa nmiss)
-                                           ", để nguyên " (itoa nleft) "."))
+                            (if (not *cp-quiet*)
+                              (princ (strcat "\n" kind " đã bo " (itoa nmade)
+                                             " đường trên " (cp-gui-join outlays)
+                                             ", bỏ qua " (itoa nmiss)
+                                             ", để nguyên " (itoa nleft) ".")))
                             (if uopen
                               (princ "\nChưa xác nhận đóng nhóm CPDG; kiểm tra bản sao trước khi tiếp tục.")
-                              (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
+                              (if (not *cp-quiet*)
+                                (princ "\nMột lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa.")))
                           )
                         )
                         (if cap (princ "\nĐã dừng ở 2000 mặt cắt."))
@@ -484,6 +508,9 @@
   (if (numberp osmd) (setvar "OSMODE" osmd))
   (if (numberp cmdch) (setvar "CMDECHO" cmdch))
   (if (and clay (= (type clay) 'STR)) (setvar "CLAYER" clay))
+  ;; The total ends after acceptance and every restore above. It contains all
+  ;; DAP phases, including the nested DAP/BOUNDARY interval, exactly once.
+  (if dapt (h566-perf "DAP/tong" dapt))
   (setq *error* olderr)
   (setq *CPDG-FROM* nil)
   (princ)

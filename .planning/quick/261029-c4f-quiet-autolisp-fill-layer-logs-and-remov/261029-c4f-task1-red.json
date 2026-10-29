@@ -1,0 +1,10 @@
+{
+  "command": "uv --directory D:/cty566/kcs-tool run --no-sync python -X utf8 -c \"import sys,unittest; sys.path.insert(0, 'D:/cty566/kcs-tool/scripts'); import check_kl_export as c; result=unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite([unittest.FunctionTestCase(c.case_dap_acceptance_run)])); sys.exit(not result.wasSuccessful())\"",
+  "exitCode": 1,
+  "output": "unittest.case.FunctionTestCase (case_dap_acceptance_run)\nFull real cp-bo-run wiring with declared native answers, not bo_host's count mock. ... FAIL\n\n======================================================================\nFAIL: unittest.case.FunctionTestCase (case_dap_acceptance_run)\nFull real cp-bo-run wiring with declared native answers, not bo_host's count mock.\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"D:\\cty566/kcs-tool/scripts\\check_kl_export.py\", line 4809, in case_dap_acceptance_run\n    assert not audits, (\"normal fill invoked a diagnostic producer\", label)\n           ^^^^^^^^^^\nAssertionError: ('normal fill invoked a diagnostic producer', 'real-wrong')\n\n----------------------------------------------------------------------\nRan 1 test in 1.150s\n\nFAILED (failures=1)\n",
+  "targetTest": "case_dap_acceptance_run",
+  "targetFile": "scripts/check_kl_export.py",
+  "expected": "Normal DAP worker reaches real acceptance without invoking either diagnostic producer.",
+  "actual": "The real worker invoked a diagnostic producer before returning from the real-wrong contour case.",
+  "semanticAssessment": "The intended existing lifecycle target ran and failed on the newly added zero-producer assertion, not a load, fixture, syntax, or unrelated failure. No implementation changes existed at this run."
+}

@@ -187,9 +187,10 @@
                                  " trùng hoặc quá sát giao Taluy, không có khoảng hở an toàn, tiếp tục.")))
                 (T
                   (setq seed (list (car seed) (/ (+ (cadr seed) (cadr hit)) 2.0) 0.0))
-                  (princ (strcat "\nTaluy " tag " đáyY=" (rtos (cadr hit) 2 6)
-                                 " đáy=" (cp-dap-tag (nth 3 hit))
-                                 " seedY=" (rtos (cadr seed) 2 6) " (nửa khoảng hở)."))
+                  (if (not *cp-quiet*)
+                    (princ (strcat "\nTaluy " tag " đáyY=" (rtos (cadr hit) 2 6)
+                                   " đáy=" (cp-dap-tag (nth 3 hit))
+                                   " seedY=" (rtos (cadr seed) 2 6) " (nửa khoảng hở).")))
                   (setq jobs (cons (list "566_LOPDAP" seed it (car b) (nth 3 hit)) jobs)))
               )
             )

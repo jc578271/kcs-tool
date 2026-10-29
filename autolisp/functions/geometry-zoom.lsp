@@ -14,7 +14,7 @@
   n
 )
 
-(setq *cp-in-err* nil)
+(setq *cp-in-err* nil *cp-quiet* nil)
 
 (defun cp-cmd (args / verb doc mark)
   (setvar "OSMODE" 0)
@@ -212,10 +212,10 @@
   )
 )
 
-;; cp-stage prints the phase so a stalled manual run names the last reached stage.
-;; It never interrupts a native call; it only writes one line to the command log.
+;; cp-stage keeps sibling progress; the DAP worker dynamically quiets routine stages.
+;; It never interrupts a native call; safety warnings do not use this helper.
 (defun cp-stage (lab)
-  (princ (strcat "\nCPDG: " lab))
+  (if (not *cp-quiet*) (princ (strcat "\nCPDG: " lab)))
   (princ)
 )
 

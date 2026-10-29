@@ -1051,6 +1051,7 @@ def drawing_host(drawing, store=None):
                 "*cpdg-off*",
                 "*cpdg-tk-off*",
                 "*cp-in-err*",
+                "*cp-quiet*",
                 "*cp-k98-why*",
                 "*gui-page*",
                 "*gui-lay*",
@@ -4339,29 +4340,32 @@ def case_dap_native_audit():
         ev.invoke("cp-dap-audit", [job, [], records, ["TALUY"]], e, h)
         notes = "\n".join(str(n) for n in out.notes)
         assert "Taluy in-bset=no" in notes and "complete=no" in notes, notes
-    # Audit must precede the actual native request and must not alter its tokens,
-    # set, seed, zoom or the diagnostic dot. Also cover a failed diagnostic read.
-    streams = []
-    for fail in (None, "source", "result"):
-        site = dap_site()
-        h, e, out, stream = bo_host(site)
-        if fail:
-            name = "cp-dap-audit" if fail == "source" else "cp-dap-audit-result"
-            h.pop(name)
-            e[name] = lambda *_a: (_ for _ in ()).throw(ValueError("read failed"))
-        e["kind"] = "DAP"
-        run_body("cp-bo-run", e, h)
-        assert len(bo_requests(stream)) == 1, out.notes
-        notes = "\n".join(str(n) for n in out.notes)
-        assert "[DAP-AUDIT v1]" in notes, notes
-        assert ("unavailable" if fail else "Taluy in-bset=yes") in notes, notes
-        assert len([n for n in out.created if bo_layer(site, n) == "566_LOPDAP"]) == 1, out.created
-        assert len([n for n in out.created if bo_layer(site, n) == "H566_DIEMBO"]) == 1, out.created
-        streams.append(copy.deepcopy(stream))
-    assert streams[0] == streams[1] == streams[2], streams
-    print("PASS: read-only DAP audit distinguishes native WCS Z from core Z=0,"
-          " exact endpoint contact from a gap, omitted connector from exact bset,"
-          " and unreadable geometry from zero; failure does not change native requests")
+    # Explicit diagnostics remain callable, but normal drawing must not build them.
+    site = dap_site()
+    h, e, out, stream = bo_host(site)
+    calls = []
+    def forbidden_audit(*_args):
+        calls.append(True)
+        raise AssertionError("normal fill must not generate diagnostics")
+    for name in ("cp-dap-audit", "cp-dap-audit-result"):
+        h.pop(name)
+        e[name] = forbidden_audit
+    assert e["*cp-quiet*"] is None, "quiet belongs to the worker, not its caller"
+    e["kind"] = "DAP"
+    run_body("cp-bo-run", e, h)
+    assert not calls, "normal fill invoked a diagnostic producer"
+    assert len(bo_requests(stream)) == 1, out.notes
+    notes = "\n".join(str(n) for n in out.notes)
+    assert "[DAP-AUDIT v1]" not in notes and "CPDG:" not in notes, notes
+    assert len([n for n in out.created if bo_layer(site, n) == "566_LOPDAP"]) == 1, out.created
+    assert len([n for n in out.created if bo_layer(site, n) == "H566_DIEMBO"]) == 1, out.created
+    params = ev.read_form(body("cp-bo-run"))[2]
+    assert "*cp-quiet*" in params[params.index("/") + 1:], "quiet must unwind with the worker"
+    for kind in ("CPDG", "K98"):
+        _, _, sibling, _ = bo_run(bo_site() if kind == "CPDG" else k98_site(), kind)
+        assert any("CPDG:" in str(note) for note in sibling.notes), (kind, sibling.notes)
+    print("PASS: explicit read-only DAP audit retains WCS/gap/exact-set diagnostics;"
+          " normal fill skips both producers and progress, without quieting CPDG/K98")
 
 
 def dap_native_geometry(site, env):
@@ -4752,12 +4756,21 @@ def case_dap_acceptance_run():
         h,e,out,stream = bo_host(site)
         h["cp-dap-accept"] = ev.read_form(load_source()("cp-dap-accept"))
         e.update({"kind":"DAP","*gui-win*":[[x-200.,y-200.],[x+200.,y+200.]],"*cpdg-rad*":200.})
-        out.vars["HPGAPTOL"] = 2.5
+        out.vars.update({"HPGAPTOL": 2.5, "MILLISECS": 1000})
+        audits = []
+        def forbidden_audit(*_args):
+            audits.append(True)
+            raise AssertionError("normal fill must not generate diagnostics")
+        for name in ("cp-dap-audit", "cp-dap-audit-result"):
+            h.pop(name)
+            e[name] = forbidden_audit
         command = e["cp-cmd"]
         def native(args):
             if str(args[0]).upper() != "_.-BOUNDARY":
                 return command(args)
             stream.append(list(args))
+            out.vars["MILLISECS"] += 125
+            assert not any("DAP/BOUNDARY" in str(note) for note in out.notes), "timing must follow native return"
             assert out.vars["HPGAPTOL"] == 0.
             assert {"taluy","daydap"} <= set(args[4]) and "prior" not in args[4], args
             assert args[:4] == ["_.-BOUNDARY","_A","_B","_N"] and args[5:7] == ["",""] and args[8:] == [""]
@@ -4793,9 +4806,24 @@ def case_dap_acceptance_run():
         assert out.vars["HPGAPTOL"] == 2.5 and out.vars["UNDOCTL"] == (9 if label == "busy-stays" else 1), (label,out.vars)
         assert len(bo_requests(stream)) == (0 if label == "correct-prior" else 1), (label,stream,out.notes)
         assert sum(bo_layer(site,n) == "H566_DIEMBO" for n in out.created) == 1, (label,out.created)
-        made = any("DAP đã bo 1" in str(note) for note in out.notes)
-        assert made == (label in ("correct","multi")), (label,out.notes)
+        assert not audits, ("normal fill invoked a diagnostic producer", label)
+        timings = [str(note) for note in out.notes if "DAP/BOUNDARY" in str(note)]
+        assert timings == ([] if label == "correct-prior" else [r"\n[H566 time] DAP/BOUNDARY: 0.125s"]), (label, timings)
+        notes = "\n".join(str(note) for note in out.notes)
+        assert "CPDG:" not in notes and "DAP đã bo" not in notes and "Một lệnh U" not in notes, (label, notes)
+        assert e["nmade"] == (1 if label in ("correct", "multi") else 0), (label, e["nmade"])
+        assert not any(" seedY=" in str(note) for note in out.notes), (label, notes)
+        if label == "correct":
+            assert "DAP kiểm tra Taluy/đáy" not in notes, notes
+        if label in ("real-wrong", "real-prior-wrong", "multi", "erase-fails"):
+            assert "loại nét mới 1" in notes, (label, notes)
+        if label == "erase-fails":
+            assert "chưa dọn hết" in notes and "dừng, giữ nhóm UNDO" in notes, notes
+        if label == "busy-stays":
+            assert "Lệnh bo còn hoạt động" in notes, notes
         assert ("candidate" in site.ents) == (label in ("correct","multi","busy-stays","erase-fails")), (label,out.notes)
+        if label in ("correct", "multi"):
+            assert bo_layer(site, "candidate") == "566_LOPDAP" and (62, 3) in site.ents["candidate"]["pairs"]
         assert "island" not in site.ents and not any(a[0] == "_.U" for a in stream), label
         zoom = next(a for a in stream if a[:2] == ["_.ZOOM","_C"]) if label != "correct-prior" else None
         if zoom:
@@ -4803,6 +4831,295 @@ def case_dap_acceptance_run():
     print("PASS: real cp-bo-run rejects/counts only source-following results, wrong prior reruns,"
           " correct prior skips, mixed outputs clean up, canceled/erase-failed results never become made;"
           " seed dots/2R station view/native tokens/HPGAPTOL/owned undo remain guarded")
+
+
+def case_dap_worker_timings():
+    """The real DAP worker prints one clock per automatic stage plus a total.
+
+    The synthetic clock is charged only at host operations this worker performs,
+    so an interval is attribution, not a benchmark. The total must start after
+    layer selection (three pre-run layer reads are charged 5 s each and must
+    stay outside it) and end after the real acceptance and sysvar restore.
+    DAP/BOUNDARY stays its own interval, nested inside DAP/bo: phase and total
+    clocks are non-additive with it and never add its 16 ms a second time.
+    """
+    site = dap_site()
+    helpers, env, out, stream = bo_host(site)
+    helpers["cp-dap-accept"] = ev.read_form(load_source()("cp-dap-accept"))
+    env["kind"] = "DAP"
+    out.vars.update({"MILLISECS": 1_000_000, "OSMODE": 37, "CMDECHO": 1,
+                     "HPGAPTOL": 2.5, "CLAYER": "SRC"})
+    sources = {name: copy.deepcopy(ent) for name, ent in site.ents.items()}
+
+    def charge(ms):
+        out.vars["MILLISECS"] += ms
+
+    base_ssget = env["ssget"]
+
+    def timed_ssget(mode, *args):
+        if mode == "X":
+            charge(300)  # One whole-drawing native selection.
+        return base_ssget(mode, *args)
+
+    base_cmd = env["cp-cmd"]
+
+    def timed_cmd(args):
+        verb = str(args[0]).upper()
+        charge(16 if verb == "_.-BOUNDARY" else 200 if verb == "_.ZOOM" else 10)
+        return base_cmd(args)
+
+    base_entmake = env["entmake"]
+
+    def timed_entmake(pairs):
+        charge(7)
+        return base_entmake(pairs)
+
+    # A layer choice is user input, not automatic work: charge it heavily.
+    helpers.pop("gui-lay-get", None)
+
+    def gui_lay_get(label):
+        charge(5000)
+        pair = next((item for item in env["*gui-lay*"] if item[0] == label), None)
+        return pair[1] if pair and pair[1] else ""
+
+    env.update({"ssget": timed_ssget, "cp-cmd": timed_cmd,
+                "entmake": timed_entmake, "gui-lay-get": gui_lay_get})
+    run_body("cp-bo-run", env, helpers)
+
+    def timing(label):
+        prefix = f"[H566 time] {label}: "
+        for note in out.notes:
+            text = str(note)
+            if prefix in text:
+                return float(text.split(prefix, 1)[1].rstrip("s"))
+        raise AssertionError((label, out.notes))
+
+    phases = ("DAP/doc-ly-trinh", "DAP/gom-net", "DAP/loc-vong-tron",
+              "DAP/loc-tuong-bo", "DAP/chia-o", "DAP/doc-ket-qua-cu",
+              "DAP/doc-U", "DAP/quyen-ket-qua-cu", "DAP/chuan-bi-Undo-va-lop",
+              "DAP/tao-diem", "DAP/chon-vung", "DAP/tim-bao", "DAP/zoom",
+              "DAP/bo", "DAP/kiem-tra-ket-qua", "DAP/tra-khung-nhin",
+              "DAP/dong-nhom-Undo")
+    for label in phases + ("DAP/tong", "DAP/BOUNDARY"):
+        timing(label)
+    assert abs(timing("DAP/BOUNDARY") - 0.016) < 1e-9, timing("DAP/BOUNDARY")
+    # Each charged operation lands in the phase that actually performed it.
+    assert timing("DAP/doc-ly-trinh") >= 0.300, timing("DAP/doc-ly-trinh")
+    # The source gather now filters the captured zone and performs no
+    # drawing-wide native selection, so no X charge can land in its phase.
+    assert timing("DAP/gom-net") == 0.0, timing("DAP/gom-net")
+    assert timing("DAP/zoom") >= 0.200, timing("DAP/zoom")
+    assert timing("DAP/bo") >= 0.016, timing("DAP/bo")
+    assert timing("DAP/kiem-tra-ket-qua") >= 0.300, timing("DAP/kiem-tra-ket-qua")
+    assert timing("DAP/tra-khung-nhin") >= 0.200, timing("DAP/tra-khung-nhin")
+    total = timing("DAP/tong")
+    assert sum(timing(label) for label in phases) <= total + 1e-6, total
+    assert total >= 1.6, total   # native selection/boundary/accept work is inside
+    assert total < 5.0, total    # the charged layer choice stays outside
+    # Real acceptance ran, and it kept the sources and restored every sysvar.
+    assert "bo1" not in site.ents and "loại nét mới 1" in "".join(
+        str(note) for note in out.notes), out.notes
+    assert {name: site.ents[name] for name in sources} == sources
+    assert (out.vars["OSMODE"], out.vars["CMDECHO"], out.vars["HPGAPTOL"]) == (37, 1, 2.5)
+    print("PASS: DAP prints named phase and total clocks; the total starts after"
+          " layer selection, keeps BOUNDARY nested in DAP/bo without double"
+          " counting, and ends after real acceptance and sysvar restore")
+
+
+def case_dap_gather_captured_zone():
+    """GUI source gather enumerates the captured zone, never the whole drawing.
+
+    Native evidence: DAP/gom-net = 14.172 s of DAP/tong = 14.813 s. That phase
+    runs only cp-cens-box (Lisp) and bc-gather. bc-gather used to select every
+    source-type entity on every visible layer and then ask ssmemb for each
+    candidate, discarding everything outside the authoritative *GUI-ZONE*.
+    The GUI branch now re-applies the identical exact type/visible-layer filter
+    to the zone through cp-window-ssget. Non-GUI callers keep the drawing-wide
+    scan, and the post-filters (zone, visibility, window, frame width) do not
+    move. Counts below are deterministic host-operation counts, NOT a
+    benchmark; no native speedup is claimed.
+    """
+    box = [[-1.0, -1.0], [20.0, 20.0]]
+
+    def fixture():
+        d = Drawing()
+        d.add("in", "LINE", "SRC", (0.0, 0.0, 10.0, 10.0))
+        d.add("cross", "LINE", "SRC", (500.0, 0.0, 510.0, 10.0))
+        d.add("hidden", "LINE", "HID", (1.0, 1.0, 2.0, 2.0))
+        d.add("invis", "LINE", "SRC", (3.0, 3.0, 4.0, 4.0))
+        d.ents["invis"]["pairs"].append((60, 1))
+        d.add("note", "TEXT", "SRC", (5.0, 5.0, 6.0, 6.0), text="x")
+        # A cross-space record is not filtered here; bc-gather has no space gate.
+        d.add("paper", "LINE", "SRC", (2.0, 2.0, 8.0, 8.0))
+        d.ents["paper"]["pairs"].append((410, "Layout1"))
+        d.add("aux", "LINE", "AUX", (7.0, 1.0, 9.0, 3.0))
+        d.add("marker", "CIRCLE", "H566_VONGTRON", (11.0, 11.0, 13.0, 13.0))
+        d.lay_state["HID"] = "off"
+        return d
+
+    def gather(d, lays, gui=True, off_zone=0):
+        for index in range(off_zone):
+            d.add(f"off{index}", "LINE", "SRC",
+                  (100.0 + index, 0.0, 101.0 + index, 10.0))
+        h, e, _ = drawing_host(d)
+        e.update({"*gui-from*": gui,
+                  "*gui-zone*": [Ename(name) for name in d.ents
+                                 if not name.startswith("off")]})
+        ops = host_ops(e, h)
+        got = ev.invoke("bc-gather", [box, lays], e, h)
+        names = ([str(rec[0]) for rec in got[0]],
+                 [str(rec[0]) for rec in got[1]])
+        return ops, names
+
+    # Selected layers: one captured-zone pass, no drawing-wide scan. The window
+    # drops "cross"; hidden and invisible sources drop out; annotations and
+    # result markers are not source types; the cross-space record stays.
+    ops, names = gather(fixture(), ["SRC"])
+    assert ops["ssget_x"] == 0 and ops["ssget_c"] == 0, ops
+    assert ops["ssmemb"] == 4 and ops["bbox"] == 3, ops
+    assert names == (["paper", "in"], ["paper", "in"]), names
+
+    # All layers is the same filter widened to every visible layer, not to the
+    # drawing. Captured order is reversed by the existing cons, never sorted.
+    expected = (["aux", "paper", "in"], ["aux", "paper", "in"])
+    ops, names = gather(fixture(), None)
+    assert names == expected, names
+    # Off-zone sources on a matching type and layer add zero host reads: the
+    # gather no longer walks them. Adding forty leaves every counter unchanged.
+    wide_ops, wide_names = gather(fixture(), None, off_zone=40)
+    assert wide_names == expected, wide_names
+    assert wide_ops == ops, (ops, wide_ops)
+    assert wide_ops["ssget_x"] == 0 and wide_ops["ssmemb"] == 5, wide_ops
+
+    # Without a captured GUI operation the drawing-wide database scan is kept
+    # byte-for-byte; it never asks the zone and returns the same record set.
+    ops, names = gather(fixture(), None, gui=False)
+    assert ops["ssget_x"] == 1 and ops["ssmemb"] == 0 and ops["bbox"] == 4, ops
+    assert names == expected, names
+
+    # An empty capture fails closed without any native selection or geometry read.
+    h, e, _ = drawing_host(fixture())
+    e.update({"*gui-from*": True, "*gui-zone*": []})
+    ops = host_ops(e, h)
+    assert ev.invoke("bc-gather", [box, ["SRC"]], e, h) == [None, None]
+    assert ops["ssget_x"] == 0 and ops["ssmemb"] == 0 and ops["bbox"] == 0, ops
+
+    # Captured order is preserved end to end: no invented handle sort.
+    h, e, _ = drawing_host(fixture())
+    e.update({"*gui-from*": True, "*gui-zone*": [Ename("paper"), Ename("in")]})
+    assert [str(rec[0]) for rec in ev.invoke("bc-gather", [box, ["SRC"]], e, h)[1]] == [
+        "in", "paper"]
+    e["*gui-zone*"] = [Ename("in"), Ename("paper")]
+    assert [str(rec[0]) for rec in ev.invoke("bc-gather", [box, ["SRC"]], e, h)[1]] == [
+        "paper", "in"]
+
+    # ---- The full real DAP worker path. ----
+    def worker(order):
+        site = dap_site()
+        for index in range(30):
+            site.add(f"outside{index}", "LINE", "TALUY",
+                     (100.0 + index, -25.0, 101.0 + index, -21.0))
+        sources = {name: copy.deepcopy(ent) for name, ent in site.ents.items()}
+        helpers, env, out, stream = bo_host(site)
+        helpers["cp-dap-accept"] = ev.read_form(load_source()("cp-dap-accept"))
+        env["kind"] = "DAP"
+        captured = [Ename(name) for name in site.ents
+                    if not name.startswith("outside")]
+        if order == "reversed":
+            captured.reverse()
+        elif order == "rotated":
+            captured = captured[3:] + captured[:3]
+        env["*gui-zone*"] = captured
+        out.vars.update({"MILLISECS": 1_000_000, "OSMODE": 37, "CMDECHO": 1,
+                         "HPGAPTOL": 2.5, "CLAYER": "SRC"})
+        state = {"inside": False, "entered": 0, "x": 0, "c": 0, "all_x": 0,
+                 "ssmemb": 0, "bbox": 0, "off": []}
+        base_ssget, base_ssmemb = env["ssget"], env["ssmemb"]
+        base_catch, base_layer = env["vl-catch-all-apply"], env["vla-get-layer"]
+
+        def enter():
+            state["inside"] = True
+            state["entered"] += 1
+
+        def leave():
+            state["inside"] = False
+
+        def select(mode, *args):
+            got = base_ssget(mode, *args)
+            if mode == "X":
+                state["all_x"] += 1
+            if state["inside"]:
+                state["x" if mode == "X" else "c"] += 1
+            return got
+
+        def member(name, selection):
+            if state["inside"]:
+                state["ssmemb"] += 1
+                if str(name).startswith("outside"):
+                    state["off"].append(str(name))
+            return base_ssmemb(name, selection)
+
+        def caught(fn, args=None):
+            if state["inside"] and fn == "bc-ent-box":
+                state["bbox"] += 1
+                if str(args[0]).startswith("outside"):
+                    state["off"].append(str(args[0]))
+            return base_catch(fn, args)
+
+        def layer_read(name):
+            if state["inside"] and str(name).startswith("outside"):
+                state["off"].append(str(name))
+            return base_layer(name)
+
+        # Attribute host calls to the gather itself without changing it.
+        gather = helpers["bc-gather"]
+        env["mark-gather-enter"] = enter
+        env["mark-gather-leave"] = leave
+        helpers["bc-gather"] = ["defun", "bc-gather", gather[2],
+                                ["mark-gather-enter"],
+                                ["setq", "gather-result", ["progn", *gather[3:]]],
+                                ["mark-gather-leave"], "gather-result"]
+        env.update({"ssget": select, "ssmemb": member,
+                    "vl-catch-all-apply": caught, "vla-get-layer": layer_read})
+        run_body("cp-bo-run", env, helpers)
+        requests = bo_requests(stream)
+        notes = [str(note) for note in out.notes if "H566 time" not in str(note)]
+        kept = all(site.ents[name] == ent for name, ent in sources.items())
+        return state, requests, notes, kept, env.get("nmade"), out
+
+    state, requests, notes, kept, nmade, _ = worker("natural")
+    assert state["entered"] == 1, state
+    assert state["x"] == 0 and state["c"] == 0, state
+    assert state["all_x"] >= 1, "other native database passes must remain"
+    assert state["ssmemb"] == 7 and state["bbox"] == 7, state
+    assert state["off"] == [], ("off-zone source reads", state)
+    assert len(requests) == 1 and kept and nmade == 0, (requests, notes)
+    request = requests[0]
+    assert sorted(str(name) for name in request[4]) == [
+        "daydap", "lin", "rin", "rout", "sdong", "taluy"], request
+    assert request[7] == [15.0, -21.0, 0.0], request
+    assert request[:4] == ["_.-BOUNDARY", "_A", "_B", "_N"] and \
+        request[5:7] == ["", ""] and request[8:] == [""], request
+    base_names = sorted(str(name) for name in request[4])
+    assert any("giữ 0, loại nét mới 1" in note for note in notes), notes
+
+    # The accepted seed and source set, the warnings and the final drawing do
+    # not depend on captured order. Exact-distance ties stay with the existing
+    # cp-dap-pt record-order case; no handle sort is invented here.
+    for order in ("reversed", "rotated"):
+        other, other_requests, other_notes, other_kept, other_made, _ = worker(order)
+        assert other["entered"] == 1 and other["x"] == 0 and other["off"] == [], (
+            order, other)
+        assert len(other_requests) == 1 and other_kept, (order, other_requests)
+        assert other_requests[0][7] == request[7], (order, other_requests)
+        assert sorted(str(name) for name in other_requests[0][4]) == base_names, (
+            order, other_requests)
+        assert other_notes == notes, (order, notes)
+        assert other_made == nmade, (order, other_made)
+    print("PASS: GUI source gather enumerates only the captured zone (0 drawing-wide"
+          " selections, 7 captured candidates instead of 37), off-zone sources add zero"
+          " host reads, empty capture fails closed, non-GUI keeps its scan, and the"
+          " accepted DAP request/warnings/final drawing are order-invariant")
 
 
 def case_dap_bset_audit():
@@ -4873,7 +5190,7 @@ def case_dap_native_results():
         h.pop("cp-cmd")
         out.vars.update({"OSMODE": 0, "CMDACTIVE": 0})
         before = bo_frozen(site, ("prior", "wall"))
-        seed, stream = [5., 5., 0.], []
+        seed, stream, audit_notes = [5., 5., 0.], [], []
 
         def native(args):
             stream.append(list(args))
@@ -4899,6 +5216,15 @@ def case_dap_native_results():
                             pairs.append((c, v))
                         kept |= c == 10
                     site.ents[name]["pairs"] = pairs
+            # Explicit read-only diagnostic, independently observed before retag.
+            snapshot = copy.deepcopy(site.ents), dict(out.vars), list(stream)
+            ah, ae, ao = drawing_host(site)
+            for name in ("vlax-curve-getstartparam", "vlax-curve-getendparam",
+                         "vlax-curve-getpointatparam"):
+                ae[name] = e[name]
+            ev.invoke("cp-dap-audit-result", [seed, Ename("wall")], ae, ah)
+            assert (site.ents, out.vars, stream) == snapshot and not ao.edmods, label
+            audit_notes.extend(ao.notes)
             return True
 
         def sample(en, i):
@@ -4912,20 +5238,31 @@ def case_dap_native_results():
                   "vlax-curve-getendparam": lambda en: float(len(ent_pts(site.ents[str(en)])) -
                       (0 if any(c == 70 and v & 1 for c, v in site.ents[str(en)]["pairs"]) else 1)),
                   "vlax-curve-getpointatparam": sample})
+        tail = h.pop("h566-tail")
+        tail_reads = []
+        def read_tail(anchor):
+            tail_reads.append(anchor)
+            return ev.invoke("h566-tail", [anchor], e, {**h, "h566-tail": tail})
+        e["h566-tail"] = read_tail
         n = ev.invoke("cp-bo-try", [seed, [Ename("wall")], "566_LOPDAP"], e, h)
+        assert tail_reads == [Ename("wall")], ("count/retag must share one real tail read", label, tail_reads)
         # Preserve current acceptance: this check records the defect, NOT a claim
         # that count means correctness or that a native island was reproduced.
         assert n == len(specs), (label, n, out.notes)
+        assert list(map(str, out.edmods)) == [name for name, _box, _status in specs], (
+            "retag exactly the owned MAIN tail in order", label, out.edmods)
         assert stream == [["_.-BOUNDARY", "_A", "_B", "_N", [Ename("wall")],
                            "", "", seed, ""]], stream
         assert bo_frozen(site, ("prior", "wall")) == before, label
         assert set(site.ents) == {"prior", "wall", *(name for name, _, _ in specs)}, label
-        notes = "\n".join(str(row) for row in out.notes)
+        assert not any("[DAP-AUDIT v1]" in str(row) for row in out.notes), (
+            "production request must not generate a result audit", label, out.notes)
+        notes = "\n".join(str(row) for row in audit_notes)
         assert f"native-new={len(specs)}" in notes, (
-            "new owned output count must be audited, not assumed correct", label, notes)
+            "explicit audit must report the owned count, not assume correctness", label, notes)
         for name, _box, status in specs:
             handle = next(v for c, v in site.ents[name]["pairs"] if c == 5)
-            row = next((row for row in out.notes if f"output={handle} " in str(row)), "")
+            row = next((row for row in audit_notes if f"output={handle} " in str(row)), "")
             assert f"seed-XY={status}" in row and "layer-before=0" in row, (label, name, row)
             assert bo_layer(site, name) == "566_LOPDAP", (label, name)
             if status != "unknown":
@@ -4963,8 +5300,8 @@ def case_bo_lopdap():
     assert out.reals == [None], out.reals
     assert not any(kind == "reals" for kind, _ in out.prompts), out.prompts
     assert not any("dịch xuống" in str(args) for _kind, args in out.prompts), out.prompts
-    assert any("đã bo 1" in str(note) and "566_LOPDAP" in str(note)
-               for note in out.notes), out.notes
+    assert not any("DAP đã bo" in str(note) or "seedY=" in str(note)
+                   for note in out.notes), out.notes
     dots = [str(name) for name in out.created if bo_layer(site, name) == "H566_DIEMBO"]
     created = [str(name) for name in out.created if bo_layer(site, name) == "566_LOPDAP"]
     assert len(dots) == len(created) == 1, out.created
@@ -5421,7 +5758,8 @@ def case_dap_bottom_guard():
     for field in ("[TALUY]", "tâm=(", "tim=(", "giao=(", "đáy cùng vùng"):
         assert field in missing, (field, missing)
     assert "seedY=" not in missing, missing
-    assert any("seedY=-20.750000" in str(note) for note in ldout.notes), ldout.notes
+    assert any(bo_layer(locked_day, name) == "566_LOPDAP" for name in ldout.created), ldout.created
+    assert not any("seedY=" in str(note) for note in ldout.notes), ldout.notes
 
     # Taluy and bottom sharing a space is insufficient: registered TK must too.
     wrong_space = dap_site()
@@ -5466,9 +5804,20 @@ def case_gui_routing():
     drawing = Drawing()
     drawing.add("route-source", "LINE", "ROUTE", (1.0, 1.0, 2.0, 2.0))
     helpers, env, out = drawing_host(drawing)
-    out.vars.update({"CMDACTIVE": 0, "OSMODE": 37, "CMDECHO": 1})
+    out.vars.update({"CMDACTIVE": 0, "OSMODE": 37, "CMDECHO": 1, "MILLISECS": 1000,
+                     "VIEWCTR": [5., 5.], "VIEWSIZE": 20., "VIEWMODE": 0, "TILEMODE": 1,
+                     "CVPORT": 2})
     env["gui-seed"]()
-    calls = []
+    calls, echoes = [], []
+    command = env["command"]
+    failure = None
+    def observed_command(*args):
+        echoes.append(out.vars["CMDECHO"])
+        if (failure == "zoom" and list(args)[:2] == ["_.ZOOM", "_W"]) or (
+                failure == "restore" and list(args)[:2] != ["_.ZOOM", "_W"]):
+            raise RuntimeError("capture command failed")
+        return command(*args)
+    env["command"] = observed_command
     keys = ("giuak98", "bienk98", "danhcap", "cpdg", "dongtk", "bok98", "bolopdap")
 
     def endpoint(key):
@@ -5476,6 +5825,7 @@ def case_gui_routing():
             assert env["*gui-from*"] is True
             assert env["*gui-win*"] == [[0.0, 0.0], [10.0, 10.0]]
             assert env["*gui-zone*"] == [Ename("route-source")]
+            assert out.vars["CMDECHO"] == 1, "restore caller echo before dispatch"
             calls.append((key, list(args)))
         return call
 
@@ -5502,6 +5852,27 @@ def case_gui_routing():
         assert calls == [(key, [])], (key, calls)
         assert env["*gui-from*"] is None and env["*gui-win*"] is None
         assert env["*gui-zone*"] is None and out.vars["OSMODE"] == 37
+        assert echoes and set(echoes) == {0}, "internal capture commands must be quiet"
+        assert out.vars["CMDECHO"] == 1
+        assert [kind for kind, _ in out.prompts[-2:]] == ["points", "corners"]
+        assert any("[H566 time] ZOOM-tra-view" in str(note) for note in out.notes), out.notes
+
+    # A caught zoom/selection/view failure still restores both caller sysvars.
+    ssget = env["ssget"]
+    for failure in ("zoom", "selection", "restore"):
+        calls.clear()
+        echoes.clear()
+        out.notes.clear()
+        if failure == "selection":
+            env["ssget"] = lambda *_a: (_ for _ in ()).throw(RuntimeError("selection failed"))
+        out.points, out.corners = [[0.0, 0.0]], [[10.0, 10.0]]
+        env["gui-op"]("bolopdap")
+        assert not calls and env["*gui-zone*"] is None, failure
+        assert echoes and set(echoes) == {0}, (failure, echoes)
+        assert out.vars["CMDECHO"] == 1 and out.vars["OSMODE"] == 37, (failure, out.vars)
+        assert any("màn hình" in str(note) for note in out.notes), (failure, out.notes)
+        env["ssget"] = ssget
+    failure = None
 
     # Unknown keys and cancellation of either corner (nil or Esc) fail closed.
     for key, points, corners in (
@@ -5573,6 +5944,8 @@ def case_gui_routing():
         assert calls == [(key, [])] and env["*gui-req*"] is None
         assert env["*gui-zone*"] is None and env["*gui-from*"] is None
 
+    assert not any("Ba trang Ly trinh" in str(note) for note in out.notes), out.notes
+
     def native_boom(*_args):
         assert env["*gui-zone*"] == [Ename("route-source")]
         raise RuntimeError("native")
@@ -5616,6 +5989,8 @@ def main():
     case_dap_source_acceptance()
     case_dap_acceptance_edges()
     case_dap_acceptance_run()
+    case_dap_worker_timings()
+    case_dap_gather_captured_zone()
     case_dap_bset_audit()
     case_dap_bottom_guard()
     case_marker_candidate_scan()
