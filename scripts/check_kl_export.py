@@ -143,7 +143,7 @@ cp-dap-path cp-dap-span cp-dap-covers cp-dap-fail cp-dap-gap cp-dap-face cp-dap-
 cp-in-grp cp-free-pt cp-u-near cp-out-recs cp-out-buckets cp-out-at cp-k98-taken cp-out-here cp-lay cp-lay-bad cp-bo-seeds cp-bo-set cp-mat-aci cp-inside cp-hit
 cp-cmd cp-esc cp-view-get cp-view-put cp-bo-one
 bc-tail-first bc-count bc-retag cp-stage cp-bo-try cp-undo-close cp-undo-ready h566-perf
-lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-run lt-gui-quad-run h566-op-cpdgx c:H566 h566-op-dongtk
+lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-run lt-gui-quad-run h566-op-cpdgx h566-op-bolopdap c:H566 h566-op-dongtk
 ltq-txt ltq-csv ltq-tknum ltq-upper-pair ltq-turn
 ltq-same-p ltq-mid-p ltq-dup-p ltq-ring-error ltq-norm ltq-log-angles ltq-shape
 ltq-col-ys ltq-band-y-p ltq-tks ltq-sts ltq-st-col ltq-tk-xs ltq-tk-for ltq-tk-top ltq-tk-own ltq-shared ltq-bind ltq-entry-of
@@ -6761,6 +6761,49 @@ def case_gui_routing():
         env["*gui-win*"] = None
     print("PASS: focused real GUI routing, seven private operations, callbacks/request/"
           "H566 loop, invalid/cancel/empty capture/error propagation; host stubs only")
+    case_dap_clockwise_tracer()
+
+
+def case_dap_clockwise_tracer():
+    """The real DAP entry must follow a first-layer source ring, not BOUNDARY."""
+    site = bo_site()
+    edges = (
+        ("left", "LEFT", (0.0, 0.0), (0.0, -10.0)),
+        ("bottom", "BOTTOM", (0.0, -10.0), (10.0, -10.0)),
+        ("right", "SIDE", (10.0, 0.0), (10.0, -10.0)),
+        ("top", "START", (0.0, 0.0), (10.0, 0.0)),
+    )
+    for name, layer, a, b in edges:
+        site.add(name, "LINE", layer,
+                 (min(a[0], b[0]), min(a[1], b[1]),
+                  max(a[0], b[0]), max(a[1], b[1])))
+        site.ents[name]["pairs"] = [
+            pair for pair in site.ents[name]["pairs"] if pair[0] not in (10, 11)
+        ] + [(10, list(a)), (11, list(b)), (410, "Model")]
+    sources = tuple(name for name, *_ in edges)
+    before = bo_frozen(site, sources)
+    helpers, env, out, stream = bo_host(site)
+    env.update({"*gui-from*": None, "*gui-win*": None, "*gui-zone*": None,
+                "*gui-lay*": [("Lý trình", "LYTRINH")],
+                "*gui-rows*": [("Lý trình", Ename("stext")),
+                               ("Dóng TK", Ename("sdong"))]})
+    out.picks = [[Ename(name), [0.0, 0.0]] for name in ("top", "left", "right", "bottom")] + [
+        None, [Ename("bottom"), [0.0, -10.0]], None]
+    out.points, out.corners = [[-20.0, -20.0]], [[20.0, 20.0]]
+    # Invoke the actual one-line public wrapper; the source function itself is
+    # evaluated by the real bounded Lisp reader and all drawing calls are stubbed.
+    ev.invoke("h566-op-bolopdap", [], env, helpers)
+    made = [name for name in out.created if bo_layer(site, name) == "566_LOPDAP"]
+    assert len(made) == 1, ("one clockwise source ring from ordered layer picks", made, out.notes)
+    result = site.ents[made[0]]["pairs"]
+    assert ent_pts(site.ents[made[0]]) == [
+        [0.0, 0.0], [10.0, 0.0], [10.0, -10.0], [0.0, -10.0]
+    ], result
+    assert (70, 1) in result and (62, 3) in result, result
+    assert not bo_requests(stream), stream
+    assert bo_frozen(site, sources) == before, "tracing must not alter source entities"
+    print("PASS: actual h566-op-bolopdap Lisp entry creates the shuffled source ring"
+          " clockwise from its first selected layer without BOUNDARY; offline host stubs only")
 
 
 def main():
