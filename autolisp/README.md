@@ -112,11 +112,27 @@ Không có thay đổi thân nghiệp vụ khác; riêng `gui-op` chỉ đổi b
 
 ## Triển khai và APPLOAD
 
-1. Sao chép **toàn bộ** cây `autolisp/` (entry, 44 module đúng thư mục con và
-   `hoang_566.dcl` cạnh entry); không APPLOAD rời từng module.
+1. Sao chép **toàn bộ nội dung bên trong** `autolisp/` vào `C:/h566/`, gồm
+   file entry, DCL và cả các thư mục con chứa 44 module. Không copy nguyên
+   thư mục `autolisp` thành `C:/h566/autolisp/`; không gom các file module
+   ra ngoài thư mục con. Cấu trúc sau khi copy:
+
+   ```text
+   C:/h566/
+   ├── hoang_566.lsp
+   ├── hoang_566.dcl
+   ├── utils/
+   ├── inputs/
+   ├── screens/
+   ├── actions/
+   └── functions/
+   ```
+
 2. Mở **phiên AutoCAD mới** để loại ảnh hưởng lệnh cũ trong bộ nhớ; APPLOAD
-   đúng file `autolisp/hoang_566.lsp`, rồi dùng `H566`. Không đổi tên entry.
-3. Thư mục có thể chứa dấu cách và ký tự Unicode; AutoLISP phải đọc được UTF-8
+   đúng file `C:/h566/hoang_566.lsp`, rồi gõ `H566` để mở GUI. Không đổi tên
+   entry và không cần APPLOAD từng module.
+3. Có thể dùng thư mục khác thay `C:/h566/`, miễn giữ nguyên cấu trúc trên.
+   Thư mục có thể chứa dấu cách và ký tự Unicode; AutoLISP phải đọc được UTF-8
    (mỗi LSP có đúng một BOM, newline CRLF) để chuỗi tiếng Việt hiển thị đúng.
 
 ### Xác định thư mục nguồn
@@ -127,23 +143,25 @@ kiểu Windows. Nếu còn đúng một thư mục thì dùng thư mục đó. N
 nhau sẽ bị **từ chối**, không tự chọn bản cũ.
 
 Nếu không xác định được thư mục (ví dụ lịch sử APPLOAD chưa có entry, hoặc
-APPLOAD bằng đường dẫn tuyệt đối ngoài Support paths), đặt biến toàn cục:
+APPLOAD bằng đường dẫn tuyệt đối ngoài Support paths), đặt biến toàn cục
+trên dòng lệnh AutoCAD theo đúng thư mục đã copy:
 
 ```lisp
-(setq *H566-LOAD-ROOT* "D:/cty566/kcs-tool/autolisp")
+(setq *H566-LOAD-ROOT* "C:/h566")
 ```
 
-rồi APPLOAD lại entry. Đây là biến người dùng tự đặt trong phiên; loader không
-ghi lại vào registry hay cấu hình host. Việc AutoCAD ghi lịch sử APPLOAD ngay
-khi nạp là giả định native, chưa được chứng minh offline.
+rồi APPLOAD lại `C:/h566/hoang_566.lsp`. Nếu dùng thư mục khác, thay cả đường
+dẫn APPLOAD và giá trị biến tương ứng. Đây là biến người dùng tự đặt trong
+phiên; loader không ghi lại vào registry hay cấu hình host. Việc AutoCAD ghi
+lịch sử APPLOAD ngay khi nạp là giả định native, chưa được chứng minh offline.
 
 ## Bảo mật khi nạp
 
 `load` các module nằm ngoài `TRUSTEDPATHS` có thể bị AutoCAD hỏi/chặn. Đây là
 quyết định chính sách của người dùng trên máy thật. Loader **không** đổi
 `SECURELOAD`, `TRUSTEDPATHS` hay bất kỳ đường tìm kiếm nào. Nếu cần, hãy tự
-thêm thư mục `autolisp` (và các thư mục con chứa module) vào vị trí tin cậy
-bằng giao diện AutoCAD; không tắt bảo vệ để chạy cho nhanh.
+thêm thư mục cài đặt (`C:/h566/` trong ví dụ) và các thư mục con chứa module
+vào vị trí tin cậy bằng giao diện AutoCAD; không tắt bảo vệ để chạy cho nhanh.
 
 ## Kiểm tra offline
 
