@@ -233,6 +233,7 @@
     "functions/dap-jobs.lsp"
     "functions/dap-audit.lsp"
     "functions/boundary-records.lsp"
+    "functions/dap-trace.lsp"
     "actions/boundary.lsp"
     "functions/csv-parse.lsp"
     "functions/csv-export.lsp"))

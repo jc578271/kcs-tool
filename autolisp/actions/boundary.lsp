@@ -36,7 +36,7 @@
                   seed cov cell cbox pick pkt grp far bset nnew zoomed oldgap caught
                   vget vtry vneed daplast dapfail dapbox dapnoview
                   chg newlays bad ustate rolled clay keep ltab f70
-                  dapt dapph dapview)
+                  dapt dapph dapview tres)
 
   (setq *cp-quiet* (equal kind "DAP") olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") clay (getvar "CLAYER"))
@@ -99,26 +99,16 @@
     ( T
       (if *GUI-FROM*
         (setq lays (if (equal kind "DAP")
-                     (tb-lay-list (gui-lay-get "Taluy"))
+                     (tb-lay-list (gui-lay-get "Bo K95"))
                      (kb-k98-lays)))
         (setq lays (tb-pick-lays
                      (if (equal kind "DAP")
-                       "\nChọn layer Taluy (Enter để xong): "
+                       "\nChọn layer Bo K95 (Enter để xong): "
                        "\nChọn layer K98 (Enter để xong): ")))
-      )
-      ;; DAP owns a second source list. A legacy setting that lacks it stays
-      ;; empty and refuses; no other mode reads this field.
-      (if (and (equal kind "DAP") lays)
-        (setq bottomlays
-              (if *GUI-FROM*
-                (tb-lay-list (gui-lay-get "Đáy đắp"))
-                (tb-pick-lays "\nChọn layer Đáy đắp (Enter để xong): ")))
       )
       (cond
         ( (null lays)
           (princ "\nChưa có layer nào. CPDG dừng.") )
-        ( (and (equal kind "DAP") (null bottomlays))
-          (princ "\nChưa chọn layer Đáy đắp. CPDG dừng.") )
         ( (progn
             (setq bad nil)
             (foreach lay outlays
@@ -193,9 +183,10 @@
                   (setq inrecs (cp-k98-only-in-circles
                                  (cadr gather) cens *CPDG-RAD*))
                   (if dapt (setq dapph (h566-perf "DAP/loc-vong-tron" dapph)))
-                  (setq recs (cp-wall-drop inrecs nil))
-                  (if dapt (setq dapph (h566-perf "DAP/loc-tuong-bo" dapph)))
-                  (setq cells (bc-cells recs))
+                  (setq recs (if (equal kind "DAP") inrecs (cp-wall-drop inrecs nil)))
+                  (if (and dapt (not (equal kind "DAP")))
+                    (setq dapph (h566-perf "DAP/loc-tuong-bo" dapph)))
+                  (setq cells (if (equal kind "DAP") nil (bc-cells recs)))
                   (if dapt (setq dapph (h566-perf "DAP/chia-o" dapph)))
                   ;; K98 needs the pre-run CPDG floors as well as the prior K98
                   ;; exclusions. No generated contour becomes a floor or wall.
@@ -213,9 +204,7 @@
                                    (cp-k98-bot-jobs (cp-role-items nil lays inrecs)
                                                     cens *CPDG-RAD* rrows obuck)) )
                                ( (equal kind "DAP")
-                                 (cp-dap-jobs (cp-dap-items lays inrecs nil)
-                                              (cp-dap-items bottomlays (cp-dap-bottom-recs inrecs) T)
-                                              cens *CPDG-RAD* rrows) )
+                                 (cp-dap-trace-jobs inrecs lays cens *CPDG-RAD* rrows) )
                                ( T
                                  (cp-k98-jobs (cp-role-items nil lays inrecs)
                                               cens *CPDG-RAD* rrows))))
@@ -246,7 +235,7 @@
               (cond
                 ( notim
                   (princ "\nKhông thấy lý trình khớp dóng trong cửa sổ. CPDG dừng.") )
-                ( (null cells)
+                ( (and (null cells) (not (equal kind "DAP")))
                   (princ "\nKhông thấy nét mặt cắt trong cửa sổ. CPDG dừng.") )
                 ( (null jobs)
                   (if *CP-K98-WHY*
@@ -294,7 +283,26 @@
                       )
                       (progn
                         (setq njob 0 njobs (length jobs))
-                        (foreach job jobs
+                        (if (equal kind "DAP")
+                          (foreach job jobs
+                            (if (not hang)
+                              (progn
+                                (setq njob (1+ njob))
+                                (cp-stage (strcat "mặt cắt " (itoa njob) "/" (itoa njobs)))
+                                (if (cp-dap-trace-taken job obuck)
+                                  (setq nleft (1+ nleft))
+                                  (progn
+                                    (setq tres (cp-dap-trace-make job))
+                                    (cond
+                                      ((= tres 1) (setq nmade (1+ nmade) chg T))
+                                      ((= tres 0)
+                                        (setq nmiss (1+ nmiss))
+                                        (princ "\nDAP không tạo được vòng đã kiểm chứng."))
+                                      (T
+                                        (setq nmiss (1+ nmiss) chg T dapfail T hang T)
+                                        (princ "\nDAP không xác nhận được quyền sở hữu/dọn nét mới; dừng lượt.")))))))))
+                        (if (not (equal kind "DAP"))
+                          (foreach job jobs
                           (if (not hang)
                             (progn
                               (setq njob (1+ njob))
@@ -463,6 +471,7 @@
                                 )
                               )
                             )
+                          )
                         (if (and uopen (/= (getvar "CMDACTIVE") 0))
                           (cp-esc)
                         )

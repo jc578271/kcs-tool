@@ -140,6 +140,7 @@ cp-xy cp-flat cp-clip cp-item-box cp-union-flat cp-zoom-box cp-zoom-pt cp-zoom-b
 cp-role-items cp-curve-segs cp-seg-pairs cp-ray-at cp-pocket cp-dap-pt cp-grp-at
 cp-dap-audit cp-dap-audit-end cp-dap-audit-xyz cp-dap-audit-points cp-dap-audit-result
 cp-dap-path cp-dap-span cp-dap-covers cp-dap-fail cp-dap-gap cp-dap-face cp-dap-valid cp-dap-accept cp-dap-geom-path cp-dap-geom-id cp-dap-geom-print cp-dap-set-file cp-dap-set-view cp-dap-set-lines cp-dap-set-print cp-dap-same-xy cp-dap-view-box tb-pts-segs tb-ovl tb-merge
+cp-dap-trace-edge-eq cp-dap-trace-add-edge cp-dap-trace-z cp-dap-trace-path-edges cp-dap-trace-edge-at cp-dap-trace-next cp-dap-trace-walk cp-dap-trace-area cp-dap-trace-simple-p cp-dap-trace-point-less cp-dap-trace-rotate cp-dap-trace-anchor cp-dap-trace-faces cp-dap-trace-collect cp-dap-trace-bucket-job cp-dap-trace-jobs cp-dap-trace-normalize cp-dap-trace-same-ring cp-dap-trace-taken cp-dap-trace-make
 cp-in-grp cp-free-pt cp-u-near cp-out-recs cp-out-buckets cp-out-at cp-k98-taken cp-out-here cp-lay cp-lay-bad cp-bo-seeds cp-bo-set cp-mat-aci cp-inside cp-hit
 cp-cmd cp-esc cp-view-get cp-view-put cp-bo-one
 bc-tail-first bc-count bc-retag cp-stage cp-bo-try cp-undo-close cp-undo-ready h566-perf
@@ -1164,6 +1165,10 @@ def drawing_host(drawing, store=None):
         "cp-k98-midgap",
         "cp-k98-bot-jobs",
         "cp-dap-jobs",
+        "cp-dap-trace-collect",
+        "cp-dap-trace-bucket-job",
+        "cp-dap-trace-jobs",
+        "cp-dap-trace-make",
         "cp-dap-fail",
         "cp-dap-gap",
         "cp-dap-covers",
@@ -3470,6 +3475,7 @@ def bo_host(site):
         "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 100.0,
         "*ltq-spaces*": None,
     })
+    env["angle"] = lambda a, b: math.atan2(b[1] - a[1], b[0] - a[0]) % (2.0 * math.pi)
     out.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0, "CMDECHO": 1,
                      "TRIMEXTENDMODE": 0, "CECOLOR": "BYLAYER", "HPGAPTOL": 0.0})
     helpers.pop("cp-cmd", None)
@@ -6782,28 +6788,68 @@ def case_dap_clockwise_tracer():
         ] + [(10, list(a)), (11, list(b)), (410, "Model")]
     sources = tuple(name for name, *_ in edges)
     before = bo_frozen(site, sources)
+    k98_out(site, "prior_outer", "566_LOPDAP", k98_rect(-5.0, -15.0, 15.0, 5.0))
+    prior_before = bo_frozen(site, ("prior_outer",))
     helpers, env, out, stream = bo_host(site)
     env.update({"*gui-from*": None, "*gui-win*": None, "*gui-zone*": None,
                 "*gui-lay*": [("Lý trình", "LYTRINH")],
                 "*gui-rows*": [("Lý trình", Ename("stext")),
                                ("Dóng TK", Ename("sdong"))]})
-    out.picks = [[Ename(name), [0.0, 0.0]] for name in ("top", "left", "right", "bottom")] + [
-        None, [Ename("bottom"), [0.0, -10.0]], None]
+    source_recs = [[Ename(name), *site.ents[name]["box"]]
+                   for name, *_ in edges]
+    rrows = ev.invoke("cp-reg-dongs", [[[-20.0, -20.0], [20.0, 20.0]], ["LYTRINH"]],
+                      env, helpers)
+    jobs = ev.invoke("cp-dap-trace-jobs", [source_recs,
+                     ["START", "LEFT", "SIDE", "BOTTOM"], [row[0] for row in rrows],
+                     100.0, rrows], env, helpers)
+    provenance = jobs[0][4]
+    assert len(provenance) == 4 and all(edge[2] for edge in provenance), provenance
+    assert any(src[1] == "START" for src in provenance[0][2]), provenance[0]
+    out.picks = [[Ename(name), [0.0, 0.0]] for name in ("top", "left", "right", "bottom")] + [None]
     out.points, out.corners = [[-20.0, -20.0]], [[20.0, 20.0]]
+    base_make = env["entmake"]
+
+    def native_lwpoly_make(pairs):
+        result = base_make(pairs)
+        if pairs and pairs[0] == (0, "LWPOLYLINE") and out.created:
+            name = out.created[-1]
+            site.ents[name]["pairs"] = [
+                (pair[0], list(pair[1:])) if pair[0] in (10, 11, 210) and len(pair) > 2
+                else pair for pair in site.ents[name]["pairs"]
+            ]
+        return result
+
+    env["entmake"] = native_lwpoly_make
     # Invoke the actual one-line public wrapper; the source function itself is
     # evaluated by the real bounded Lisp reader and all drawing calls are stubbed.
     ev.invoke("h566-op-bolopdap", [], env, helpers)
     made = [name for name in out.created if bo_layer(site, name) == "566_LOPDAP"]
     assert len(made) == 1, ("one clockwise source ring from ordered layer picks", made, out.notes)
     result = site.ents[made[0]]["pairs"]
-    assert ent_pts(site.ents[made[0]]) == [
-        [0.0, 0.0], [10.0, 0.0], [10.0, -10.0], [0.0, -10.0]
-    ], result
+    ring = ent_pts(site.ents[made[0]])
+    assert ring == [[0.0, 0.0], [10.0, 0.0], [10.0, -10.0], [0.0, -10.0]], result
+    actual_edges = {frozenset((tuple(a), tuple(b)))
+                    for a, b in zip(ring, ring[1:] + ring[:1])}
+    source_edges = {frozenset((tuple(a), tuple(b))) for _, _, a, b in edges}
+    assert actual_edges == source_edges, ("every output edge needs a source", actual_edges, source_edges)
+    assert ring[:2] == [list(edges[3][2]), list(edges[3][3])], "first layer must anchor edge 1"
     assert (70, 1) in result and (62, 3) in result, result
     assert not bo_requests(stream), stream
+    assert not any("Taluy" in str(prompt) or "Đáy đắp" in str(prompt)
+                   for prompt in out.prompts), out.prompts
+    assert not any(args[:2] == ["_.ZOOM", "_W"] for args in out.commands), out.commands
     assert bo_frozen(site, sources) == before, "tracing must not alter source entities"
+    assert bo_frozen(site, ("prior_outer",)) == prior_before, "prior outputs stay unchanged"
+    prior = list(site.ents[made[0]]["pairs"])
+    out.picks = [[Ename(name), [0.0, 0.0]] for name in ("top", "left", "right", "bottom")] + [None]
+    out.points, out.corners = [[-20.0, -20.0]], [[20.0, 20.0]]
+    ev.invoke("h566-op-bolopdap", [], env, helpers)
+    made = [name for name in out.created if bo_layer(site, name) == "566_LOPDAP"]
+    assert len(made) == 1 and site.ents[made[0]]["pairs"] == prior, (
+        "equivalent rerun must retain the prior output and not add a duplicate", made)
+    assert bo_frozen(site, sources) == before, "rerun must leave source entities unchanged"
     print("PASS: actual h566-op-bolopdap Lisp entry creates the shuffled source ring"
-          " clockwise from its first selected layer without BOUNDARY; offline host stubs only")
+          " clockwise from its first selected layer, suppresses exact reruns, and never calls BOUNDARY; offline host stubs only")
 
 
 def main():
