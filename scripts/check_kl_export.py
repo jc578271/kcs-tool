@@ -18,6 +18,7 @@ import json
 import math
 import re
 import sys
+import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -6768,6 +6769,7 @@ def case_gui_routing():
     print("PASS: focused real GUI routing, seven private operations, callbacks/request/"
           "H566 loop, invalid/cancel/empty capture/error propagation; host stubs only")
     case_dap_clockwise_tracer()
+    case_dap_clockwise_gui()
 
 
 def case_dap_clockwise_tracer():
@@ -6850,6 +6852,186 @@ def case_dap_clockwise_tracer():
     assert bo_frozen(site, sources) == before, "rerun must leave source entities unchanged"
     print("PASS: actual h566-op-bolopdap Lisp entry creates the shuffled source ring"
           " clockwise from its first selected layer, suppresses exact reruns, and never calls BOUNDARY; offline host stubs only")
+
+
+def case_dap_clockwise_gui():
+    """The ordered Bo K95 field persists names and isolates captured sections."""
+    helpers, env, _ = drawing_host(Drawing())
+    keys = ev.invoke("gui-common-keys", [], env, helpers)
+    assert "Bo K95" in keys, ("Bo K95 must be a persisted common field", keys)
+    assert "Bo K95" in ev.invoke("gui-multi-keys", [], env, helpers)
+
+    src = load_source()
+    assert 'action_tile "f_bok95"' in src("gui-actions")
+    assert 'gui-lay-count-fill "f_bok95" "Bo K95"' in src("gui-fill")
+    assert 'gui-request \\"pld\\" \\"Bo K95\\" \\"layers\\"' in src("gui-actions")
+    dcl = (ROOT / "autolisp" / "hoang_566.dcl").read_text(encoding="utf-8-sig")
+    widget = dcl.split('key = "f_bok95"')[1].split("}")[0]
+    assert "multiple_select = false" in widget, widget
+    assert ["f_bok95"] in dcl_rows(dcl), dcl_rows(dcl)
+
+    # Exercise the real callback and existing subdialog transaction. The list
+    # keeps first spelling/order, duplicate matching is case-insensitive, and
+    # only layer names (never the picked ENAMEs) are stored.
+    pick = Drawing()
+    pick.add("a", "LINE", "A", (0.0, 0.0, 1.0, 0.0))
+    pick.add("b", "LINE", "B", (2.0, 0.0, 3.0, 0.0))
+    pick.add("lower_a", "LINE", "a", (4.0, 0.0, 5.0, 0.0))
+    store = {}
+    helpers, env, out = drawing_host(pick, store)
+    env.update({"*gui-lay*": [("Lý trình", "LYTRINH")],
+                "*gui-rows*": [], "*gui-page*": "pld"})
+    out.scripts = [["f_bok95"], ["add"], ["close"], []]
+    out.picks = [[Ename("a")], [Ename("b")], [Ename("lower_a")], None]
+    run_body("c:H566", env, helpers)
+    assert ev.invoke("gui-lay-get", ["Bo K95"], env, helpers) == "A,B"
+    assert not any(row[0] == "Bo K95" for row in env["*gui-rows*"] or []), env["*gui-rows*"]
+    assert '"Bo K95" "A,B"' in store["H566_GUI_SETTINGS_V1"], store
+
+    # Esc cancels only the draft; removing the first item promotes B and saves it.
+    saved = store["H566_GUI_SETTINGS_V1"]
+    out.scripts = [["f_bok95"], ["add"], ["close"], []]
+    out.picks = [[Ename("lower_a")], RuntimeError("esc")]
+    run_body("c:H566", env, helpers)
+    assert ev.invoke("gui-lay-get", ["Bo K95"], env, helpers) == "A,B"
+    assert store["H566_GUI_SETTINGS_V1"] == saved
+    out.scripts = [["f_bok95"], [("layers", "0"), "remove"], ["close"], []]
+    run_body("c:H566", env, helpers)
+    assert ev.invoke("gui-lay-get", ["Bo K95"], env, helpers) == "B"
+    fresh_h, fresh_e, _ = drawing_host(Drawing(), store)
+    fresh_e["gui-snap-load"]()
+    assert ev.invoke("gui-lay-get", ["Bo K95"], fresh_e, fresh_h) == "B"
+
+    # A valid pre-Bo-K95 snapshot clears the new field; legacy Taluy/bottom
+    # names are not silently promoted to an anchor configuration.
+    store["H566_GUI_SETTINGS_V1"] = \
+        '(("h566-ver" 1) ("Taluy" "TALUY") ("Đáy đắp" "DAYDAP"))'
+    old_h, old_e, _ = drawing_host(Drawing(), store)
+    old_e.update({"*gui-lay*": [("Bo K95", "OLD")], "*gui-rows*": []})
+    old_e["gui-snap-load"]()
+    assert ev.invoke("gui-lay-get", ["Bo K95"], old_e, old_h) == ""
+    assert ev.invoke("gui-lay-get", ["Taluy"], old_e, old_h) == "TALUY"
+
+    def multi_site(reverse_entities=False):
+        site = Drawing()
+        stations = ((0.0, "valid-a"), (300.0, "valid-b"),
+                    (600.0, "gap"), (900.0, "foreign"))
+        for x, prefix in stations:
+            site.add(prefix + "-station", "TEXT", "LYTRINH",
+                     (x - 0.6, -1.0, x + 0.6, 0.0), text="Km35+0.00", text_x=x)
+            site.add(prefix + "-guide", "LINE", "DONG", (x, -100.0, x, 0.0))
+            assert register_guide(site, prefix + "-guide", prefix + "-station", tk=False)
+            pts = {
+                "top": ((x, -10.0), (x + 10.0, -10.0)),
+                "left": ((x, -20.0), (x, -10.0)),
+                "right": ((x + 10.0, -20.0), (x + 10.0, -10.0)),
+                "bottom": ((x, -20.0), (x + 10.0, -20.0)),
+            }
+            for edge, layer in (("top", "START"), ("left", "LEFT"),
+                                ("right", "SIDE"), ("bottom", "BOTTOM")):
+                if prefix == "gap" and edge == "bottom":
+                    continue
+                name = prefix + "-" + edge
+                a, b = pts[edge]
+                site.add(name, "LINE", layer,
+                         (min(a[0], b[0]), min(a[1], b[1]),
+                          max(a[0], b[0]), max(a[1], b[1])))
+                site.ents[name]["pairs"] = [pair for pair in site.ents[name]["pairs"]
+                                             if pair[0] not in (10, 11, 410)]
+                site.ents[name]["pairs"].extend([(10, list(a)), (11, list(b)), (410, "Model")])
+                if prefix == "foreign" and edge == "bottom":
+                    site.ents[name]["pairs"] = [pair for pair in site.ents[name]["pairs"]
+                                                 if pair[0] != 410]
+                    site.ents[name]["pairs"].append((410, "Layout2"))
+            if prefix == "gap":
+                a, b = pts["bottom"]
+                site.add("gap-frame", "LINE", "FRAME",
+                         (a[0], b[1], b[0], b[1]))
+                site.ents["gap-frame"]["pairs"].extend([
+                    (10, list(a)), (11, list(b)), (410, "Model")])
+        site.add("outside", "LINE", "BOTTOM", (1200.0, -20.0, 1210.0, -20.0))
+        site.ents["outside"]["pairs"].extend([
+            (10, [1200.0, -20.0]), (11, [1210.0, -20.0]), (410, "Model")])
+        if reverse_entities:
+            site.ents = dict(reversed(list(site.ents.items())))
+        return site
+
+    def run_gui(reverse_entities=False):
+        site = multi_site(reverse_entities)
+        source_names = [name for name, ent in site.ents.items()
+                        if ent["lay"] in {"START", "LEFT", "SIDE", "BOTTOM", "FRAME"}]
+        before = bo_frozen(site, source_names)
+        helpers, env, out, stream = bo_host(site)
+        env["*gui-lay*"] = [("Lý trình", "LYTRINH"),
+                            ("Bo K95", "START,LEFT,SIDE,BOTTOM")]
+        env["*gui-rows*"] = [("Lý trình", Ename("valid-a-station")),
+                             ("Dóng TK", Ename("valid-a-guide"))]
+        selections = []
+        native_ssget = env["ssget"]
+
+        def observed_ssget(mode, *args):
+            result = native_ssget(mode, *args)
+            selections.append((mode, args, list(result or [])))
+            return result
+
+        env["ssget"] = observed_ssget
+        base_make = env["entmake"]
+
+        def native_lwpoly_make(pairs):
+            result = base_make(pairs)
+            if pairs and pairs[0] == (0, "LWPOLYLINE") and out.created:
+                name = out.created[-1]
+                site.ents[name]["pairs"] = [
+                    (pair[0], list(pair[1:])) if pair[0] in (10, 11, 210) and len(pair) > 2
+                    else pair for pair in site.ents[name]["pairs"]]
+            return result
+
+        env["entmake"] = native_lwpoly_make
+        out.points, out.corners = [[-20.0, -30.0]], [[950.0, 10.0]]
+        env["gui-op"]("bolopdap")
+        made = [name for name in out.created if bo_layer(site, name) == "566_LOPDAP"]
+        rings = sorted(tuple(tuple(point) for point in ent_pts(site.ents[name]))
+                       for name in made)
+        expected = [tuple((x, y) for x, y in
+                          ((x0, -10.0), (x0 + 10.0, -10.0),
+                           (x0 + 10.0, -20.0), (x0, -20.0)))
+                    for x0 in (0.0, 300.0)]
+        assert rings == sorted(expected), (rings, out.notes)
+        assert not bo_requests(stream), stream
+        assert bo_frozen(site, source_names) == before, "GUI DAP changed a source"
+        assert [mode for mode, *_ in selections].count("C") == 1, selections
+        wide_scans = [entry for entry in selections if entry[0] == "X"
+                      and (not entry[1] or "H566_*" not in repr(entry[1][0]))]
+        assert not wide_scans, ("GUI DAP must not rescan source geometry", selections)
+        captured = next(result for mode, _, result in selections if mode == "C")
+        assert "outside" not in [str(name) for name in captured], captured
+        messages = "\n".join(str(note) for note in out.notes)
+        assert "khong-co-vong-khep-tu-lop-dau" in messages, messages
+        assert "khac-khong-gian" in messages, messages
+        assert not any("Taluy" in str(prompt) or "Đáy đắp" in str(prompt)
+                       for prompt in out.prompts), out.prompts
+        return rings
+
+    assert run_gui() == run_gui(True), "source/station enumeration order changed the rings"
+
+    # Old role names alone cannot start the real captured-window DAP operation.
+    legacy = multi_site()
+    helpers, env, out, stream = bo_host(legacy)
+    env["*gui-lay*"] = [("Lý trình", "LYTRINH"), ("Taluy", "TALUY"),
+                        ("Đáy đắp", "DAYDAP")]
+    out.points, out.corners = [[-20.0, -30.0]], [[950.0, 10.0]]
+    env["gui-op"]("bolopdap")
+    assert not out.created and not bo_requests(stream), (out.created, stream, out.notes)
+    assert not any("Taluy" in str(prompt) or "Đáy đắp" in str(prompt)
+                   for prompt in out.prompts), out.prompts
+    print("PASS: ordered Bo K95 GUI persistence and real captured-window DAP batch;"
+          " each section anchors independently, while gaps/foreign spaces/unselected"
+          " frames stay out; offline host stubs only")
+
+
+class DapGuiContractTests(unittest.TestCase):
+    def test_ordered_bok95_settings_and_captured_batch(self):
+        case_dap_clockwise_gui()
 
 
 def main():
