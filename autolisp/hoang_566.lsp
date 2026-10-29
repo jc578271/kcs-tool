@@ -4,11 +4,12 @@
 ;; Keep hoang_566.dcl next to this entry: gui-path and the modules use it.
 ;;
 ;; Location: an explicit *H566-LOAD-ROOT* wins. Otherwise the loader collects
-;; existing hoang_566.lsp locations from the support search path and the current
-;; product/profile APPLOAD history. Exactly one distinct folder must remain;
-;; conflicting installations are refused instead of guessed. If no location can
-;; be established, set *H566-LOAD-ROOT* to the autolisp folder (for example
-;; "D:/cty566/kcs-tool/autolisp") and APPLOAD this entry again. The loader never
+;; existing hoang_566.lsp locations from the support search path and current
+;; product/profile APPLOAD history. If neither finds a location, it checks the
+;; documented C:/h566 installation. Conflicting discovered roots are refused
+;; instead of guessed. If no location can be established, set *H566-LOAD-ROOT*
+;; to the intended install folder (for example "D:/cty566/kcs-tool/autolisp")
+;; and APPLOAD this entry again. The loader never
 ;; changes SECURELOAD, TRUSTEDPATHS or any search path.
 ;;
 ;; All module paths are checked before the first load. A missing module loads
@@ -17,9 +18,9 @@
 ;; the session. There is no transactional rollback and no command is cleared.
 ;; A load result of nil is not an error.
 ;;
-;; APPLOAD by absolute path outside the support paths is supported only after
-;; AutoCAD has recorded this file in the current profile's APPLOAD history. If
-;; that history is unavailable at load time, use *H566-LOAD-ROOT*. The trust
+;; APPLOAD by absolute path outside support paths is resolved from current
+;; product/profile history when available. With no discovered root, C:/h566 is
+;; the canonical fallback; for any other install, use *H566-LOAD-ROOT*. The trust
 ;; prompt for files outside TRUSTEDPATHS is a manual host policy decision.
 ;; ---------------------------------------------------------------------------
 
@@ -127,6 +128,8 @@
     (progn
       (setq dirs (h566-loader-push (findfile "hoang_566.lsp") nil))
       (setq dirs (h566-loader-history dirs))
+      (if (null dirs)
+        (setq dirs (h566-loader-push "C:/h566/hoang_566.lsp" dirs)))
       (cond
         ( (null dirs)
           (princ "\nH566: không xác định được thư mục chứa hoang_566.lsp.")

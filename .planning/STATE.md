@@ -6,11 +6,11 @@ current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
-stopped_at: Completed quick 261029-2vp — offline verified; native AutoCAD acceptance pending
-last_updated: "2026-10-29T02:59:03.418Z"
+stopped_at: Completed quick 261029-oi3 — offline verified; native first-pass AutoCAD acceptance pending
+last_updated: "2026-10-29T12:54:16.231Z"
 last_activity: 2026-10-29
-last_activity_desc: Chỉ giữ H566 công khai, chuyển 9 lệnh thành hàm nội bộ và chia 44 module; bảo toàn 483 hàm/14 form. Layout/reference + GUI routing PASS; 1139 host khớp byte với baseline; hồi quy 2 PASS/3 FAIL có sẵn; native AutoCAD chờ duyệt thủ công; commit cục bộ, chưa push.
-state_head: 95e12a9ce5bef0c4ae88ce43739089a8b549c542
+last_activity_desc: DAP zoom cục bộ theo Taluy/đáy/nét khép ngay lượt đầu, giữ đệm 0.5m/5%; bỏ khung tim 2R và retry. Một BOUNDARY, fit/zoom/anchor lỗi không gửi lệnh; CPDG/K98 và lọc R không đổi. KL/low-line/layout/GUI offline PASS; native first-pass chờ người dùng; chưa deploy/commit.
+state_head: f4c58b84118523f512f3252918ccaf54266589e8
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,8 +35,8 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-29 - Completed quick task 261029-c4f: Bo lớp đắp bỏ audit/log thừa, giữ thời gian và cảnh báo; thêm đo DAP/BOUNDARY, dùng chung một lượt đọc nét mới để đếm/gán layer. KL/low-line/layout/GUI offline PASS; 3 lỗi cũ giữ nguyên; native chờ người dùng, chưa deploy/commit.
-Last Activity Description: Chỉ giữ H566 công khai, chuyển 9 lệnh thành hàm nội bộ và chia 44 module; bảo toàn 483 hàm/14 form. Layout/reference + GUI routing PASS; 1139 host khớp byte với baseline; hồi quy 2 PASS/3 FAIL có sẵn; native AutoCAD chờ duyệt thủ công; commit cục bộ, chưa push.
+Last activity: 2026-10-29 - Completed quick task 261029-oi3: DAP zoom cục bộ theo Taluy/đáy/nét khép ngay lượt đầu, giữ đệm 0.5m/5%; bỏ khung tim 2R và retry. Một BOUNDARY, fit/zoom/anchor lỗi không gửi lệnh; CPDG/K98 và lọc R không đổi. KL/low-line/layout/GUI offline PASS; native first-pass chờ người dùng; chưa deploy/commit.
+Last Activity Description: DAP zoom cục bộ theo Taluy/đáy/nét khép ngay lượt đầu, giữ đệm 0.5m/5%; bỏ khung tim 2R và retry. Một BOUNDARY, fit/zoom/anchor lỗi không gửi lệnh; CPDG/K98 và lọc R không đổi. KL/low-line/layout/GUI offline PASS; native first-pass chờ người dùng; chưa deploy/commit.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -594,6 +594,9 @@ None yet.
 | 261029-2vp | Chỉ giữ H566 công khai; chuyển 9 lệnh thành hàm nội bộ, bỏ commands/ và chia 44 module theo inputs/screens/actions/functions/utils. Proof + GUI routing PASS; 1139 mẫu khớp byte với baseline; hồi quy 2 PASS/3 FAIL cũ; native chờ duyệt thủ công. | 2026-10-29 | 8f25c5a | [261029-2vp-gui-h566-only-and-finer-autolisp-modules](./quick/261029-2vp-gui-h566-only-and-finer-autolisp-modules/) |
 | 113 | Cập nhật README: copy nội dung autolisp vào C:/h566, giữ các thư mục con; hướng dẫn APPLOAD entry và root override. | 2026-10-29 | 95e12a9 | — |
 | 261029-c4f | Bo lớp đắp: tắt audit tự động và log thừa, giữ thời gian/cảnh báo; đo DAP/BOUNDARY và dùng chung một lượt đọc nét mới để đếm/gán layer. KL/low-line/layout/GUI offline PASS; 3 lỗi cũ giữ nguyên; chưa native, deploy hoặc commit. | 2026-10-29 | uncommitted | [261029-c4f-quiet-autolisp-fill-layer-logs-and-remov](./quick/261029-c4f-quiet-autolisp-fill-layer-logs-and-remov/) |
+| 261029-oi3 | DAP zoom cục bộ theo Taluy/đáy/nét khép ngay lượt đầu, giữ đệm 0.5m/5%; bỏ khung tim 2R và retry. Một BOUNDARY, fit/zoom/anchor lỗi không gửi lệnh; CPDG/K98 và lọc R không đổi. KL/low-line/layout/GUI offline PASS; native first-pass chờ người dùng; chưa deploy/commit. | 2026-10-29 | uncommitted | [261029-oi3-dap-first-pass-taluy-local-view-with-com](./quick/261029-oi3-dap-first-pass-taluy-local-view-with-com/) |
+| 116 | GSD fast: bỏ tự vẽ chấm vàng điểm bo DAP và layer H566_DIEMBO; xóa helper cp-bo-dot không còn dùng. Seed tính toán, zoom Taluy, validator và bảo vệ Undo giữ nguyên; hồi quy không tạo chấm khi thành công/thất bại/đã bo. KL/low-line/layout offline PASS; không host/deploy, không xóa chấm cũ trong DWG, chưa stage/commit. | 2026-10-29 | uncommitted | — |
+| 117 | GSD debug APPLOAD: thêm fallback bản cài chuẩn C:/h566 khi support/history không tìm thấy root; giữ root override, ưu tiên thư mục đã phát hiện, từ chối xung đột và preflight đủ module. Loader-only + layout offline RED/GREEN PASS; native APPLOAD chờ người dùng; không deploy/stage/commit. | 2026-10-29 | uncommitted | [h566-appload-root](./debug/h566-appload-root.md) |
 
 ## Deferred Items
 
@@ -608,6 +611,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-10-28T21:18:08.286Z
-Stopped at: Completed quick 261029-2vp — offline verified; native AutoCAD acceptance pending
+Last session: 2026-10-29T11:28:45.202Z
+Stopped at: Completed quick 261029-oi3 — offline verified; native first-pass AutoCAD acceptance pending
 Resume file: None

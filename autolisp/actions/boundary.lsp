@@ -32,11 +32,11 @@
                   outlay outlays lays bottomlays txtlay cens rrows notim cwin
                   p1 p2 box i lay
                   gather inrecs recs cells old-out jobs job it obuck
-                  nmiss nleft nmade ndot njob njobs
+                  nmiss nleft nmade njob njobs
                   seed cov cell cbox pick pkt grp far bset nnew zoomed oldgap caught
-                  vget vtry vneed daplast dapfail
+                  vget vtry vneed daplast dapfail dapbox dapnoview
                   chg newlays bad ustate rolled clay keep ltab f70
-                  dapt dapph)
+                  dapt dapph dapview)
 
   (setq *cp-quiet* (equal kind "DAP") olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") clay (getvar "CLAYER"))
@@ -261,10 +261,10 @@
                              (T "\nKhông thấy object U trong cửa sổ. CPDG dừng.")))) )
                 ( T
                   (progn
-                    (setq nmiss 0 nleft 0 nmade 0 ndot 0)
+                    (setq nmiss 0 nleft 0 nmade 0)
                     ;; ponytail: a missing layer is not a change until creation succeeds.
                     (setq chg nil newlays nil
-                          keep (if (equal kind "DAP") (cons "H566_DIEMBO" outlays) outlays))
+                          keep outlays)
                     (foreach lay keep
                       (if (null (tblsearch "LAYER" lay)) (setq newlays (cons lay newlays))))
                     (setq uopen (and (cp-undo-ready (getvar "UNDOCTL"))
@@ -274,8 +274,7 @@
                                      (= 8 (logand (getvar "UNDOCTL") 8))))
                     (setq bad (or (not uopen)
                                   (vl-some '(lambda (lay)
-                                              (not (cp-lay lay (if (equal lay "H566_DIEMBO")
-                                                                2 (cp-mat-aci lay)))))
+                                              (not (cp-lay lay (cp-mat-aci lay))))
                                            keep)))
                     (setq chg (vl-some '(lambda (name) (tblsearch "LAYER" name)) newlays))
                     (setvar "OSMODE" 0)
@@ -301,13 +300,6 @@
                               (setq njob (1+ njob))
                               (cp-stage (strcat "điểm " (itoa njob) "/" (itoa njobs)))
                               (setq outlay (car job) seed (cadr job) it (caddr job))
-                              ;; Mark every determined DAP seed, including existing outlines.
-                              ;; The boundary captures entlast later, so dots never count as outlines.
-                              (if (equal kind "DAP")
-                                (if (cp-bo-dot seed (* 0.003 *CPDG-RAD*))
-                                  (setq ndot (1+ ndot) chg T)
-                                  (princ "\nKhông vẽ được chấm vàng điểm bo; kiểm tra layer H566_DIEMBO.")))
-                              (if dapt (setq dapph (h566-perf "DAP/tao-diem" dapph)))
                                   (setq cov (if seed (bc-cover seed cells) nil))
                                   (if (and (null cov) it)
                                     (progn
@@ -365,19 +357,20 @@
                                               (setq vneed (if vget T nil))
                                               (setq zoomed
                                                 (if (equal kind "DAP")
-                                                  ;; DAP frames the registered station at the full input radius.
-                                                  (cp-cmd (list "_.ZOOM" "_C"
-                                                                (trans (cp-xy (nth 3 job)) 0 1)
-                                                                (* 2.0 *CPDG-RAD*)))
+                                                  (if (setq dapbox (cp-dap-view-box job grp))
+                                                    (cp-zoom-box dapbox))
                                                   (cp-zoom-pt pick far cbox grp)))
+                                              (setq dapnoview (and (equal kind "DAP") (not zoomed)))
+                                              (if dapnoview
+                                                (princ "\nDAP không khớp/đổi được khung nhìn cục bộ; không gửi BOUNDARY."))
                                               (if (and (null vget) zoomed) (setq vneed T))
                                               (setq oldgap (vl-catch-all-apply 'getvar (list "HPGAPTOL")))
                                               (if dapt (setq dapph (h566-perf "DAP/zoom" dapph)))
                                               (cp-stage "bo")
-                                              ;; DAP ownership starts after the dot, before this request.
-                                              (setq daplast (if (equal kind "DAP") (entlast)) dapfail nil)
+                                              ;; DAP ownership starts at a live tail marker before this request.
+                                              (setq daplast (if (and (equal kind "DAP") (not dapnoview)) (entlast)) dapfail nil)
                                               (cond
-                                                ((and (equal kind "DAP") (not (h566-live-p daplast)))
+                                                ((and (equal kind "DAP") (or dapnoview (not (h566-live-p daplast))))
                                                   (setq nnew nil))
                                                 ((numberp oldgap)
                                                   (setq caught (vl-catch-all-apply 'setvar (list "HPGAPTOL" 0.0)))
@@ -386,6 +379,23 @@
                                                     (setq nnew (cp-bo-one pick bset outlay))))
                                                 (T (setq nnew (cp-bo-one pick bset outlay))))
                                               (if (/= (getvar "CMDACTIVE") 0) (cp-esc))
+                                              ;; Request-time view/scale snapshot, taken before
+                                              ;; HPGAPTOL and the view are restored. It only feeds
+                                              ;; the failure-only A/B capture; no decision reads it.
+                                              (if (equal kind "DAP")
+                                                (progn
+                                                  (setq dapview (vl-catch-all-apply
+                                                    '(lambda ()
+                                                       (list (getvar "VIEWCTR") (getvar "VIEWSIZE")
+                                                             (getvar "SCREENSIZE") (getvar "VIEWMODE")
+                                                             (getvar "TILEMODE") (getvar "CVPORT")
+                                                             (getvar "VIEWDIR") (getvar "VIEWTWIST")
+                                                             (getvar "UCSORG") (getvar "UCSXDIR")
+                                                             (getvar "UCSYDIR") (getvar "HPGAPTOL")
+                                                             *CPDG-RAD* (cp-xy (nth 3 job)))) nil))
+                                                  (if (vl-catch-all-error-p dapview)
+                                                    (progn (setq dapview nil)
+                                                      (princ "\nDAP không đọc được khung nhìn chẩn đoán; không đổi kiểm tra đường bo.")))))
                                               (if (numberp oldgap)
                                                 (vl-catch-all-apply 'setvar (list "HPGAPTOL" oldgap)))
                                               (setq oldgap nil)
@@ -396,7 +406,17 @@
                                                 (progn
                                                   (if (equal kind "DAP")
                                                     (progn
-                                                      (setq nnew (cp-dap-accept daplast job nnew))
+                                                      ;; No request means no owned tail to inspect or erase.
+                                                      (if (and (not dapnoview) (h566-live-p daplast))
+                                                        (setq nnew (cp-dap-accept daplast job nnew)))
+                                                      ;; One capture only for a rejected OWNED NEW
+                                                      ;; coverage result. It never decides, changes
+                                                      ;; counts/cleanup, or keeps the rejected entity.
+                                                      (if (and (equal kind "DAP") dapview
+                                                               *CP-DAP-GEOM*
+                                                               (numberp nnew) (<= nnew 0))
+                                                        (vl-catch-all-apply 'cp-dap-set-print
+                                                          (list job bset dapview)))
                                                       (if (or (not (numberp nnew)) (< nnew 0))
                                                         (setq dapfail T chg T))))
                                                 (if (and (numberp nnew) (> nnew 0))
@@ -456,16 +476,13 @@
                         )
                         (if dapt (setq dapph (h566-perf "DAP/tra-khung-nhin" dapph)))
                         (if (and (numberp nmade) (> nmade 0)) (setq chg T))
-                        ;; Keep diagnostic dots when DAP fails, so its seed can be inspected.
-                        (setq ustate (cp-undo-close uopen chg (and (= nmade 0) (= ndot 0))))
+                        ;; Keep DAP owned cleanup inspectable; removing dots must not auto-undo it.
+                        (setq ustate (cp-undo-close uopen chg (and (= nmade 0) (not (equal kind "DAP")))))
                         (setq uopen (car ustate) rolled (cadr ustate))
                         (if dapt (setq dapph (h566-perf "DAP/dong-nhom-Undo" dapph)))
                         (if (= nmade 0)
                           (progn
                             (cond
-                              ( (> ndot 0)
-                                (princ (strcat "\nDAP chưa tạo được đường bo. Đã giữ " (itoa ndot)
-                                               " chấm vàng trên H566_DIEMBO để kiểm tra điểm bo.")) )
                               ( rolled
                                 (princ (strcat "\nCPDG không tạo được đường bo nào. Đã gửi lệnh hoàn tác nhóm của lần chạy này;"
                                                " chưa xác nhận khôi phục (bỏ qua " (itoa nmiss) ").")) )

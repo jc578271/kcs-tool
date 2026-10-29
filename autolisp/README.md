@@ -139,21 +139,24 @@ Không có thay đổi thân nghiệp vụ khác; riêng `gui-op` chỉ đổi b
 
 Loader thu thập các vị trí `hoang_566.lsp` hiện có từ đường tìm kiếm hỗ trợ và
 lịch sử APPLOAD của profile/sản phẩm hiện tại, chuẩn hóa và khử trùng lặp theo
-kiểu Windows. Nếu còn đúng một thư mục thì dùng thư mục đó. Nhiều bản cài khác
-nhau sẽ bị **từ chối**, không tự chọn bản cũ.
+kiểu Windows. Một thư mục được phát hiện thì dùng thư mục đó; nhiều thư mục khác
+nhau được phát hiện cùng lúc sẽ bị **từ chối**, không tự chọn bản cũ.
 
-Nếu không xác định được thư mục (ví dụ lịch sử APPLOAD chưa có entry, hoặc
-APPLOAD bằng đường dẫn tuyệt đối ngoài Support paths), đặt biến toàn cục
-trên dòng lệnh AutoCAD theo đúng thư mục đã copy:
+Nếu cả hai nguồn không tìm thấy thư mục, loader thử cài đặt chuẩn `C:/h566/`.
+Khi dùng thư mục khác mà support/history không nhận diện được đường dẫn, hãy đặt
+`*H566-LOAD-ROOT*` trước khi APPLOAD; nếu không, loader có thể dùng `C:/h566/`.
+Nếu cài đặt chuẩn cũng không tồn tại, đặt biến toàn cục trên dòng lệnh AutoCAD
+theo đúng thư mục đã copy:
 
 ```lisp
 (setq *H566-LOAD-ROOT* "C:/h566")
 ```
 
-rồi APPLOAD lại `C:/h566/hoang_566.lsp`. Nếu dùng thư mục khác, thay cả đường
-dẫn APPLOAD và giá trị biến tương ứng. Đây là biến người dùng tự đặt trong
-phiên; loader không ghi lại vào registry hay cấu hình host. Việc AutoCAD ghi
-lịch sử APPLOAD ngay khi nạp là giả định native, chưa được chứng minh offline.
+rồi APPLOAD lại `C:/h566/hoang_566.lsp` nếu dùng cài đặt chuẩn. Nếu dùng thư mục
+khác, thay cả đường dẫn APPLOAD và giá trị biến tương ứng. Đây là biến người
+dùng tự đặt trong phiên; loader không ghi lại vào registry hay cấu hình host.
+Việc AutoCAD ghi lịch sử APPLOAD ngay khi nạp là giả định native, chưa được
+chứng minh offline.
 
 ## Bảo mật khi nạp
 

@@ -299,22 +299,6 @@
   free
 )
 
-;; A filled diagnostic dot, not a curve or an H566REG registration marker.
-(defun cp-bo-dot (pt half / x y)
-  (if (and (cp-xy pt) (numberp half) (> half 0.0)
-           (cp-lay "H566_DIEMBO" 2)
-           (not (cp-lay-bad "H566_DIEMBO")) (cp-lay-visible-p "H566_DIEMBO"))
-    (progn
-      (setq x (car pt) y (cadr pt))
-      (entmake (list (cons 0 "SOLID") (cons 8 "H566_DIEMBO") (cons 62 2)
-                    (cons 10 (list (- x half) (- y half) 0.0))
-                    (cons 11 (list (+ x half) (- y half) 0.0))
-                    (cons 12 (list (- x half) (+ y half) 0.0))
-                    (cons 13 (list (+ x half) (+ y half) 0.0))))
-    )
-  )
-)
-
 (defun cp-bo-set (walls / bset it)
   (setq bset (ssadd))
   (foreach it walls

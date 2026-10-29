@@ -497,7 +497,34 @@ def loader_checks(entry_text):
     entry = root + "\\hoang_566.lsp"
     module_files = [root + "\\" + module.replace("/", "\\") for module in modules]
     files = [entry, *module_files]
-    assert "C:/h566" not in entry_text, "no fixed install-folder priority"
+    canonical = "C:/h566"
+    canonical_entry = canonical + "/hoang_566.lsp"
+    canonical_modules = [canonical + "/" + module for module in modules]
+    canonical_files = [canonical_entry, *canonical_modules]
+
+    # The documented absolute APPLOAD install works when support/history reveal no path.
+    env, state, printed, calls, result = _run_loader(helpers, modules, canonical_files)
+    assert truth(result), f"canonical APPLOAD failed: {printed}"
+    assert [windows_key(path) for path in calls] == [
+        windows_key(path) for path in canonical_modules]
+    assert any(f"đã nạp {len(modules)} module" in text for text in printed), printed
+
+    # A partial canonical tree reaches preflight but loads no module.
+    env, state, printed, calls, result = _run_loader(
+        helpers, modules, canonical_files[:-1])
+    assert not truth(result)
+    assert calls == [], calls
+    assert any("kiểm tra module" in text for text in printed), printed
+
+    # No canonical entry and no discovered roots still refuses without module loads.
+    env, state, printed, calls, result = _run_loader(helpers, modules, [])
+    assert not truth(result)
+    assert calls == [], calls
+    assert any("không xác định được thư mục" in text for text in printed), printed
+
+    # A unique discovered root remains authoritative; canonical is only the fallback.
+    env, state, printed, calls = loader_env(files + canonical_files, history=[entry])
+    assert invoke("h566-loader-root", [], env, helpers) == root
 
     # A unique APPLOAD-history location resolves, including Unicode/space/backslash.
     env, state, printed, calls = loader_env(files, history=[entry])
@@ -1861,11 +1888,18 @@ if __name__ == "__main__":
         "--layout-only", action="store_true",
         help="check the ordered module layout and loader control flow offline")
     parser.add_argument(
+        "--loader-only", action="store_true",
+        help="check loader control flow offline")
+    parser.add_argument(
         "--compare-ref", metavar="REF",
         help="one-time preservation proof against a Git reference (layout-only)")
     cli_args = parser.parse_args()
     try:
-        if cli_args.layout_only:
+        if cli_args.loader_only:
+            assert not cli_args.layout_only, "--loader-only cannot be combined with --layout-only"
+            assert cli_args.compare_ref is None, "--compare-ref requires --layout-only"
+            loader_checks(read_lisp_file(SRC))
+        elif cli_args.layout_only:
             layout_checks(cli_args.compare_ref)
         else:
             assert cli_args.compare_ref is None, "--compare-ref requires --layout-only"

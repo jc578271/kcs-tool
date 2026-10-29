@@ -149,8 +149,7 @@
       (if (or (null verts) (/= (length pts) (+ (length verts) (logand flags 1))))
         (setq ok nil))
       (foreach p verts (if (/= (cadr p) 0.0) (setq ok nil)))
-      (if (and (= 1 (logand flags 1))
-               (not (equal (car pts) (car (reverse pts)) 1e-8))) (setq ok nil)))
+      (if (and (= 1 (logand flags 1)) (not (equal (car pts) (car (reverse pts)) 1e-8))) (setq ok nil)))
     (T (setq ok nil)))
   (foreach p pts (if (not (equal (caddr p) z 1e-6)) (setq ok nil)))
   (if ok (mapcar 'cp-xy pts)))
@@ -182,46 +181,58 @@
         (setq cuts (cons iv cuts))))
     (setq cuts (tb-merge cuts))
     (if (not (and (= (length cuts) 1) (<= (car (car cuts)) 1e-6)
-                  (>= (cdr (car cuts)) (- len 1e-6)))) (setq ok nil)))
+                  (>= (cdr (car cuts)) (- len 1e-6))))
+      (progn (if ok (cp-dap-gap sa len cuts)) (setq ok nil))))
   ok)
 
 ;; One fail-closed predicate for new results AND pre-run duplicate suppression.
-;; ponytail: straight simple loops only; unsupported/disconnected source paths
-;; need explicit geometry support, never a guessed tolerance or closing segment.
-(defun cp-dap-valid (en job / seed z ed flags top bot pts ring lo hi bad tail sa sb i j n)
-  (setq seed (cadr job) z (caddr seed) ed (entget en) flags (cdr (assoc 70 ed)))
-  (if (and (= (getvar "CMDACTIVE") 0) (cp-xy seed) (numberp z)
-           (member (cdr (assoc 0 ed)) '("LWPOLYLINE" "POLYLINE"))
-           (numberp flags) (= 1 (logand flags 1))
-           (cp-reg-same-space en (car (caddr job)))
-           (cp-reg-same-space en (car (nth 4 job)))
-           (setq pts (cp-dap-path en z)) (> (length pts) 3)
-           (setq top (cp-dap-path (car (caddr job)) z))
-           (setq bot (cp-dap-path (car (nth 4 job)) z)))
-    (progn
+;; Type/plane/ring/seed checks precede strict source-component coverage.
+;; Only the FIRST failure is recorded; a pass leaves *CP-DAP-WHY* nil.
+;; ponytail: straight simple loops only; unsupported source paths never get a cap.
+(defun cp-dap-valid (en job / seed z ed flags top bot pts ring lo hi face bad tail sa sb i j n span)
+  (setq *CP-DAP-WHY* nil *CP-DAP-GAP* nil *CP-DAP-OBJ* nil *CP-DAP-GEOM* nil seed (cadr job) z (caddr seed)
+        ed (entget en) flags (cdr (assoc 70 ed))
+        *CP-DAP-OBJ* (strcat (if (cdr (assoc 5 ed)) (cdr (assoc 5 ed)) "?") " [" (if (cdr (assoc 0 ed)) (cdr (assoc 0 ed)) "?") "]"))
+  (cond
+    ( (/= (getvar "CMDACTIVE") 0) (cp-dap-fail "lenh-bo-con-chay") )
+    ( (not (and (cp-xy seed) (numberp z))) (cp-dap-fail "diem-bo-khong-hop-le") )
+    ( (not (member (cdr (assoc 0 ed)) '("LWPOLYLINE" "POLYLINE"))) (cp-dap-fail "ket-qua-khong-phai-polyline") )
+    ( (not (and (numberp flags) (= 1 (logand flags 1)))) (cp-dap-fail (strcat "ket-qua-khong-khep-kin flags=" (if (numberp flags) (itoa flags) "?"))) )
+    ( (not (cp-reg-same-space en (car (caddr job)))) (cp-dap-fail "taluy-khac-khong-gian") )
+    ( (not (cp-reg-same-space en (car (nth 4 job)))) (cp-dap-fail "day-khac-khong-gian") )
+    ( (not (setq pts (cp-dap-path en z))) (cp-dap-fail (strcat "ket-qua-khong-phai-duong-thang z=" (rtos z 2 6) " cao=" (if (numberp (cdr (assoc 38 ed))) (rtos (cdr (assoc 38 ed)) 2 6) "?"))) )
+    ( (<= (length pts) 3) (cp-dap-fail (strcat "ket-qua-it-dinh=" (itoa (length pts)))) )
+    ( (not (setq top (cp-dap-path (car (caddr job)) z))) (cp-dap-fail (strcat "nguon-taluy-khong-phai-duong-thang z=" (rtos z 2 6))) )
+    ( (not (setq bot (cp-dap-path (car (nth 4 job)) z))) (cp-dap-fail (strcat "nguon-day-khong-phai-duong-thang z=" (rtos z 2 6))) )
+    ( T
       (setq ring (tb-pts-segs pts)
             lo (max (apply 'min (mapcar 'car top)) (apply 'min (mapcar 'car bot)))
             hi (min (apply 'max (mapcar 'car top)) (apply 'max (mapcar 'car bot)))
-            tail ring i 0 n (length ring))
+            bad nil tail ring i 0 n (length ring))
       ;; Same simple-contour checks as the pre-run CPDG floor reader.
       (foreach sa ring
-        (if (<= (distance (car sa) (cadr sa)) 1e-8) (setq bad T))
+        (if (and (not bad) (<= (distance (car sa) (cadr sa)) 1e-8)) (setq bad T *CP-DAP-WHY* "ket-qua-co-canh-0"))
         (setq tail (cdr tail) j (1+ i))
         (foreach sb tail
           (cond
-            ((= j (1+ i))
-              (if (or (cp-hit (cadr sb) (list sa) 1e-8)
-                      (cp-hit (car sa) (list sb) 1e-8)) (setq bad T)))
-            ((and (= i 0) (= j (1- n)))
-              (if (or (cp-hit (car sb) (list sa) 1e-8)
-                      (cp-hit (cadr sa) (list sb) 1e-8)) (setq bad T)))
-            ((cp-reg-seg-cross (car sa) (cadr sa) (car sb) (cadr sb)) (setq bad T)))
+            ( bad nil )
+            ( (= j (1+ i)) (if (or (cp-hit (cadr sb) (list sa) 1e-8) (cp-hit (car sa) (list sb) 1e-8)) (setq bad T *CP-DAP-WHY* "ket-qua-tu-cham")) )
+            ( (and (= i 0) (= j (1- n))) (if (or (cp-hit (car sb) (list sa) 1e-8) (cp-hit (cadr sa) (list sb) 1e-8)) (setq bad T *CP-DAP-WHY* "ket-qua-tu-cham")) )
+            ( (cp-reg-seg-cross (car sa) (cadr sa) (car sb) (cadr sb)) (setq bad T *CP-DAP-WHY* "ket-qua-tu-cat") ))
           (setq j (1+ j)))
         (setq i (1+ i)))
-      (and (not bad) (< lo (car seed)) (< (car seed) hi)
-           (not (cp-hit seed ring 1e-6)) (cp-inside seed ring)
-           (cp-dap-covers (cp-dap-span top lo hi) ring)
-           (cp-dap-covers (cp-dap-span bot lo hi) ring)))))
+      (cond
+        ( bad nil )
+        ( (not (< lo hi)) (cp-dap-fail (strcat "nguon-khong-chong-khoang-X lo=" (rtos lo 2 3) " hi=" (rtos hi 2 3))) )
+        ( (not (and (< lo (car seed)) (< (car seed) hi))) (cp-dap-fail (strcat "seed-ngoai-khoang-X seed=" (rtos (car seed) 2 3) " lo=" (rtos lo 2 3) " hi=" (rtos hi 2 3))) )
+        ( (cp-hit seed ring 1e-6) (cp-dap-fail "seed-nam-tren-vien") )
+        ( (not (cp-inside seed ring)) (cp-dap-fail "seed-ngoai-ket-qua") )
+        ( (not (setq face (cp-dap-face top bot lo hi (car seed)))) (cp-dap-fail "nguon-cham-khong-ro") )
+        ( (not (setq span (cp-dap-span top (car face) (cadr face)))) (cp-dap-fail "taluy-khong-lien-tuc-trong-khoang-X") )
+        ( (not (cp-dap-covers span ring)) (setq *CP-DAP-GEOM* (list seed lo hi face pts top bot en (car (caddr job)) (car (nth 4 job)))) (cp-dap-fail (strcat "khong-bam-taluy " (if *CP-DAP-GAP* *CP-DAP-GAP* "?"))) )
+        ( (not (setq span (cp-dap-span bot (car face) (cadr face)))) (cp-dap-fail "day-khong-lien-tuc-trong-khoang-X") )
+        ( (not (cp-dap-covers span ring)) (setq *CP-DAP-GEOM* (list seed lo hi face pts top bot en (car (caddr job)) (car (nth 4 job)))) (cp-dap-fail (strcat "khong-bam-day " (if *CP-DAP-GAP* *CP-DAP-GAP* "?"))) )
+        ( T T ) ))))
 
 ;; Called only after this native request is idle, using its live pre-request
 ;; marker AFTER the yellow dot. Only this exact new MAIN-entity tail is owned.
@@ -232,11 +243,20 @@
       (setq news (vl-catch-all-apply 'h566-tail (list from)))
       (if (not (vl-catch-all-error-p news))
         (progn
+          (if (not (and (numberp n) (> n 0))) (setq *CP-DAP-OBJ* nil *CP-DAP-GEOM* nil *CP-DAP-WHY* "chua-co-so-net-moi"))
           (foreach en news
             (setq got (if (and (numberp n) (> n 0))
                         (vl-catch-all-apply 'cp-dap-valid (list en job))))
             (if (and got (not (vl-catch-all-error-p got)))
-              (setq keep (cons en keep)) (setq drop (cons en drop))))
+              (setq keep (cons en keep))
+              (progn
+                (setq drop (cons en drop)) (if *CP-DAP-GEOM* (vl-catch-all-apply 'cp-dap-geom-print nil))
+                ;; Failure only: name the first refused branch for THIS owned new
+                ;; result. Prior-result scans never reach here.
+                (princ (strcat "\nDAP loại nét mới " (if *CP-DAP-OBJ* *CP-DAP-OBJ* "?") ": "
+                               (cond ( (vl-catch-all-error-p got) "loi-khi-kiem-tra" )
+                                     ( *CP-DAP-WHY* *CP-DAP-WHY* )
+                                     ( T "khong-ro-ly-do" )))))))
           (foreach en drop
             ;; entdel toggles erased entities: never call it twice/on a dead one.
             (if (and (= (getvar "CMDACTIVE") 0) (h566-live-p en))

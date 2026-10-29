@@ -126,3 +126,8 @@ Deploy only `autolisp/functions/bocat-records.lsp` through the normal C:/h566 wo
 4. Whether the accepted outline and the source warning are still correct.
 
 `DAP/tong` and `DAP/gom-net` give the direct before/after comparison; the previous values are 14.813 s and 14.172 s. No speedup claim until this log arrives.
+
+## Speed confirmed by the user (scope-limited)
+
+- The user explicitly confirmed the previous DAP profile is faster: **14.813 s -> 0.734 s** total.
+- This confirms speed only; it does not establish geometry correctness, source closure, result acceptance, or broader native verification.

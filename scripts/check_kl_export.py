@@ -14,6 +14,7 @@ import copy
 import csv
 import fnmatch
 import importlib.util
+import json
 import math
 import re
 import sys
@@ -138,9 +139,9 @@ cp-k98-in-circles cp-k98-gap cp-k98-has cp-k98-pick cp-k98-ok
 cp-xy cp-flat cp-clip cp-item-box cp-union-flat cp-zoom-box cp-zoom-pt cp-zoom-back
 cp-role-items cp-curve-segs cp-seg-pairs cp-ray-at cp-pocket cp-dap-pt cp-grp-at
 cp-dap-audit cp-dap-audit-end cp-dap-audit-xyz cp-dap-audit-points cp-dap-audit-result
-cp-dap-path cp-dap-span cp-dap-covers cp-dap-valid cp-dap-accept tb-pts-segs tb-ovl tb-merge
+cp-dap-path cp-dap-span cp-dap-covers cp-dap-fail cp-dap-gap cp-dap-face cp-dap-valid cp-dap-accept cp-dap-geom-path cp-dap-geom-id cp-dap-geom-print cp-dap-set-file cp-dap-set-view cp-dap-set-lines cp-dap-set-print cp-dap-same-xy cp-dap-view-box tb-pts-segs tb-ovl tb-merge
 cp-in-grp cp-free-pt cp-u-near cp-out-recs cp-out-buckets cp-out-at cp-k98-taken cp-out-here cp-lay cp-lay-bad cp-bo-seeds cp-bo-set cp-mat-aci cp-inside cp-hit
-cp-cmd cp-esc cp-view-get cp-view-put cp-bo-one cp-bo-dot
+cp-cmd cp-esc cp-view-get cp-view-put cp-bo-one
 bc-tail-first bc-count bc-retag cp-stage cp-bo-try cp-undo-close cp-undo-ready h566-perf
 lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-run lt-gui-quad-run h566-op-cpdgx c:H566 h566-op-dongtk
 ltq-txt ltq-csv ltq-tknum ltq-upper-pair ltq-turn
@@ -323,6 +324,7 @@ def drawing_host(drawing, store=None):
         open_fail=False,
         write_raises=False,
         closed=0,
+        temp_paths=[],
     )
     out.layers = {ent["lay"] for ent in drawing.ents.values()} | {"0"}
     # One store can be shared by two hosts to model a real AutoCAD restart.
@@ -333,6 +335,11 @@ def drawing_host(drawing, store=None):
         if out.store_raises:
             raise out.store_raises.pop(0)
         return store.get(name)
+
+    def temp_name(prefix, directory, suffix):
+        path = f"{directory}/{prefix}{len(out.temp_paths) + 1}{suffix}"
+        out.temp_paths.append(path)
+        return path
 
     def set_env(name, value):
         if out.store_raises:
@@ -1024,6 +1031,7 @@ def drawing_host(drawing, store=None):
             "vl-string-trim": lambda chars, value: value.strip(chars),
             "getfiled": lambda *args: out.files.append(args) or out.file_path,
             "findfile": lambda path: path if path in out.existing else None,
+            "vl-filename-mktemp": temp_name,
             "open": lambda path, mode: None if out.open_fail else out,
             "write-line": lambda line, fp: fp.lines.append(line) if not out.write_raises else (_ for _ in ()).throw(RuntimeError("write failed")),
             "close": lambda fp: setattr(out, "closed", out.closed + 1),
@@ -1053,6 +1061,10 @@ def drawing_host(drawing, store=None):
                 "*cp-in-err*",
                 "*cp-quiet*",
                 "*cp-k98-why*",
+                "*cp-dap-why*",
+                "*cp-dap-gap*",
+                "*cp-dap-obj*",
+                "*cp-dap-geom*",
                 "*gui-page*",
                 "*gui-lay*",
                 "*gui-rows*",
@@ -1152,6 +1164,11 @@ def drawing_host(drawing, store=None):
         "cp-k98-midgap",
         "cp-k98-bot-jobs",
         "cp-dap-jobs",
+        "cp-dap-fail",
+        "cp-dap-gap",
+        "cp-dap-covers",
+        "cp-dap-valid",
+        "cp-dap-accept",
         "cp-out-buckets",
         "cp-k98-buckets",
         "kb-out-sides",
@@ -3459,7 +3476,7 @@ def bo_host(site):
     # Legacy job/handoff tests deliberately use bo_cmd's geometryless result.
     # They cannot certify contours. Dedicated DAP acceptance/integration cases
     # restore the REAL guard and supply declared native vertices, never this mock.
-    helpers.pop("cp-dap-accept")
+    helpers.pop("cp-dap-accept", None)
     env["cp-dap-accept"] = lambda _anchor, _job, n: n
     dap_native_geometry(site, env)
 
@@ -3487,6 +3504,8 @@ def bo_host(site):
         screen = out.vars.get("SCREENSIZE") or [1600, 900]
         if verb[:1] == ["_.ZOOM"] and len(args) >= 4:
             if verb[1] == "_W":
+                # Direct native zooms share the request stream and host timing hook.
+                env["cp-cmd"](list(args))
                 width = abs(args[2][0] - args[3][0])
                 height = abs(args[2][1] - args[3][1])
                 out.vars["VIEWSIZE"] = max(height, width * screen[1] / screen[0])
@@ -4144,7 +4163,7 @@ def case_dap_complete_cell():
     sampled rays, so cp-pocket keeps 4 of its 5 walls and native BOUNDARY would
     see an unclosed face. cp-dap-pt keeps all 5 because the cap meets the
     pocket's own box, while `far`, another wall of the same covering cell, stays
-    out. DAP zoom uses the entered radius, not these wall extents. Fixture geometry,
+    out. DAP fits the actual local sources, independent of radius. Fixture geometry,
     not a native run: the native log only confirms the old set was 1809 walls
     for the whole cell, not why native refused those points.
     """
@@ -4193,7 +4212,8 @@ def case_dap_complete_cell():
     assert [round(value, 6) for value in requests[0][7]] == [12.0, -0.305, 0.0], requests
     names = [str(name) for name in requests[0][4]]
     assert "cap" in names, ("complete local cell required", names, dout.notes)
-    # DAP zoom uses the registered station centre and the full entered radius.
+    # R admits sources; it must not scale the actual local first-pass view.
+    observed = []
     for radius in (60.0, 150.0):
         helpers, env, out, stream = bo_host(dap_site())
         env.update({"kind": "DAP", "*cpdg-rad*": radius})
@@ -4202,15 +4222,17 @@ def case_dap_complete_cell():
         assert len(request) == 1, (request, out.notes)
         zooms = [cmd for cmd in stream[:stream.index(request[0])]
                  if str(cmd[0]).upper() == "_.ZOOM"]
-        assert len(zooms) == 1, (radius, zooms)
-        assert zooms[0][:2] == ["_.ZOOM", "_C"], zooms
-        centre = env["jobs"][0][3]
-        assert zooms[0][2][:2] == centre[:2], (zooms, centre)
-        assert zooms[0][2][:2] != request[0][7][:2], (zooms, request)
-        assert abs(zooms[0][3] - 2.0 * radius) < 1e-9, zooms
+        assert len(zooms) == 1 and zooms[0][:2] == ["_.ZOOM", "_W"], (radius, zooms)
+        assert not any(cmd[:2] == ["_.ZOOM", "_C"] for cmd in stream), stream
+        low, high = zooms[0][2:4]
+        for source in (env["jobs"][0][2], env["jobs"][0][4]):
+            assert low[0] < source[1] <= source[3] < high[0], (zooms, source)
+            assert low[1] < source[2] <= source[4] < high[1], (zooms, source)
+        observed.append((zooms[0], request[0]))
+    assert observed[0] == observed[1], observed
     print("PASS: DAP retains the short closing cap and excludes the distant wall;"
-          " before BOUNDARY its view is centred on the registered station with"
-          " height 2R for both entered radii, not on the seed or wall extents")
+          " one local ZOOM _W precedes BOUNDARY and contains the actual sources;"
+          " radii 60/150 leave the fitted view, seed and native arguments identical")
 
 
 def case_dap_source_walls():
@@ -4358,7 +4380,7 @@ def case_dap_native_audit():
     notes = "\n".join(str(n) for n in out.notes)
     assert "[DAP-AUDIT v1]" not in notes and "CPDG:" not in notes, notes
     assert len([n for n in out.created if bo_layer(site, n) == "566_LOPDAP"]) == 1, out.created
-    assert len([n for n in out.created if bo_layer(site, n) == "H566_DIEMBO"]) == 1, out.created
+    assert not any(bo_layer(site, n) == "H566_DIEMBO" for n in out.created), out.created
     params = ev.read_form(body("cp-bo-run"))[2]
     assert "*cp-quiet*" in params[params.index("/") + 1:], "quiet must unwind with the worker"
     for kind in ("CPDG", "K98"):
@@ -4791,8 +4813,10 @@ def case_dap_acceptance_run():
             return erase(en)
         e["entdel"] = delete_idle
         if label.startswith("busy-"):
+            view_command = e["command"]
             def cancel_command(*args):
-                assert not args, args
+                if args:
+                    return view_command(*args)
                 if label == "busy-clears":
                     out.vars["CMDACTIVE"] = 0
             e["command"] = cancel_command
@@ -4805,8 +4829,17 @@ def case_dap_acceptance_run():
         assert bo_frozen(site,tuple(frozen)) == frozen, label
         assert out.vars["HPGAPTOL"] == 2.5 and out.vars["UNDOCTL"] == (9 if label == "busy-stays" else 1), (label,out.vars)
         assert len(bo_requests(stream)) == (0 if label == "correct-prior" else 1), (label,stream,out.notes)
-        assert sum(bo_layer(site,n) == "H566_DIEMBO" for n in out.created) == 1, (label,out.created)
+        assert not any(bo_layer(site,n) == "H566_DIEMBO" for n in out.created), (label,out.created)
         assert not audits, ("normal fill invoked a diagnostic producer", label)
+        # One capture only for a rejected OWNED NEW coverage result. Success,
+        # a suppressing prior, empty/canceled and busy runs write nothing.
+        captured = [ln for ln in out.lines if ln.startswith("[DAP-SET v1]")]
+        assert bool(captured) == (label in ("real-wrong", "real-prior-wrong", "erase-fails")), (
+            "coverage refusal capture", label, out.lines)
+        if captured:
+            req = bo_requests(stream)[-1]
+            assert len(out.lines) == 3 + len(req[4]), (label, len(out.lines), req[4])
+            assert any("h566-dap-bset-" in str(note) for note in out.notes), (label, out.notes)
         timings = [str(note) for note in out.notes if "DAP/BOUNDARY" in str(note)]
         assert timings == ([] if label == "correct-prior" else [r"\n[H566 time] DAP/BOUNDARY: 0.125s"]), (label, timings)
         notes = "\n".join(str(note) for note in out.notes)
@@ -4825,12 +4858,773 @@ def case_dap_acceptance_run():
         if label in ("correct", "multi"):
             assert bo_layer(site, "candidate") == "566_LOPDAP" and (62, 3) in site.ents["candidate"]["pairs"]
         assert "island" not in site.ents and not any(a[0] == "_.U" for a in stream), label
-        zoom = next(a for a in stream if a[:2] == ["_.ZOOM","_C"]) if label != "correct-prior" else None
-        if zoom:
-            assert all(abs(a-b) < 1e-8 for a,b in zip(zoom[2],job[3])) and zoom[3] == 400., zoom
+        zooms = [a for a in stream if a[:1] == ["_.ZOOM"]]
+        if label == "correct-prior":
+            assert not zooms, (label, zooms)
+        else:
+            request = bo_requests(stream)[0]
+            before = [a for a in stream[:stream.index(request)] if a[:1] == ["_.ZOOM"]]
+            assert len(before) == 1 and before[0][:2] == ["_.ZOOM", "_W"], (label, before)
+            assert sum(a[:2] == ["_.ZOOM", "_W"] for a in zooms) == 1, (label, zooms)
+            assert not any(a[:2] == ["_.ZOOM", "_C"] for a in zooms), (label, zooms)
     print("PASS: real cp-bo-run rejects/counts only source-following results, wrong prior reruns,"
           " correct prior skips, mixed outputs clean up, canceled/erase-failed results never become made;"
-          " seed dots/2R station view/native tokens/HPGAPTOL/owned undo remain guarded")
+          " numerical seeds/local first-pass view/native tokens/HPGAPTOL/owned undo remain guarded")
+
+
+def case_dap_rejection_reason():
+    """Failure-only evidence: one branch name per dropped OWNED new result.
+
+    Native BOUNDARY did produce one candidate for the Cọc 53 seed; only the
+    shared predicate refused it. This case pins the observability, not a new
+    acceptance rule: the correct contour and every prior-result scan stay
+    silent, and each path is still read once per validation.
+    """
+    def probe(label, build, why):
+        site, job, outline = dap_contour_fixture()
+        build(site, job, outline)
+        h, e, out = drawing_host(site)
+        dap_native_geometry(site, e)
+        out.vars["CMDACTIVE"] = 0
+        reads = []
+        start = e["vlax-curve-getstartparam"]
+        e["vlax-curve-getstartparam"] = lambda en: (reads.append(str(en)), start(en))[1]
+        got = bool(ev.invoke("cp-dap-valid", [Ename("candidate"), job], e, h))
+        reason = e.get("*cp-dap-why*")
+        assert got == (why is None), (label, got, reason)
+        assert (reason is None) == got, ("a pass must leave no reason", label, reason)
+        if why:
+            assert reason.startswith(why), (label, reason)
+        assert len(reads) <= 3, ("one path read per validation", label, reads)
+        assert not got or len(reads) == 3, ("a pass reads all three paths once", label, reads)
+
+    def cand(pts=None, pairs=None, edit=None):
+        def build(site, job, outline):
+            k98_out(site, "candidate", "566_LOPDAP", outline if pts is None else pts)
+            rows = site.ents["candidate"]["pairs"]
+            rows.extend(pairs or [])
+            if edit:
+                site.ents["candidate"]["pairs"] = edit(rows)
+        return build
+
+    def opened(rows):
+        return [(c, 0 if c == 70 else v) for c, v in rows]
+
+    def region(rows):
+        return [(c, "REGION" if c == 0 else v) for c, v in rows]
+
+    def wrong_bottom(site, job, outline):
+        k98_out(site, "candidate", "566_LOPDAP", outline[:4] + [(10.0, -1.0), (0.0, -1.0)])
+
+    def seed_out_x(site, job, outline):
+        job[1] = [50.0, 2.85, 0.0]
+        k98_out(site, "candidate", "566_LOPDAP", outline)
+
+    def no_overlap(site, job, outline):
+        ent = site.ents["daydap"]
+        ent["pairs"] = [(c, [v[0] + 100.0, v[1]] if c == 10 else v) for c, v in ent["pairs"]]
+        k98_out(site, "candidate", "566_LOPDAP", outline)
+
+    def source_bulge(site, job, outline):
+        site.ents["taluy"]["pairs"].append((42, .01))
+        k98_out(site, "candidate", "566_LOPDAP", outline)
+
+    def source_z(site, job, outline):
+        site.ents["daydap"]["pairs"] = [(c, 1.0 if c == 38 else v)
+                                        for c, v in site.ents["daydap"]["pairs"]]
+        k98_out(site, "candidate", "566_LOPDAP", outline)
+
+    probe("exact", cand(), None)
+    probe("region", cand(edit=region), "ket-qua-khong-phai-polyline")
+    probe("open", cand(edit=opened), "ket-qua-khong-khep-kin flags=0")
+    probe("bulge", cand(pairs=[(42, .01)]), "ket-qua-khong-phai-duong-thang")
+    probe("dup-vertex", cand(pts=[(0., 5.), (0., 5.), (10., 2.64), (10., 1.), (0., 1.)]),
+          "ket-qua-co-canh-0")
+    probe("bowtie", cand(pts=[(0., 5.), (10., 2.64), (0., 2.64), (10., 5.)]), "ket-qua-tu-cat")
+    probe("self-touch", cand(pts=[(0., 5.), (-1., 6.), (0., 5.), (4., 4.76), (6., 4.64),
+                                  (10., 2.64)]), "ket-qua-tu-cham")
+    probe("seed-on-edge", cand(pts=[(0., 2.85), (10., 2.85), (10., 1.), (0., 1.)]),
+          "seed-nam-tren-vien")
+    probe("seed-outside", cand(pts=[(0., 10.), (10., 10.), (10., 9.), (0., 9.)]),
+          "seed-ngoai-ket-qua")
+    probe("seed-x", seed_out_x, "seed-ngoai-khoang-X")
+    probe("no-overlap", no_overlap, "nguon-khong-chong-khoang-X")
+    probe("source-bulge", source_bulge, "nguon-taluy-khong-phai-duong-thang")
+    probe("source-z", source_z, "nguon-day-khong-phai-duong-thang")
+    probe("small", cand(pts=[(4., 4.76), (6., 4.64), (6., 1.), (4., 1.)]), "khong-bam-taluy")
+    probe("wrong-bottom", wrong_bottom, "khong-bam-day")
+    assert probe  # reason per branch, no success noise at the predicate
+
+    def emit(pts, extra=None, n=1, unreadable=False, off=None,
+             broken_formatter=False, no_formatter=False):
+        site, job, _ = dap_contour_fixture()
+        if off:
+            ox, oy = off
+            for ent in site.ents.values():
+                ent["pairs"] = [(c, [v[0] + ox, v[1] + oy] if c == 10 else v)
+                                for c, v in ent["pairs"]]
+                ent["box"] = (ent["box"][0] + ox, ent["box"][1] + oy,
+                              ent["box"][2] + ox, ent["box"][3] + oy)
+            job[1] = [job[1][0] + ox, job[1][1] + oy, 0.]
+            for idx in (2, 4):
+                job[idx][1:5] = [job[idx][1] + ox, job[idx][2] + oy,
+                                 job[idx][3] + ox, job[idx][4] + oy]
+            pts = [(x + ox, y + oy) for x, y in pts]
+        site.add("dot", "SOLID", "H566_DIEMBO",
+                 (job[1][0], job[1][1], job[1][0], job[1][1]))
+        h, e, out = drawing_host(site)
+        dap_native_geometry(site, e)
+        out.vars.update({"CMDACTIVE": 0, "OSMODE": 0})
+        k98_out(site, "candidate", "0", pts)
+        if extra:
+            k98_out(site, *extra)
+        if broken_formatter:
+            h["cp-dap-geom-print"] = ev.read_form(
+                '(defun cp-dap-geom-print () (rtos 1 2 "x"))')
+        if no_formatter:
+            h.pop("cp-dap-geom-print")
+        if unreadable:
+            e["*cp-dap-obj*"] = "old-handle [LWPOLYLINE]"
+            e["entget"] = lambda *_a: (_ for _ in ()).throw(ValueError("unreadable"))
+        reads = []
+        start = e["vlax-curve-getstartparam"]
+        e["vlax-curve-getstartparam"] = lambda en: (reads.append(str(en)), start(en))[1]
+        made = ev.invoke("cp-dap-accept", [Ename("dot"), job, n], e, h)
+        lines = [str(note) for note in out.notes if "DAP loại nét mới" in str(note)]
+        geo = [str(note) for note in out.notes if "[DAP-GEOM v1]" in str(note)]
+        return made, lines, geo, reads, site
+
+    small = [(4., 4.76), (6., 4.64), (6., 1.), (4., 1.)]
+    made, lines, geo, reads, site = emit(dap_contour_fixture()[2])
+    assert (made, lines, geo, len(reads)) == (1, [], [], 3), (made, lines, geo, reads)
+    made, lines, geo, reads, site = emit(small)
+    assert made == 0 and len(lines) == 1 and len(geo) == 7 and len(reads) == 3, (
+        made, lines, geo, reads)
+    assert "[LWPOLYLINE]" in lines[0] and "khong-bam-taluy canh=(" in lines[0], lines
+    assert geo[0].startswith(r"\n[DAP-GEOM v1] seed="), geo[0]
+    assert all(tag in geo[i] for i, tag in ((4, "path-candidate"), (5, "path-taluy"),
+                                            (6, "path-day"))), geo
+
+    # Survey coordinates, exact order and 9 decimals; metadata identities and
+    # no second path/curve read (3 startparam reads is one per validation).
+    off = (440000., 2443000.)
+    base, _, _ = dap_contour_fixture()
+    made, lines, geo, reads, site = emit(small, off=off)
+    assert made == 0 and len(lines) == 1 and len(reads) == 3 and len(geo) == 7, (
+        made, lines, geo, reads)
+
+    def fmt(pts):
+        return " ".join(f"({x + off[0]:.9f},{y + off[1]:.9f})" for x, y in pts)
+
+    assert geo[0] == (r"\n[DAP-GEOM v1] seed=(440005.000000000,2443002.850000000,0.000000000)"
+                      " lo=440000.000000000 hi=440010.000000000"
+                      " face=(440000.000000000,440010.000000000)"), geo[0]
+    assert geo[1].startswith(r"\n[DAP-GEOM v1] candidate handle="), geo[1]
+    assert "type=LWPOLYLINE layer=0" in geo[1], geo[1]
+    assert "type=LWPOLYLINE layer=TALUY elev=0.000000000" in geo[2], geo[2]
+    assert "type=LWPOLYLINE layer=DAYDAP elev=0.000000000" in geo[3], geo[3]
+    # The closed candidate path keeps the validator's own closing sample.
+    assert geo[4] == (r"\n[DAP-GEOM v1] path-candidate n=5 ["
+                      + fmt(small + small[:1]) + "]"), geo[4]
+    assert geo[5] == (r"\n[DAP-GEOM v1] path-taluy n=4 ["
+                      + fmt(ent_pts(base.ents["taluy"])) + "]"), geo[5]
+    assert geo[6] == (r"\n[DAP-GEOM v1] path-day n=5 ["
+                      + fmt(ent_pts(base.ents["daydap"])) + "]"), geo[6]
+    for name in ("taluy", "daydap"):
+        want = [(c, [v[0] + off[0], v[1] + off[1]] if c == 10 else v)
+                for c, v in base.ents[name]["pairs"]]
+        assert site.ents[name]["pairs"] == want, ("source untouched", name)
+    assert "candidate" not in site.ents and "dot" in site.ents, "owned cleanup ran"
+
+    made, lines, geo, reads, site = emit(dap_contour_fixture()[2],
+                                         extra=("island", "0", small))
+    assert made == 1 and len(lines) == 1 and len(geo) == 7 and len(reads) == 6, (
+        "one block per dropped output", made, lines, geo, reads)
+    made, lines, geo, reads, site = emit(dap_contour_fixture()[2], n=0)
+    assert made == 0 and lines == [r"\nDAP loại nét mới ?: chua-co-so-net-moi"] and not geo, (
+        made, lines, geo)
+    made, lines, geo, reads, site = emit(small, unreadable=True)
+    assert made == 0 and lines == [r"\nDAP loại nét mới ?: loi-khi-kiem-tra"] and not geo, (
+        made, lines, geo)
+
+    # A diagnostic failure must never change deletion, counts or the outcome.
+    made, lines, geo, reads, site = emit(small, broken_formatter=True)
+    assert made == 0 and len(lines) == 1 and not geo, (made, lines, geo)
+    assert "candidate" not in site.ents, "cleanup must ignore a broken formatter"
+    made, lines, geo, reads, site = emit(dap_contour_fixture()[2], no_formatter=True)
+    assert made == 1 and not lines and not geo, ("absent formatter is not called", made, geo)
+
+    site, job, _ = dap_contour_fixture()
+    k98_out(site, "prior", "566_LOPDAP", small)
+    site.add("dot", "SOLID", "H566_DIEMBO", (job[1][0], job[1][1], job[1][0], job[1][1]))
+    h, e, out = drawing_host(site)
+    dap_native_geometry(site, e)
+    out.vars["CMDACTIVE"] = 0
+    k98_out(site, "candidate", "566_LOPDAP", dap_contour_fixture()[2])
+    prior_pairs = copy.deepcopy(site.ents["prior"]["pairs"])
+    rows = [[job[3], "566_LOPDAP", [Ename("prior"), *site.ents["prior"]["box"]]]]
+    assert not ev.invoke("cp-dap-taken", [rows, job[1], job, job[2]], e, h)
+    assert ev.invoke("cp-dap-accept", [Ename("dot"), job, 1], e, h) == 1
+    assert ev.invoke("cp-dap-accept", [Ename("dot"), job, 0], e, h) == 0
+    assert not [note for note in out.notes if "[DAP-GEOM" in str(note)], out.notes
+    assert [str(note) for note in out.notes if "DAP loại nét mới" in str(note)] == [
+        r"\nDAP loại nét mới ?: chua-co-so-net-moi"], out.notes
+    assert site.ents["prior"]["pairs"] == prior_pairs, "prior untouched"
+    print("PASS: a refused new native result names its first DAP branch (type/closure/"
+          "straight/ring/seed/X-interval/Taluy/bottom coverage) with bounded source and "
+          "candidate numbers; an owned coverage refusal additionally prints the exact "
+          "ordered 9-decimal seed/lo/hi/face and candidate/Taluy/bottom XY paths with "
+          "entity metadata and no extra path reads; the correct contour, prior-result "
+          "scans, nonpositive/cancelled and non-coverage refusals stay silent; a thrown "
+          "or absent formatter cannot change cleanup; validation still reads each path once")
+
+
+def case_dap_source_contact():
+    """The seed's required source span ends at a REAL Taluy/bottom contact.
+
+    Analytical coordinates, NOT the Cọc 53 native drawing and NOT a replay of
+    its BOUNDARY result: two straight selected sources cross at (5, 2). The
+    closed face on each side of that real contact contains its own seed and
+    follows the actual source edges only up to the contact. Refusing such a
+    face just because the shared X interval is wider is the defect under test.
+    """
+    left_face = [(0., 4.), (5., 2.), (0., 0.)]
+    right_face = [(5., 2.), (10., 0.), (10., 4.)]
+
+    def build(off=(0., 0.), reverse=False, split=False):
+        ox, oy = off
+
+        def source(pts):
+            pts = [(x + ox, y + oy) for x, y in pts]
+            if split:
+                pts = [p for a, b in zip(pts, pts[1:])
+                       for p in (a, ((a[0] + b[0]) / 2., (a[1] + b[1]) / 2.))] + [pts[-1]]
+            return list(reversed(pts)) if reverse else pts
+
+        site, recs = Drawing(), []
+        for name, lay, pts in (("taluy", "TALUY", source([(0., 4.), (10., 0.)])),
+                               ("daydap", "DAYDAP", source([(0., 0.), (10., 4.)]))):
+            xs, ys = zip(*pts)
+            box = (min(xs), min(ys), max(xs), max(ys))
+            site.add(name, "LWPOLYLINE", lay, box, closed=False)
+            site.ents[name]["pairs"].extend(
+                [(38, 0.), (210, [0., 0., 1.]), *((10, list(p)) for p in pts)])
+            recs.append([Ename(name), *box])
+        seeds = {"left": [2. + ox, 1. + oy, 0.], "right": [8. + ox, 2. + oy, 0.]}
+        job = ["566_LOPDAP", seeds["left"], recs[0],
+               [seeds["left"][0], seeds["left"][1] + 20.], recs[1]]
+        return site, job, seeds
+
+    def valid(site, job, pts, expect, why=None):
+        k98_out(site, "candidate", "566_LOPDAP", pts)
+        h, e, out = drawing_host(site)
+        dap_native_geometry(site, e)
+        out.vars["CMDACTIVE"] = 0
+        got = bool(ev.invoke("cp-dap-valid", [Ename("candidate"), job], e, h))
+        reason = e.get("*cp-dap-why*")
+        assert got == expect, (why, got, reason)
+        if expect:
+            assert reason is None, (why, reason)
+        else:
+            assert reason and reason.startswith(why), (why, reason)
+        assert not got or not any("DAP loại nét mới" in str(note) for note in out.notes)
+        return e, h, out
+
+    def shift(pts, off):
+        return [(x + off[0], y + off[1]) for x, y in pts]
+
+    for label, side, off, reverse, split in (
+            ("left-base", "left", (0., 0.), False, False),
+            ("right-base", "right", (0., 0.), False, False),
+            ("left-reversed", "left", (0., 0.), True, False),
+            ("right-split", "right", (0., 0.), False, True),
+            ("left-survey", "left", (440000., 2443000.), False, False),
+            ("right-survey", "right", (440000., 2443000.), False, False),
+            ("left-reversed-split-survey", "left", (440000., 2443000.), True, True)):
+        site, job, seeds = build(off, reverse, split)
+        job[1] = seeds[side]
+        valid(site, job, shift(left_face if side == "left" else right_face, off), True, label)
+
+    # X contacts identify components only for monotone source paths. A source
+    # that doubles back must not gain a guessed interval, even if it retraces
+    # the same line and the cropped face would otherwise cover every segment.
+    site, job, _ = build()
+    site.ents["taluy"]["pairs"] = [
+        (c, v) for c, v in site.ents["taluy"]["pairs"] if c != 10
+    ] + [(10, list(p)) for p in ((0., 4.), (4., 2.4), (2., 3.2), (10., 0.))]
+    valid(site, job, left_face, False, "nguon-cham-khong-ro")
+
+    # Arbitrary crop, wrong frame, short rectangle and partial required edge are
+    # still refused; the contact only bounds which ACTUAL source edges matter.
+    for label, pts, why in (
+            ("arbitrary-crop", [(0., 4.), (2.5, 3.), (2.5, 1.), (0., 0.)], "khong-bam-taluy"),
+            ("wrong-frame", k98_rect(-5., -5., 15., 10.), "khong-bam-taluy"),
+            ("short-rectangle", k98_rect(0., 0., 5., 2.), "khong-bam-taluy"),
+            ("partial-required-edge", [(0., 4.), (5., 2.), (5., .9), (0., .9)],
+             "khong-bam-day")):
+        site, job, seeds = build()
+        job[1] = seeds["left"]
+        valid(site, job, pts, False, why)
+
+    # Collinear overlapping sources have no separable contact: refuse instead
+    # of inventing which side owns the seed. This loop would otherwise pass.
+    site, recs = Drawing(), []
+    for name, lay, pts in (("taluy", "TALUY", [(0., 0.), (10., 0.)]),
+                           ("daydap", "DAYDAP", [(5., 0.), (10., 0.)])):
+        xs, ys = zip(*pts)
+        box = (min(xs), min(ys), max(xs), max(ys))
+        site.add(name, "LWPOLYLINE", lay, box, closed=False)
+        site.ents[name]["pairs"].extend(
+            [(38, 0.), (210, [0., 0., 1.]), *((10, list(p)) for p in pts)])
+        recs.append([Ename(name), *box])
+    job = ["566_LOPDAP", [7., .5, 0.], recs[0], [7., 20.5], recs[1]]
+    valid(site, job, k98_rect(5., 0., 10., 1.), False, "nguon-cham-khong-ro")
+
+    # Same shared predicate for PRIOR results; a cropped prior still cannot
+    # suppress, and a refused owned NEW result is the only thing erased.
+    for valid_prior in (True, False):
+        site, job, seeds = build()
+        job[1] = seeds["left"]
+        k98_out(site, "prior", "566_LOPDAP",
+                left_face if valid_prior else [(0., 4.), (2.5, 3.), (2.5, 1.), (0., 0.)])
+        h, e, out = drawing_host(site)
+        dap_native_geometry(site, e)
+        out.vars["CMDACTIVE"] = 0
+        rows = [[job[3], "566_LOPDAP", [Ename("prior"), *site.ents["prior"]["box"]]]]
+        assert bool(ev.invoke("cp-dap-taken", [rows, job[1], job, job[2]], e, h)) == valid_prior
+        assert not any("DAP loại nét mới" in str(note) for note in out.notes)
+
+    site, job, seeds = build()
+    job[1] = seeds["left"]
+    site.add("dot", "SOLID", "H566_DIEMBO",
+             (seeds["left"][0], seeds["left"][1], seeds["left"][0], seeds["left"][1]))
+    h, e, out = drawing_host(site)
+    dap_native_geometry(site, e)
+    out.vars.update({"CMDACTIVE": 0, "OSMODE": 0})
+    k98_out(site, "candidate", "0", [(0., 4.), (2.5, 3.), (2.5, 1.), (0., 0.)])
+    assert ev.invoke("cp-dap-accept", [Ename("dot"), job, 1], e, h) == 0
+    assert "candidate" not in site.ents and not out.created, out.created
+    print("PASS: the seed's source component ends at a REAL Taluy/bottom contact on"
+          " either side, in reversed/split/survey coordinates; arbitrary crops, wrong"
+          " frames, short rectangles, partial required edges and inseparable collinear"
+          " contacts stay refused; valid prior suppresses, refused owned new is erased")
+
+
+def case_dap_coc53_rejected():
+    """Exact Cọc 53 native refusal: the ACTUAL wrong candidate, 9-dp evidence.
+
+    Provenance: the three paths below were pasted by the user from the native
+    [DAP-GEOM v1] block (scratch/dap-coc53-rejected.json, immutable). This is a
+    NEGATIVE fixture, NOT an expected contour. The parent replay (Decimal
+    Shapely) proved the candidate's closing edge is the first 1:2 Taluy slope
+    extended 0.076619350 m past its real kink; it omits the actual 6%/2 m berm
+    and the true slope/toe, and its left steps are not on either selected
+    source. The other 36 members of the 39-entity native set are UNKNOWN, so
+    this case proves the actual candidate must be refused -- not that the
+    native source set closes somewhere else.
+    """
+    taluy = [
+        (439255.849317205, 2443082.624308914),
+        (439267.849317205, 2443076.624308914),
+        (439269.849317205, 2443076.504308914),
+        (439275.949702405, 2443073.454116312)]
+    bottom = [
+        (439189.851710637, 2443100.421462228),
+        (439190.851710600, 2443100.421735485),
+        (439197.980459220, 2443100.423683469),
+        (439198.897399102, 2443100.797258936),
+        (439201.561231024, 2443101.881621819),
+        (439207.254209448, 2443098.086302866),
+        (439209.254209448, 2443098.386302866),
+        (439209.930479656, 2443097.935456060),
+        (439210.754209448, 2443097.386302866),
+        (439221.254209448, 2443090.386302866),
+        (439223.254209448, 2443090.686302866),
+        (439235.254209448, 2443082.686302866),
+        (439236.154209448, 2443082.482302866),
+        (439236.554209448, 2443082.082302866),
+        (439236.954209448, 2443082.082302866),
+        (439237.354209448, 2443082.482302866),
+        (439241.254209448, 2443082.791302866),
+        (439245.504209448, 2443082.876302866),
+        (439245.754209448, 2443082.876302866),
+        (439246.004209448, 2443082.876302866),
+        (439253.754209448, 2443082.716302866),
+        (439254.254209448, 2443082.686302866),
+        (439255.339835125, 2443082.143490027),
+        (439255.339835125, 2443081.143490027),
+        (439257.339835125, 2443081.143490027),
+        (439257.339835125, 2443080.143490027),
+        (439259.339835125, 2443080.143490027),
+        (439259.339835125, 2443079.143490027),
+        (439261.339835125, 2443079.143490027),
+        (439261.339835125, 2443078.143490027),
+        (439263.339835125, 2443078.143490027),
+        (439263.339835125, 2443077.143490027),
+        (439265.339835125, 2443077.143490027),
+        (439265.339835125, 2443076.686302866),
+        (439266.254209448, 2443076.686302866),
+        (439268.254209448, 2443076.566302865),
+        (439268.254209448, 2443075.566302864),
+        (439270.254209448, 2443075.566302864),
+        (439270.254209448, 2443074.566302864),
+        (439272.254209448, 2443074.566302864),
+        (439272.254209448, 2443073.566302862),
+        (439274.254209448, 2443073.566302862),
+        (439274.254209448, 2443072.945154049),
+        (439275.496507075, 2443072.945154049),
+        (439275.496507075, 2443072.645154049),
+        (439275.949702405, 2443073.154116312),
+        (439275.949702405, 2443073.454116312),
+        (439276.274209448, 2443073.818554839),
+        (439278.358209448, 2443076.158744839),
+        (439280.634209448, 2443078.464694839),
+        (439281.336679206, 2443079.176408432)]
+    # The native closing sample repeats the first vertex; the fixture keeps the
+    # 18 real vertices and the evaluator adds the same closing sample.
+    candidate = [
+        (439255.849317205, 2443082.624308914),
+        (439255.339835125, 2443082.654877839),
+        (439255.339835125, 2443081.837877839),
+        (439255.489835125, 2443081.831877839),
+        (439255.489835125, 2443081.531877838),
+        (439255.339835125, 2443081.143490027),
+        (439257.339835125, 2443081.143490027),
+        (439257.339835125, 2443080.143490027),
+        (439259.339835125, 2443080.143490027),
+        (439259.339835125, 2443079.143490027),
+        (439261.339835125, 2443079.143490027),
+        (439261.339835125, 2443078.143490027),
+        (439263.339835125, 2443078.143490027),
+        (439263.339835125, 2443077.143490027),
+        (439265.339835125, 2443077.143490027),
+        (439265.339835125, 2443076.686302865),
+        (439266.254209445, 2443076.686302866),
+        (439267.925936555, 2443076.585999239)]
+    seed = [439265.899509805, 2443077.142757740, 0.0]
+
+    site = Drawing()
+    recs = []
+    for name, lay, pts in (("taluy", "TALUY", taluy), ("daydap", "DAYDAP", bottom)):
+        xs, ys = zip(*pts)
+        box = (min(xs), min(ys), max(xs), max(ys))
+        site.add(name, "LWPOLYLINE", lay, box, closed=False)
+        site.ents[name]["pairs"].extend(
+            [(38, 0.0), (210, [0.0, 0.0, 1.0]), *((10, list(p)) for p in pts)])
+        recs.append([Ename(name), *box])
+    job = ["566_LOPDAP", seed, recs[0], [seed[0], seed[1] + 20.0], recs[1]]
+    site.add("dot", "SOLID", "H566_DIEMBO", (seed[0], seed[1], seed[0], seed[1]))
+    h, e, out = drawing_host(site)
+    dap_native_geometry(site, e)
+    out.vars.update({"CMDACTIVE": 0, "OSMODE": 0})
+    k98_out(site, "candidate", "0", candidate)
+    before = copy.deepcopy(site.ents)
+    reads = []
+    start = e["vlax-curve-getstartparam"]
+    e["vlax-curve-getstartparam"] = lambda en: (reads.append(str(en)), start(en))[1]
+    made = ev.invoke("cp-dap-accept", [Ename("dot"), job, 1], e, h)
+    lines = [str(note) for note in out.notes if "DAP loại nét mới" in str(note)]
+    geo = [str(note) for note in out.notes if "[DAP-GEOM v1]" in str(note)]
+
+    # The actual candidate is refused at the first ACTUAL Taluy edge it omits:
+    # the 2 m 6% berm, not at type/closure/plane/ring/seed/X/space.
+    assert made == 0 and len(lines) == 1 and len(geo) == 7 and reads == [
+        "candidate", "taluy", "daydap"], (made, lines, geo, reads)
+    assert lines[0].endswith(
+        "khong-bam-taluy canh=(439267.849,2443076.624)-(439269.849,2443076.504)"
+        " dai=2.004 phu=0"), lines[0]
+
+    # 9-decimal evidence, in the validator's own order and including the
+    # candidate's closing sample. This is the actual negative input, not a
+    # reconstructed "desired" contour.
+    def fmt(pts):
+        return " ".join(f"({x:.9f},{y:.9f})" for x, y in pts)
+
+    assert geo[0] == (r"\n[DAP-GEOM v1] seed=(439265.899509805,2443077.142757740,0.000000000)"
+                      " lo=439255.849317205 hi=439275.949702405"
+                      " face=(439255.849317205,439275.949702405)"), geo[0]
+    assert geo[1].startswith(r"\n[DAP-GEOM v1] candidate handle="), geo[1]
+    assert "type=LWPOLYLINE layer=0" in geo[1], geo[1]
+    assert "type=LWPOLYLINE layer=TALUY elev=0.000000000" in geo[2], geo[2]
+    assert "type=LWPOLYLINE layer=DAYDAP elev=0.000000000" in geo[3], geo[3]
+    assert geo[4] == (r"\n[DAP-GEOM v1] path-candidate n=19 ["
+                      + fmt([*candidate, candidate[0]]) + "]"), geo[4]
+    assert geo[5] == (r"\n[DAP-GEOM v1] path-taluy n=4 [" + fmt(taluy) + "]"), geo[5]
+    assert geo[6] == (r"\n[DAP-GEOM v1] path-day n=51 [" + fmt(bottom) + "]"), geo[6]
+
+    # Owned cleanup only: the rejected new candidate is erased; the yellow dot
+    # and both selected sources are untouched.
+    assert "candidate" not in site.ents and "dot" in site.ents, site.ents
+    assert site.ents["taluy"]["pairs"] == before["taluy"]["pairs"], "taluy untouched"
+    assert site.ents["daydap"]["pairs"] == before["daydap"]["pairs"], "bottom untouched"
+    assert not out.created or "candidate" in out.created, out.created
+    print("PASS: the exact native Cọc 53 candidate (19-point closing sample, 9-dp"
+          " user evidence) is refused at the real 6%/2 m Taluy berm (2.004 m, 0"
+          " coverage); its closing edge is the extended first 1:2 slope, not the"
+          " selected Taluy; owned cleanup removes only the rejected new result and"
+          " leaves both sources and the seed dot untouched")
+
+
+def case_dap_set_capture():
+    """Failure-only one-shot native-set/view capture: read-only, guarded I/O.
+
+    It records the ACTUAL native boundary set (never a reconstruction from the
+    three known paths) plus the request-time view/scale, so the next run can
+    separate a competing selected-source shortcut (A) from native
+    view-resolution loss (B). Each capture uses a new file; its path is printed.
+    """
+    site, job, _ = dap_contour_fixture()
+    site.add("peer", "LINE", "SRC", (0., 6., 2., 6.))
+    bset = [Ename("taluy"), Ename("daydap"), Ename("peer")]
+    view = [[440000., 2443000., 0.], 140., [537., 800.], 2, 1, 2,
+            [0., 0., 1.], 0., [0., 0., 0.], [1., 0., 0.], [0., 1., 0.],
+            0., 70., [440005., 2443002.85]]
+
+    def fresh():
+        h, e, out = drawing_host(site)
+        dap_native_geometry(site, e)
+        return h, e, out
+
+    before = copy.deepcopy(site.ents)
+    h, e, out = fresh()
+    ev.invoke("cp-dap-set-print", [job, bset, view], e, h)
+    assert len(out.lines) == 3 + len(bset), out.lines
+    assert out.lines[0].startswith("[DAP-SET v1]"), out.lines[0]
+    assert "station=(5.0 22.85)" in out.lines[1] and "bset=3" in out.lines[1], out.lines[1]
+    assert all(tag in out.lines[2] for tag in (
+        "viewsize=140.0", "screensize=(537.0 800.0)", "viewmode=2", "tilemode=1",
+        "cvport=2", "hpgaptol-request=0.0", "radius=70.0",
+        "station-wcs=(440005.0 2443002.85)")), out.lines[2]
+    assert "role=job-taluy" in out.lines[3] and "role=job-day" in out.lines[4], out.lines[3:5]
+    assert "role=other" in out.lines[5], out.lines[5]
+    assert 'vertices-WCS=("(0.000000000,6.000000000,0.000000000)"' in out.lines[5], out.lines[5]
+    assert out.closed == 1 and site.ents == before and not out.created and not out.edmods
+    assert any("h566-dap-bset-" in str(n) for n in out.notes), out.notes
+    ev.invoke("cp-dap-set-print", [job, bset, view], e, h)
+    assert len(out.temp_paths) == len(set(out.temp_paths)) == 2, out.temp_paths
+    assert out.closed == 2 and site.ents == before
+
+    # A failed open or a failed write is reported with the same exact path and
+    # cannot change any acceptance/cleanup state; a handle is always closed.
+    h, e, out = fresh()
+    out.open_fail = True
+    ev.invoke("cp-dap-set-print", [job, bset, view], e, h)
+    assert not out.lines and out.closed == 0, (out.lines, out.closed)
+    assert any("không mở được" in str(n) and "h566-dap-bset-" in str(n)
+               for n in out.notes), out.notes
+    h, e, out = fresh()
+    out.write_raises = True
+    ev.invoke("cp-dap-set-print", [job, bset, view], e, h)
+    assert not out.lines and out.closed == 1, (out.lines, out.closed)
+    assert any("lỗi ghi" in str(n) and "h566-dap-bset-" in str(n)
+               for n in out.notes), out.notes
+    assert site.ents == before, "the capture never edits geometry"
+    for operation in ("vl-filename-mktemp", "close"):
+        h, e, out = fresh()
+        e[operation] = lambda *_a: (_ for _ in ()).throw(RuntimeError("capture failed"))
+        ev.invoke("cp-dap-set-print", [job, bset, view], e, h)
+        assert not any("đã ghi tập nguồn" in str(note) for note in out.notes), out.notes
+        assert any("tệp chẩn đoán" in str(note) for note in out.notes), out.notes
+        assert site.ents == before
+
+    # Advisory view reads must not abort the native result/Undo lifecycle.
+    h, e, out, stream = bo_host(dap_site())
+    e["kind"] = "DAP"
+    out.vars["HPGAPTOL"] = 2.5
+    getvar = e["getvar"]
+    e["getvar"] = lambda name: (_ for _ in ()).throw(RuntimeError("view failed")) \
+        if name == "UCSORG" else getvar(name)
+    run_body("cp-bo-run", e, h)
+    assert len(bo_requests(stream)) == 1 and e["nmade"] == 1, out.notes
+    assert out.vars["HPGAPTOL"] == 2.5 and out.vars["UNDOCTL"] == 1, out.vars
+    assert any("không đọc được khung nhìn chẩn đoán" in str(note) for note in out.notes)
+    print("PASS: the failure-only capture writes the ACTUAL native boundary set,"
+          " role labels and ordered WCS geometry plus request-time view/scale to one"
+          " printed local file; it is read-only, closes its handle on success and on"
+          " write failure, and reports an open/write failure without changing state")
+
+
+def case_dap_local_first_pass():
+    """One local DAP view before the only native request, with no retry.
+
+    The real 40-source capture supplies source geometry only. Its independent
+    full-source face bounds (parent replay, relative to the Taluy start) are the
+    ORACLE for the fitted box, never an approved contour or native output.
+    These tests prove the request protocol and the view-fit invariants; they do
+    NOT prove that native BOUNDARY resolves the 3.37 cm neck.
+    """
+    entries = json.loads(
+        (ROOT / "tests" / "fixtures" / "dap_coc53_set.json").read_text(encoding="utf-8"))
+    by_role = {entry["role"]: entry for entry in entries}
+
+    def add_source(target, name, pts, closed=False):
+        pts = [(float(x), float(y)) for x, y, _z in pts]
+        xs, ys = zip(*pts)
+        target.add(name, "LWPOLYLINE", "SRC", (min(xs), min(ys), max(xs), max(ys)),
+                   closed=closed)
+        target.ents[name]["pairs"].extend(
+            [(38, 0.0), (210, [0.0, 0.0, 1.0]), *((10, list(p)) for p in pts)])
+
+    def box_rec(target, name):
+        x0, y0, x1, y1 = target.ents[name]["box"]
+        return [Ename(name), x0, y0, x1, y1]
+
+    drawing = Drawing()
+    add_source(drawing, "taluy", by_role["job-taluy"]["points"])
+    add_source(drawing, "daydap", by_role["job-day"]["points"])
+    add_source(drawing, "peer", by_role["closure-peer"]["points"])
+    add_source(drawing, "frame", by_role["frame"]["points"], closed=True)
+    # The captured native set held exact duplicates of both required sources.
+    # They add no closure evidence and must not pull in the 90 m bottom extent.
+    for name, source in (("duptaluy", "taluy"), ("dupbottom", "daydap")):
+        drawing.add(name, "LWPOLYLINE", "SRC", drawing.ents[source]["box"], closed=False)
+        drawing.ents[name]["pairs"] = copy.deepcopy(drawing.ents[source]["pairs"])
+
+    seed = [439265.899509805, 2443077.142757740, 0.0]
+    job = ["566_LOPDAP", seed, box_rec(drawing, "taluy"),
+           [seed[0], seed[1] + 20.0], box_rec(drawing, "daydap")]
+    grp = [box_rec(drawing, name) for name in drawing.ents]
+    helpers, env, _out = drawing_host(drawing)
+    dap_native_geometry(drawing, env)
+    env["CMDACTIVE"] = 0
+    fitted = ev.invoke("cp-dap-view-box", [job, grp], env, helpers)
+
+    # Parent's independent full-source face bounds. Reference geometry only,
+    # never an approved or golden quantity.
+    oracle = [439255.189835125, 2443072.645154049,
+              439275.949702405, 2443082.663877839]
+    assert fitted is not None, "the actual selected sources must produce a fit"
+    assert all(abs(a - b) < 1e-9 for a, b in zip(fitted, oracle)), (fitted, oracle)
+    width, height = fitted[2] - fitted[0], fitted[3] - fitted[1]
+    # No full-bottom (91.49 m x 29.24 m) and no print-frame (76.8 m x 59.4 m)
+    # inflation: the fit stays on the actual local face.
+    assert width < 21.0 and height < 10.1, (width, height)
+    assert fitted[0] > 439199.4 and fitted[1] > 2443055.2, fitted
+    # The existing ZOOM _W margin still covers the face, and the captured
+    # 3.37 cm neck stays above one vertical pixel on the 1280x537 viewport.
+    margin = max(0.5, 0.05 * max(width, height))
+    assert fitted[0] - margin <= oracle[0] and fitted[1] - margin <= oracle[1]
+    assert fitted[2] + margin >= oracle[2] and fitted[3] + margin >= oracle[3]
+    neck_px = 0.0337125142175538785 / (height + 2.0 * margin) * 537.0
+    assert neck_px > 1.0, neck_px
+    # Duplicates of the required sources cannot change the fitted box.
+    unique = [row for row in grp if str(row[0]) not in ("duptaluy", "dupbottom")]
+    assert ev.invoke("cp-dap-view-box", [job, unique], env, helpers) == fitted
+
+    # Declared native answers prove only the protocol, not native resolution.
+    wrong = [(4.0, 4.76), (6.0, 4.64), (6.0, 1.0), (4.0, 1.0)]
+
+    def protocol(mode):
+        site, job, outline = dap_contour_fixture()
+        job[3][0] -= 20.0
+        x, y = job[3]
+        site.add("stext", "TEXT", "LYTRINH", (x - .6, y - 1., x + .6, y),
+                 text="Km35+0.00", text_x=x)
+        site.add("sdong", "LINE", "DONG", (x, y - 100., x, y))
+        register_guide(site, "sdong", "stext", tk=False)
+        site.add("leftwall", "LINE", "SRC", (0., 0., 0., 5.))
+        site.add("rightwall", "LINE", "SRC", (10., 1., 10., 2.64))
+        frozen = bo_frozen(site, tuple(site.ents))
+        h, e, out, stream = bo_host(site)
+        h["cp-dap-accept"] = ev.read_form(load_source()("cp-dap-accept"))
+        e.update({"kind": "DAP",
+                  "*gui-win*": [[x - 200., y - 200.], [x + 200., y + 200.]],
+                  "*cpdg-rad*": 200.})
+        out.vars.update({"HPGAPTOL": 2.5, "MILLISECS": 1000,
+                         "VIEWSIZE": 400.0, "VIEWMODE": 0, "TILEMODE": 1,
+                         "VIEWCTR": [5.0, 2.85, 0.0],
+                         "OSMODE": 37, "CMDECHO": 1, "CLAYER": "SRC"})
+        if mode == "no-fit":
+            h["cp-dap-view-box"] = ev.read_form(
+                "(defun cp-dap-view-box (job grp) nil)")
+        no_request = mode in ("no-fit", "busy-zoom", "missing-anchor")
+        if no_request:
+            # A refused first job must halt before the second job or any tail read.
+            h.pop("cp-dap-jobs", None)
+            e["cp-dap-jobs"] = lambda *_args: [job, job]
+            h.pop("h566-tail", None)
+            def unowned_tail(*_args):
+                raise AssertionError(("no native request owns an entity tail", mode))
+            e["h566-tail"] = unowned_tail
+        requests, view_ops, cancels = [], [], []
+        command = e["cp-cmd"]
+
+        def native(args):
+            args = list(args)
+            if str(args[0]).upper() != "_.-BOUNDARY":
+                return command(args)
+            assert len(view_ops) == 1 and view_ops[0][0] == 0, (
+                "DAP must fit its local view before the only native request", mode, view_ops)
+            assert not requests and not no_request, (mode, requests)
+            requests.append(args)
+            stream.append(args)
+            assert out.vars["HPGAPTOL"] == 0.0 and out.vars["OSMODE"] == 0, (mode, out.vars)
+            assert args[:4] == ["_.-BOUNDARY", "_A", "_B", "_N"]
+            assert args[5:7] == ["", ""] and args[8:] == [""], args
+            k98_out(site, "candidate", "0", wrong if mode == "reject" else outline)
+            out.created.append("candidate")
+            return mode != "cancel"
+
+        e["cp-cmd"] = native
+        base_command = e["command"]
+
+        def view_command(*args):
+            if list(args)[:2] == ["_.ZOOM", "_W"]:
+                view_ops.append((len(requests), list(args)))
+                if mode == "busy-zoom":
+                    out.vars["CMDACTIVE"] = 1
+                if mode == "missing-anchor":
+                    e["entlast"] = lambda: None
+            elif not args and mode == "busy-zoom":
+                cancels.append(True)
+                # Fit fails while busy; only the later worker escape becomes idle.
+                if len(cancels) == 2:
+                    out.vars["CMDACTIVE"] = 0
+            return base_command(*args)
+
+        e["command"] = view_command
+        run_body("cp-bo-run", e, h)
+        notes = "\n".join(str(note) for note in out.notes)
+        assert bo_frozen(site, tuple(frozen)) == frozen, mode
+        assert (out.vars["HPGAPTOL"], out.vars["OSMODE"], out.vars["CMDECHO"],
+                out.vars["CLAYER"], out.vars["UNDOCTL"]) == (2.5, 37, 1, "SRC", 1), (mode, out.vars)
+        assert not any(str(a[0]).upper() in ("_.U", "U") for a in stream), mode
+        assert len(requests) == (0 if no_request else 1), (mode, requests)
+        assert len(view_ops) == (0 if mode == "no-fit" else 1), (mode, view_ops)
+        assert all(after == 0 for after, _args in view_ops), (mode, view_ops)
+        restore = [args for args in stream if args[:2] == ["_.ZOOM", "_C"]]
+        assert restore == [["_.ZOOM", "_C", [5.0, 2.85, 0.0], 400.0]], (mode, restore)
+        assert e["nmade"] == (1 if mode == "success" else 0), (mode, e["nmade"])
+        assert not any(bo_layer(site, n) == "H566_DIEMBO" for n in out.created), mode
+        if requests:
+            req = requests[0]
+            assert req[7] == e["jobs"][0][1] and req[4] is e["bset"], (mode, req)
+            assert list(req[4]) == [row[0] for row in e["grp"]], (mode, req[4], e["grp"])
+            assert stream.index(view_ops[0][1]) < stream.index(req) < stream.index(restore[0])
+        if no_request:
+            assert e["dapfail"] and e["hang"] and e["nnew"] is None, (mode, e["nnew"])
+            assert not out.edmods, (mode, out.edmods)
+        return site, e, out, stream, notes, requests, view_ops
+
+    site, env, out, stream, notes, reqs, vops = protocol("success")
+    assert "candidate" in site.ents and bo_layer(site, "candidate") == "566_LOPDAP"
+    assert "DAP loại nét mới" not in notes, notes
+    assert (vops[0][1][2], vops[0][1][3]) == ([-0.5, -0.5, 0.0], [10.5, 5.5, 0.0]), vops
+    assert abs(out.vars["VIEWSIZE"] - 6.1875) < 1e-9, out.vars["VIEWSIZE"]
+
+    for mode in ("reject", "cancel", "no-fit", "busy-zoom", "missing-anchor"):
+        site, env, out, stream, notes, reqs, vops = protocol(mode)
+        assert "candidate" not in site.ents, (mode, notes)
+        if mode == "reject":
+            assert notes.count("DAP loại nét mới") == 1, notes
+        if mode in ("no-fit", "busy-zoom"):
+            assert notes.count("không gửi BOUNDARY") == 1, notes
+    print("PASS: DAP fits the whole local source face before its only BOUNDARY;"
+          " actual bounds exclude full-bottom/frame inflation with the existing margin;"
+          " seed/wall identity/order/native tokens/HPGAPTOL stay unchanged;"
+          " no-fit/busy-zoom/missing-anchor send zero requests and inspect no owned tail;"
+          " wrong/canceled contours never succeed or retry; sources/sysvars/Undo/opening view restore"
+          " (offline protocol only; native resolution is NOT verified)")
 
 
 def case_dap_worker_timings():
@@ -4897,7 +5691,7 @@ def case_dap_worker_timings():
     phases = ("DAP/doc-ly-trinh", "DAP/gom-net", "DAP/loc-vong-tron",
               "DAP/loc-tuong-bo", "DAP/chia-o", "DAP/doc-ket-qua-cu",
               "DAP/doc-U", "DAP/quyen-ket-qua-cu", "DAP/chuan-bi-Undo-va-lop",
-              "DAP/tao-diem", "DAP/chon-vung", "DAP/tim-bao", "DAP/zoom",
+              "DAP/chon-vung", "DAP/tim-bao", "DAP/zoom",
               "DAP/bo", "DAP/kiem-tra-ket-qua", "DAP/tra-khung-nhin",
               "DAP/dong-nhom-Undo")
     for label in phases + ("DAP/tong", "DAP/BOUNDARY"):
@@ -5304,21 +6098,15 @@ def case_bo_lopdap():
                    for note in out.notes), out.notes
     dots = [str(name) for name in out.created if bo_layer(site, name) == "H566_DIEMBO"]
     created = [str(name) for name in out.created if bo_layer(site, name) == "566_LOPDAP"]
-    assert len(dots) == len(created) == 1, out.created
-    dot = site.ents[dots[0]]["pairs"]
-    assert (0, "SOLID") in dot and (62, 2) in dot, dot
-    corners = [list(pair[1]) if isinstance(pair[1], (list, tuple)) else list(pair[1:])
-               for pair in dot if pair[0] in (10, 11, 12, 13)]
-    centre = [sum(point[axis] for point in corners) / 4.0 for axis in range(3)]
-    assert all(abs(a - b) < 1e-9 for a, b in zip(centre, dap_seed(stream))), dot
-    assert dots[0] not in bo_requests(stream)[0][4], "dot must not be a boundary wall"
-    assert out.created.index(dots[0]) < out.created.index(created[0]), out.created
+    assert not dots and len(created) == 1, out.created
+    assert "H566_DIEMBO" not in load_source()("cp-bo-run"), "DAP must not create the marker layer"
+    assert "cp-bo-dot" not in load_source()("cp-bo-run"), "the seed stays numerical only"
     pairs = site.ents[created[0]]["pairs"]
     assert (8, "566_LOPDAP") in pairs and (62, 3) in pairs, pairs
     assert not any(pair[0] == 420 for pair in pairs), pairs
     assert bo_frozen(site, sources) == before, "a source or prior result changed"
 
-    # Even a native request that produces no outline keeps its yellow diagnostic.
+    # An empty native request creates no marker and keeps owned cleanup inspectable.
     failed = dap_site()
     fh, fe, fo, fs = bo_host(failed)
     command = fe["cp-cmd"]
@@ -5329,9 +6117,9 @@ def case_bo_lopdap():
         return command(args)
     fe.update({"kind": "DAP", "cp-cmd": no_outline})
     run_body("cp-bo-run", fe, fh)
-    assert len(fo.created) == 1 and bo_layer(failed, fo.created[0]) == "H566_DIEMBO", fo.created
+    assert not fo.created, fo.created
     assert not any(str(args[0]).upper() == "_.U" for args in fs), fs
-    assert any("Đã giữ 1 chấm vàng" in str(note) for note in fo.notes), fo.notes
+    assert not any("chấm vàng" in str(note) for note in fo.notes), fo.notes
 
     # Project from the box centre onto Taluy, then compare that intersection
     # with registered top Y=0: these centres are at/above it, but the hit is below.
@@ -5344,7 +6132,7 @@ def case_bo_lopdap():
         dap_bottom(high, -3.0)
         _, _, hout, hstream = dap_run(high)
         assert dap_seed(hstream) == [15.0, -2.0, 0.0], hstream
-        assert len(hout.created) == 2, hout.notes
+        assert len(hout.created) == 1, hout.notes
 
     # A queued real cannot move the seed, and vertex order does not change the
     # interpolated midpoint.
@@ -5454,8 +6242,8 @@ def case_bo_lopdap():
     pb = bo_frozen(prior, sources + ("old_dap",))
     _, _, pout, pstream = dap_run(prior, [None])
     assert bo_requests(pstream) == [], pstream
-    assert len(pout.created) == 1 and bo_layer(prior, pout.created[0]) == "H566_DIEMBO"
-    assert any("Đã giữ 1 chấm vàng" in str(note) for note in pout.notes), pout.notes
+    assert not pout.created, pout.created
+    assert not any("chấm vàng" in str(note) for note in pout.notes), pout.notes
     assert bo_frozen(prior, sources + ("old_dap",)) == pb
 
     other = dap_site()
@@ -5549,8 +6337,8 @@ def case_bo_lopdap():
     seeds = sorted(tuple(round(value, 6) for value in req[7])
                    for req in bo_requests(tstream))
     assert seeds == [(15.0, -31.0, 0.0), (15.0, -26.0, 0.0)], tstream
-    assert len(tout.created) == 4, tout.created
-    assert sum(bo_layer(two, name) == "H566_DIEMBO" for name in tout.created) == 2
+    assert len(tout.created) == 2, tout.created
+    assert not any(bo_layer(two, name) == "H566_DIEMBO" for name in tout.created)
     assert bo_frozen(two, kept) == before2, "a source changed"
 
     # The real button routes through the real wrapper and the shared worker.
@@ -5989,6 +6777,11 @@ def main():
     case_dap_source_acceptance()
     case_dap_acceptance_edges()
     case_dap_acceptance_run()
+    case_dap_rejection_reason()
+    case_dap_source_contact()
+    case_dap_coc53_rejected()
+    case_dap_set_capture()
+    case_dap_local_first_pass()
     case_dap_worker_timings()
     case_dap_gather_captured_zone()
     case_dap_bset_audit()
@@ -7832,7 +8625,7 @@ def main():
     # Normal restore runs once after the bo loop and before the group ends.
     tail = cpdg[cpdg.index("(foreach job jobs") :]
     assert tail.count("(if vneed") == 1
-    assert "(cp-undo-close uopen chg (and (= nmade 0) (= ndot 0)))" in \
+    assert '(cp-undo-close uopen chg (and (= nmade 0) (not (equal kind "DAP")))))' in \
         tail[tail.index("(if vneed") :]
     # Error handlers never cancel or restore host work while a command is busy:
     # they only report, and view/undo work sits behind the idle guard.
