@@ -23,11 +23,11 @@
   (list owned sent)
 )
 
-;; cp-bo-run is the one native-boundary lifecycle for all material buttons.
+;; cp-bo-run shares the guarded output lifecycle for all material buttons.
 ;; kind is explicit: "CPDG" keeps the centre seeds and CPDG result layers;
 ;; "K98" uses the actual floor midpoint and the two K98 result layers; "DAP"
-;; uses the actual Taluy-to-bottom vertical gap midpoint and one green
-;; 566_LOPDAP layer, with DAP-only source-following result validation.
+;; traces the ordered Bo K95 source layers clockwise without a seed or BOUNDARY,
+;; creating only validated new rings on the green 566_LOPDAP layer.
 (defun cp-bo-run (kind / *cp-quiet* olderr osmd cmdch uopen hang cap
                   outlay outlays lays bottomlays txtlay cens rrows notim cwin
                   p1 p2 box i lay
@@ -245,7 +245,7 @@
                                      "phân loại được object U: ")
                                    *CP-K98-WHY* ". CPDG dừng, chưa sửa hình học."))
                     (princ (cond
-                             ((equal kind "DAP") "\nKhông có Taluy đủ điều kiện bo trong cửa sổ. CPDG dừng.")
+                             ((equal kind "DAP") "\nKhông có vòng K95 kín hợp lệ. Kiểm tra các layer Bo K95 và nét khép trong vùng chọn.")
                              ((equal kind "K98") "\nKhông có K98 đủ điều kiện bo trong cửa sổ. CPDG dừng.")
                              (T "\nKhông thấy object U trong cửa sổ. CPDG dừng.")))) )
                 ( T

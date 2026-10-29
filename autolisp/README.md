@@ -1,7 +1,8 @@
 # AutoLISP KCS Tool
 
-`hoang_566.lsp` vẫn là điểm APPLOAD duy nhất, nạp **44 module** theo manifest
-`*H566-MODULES*`. `hoang_566.dcl` không đổi và phải nằm cạnh file entry.
+`hoang_566.lsp` vẫn là điểm APPLOAD duy nhất, nạp **45 module** theo manifest
+`*H566-MODULES*`. `hoang_566.dcl` phải nằm cạnh file entry; trang PLD có thêm
+ô layer `Bo K95` cho đường bao DAP, dùng lại hộp chọn layer đã có.
 Không còn thư mục `commands/` hay bản sao toàn bộ chương trình.
 
 ## Hợp đồng lệnh: chỉ H566
@@ -40,7 +41,7 @@ chỉ bảo đảm phạm vi lệnh được ObjectARX công bố, không phải
 | 7 | `functions/k98-side.lsp` | 153 | Phụ trợ biên K98 |
 | 8 | `actions/bienk98.lsp` | 248 | Thao tác Biên K98 riêng |
 | 9 | `functions/bocat-pack.lsp` | 269 | Gom hộp/cụm bo cắt |
-| 10 | `functions/bocat-records.lsp` | 199 | Bản ghi bo cắt |
+| 10 | `functions/bocat-records.lsp` | 211 | Bản ghi bo cắt |
 | 11 | `actions/bocat.lsp` | 177 | Thân thao tác BOCAT được giữ riêng |
 | 12 | `functions/kg-chain.lsp` | 316 | Chuỗi nét/hình học KG và demo |
 | 13 | `functions/registration-record.lsp` | 105 | Bản ghi đăng ký |
@@ -49,10 +50,10 @@ chỉ bảo đảm phạm vi lệnh được ObjectARX công bố, không phải
 | 16 | `actions/giuak98.lsp` | 257 | Thao tác đăng ký lý trình riêng |
 | 17 | `inputs/keys.lsp` | 109 | Khóa/cấu hình đầu vào |
 | 18 | `inputs/layers.lsp` | 162 | Chọn/map layer |
-| 19 | `inputs/region.lsp` | 89 | Chụp vùng làm việc |
-| 20 | `screens/main.lsp` | 195 | Vòng `c:H566`, yêu cầu và định tuyến thao tác GUI |
+| 19 | `inputs/region.lsp` | 91 | Chụp vùng làm việc |
+| 20 | `screens/main.lsp` | 194 | Vòng `c:H566`, yêu cầu và định tuyến thao tác GUI |
 | 21 | `screens/station.lsp` | 189 | Màn hình lý trình |
-| 22 | `screens/pld.lsp` | 74 | Màn hình vẽ hình |
+| 22 | `screens/pld.lsp` | 76 | Màn hình vẽ hình, Bo K95 |
 | 23 | `screens/kl.lsp` | 156 | Màn hình khối lượng |
 | 24 | `screens/layers.lsp` | 137 | Màn hình layer |
 | 25 | `screens/conflict.lsp` | 110 | Hộp thoại xung đột |
@@ -62,33 +63,43 @@ chỉ bảo đảm phạm vi lệnh được ObjectARX công bố, không phải
 | 29 | `functions/quantity-rows.lsp` | 385 | Lập dòng KL |
 | 30 | `functions/quantity-report.lsp` | 259 | Báo cáo khối lượng |
 | 31 | `functions/geometry-core.lsp` | 363 | Hình học cơ sở |
-| 32 | `functions/geometry-boundary.lsp` | 396 | Hình học biên/seed |
+| 32 | `functions/geometry-boundary.lsp` | 381 | Hình học biên/seed |
 | 33 | `functions/geometry-zoom.lsp` | 270 | Phạm vi nhìn/zoom |
 | 34 | `functions/station-roles.lsp` | 251 | Vai trò mặt cắt/lý trình |
 | 35 | `functions/k98-class.lsp` | 167 | Phân loại K98 |
 | 36 | `functions/station-resolve.lsp` | 360 | Ghép lý trình và dóng TK |
 | 37 | `functions/k98-layers.lsp` | 397 | Layer và nguồn K98 |
 | 38 | `actions/dongtk.lsp` | 115 | Thao tác vẽ dóng TK riêng |
-| 39 | `functions/dap-jobs.lsp` | 396 | Nguồn/job DAP, `cp-dap-pt` |
-| 40 | `functions/dap-audit.lsp` | 86 | Audit nguồn DAP |
-| 41 | `functions/boundary-records.lsp` | 379 | Bản ghi/kiểm tra kết quả biên |
-| 42 | `actions/boundary.lsp` | 499 | `cp-bo-run`, UNDO và ba wrapper CPDG/K98/DAP |
-| 43 | `functions/csv-parse.lsp` | 392 | Đọc/chuẩn hóa CSV |
-| 44 | `functions/csv-export.lsp` | 412 | Xuất CSV, CPDGX riêng, `gui-snap-once` cuối |
+| 39 | `functions/dap-jobs.lsp` | 397 | Nguồn/job DAP lịch sử, `cp-dap-pt` |
+| 40 | `functions/dap-audit.lsp` | 331 | Audit nguồn DAP |
+| 41 | `functions/boundary-records.lsp` | 400 | Bản ghi/kiểm tra kết quả biên |
+| 42 | `functions/dap-trace.lsp` | 393 | Noding nguồn, duyệt mặt và tạo kết quả DAP |
+| 43 | `actions/boundary.lsp` | 552 | `cp-bo-run`, UNDO và ba wrapper CPDG/K98/DAP |
+| 44 | `functions/csv-parse.lsp` | 392 | Đọc/chuẩn hóa CSV |
+| 45 | `functions/csv-export.lsp` | 412 | Xuất CSV, CPDGX riêng, `gui-snap-once` cuối |
 
 Mốc 200–400 dòng là mục tiêu mềm, không cắt nhỏ hàm stateful để vừa mốc.
 Có đúng ba ngoại lệ đo được: `trim-repair.lsp` **407** dòng giữ nhóm
-weld/layer/demo và trivia; `actions/boundary.lsp` **499** dòng giữ nguyên
-`cp-bo-run` dài **460** dòng cùng helper/wrapper/trivia; `csv-export.lsp`
+weld/layer/demo và trivia; `actions/boundary.lsp` **552** dòng giữ nguyên
+`cp-bo-run` dài **513** dòng cùng helper/wrapper/trivia; `csv-export.lsp`
 **412** dòng giữ exporter, thao tác riêng và snapshot cuối. Các module khác
-nằm trong **74–397** dòng. Kiểm tra layout từ chối vượt 400 ở file ngoài ba
+nằm trong **76–400** dòng. Kiểm tra layout từ chối vượt 400 ở file ngoài ba
 ngoại lệ này.
 
-Bằng chứng bảo toàn là đối chiếu **từng defun/raw span**, không phải ghép cả
-cây rồi so byte: đủ **483** định nghĩa gốc, **14** startup form đúng thứ tự,
-comment/trivia đầu form và EOF, cùng **13** helper loader không đổi. Chỉ
-được đổi đúng **9 token tên khai báo + 7 token đầu lời gọi trong `gui-op`**.
-Không có thay đổi thân nghiệp vụ khác; riêng `gui-op` chỉ đổi bảy token đó.
+Kiểm tra bố cục hiện tại khóa đúng manifest **45 module**, startup dependencies
+(bao gồm lời gọi bắc cầu/đích quote), preflight loader, encoding và giới hạn thước; hiện có **528 defun** và **14 startup form**. Các ca âm kiểm tra module
+thiếu/trùng/không khai báo, cú pháp, encoding, thứ tự và vượt giới hạn.
+
+## DAP trực tiếp: Bo K95
+
+`Bo K95` là danh sách layer có thứ tự, lưu qua snapshot hiện có. Layer đầu tiên
+làm cạnh neo **riêng cho từng mặt cắt đã đăng ký** trong vùng chọn một lần; không
+lưu ENAME và không suy ra từ Taluy/Đáy đắp cũ. `dap-trace.lsp` chỉ đọc đường
+thẳng đồng phẳng; noding giao điểm/T-contact và overlap thật, bỏ nhánh cụt trong
+graph, giữ nguyên khe hở. Nguồn cong/không đọc được, thiếu cạnh neo/khép hoặc có
+mặt có lỗ hoặc nhiều mặt khép cho cùng component đều bị từ chối. Chỉ vòng nguồn đơn, kín, theo
+chiều kim đồng hồ mới tạo polyline mới trên `566_LOPDAP` màu ACI 3; nguồn và kết
+quả cũ không bị sửa. CPDG/K98 vẫn đi theo luồng riêng hiện có.
 
 ## Ngữ nghĩa khi nạp
 
@@ -113,7 +124,7 @@ Không có thay đổi thân nghiệp vụ khác; riêng `gui-op` chỉ đổi b
 ## Triển khai và APPLOAD
 
 1. Sao chép **toàn bộ nội dung bên trong** `autolisp/` vào `C:/h566/`, gồm
-   file entry, DCL và cả các thư mục con chứa 44 module. Không copy nguyên
+   file entry, DCL và cả các thư mục con chứa 45 module. Không copy nguyên
    thư mục `autolisp` thành `C:/h566/autolisp/`; không gom các file module
    ra ngoài thư mục con. Cấu trúc sau khi copy:
 
@@ -279,7 +290,7 @@ thêm ở CLI thường, không thay thế workload lịch sử của benchmark.
 Kiểm tra cấu trúc bằng `ast` stdlib và ba mutation âm đạt exit 0: `main()`
 không gọi case GUI mới, focused gọi case mới đúng một lần, CLI thường gọi
 `main()` rồi case mới. Sau khôi phục fixture cũ, KL thường và focused GUI
-đều PASS; layout/reference proof tiếp tục PASS, DCL không đổi. So sánh cuối
+đều PASS; layout proof tiếp tục PASS, DCL giữ các widget cũ và có thêm `f_bok95`. So sánh cuối
 cho tập host khác nhau **rỗng**, cùng thứ tự, CSV/notes và toàn bộ capture
 `repr` giống từng byte. Không chuẩn hóa chuỗi/comment/symbol, trừ count,
 đặt expected mới, bỏ assertion hay thêm fallback evaluator để vượt gate.
@@ -290,18 +301,19 @@ Commit kiểm thử chỉ chứa mã test; README/SUMMARY và cập nhật STATE
 Không có bằng chứng chạy trong AutoCAD thật. Người dùng cần kiểm tra thủ công
 trên **bản sao dùng một lần**, trong **phiên AutoCAD mới chưa nạp bản cũ**:
 
-1. APPLOAD entry từ toàn bộ cây 44 module, bằng đường dẫn tuyệt đối có dấu
+1. APPLOAD entry từ toàn bộ cây 45 module, bằng đường dẫn tuyệt đối có dấu
    cách/Unicode ngoài Support paths; dùng root override nếu cần, theo chính
    sách bảo mật hiện có. Xác nhận chỉ `H566` là lệnh công khai từ nguồn mới,
    không suy luận từ phiên còn lệnh cũ.
 2. Mở H566, kiểm tra hộp thoại tiếng Việt và bảy thao tác qua GUI, hủy chọn
    góc/vùng, trạng thái snapshot; APPLOAD lại và kiểm tra guard snapshot.
-3. Chạy ca DAP rồi UNDO; kiểm tra nguồn không bị sửa/xóa và kết quả bám đúng
-   Taluy/Đáy đắp thật. Hồi quy offline giữ nguồn Taluy của job và đúng đáy đã
-   dóng trúng trong `out` **trước** `bc-union(out)`, gom peer một lượt theo hộp
-   cố định, không mở rộng qua peer/khung in. ROAD trong fixture chỉ là nét
-   phân tích; không chứng minh bản vẽ thật có nét đó.
+3. Cấu hình thứ tự layer trong `Bo K95`, chạy trên bản sao và xác nhận mỗi
+   mặt cắt được neo trên layer đầu, vòng kín đi theo các cạnh nguồn theo chiều
+   kim đồng hồ; sau đó UNDO và kiểm tra nguồn/kết quả cũ không đổi. Đây là nghiệm
+   thu thủ công của đường chạy live. `case_dap_source_extent` chỉ bảo vệ helper
+   lịch sử `cp-dap-pt`: ROAD trong fixture là nét phân tích, không chứng minh
+   nét đó có thật trong bản vẽ hay là nguồn ẩn của DAP live.
 
 Chỉ người dùng xác nhận mới được kết luận native đạt; không tự duyệt host gate.
-Phiên thực hiện Task 3 không mở AutoCAD, DWG, GUI, MCP, COM hay Excel và không
-đổi chính sách bảo mật/cấu hình. Các bộ Python chỉ là kiểm tra offline.
+Lượt thay đổi Bo K95 này chưa triển khai và chưa chạy AutoCAD, DWG, GUI, MCP,
+COM hay Excel; các kết quả Python chỉ là kiểm tra offline.
