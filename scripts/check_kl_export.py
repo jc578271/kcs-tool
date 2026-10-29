@@ -6883,7 +6883,8 @@ def case_dap_clockwise_gui():
                 "*gui-rows*": [], "*gui-page*": "pld"})
     out.scripts = [["f_bok95"], ["add"], ["close"], []]
     out.picks = [[Ename("a")], [Ename("b")], [Ename("lower_a")], None]
-    run_body("c:H566", env, helpers)
+    run_body("c:h566", env, helpers)
+    assert out.dialog_names == ["kcs_gui", "layers_gui", "layers_gui", "kcs_gui"], out.dialog_names
     assert ev.invoke("gui-lay-get", ["Bo K95"], env, helpers) == "A,B"
     assert not any(row[0] == "Bo K95" for row in env["*gui-rows*"] or []), env["*gui-rows*"]
     assert '"Bo K95" "A,B"' in store["H566_GUI_SETTINGS_V1"], store
@@ -6892,20 +6893,29 @@ def case_dap_clockwise_gui():
     saved = store["H566_GUI_SETTINGS_V1"]
     out.scripts = [["f_bok95"], ["add"], ["close"], []]
     out.picks = [[Ename("lower_a")], RuntimeError("esc")]
-    run_body("c:H566", env, helpers)
+    run_body("c:h566", env, helpers)
     assert ev.invoke("gui-lay-get", ["Bo K95"], env, helpers) == "A,B"
     assert store["H566_GUI_SETTINGS_V1"] == saved
     out.scripts = [["f_bok95"], [("layers", "0"), "remove"], ["close"], []]
-    run_body("c:H566", env, helpers)
+    run_body("c:h566", env, helpers)
     assert ev.invoke("gui-lay-get", ["Bo K95"], env, helpers) == "B"
     fresh_h, fresh_e, _ = drawing_host(Drawing(), store)
     fresh_e["gui-snap-load"]()
     assert ev.invoke("gui-lay-get", ["Bo K95"], fresh_e, fresh_h) == "B"
+    out.scripts = [["f_bok95"], ["clear"], ["close"], []]
+    out.store_raises.append(RuntimeError("native store down"))
+    run_body("c:h566", env, helpers)
+    assert ev.invoke("gui-lay-get", ["Bo K95"], env, helpers) == "B"
+    out.scripts = [["f_bok95"], ["clear"], ["close"], []]
+    run_body("c:h566", env, helpers)
+    assert ev.invoke("gui-lay-get", ["Bo K95"], env, helpers) == ""
+    assert '("Bo K95" nil)' in store["H566_GUI_SETTINGS_V1"]
 
     # A valid pre-Bo-K95 snapshot clears the new field; legacy Taluy/bottom
     # names are not silently promoted to an anchor configuration.
-    store["H566_GUI_SETTINGS_V1"] = \
-        '(("h566-ver" 1) ("Taluy" "TALUY") ("Đáy đắp" "DAYDAP"))'
+    store["H566_GUI_SETTINGS_V1"] = (
+        '(("h566-ver" 1) ("Lý trình" "LYTRINH") ("Dóng TK" "DONG") '
+        '("Taluy" "TALUY") ("Đáy đắp" "DAYDAP"))')
     old_h, old_e, _ = drawing_host(Drawing(), store)
     old_e.update({"*gui-lay*": [("Bo K95", "OLD")], "*gui-rows*": []})
     old_e["gui-snap-load"]()
@@ -6962,6 +6972,9 @@ def case_dap_clockwise_gui():
                         if ent["lay"] in {"START", "LEFT", "SIDE", "BOTTOM", "FRAME"}]
         before = bo_frozen(site, source_names)
         helpers, env, out, stream = bo_host(site)
+        registered = ev.invoke("cp-reg-dongs", [[[ -20.0, -30.0], [950.0, 10.0]],
+                                                 ["LYTRINH"]], env, helpers)
+        assert sorted(round(row[0][0]) for row in registered) == [0, 300, 600, 900], registered
         env["*gui-lay*"] = [("Lý trình", "LYTRINH"),
                             ("Bo K95", "START,LEFT,SIDE,BOTTOM")]
         env["*gui-rows*"] = [("Lý trình", Ename("valid-a-station")),
@@ -6975,6 +6988,15 @@ def case_dap_clockwise_gui():
             return result
 
         env["ssget"] = observed_ssget
+        trace_results = []
+        trace_jobs = env["cp-dap-trace-jobs"]
+
+        def observe_trace_jobs(*args):
+            result = trace_jobs(*args)
+            trace_results.append(result)
+            return result
+
+        env["cp-dap-trace-jobs"] = observe_trace_jobs
         base_make = env["entmake"]
 
         def native_lwpoly_make(pairs):
@@ -7006,7 +7028,9 @@ def case_dap_clockwise_gui():
         captured = next(result for mode, _, result in selections if mode == "C")
         assert "outside" not in [str(name) for name in captured], captured
         messages = "\n".join(str(note) for note in out.notes)
-        assert "khong-co-vong-khep-tu-lop-dau" in messages, messages
+        assert "khong-co-vong-khep-tu-lop-dau" in messages, (messages, trace_results,
+                                                                env.get("*cp-dap-why*"),
+                                                                env.get("*cp-k98-why*"))
         assert "khac-khong-gian" in messages, messages
         assert not any("Taluy" in str(prompt) or "Đáy đắp" in str(prompt)
                        for prompt in out.prompts), out.prompts
@@ -7566,7 +7590,8 @@ def main():
     # h566-layer-count-zero: each multi-layer value is a single-item list_box
     # under the original f_* key, so the digits themselves are clickable. A
     # button would paint only its DCL label and could never show the count.
-    counts = {"f_noinet": "1", "f_k98": "2", "f_taluy": "2", "f_daydap": "0"}
+    counts = {"f_noinet": "1", "f_k98": "2", "f_taluy": "2", "f_daydap": "0",
+              "f_bok95": "0"}
     out.tiles.clear()
     out.displayed.clear()
     out.lists.clear()
@@ -7863,7 +7888,7 @@ def main():
         assert dtext.count('label = "%s"' % label) >= 3, label
     assert 'label = "Xóa hết"' in dtext
     assert "Xóa trường" not in dtext, "the list button clears the whole field"
-    for key in ("f_noinet", "f_k98", "f_taluy", "f_daydap", "remove",
+    for key in ("f_noinet", "f_k98", "f_taluy", "f_daydap", "f_bok95", "remove",
                 "f_lytrinh", "c_lytrinh", "f_dong", "c_dong",
                 "f_texttk", "c_texttk", "v_texttk", "v_dx_tk",
                 "f_rad", "f_kl", "run", "clear_all",
@@ -7921,7 +7946,7 @@ def main():
     # The count is the clickable value itself: a compact single-item list_box
     # under the original f_* key, never a static-zero button or a text tile.
     assert dtext.count('label = "0"') == 0, "no static count label remains"
-    for key in ("f_noinet", "f_k98", "f_taluy", "f_kl"):
+    for key in ("f_noinet", "f_k98", "f_taluy", "f_bok95", "f_kl"):
         control = DCL_CONTROLS[key]
         assert control["type"] == "list_box", (key, control)
         # Only Taluy is a multi-select list; the others stay single-layer.

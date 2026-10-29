@@ -225,6 +225,23 @@ kcs_gui : dialog {
     }
   }
   : row {
+    : text {
+      label = "Bo K95";
+      width = 16;
+    }
+    : list_box {
+      key = "f_bok95";
+      width = 8;
+      height = 2;
+      fixed_width = true;
+      fixed_height = true;
+      multiple_select = false;
+    }
+    : text {
+      label = "layer";
+    }
+  }
+  : row {
     : button {
       key = "op_bienk98";
       label = "mở rộng đáy k98";

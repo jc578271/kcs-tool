@@ -189,8 +189,9 @@
         (if hit (setq jobs (cons (list (car face) (cadr face) hit) jobs))))
       (cond
         ((null jobs) (setq *CP-DAP-WHY* "khong-co-vong-khep-tu-lop-dau"))
-        ((> (length jobs) 1) (setq *CP-DAP-WHY* "mat-cat-co-nhieu-vong-dap"))
-        (T
+        ((> (length jobs) 1) (setq *CP-DAP-WHY* "mat-cat-co-nhieu-vong-dap")))
+      (if (null *CP-DAP-WHY*)
+        (progn
           (setq face (car jobs) ring (cp-dap-trace-rotate (car face) (car (caddr face)))
                 used (cp-dap-trace-rotate (cadr face) (car (caddr face)))
                 anchor (cadr (caddr face)))

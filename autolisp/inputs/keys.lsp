@@ -1,7 +1,7 @@
 ﻿
 
 (defun gui-common-keys ()
-  (list "Đường tự nhiên" (tb-noi-lab) "K98" "Taluy" "Đáy đắp" "Dóng TK" "Lý trình" "Text TK")
+  (list "Đường tự nhiên" (tb-noi-lab) "K98" "Taluy" "Đáy đắp" "Bo K95" "Dóng TK" "Lý trình" "Text TK")
 )
 
 ;; Text TK is the independently picked label beside the centreline guide. It is
@@ -11,7 +11,7 @@
 )
 
 (defun gui-multi-keys ()
-  (list (tb-noi-lab) "K98" "Taluy" "Đáy đắp")
+  (list (tb-noi-lab) "K98" "Taluy" "Đáy đắp" "Bo K95")
 )
 
 ;; gui-seed folds the two old row names onto the canonical keys and drops unsafe
