@@ -6770,6 +6770,7 @@ def case_gui_routing():
           "H566 loop, invalid/cancel/empty capture/error propagation; host stubs only")
     case_dap_clockwise_tracer()
     case_dap_clockwise_gui()
+    case_dap_clockwise_topology()
 
 
 def case_dap_clockwise_tracer():
@@ -7053,9 +7054,150 @@ def case_dap_clockwise_gui():
           " frames stay out; offline host stubs only")
 
 
+def case_dap_clockwise_topology():
+    """Real Lisp nodes exact contacts and walks only bounded anchored faces."""
+    def solve(shapes, layers, offset=(0.0, 0.0), reverse=False):
+        site = Drawing()
+        ox, oy = offset
+        site.add("station", "TEXT", "LYTRINH",
+                 (ox - 0.6, oy - 1.0, ox + 0.6, oy), text="Km35+0.00", text_x=ox)
+        site.add("guide", "LINE", "DONG", (ox, oy - 100.0, ox, oy))
+        assert register_guide(site, "guide", "station", tk=False)
+        recs = []
+        for name, layer, points, closed in shapes:
+            pts = [(x + ox, y + oy) for x, y in points]
+            xs, ys = zip(*pts)
+            box = (min(xs), min(ys), max(xs), max(ys))
+            typ = "LINE" if len(pts) == 2 and not closed else "LWPOLYLINE"
+            site.add(name, typ, layer, box, closed=closed if typ == "LWPOLYLINE" else None)
+            ent = site.ents[name]
+            if typ == "LINE":
+                ent["pairs"] = [p for p in ent["pairs"] if p[0] not in (10, 11, 410)]
+                ent["pairs"].extend([(10, list(pts[0])), (11, list(pts[1])), (410, "Model")])
+            else:
+                ent["pairs"] = [p for p in ent["pairs"] if p[0] not in (10, 38, 210, 410)]
+                ent["pairs"].extend([(38, 0.0), (210, [0.0, 0.0, 1.0]),
+                                     *((10, list(p)) for p in pts), (410, "Model")])
+            recs.append([Ename(name), *box])
+        if reverse:
+            site.ents = dict(reversed(list(site.ents.items())))
+            recs.reverse()
+        helpers, env, out, _ = bo_host(site)
+        rows = ev.invoke("cp-reg-dongs", [[[ox - 50.0, oy - 110.0],
+                                             [ox + 80.0, oy + 10.0]],
+                                            ["LYTRINH"]], env, helpers)
+        jobs = ev.invoke("cp-dap-trace-jobs", [recs, layers, [row[0] for row in rows],
+                                                100.0, rows], env, helpers)
+        return site, helpers, env, out, recs, rows, jobs
+
+    square = [("top", "START", [(0.0, 0.0), (10.0, 0.0)], False),
+              ("right", "SIDE", [(10.0, 0.0), (10.0, -10.0)], False),
+              ("bottom", "BOTTOM", [(10.0, -10.0), (0.0, -10.0)], False),
+              ("left", "LEFT", [(0.0, -10.0), (0.0, 0.0)], False)]
+    layers = ["START", "LEFT", "SIDE", "BOTTOM"]
+
+    # Endpoint-on-interior T junction turns the anchored face; its overshoot
+    # remains a graph-only tail and never becomes output.
+    t_shapes = [("top", "START", [(0.0, 0.0), (15.0, 0.0)], False), *square[1:]]
+    _, _, _, _, _, _, jobs = solve(t_shapes, layers)
+    assert jobs and len(jobs) == 1, ("T-contact plus overshoot must close one face", jobs)
+    assert jobs[0][1] == [[0.0, 0.0], [10.0, 0.0], [10.0, -10.0], [0.0, -10.0]], jobs[0]
+    assert any(str(src[0]) == "top" for src in jobs[0][4][0][2]), jobs[0][4][0]
+
+    # A transverse overshooting cut crosses both section sides. Its bounded
+    # upper face is uniquely anchored by START; the lower face is not.
+    cross_shapes = [*square, ("mid", "MID", [(-2.0, -5.0), (12.0, -5.0)], False)]
+    _, helpers, env, _, recs, _, jobs = solve(cross_shapes, [*layers, "MID"])
+    atoms = ev.invoke("cp-dap-trace-collect", [recs, [*layers, "MID"], 0.0], env, helpers)
+    for cross in ((0.0, -5.0), (10.0, -5.0)):
+        incidences = sum(1 for edge in atoms if cross in (tuple(edge[0]), tuple(edge[1])))
+        assert incidences == 4, ("transverse crossing must node both source paths", cross, atoms)
+    assert len(jobs) == 1 and jobs[0][1] == [
+        [0.0, 0.0], [10.0, 0.0], [10.0, -5.0], [0.0, -5.0]], jobs
+
+    # Intersections within the old tb-xing endpoint exclusion are real; a
+    # distinct sub-micrometre gap remains open rather than being welded.
+    near = [("top", "START", [(0.0, 0.0), (10.0, 0.0)], False),
+            ("right", "SIDE", [(1e-5, 0.0), (1e-5, -10.0)], False),
+            ("bottom", "BOTTOM", [(1e-5, -10.0), (0.0, -10.0)], False),
+            ("left", "LEFT", [(0.0, -10.0), (0.0, 0.0)], False)]
+    *_, jobs = solve(near, layers)
+    assert len(jobs) == 1 and jobs[0][1] == [
+        [0.0, 0.0], [1e-5, 0.0], [1e-5, -10.0], [0.0, -10.0]], jobs
+    gap = [("top", "START", [(0.0, 0.0), (10.0, 0.0)], False),
+           ("right", "SIDE", [(10.0000005, 0.0), (10.0000005, -10.0)], False),
+           ("bottom", "BOTTOM", [(10.0000005, -10.0), (0.0, -10.0)], False),
+           ("left", "LEFT", [(0.0, -10.0), (0.0, 0.0)], False)]
+    *_, jobs = solve(gap, layers)
+    assert not jobs, ("a real 5e-7 gap must not be snapped closed", jobs)
+
+    # Full reversed and partial coincident bottom paths share atomic edges and
+    # preserve every source identity without multiplying the resulting face.
+    overlap = [*square,
+               ("bottom-full-reversed", "BOTTOM", [(0.0, -10.0), (10.0, -10.0)], False),
+               ("bottom-short-a", "BOTTOM", [(2.0, -10.0), (5.0, -10.0)], False),
+               ("bottom-short-b", "BOTTOM", [(8.0, -10.0), (5.0, -10.0)], False)]
+    *_, jobs = solve(overlap, layers)
+    assert len(jobs) == 1, jobs
+    bottom_sources = {str(src[0]) for edge in jobs[0][4]
+                      if edge[0][1] == -10.0 and edge[1][1] == -10.0
+                      for src in edge[2]}
+    assert {"bottom", "bottom-full-reversed", "bottom-short-a", "bottom-short-b"} <= bottom_sources, (
+        bottom_sources, jobs[0][4])
+
+    # A genuinely closed first-layer polyline anchors without a later-layer fallback.
+    closed = [("closed-start", "START", [(0.0, 0.0), (10.0, 0.0),
+                                           (10.0, -10.0), (0.0, -10.0)], True)]
+    *_, jobs = solve(closed, ["START"])
+    assert len(jobs) == 1 and jobs[0][1] == [
+        [0.0, 0.0], [10.0, 0.0], [10.0, -10.0], [0.0, -10.0]], jobs
+
+    # First-layer components are independent: distinct anchored squares emit
+    # twice; two separated anchor runs on the same square coalesce once.
+    disjoint = []
+    for x, prefix in ((0.0, "a"), (20.0, "b")):
+        disjoint.extend((name, layer, [(x + p[0], p[1]) for p in pts], False)
+                        for name, layer, pts, _ in square)
+        disjoint[-4:] = [(prefix + "-" + name, layer, pts, closed)
+                         for name, layer, pts, closed in disjoint[-4:]]
+    *_, jobs = solve(disjoint, layers)
+    assert len(jobs) == 2, jobs
+    two_anchors = [(name, "START" if layer in ("START", "BOTTOM") else layer, pts, closed)
+                   for name, layer, pts, closed in square]
+    *_, jobs = solve(two_anchors, ["START", "LEFT", "SIDE"])
+    assert len(jobs) == 1, jobs
+
+    # Two bounded faces tied to one connected first-layer run are an explicit
+    # ambiguity, not an enumeration-order choice.
+    competing = [("top", "START", [(0.0, 0.0), (20.0, 0.0)], False),
+                 ("left", "LEFT", [(0.0, 0.0), (0.0, -10.0)], False),
+                 ("mid", "SIDE", [(10.0, 0.0), (10.0, -10.0)], False),
+                 ("right", "SIDE", [(20.0, 0.0), (20.0, -10.0)], False),
+                 ("bottom-a", "BOTTOM", [(0.0, -10.0), (10.0, -10.0)], False),
+                 ("bottom-b", "BOTTOM", [(10.0, -10.0), (20.0, -10.0)], False)]
+    _, _, _, out, _, _, jobs = solve(competing, layers)
+    assert not jobs and any("mat-cat-co-nhieu-vong-dap" in str(note)
+                            for note in out.notes), (jobs, out.notes)
+
+    # Local-coordinate orientation remains stable at survey values and under
+    # entity enumeration reversal.
+    for reversed_input in (False, True):
+        *_, jobs = solve(t_shapes, layers, (440000.0, 2443000.0), reversed_input)
+        assert len(jobs) == 1 and jobs[0][1] == [
+            [440000.0, 2443000.0], [440010.0, 2443000.0],
+            [440010.0, 2439990.0], [440000.0, 2439990.0]], jobs
+    print("PASS: DAP exact T/crossing/overlap noding, bounded faces, independent anchors,"
+          " ambiguity refusal and survey translation; actual Lisp only")
+
+
 class DapGuiContractTests(unittest.TestCase):
     def test_ordered_bok95_settings_and_captured_batch(self):
         case_dap_clockwise_gui()
+
+
+class DapTopologyContractTests(unittest.TestCase):
+    def test_exact_noding_and_bounded_faces(self):
+        case_dap_clockwise_topology()
 
 
 def main():
