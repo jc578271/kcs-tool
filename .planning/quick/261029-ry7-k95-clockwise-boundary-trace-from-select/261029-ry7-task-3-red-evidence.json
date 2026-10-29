@@ -1,0 +1,10 @@
+{
+  "command": "uv run --no-sync python -X utf8 -m unittest scripts.check_kl_export.DapTopologyContractTests.test_exact_noding_and_bounded_faces",
+  "exitCode": 1,
+  "output": "F\n======================================================================\nFAIL: test_exact_noding_and_bounded_faces (scripts.check_kl_export.DapTopologyContractTests.test_exact_noding_and_bounded_faces)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"D:\\cty566\\kcs-tool\\scripts\\check_kl_export.py\", line 7200, in test_exact_noding_and_bounded_faces\n    case_dap_clockwise_topology()\n  File \"D:\\cty566\\kcs-tool\\scripts\\check_kl_export.py\", line 7103, in case_dap_clockwise_topology\n    assert jobs and len(jobs) == 1, (\"T-contact plus overshoot must close one face\", jobs)\n           ^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: ('T-contact plus overshoot must close one face', None)\n\n----------------------------------------------------------------------\nRan 1 test in 0.661s\n\nFAILED (failures=1)",
+  "targetTest": "test_exact_noding_and_bounded_faces",
+  "targetFile": "scripts/check_kl_export.py",
+  "expected": "The real DAP source graph nodes T contacts and overshoots into one first-layer-anchored face.",
+  "actual": "The target unittest ran and failed on its intended topology assertion: the un-noded DAP graph returned no job for a T contact and overshooting first-layer source.",
+  "semanticAssessment": "Valid RED: the named unittest was discovered and executed actual parsed AutoLISP against the synthetic drawing host; it failed on the planned missing-noding behavior, not setup, import, parser, or fixture errors."
+}

@@ -6,11 +6,11 @@ current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
-stopped_at: Completed quick 261029-oi3 — offline verified; native first-pass AutoCAD acceptance pending
-last_updated: "2026-10-29T12:54:16.231Z"
-last_activity: 2026-10-29
-last_activity_desc: DAP zoom cục bộ theo Taluy/đáy/nét khép ngay lượt đầu, giữ đệm 0.5m/5%; bỏ khung tim 2R và retry. Một BOUNDARY, fit/zoom/anchor lỗi không gửi lệnh; CPDG/K98 và lọc R không đổi. KL/low-line/layout/GUI offline PASS; native first-pass chờ người dùng; chưa deploy/commit.
-state_head: f4c58b84118523f512f3252918ccaf54266589e8
+stopped_at: Completed quick 261029-ry7 — Bo K95 clockwise source tracing offline verified; native AutoCAD acceptance pending
+last_updated: "2026-10-29T19:52:49.502Z"
+last_activity: 2026-10-30
+last_activity_desc: Bo K95 clockwise source tracing hoàn tất offline, giữ batch và CPDG/K98; KL/low-line/GUI/layout PASS; chưa deploy/native UAT.
+state_head: ecd36c4b9046eeff69a05e6c5b913d08355b9b81
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,8 +35,8 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-29 - Completed quick task 261029-oi3: DAP zoom cục bộ theo Taluy/đáy/nét khép ngay lượt đầu, giữ đệm 0.5m/5%; bỏ khung tim 2R và retry. Một BOUNDARY, fit/zoom/anchor lỗi không gửi lệnh; CPDG/K98 và lọc R không đổi. KL/low-line/layout/GUI offline PASS; native first-pass chờ người dùng; chưa deploy/commit.
-Last Activity Description: DAP zoom cục bộ theo Taluy/đáy/nét khép ngay lượt đầu, giữ đệm 0.5m/5%; bỏ khung tim 2R và retry. Một BOUNDARY, fit/zoom/anchor lỗi không gửi lệnh; CPDG/K98 và lọc R không đổi. KL/low-line/layout/GUI offline PASS; native first-pass chờ người dùng; chưa deploy/commit.
+Last activity: 2026-10-30 - Completed quick task 261029-ry7: Bo K95 dùng layer có thứ tự, neo riêng từng mặt cắt và lần vòng nguồn thật theo chiều kim đồng hồ; giữ quét hàng loạt, bỏ seed/BOUNDARY. KL/low-line/GUI/layout offline PASS; source commit ecd36c4; chưa deploy/native UAT.
+Last Activity Description: Bo K95 clockwise source tracing hoàn tất offline, giữ batch và CPDG/K98; chưa deploy hoặc nghiệm thu AutoCAD.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -597,6 +597,7 @@ None yet.
 | 261029-oi3 | DAP zoom cục bộ theo Taluy/đáy/nét khép ngay lượt đầu, giữ đệm 0.5m/5%; bỏ khung tim 2R và retry. Một BOUNDARY, fit/zoom/anchor lỗi không gửi lệnh; CPDG/K98 và lọc R không đổi. KL/low-line/layout/GUI offline PASS; native first-pass chờ người dùng; chưa deploy/commit. | 2026-10-29 | uncommitted | [261029-oi3-dap-first-pass-taluy-local-view-with-com](./quick/261029-oi3-dap-first-pass-taluy-local-view-with-com/) |
 | 116 | GSD fast: bỏ tự vẽ chấm vàng điểm bo DAP và layer H566_DIEMBO; xóa helper cp-bo-dot không còn dùng. Seed tính toán, zoom Taluy, validator và bảo vệ Undo giữ nguyên; hồi quy không tạo chấm khi thành công/thất bại/đã bo. KL/low-line/layout offline PASS; không host/deploy, không xóa chấm cũ trong DWG, chưa stage/commit. | 2026-10-29 | uncommitted | — |
 | 117 | GSD debug APPLOAD: thêm fallback bản cài chuẩn C:/h566 khi support/history không tìm thấy root; giữ root override, ưu tiên thư mục đã phát hiện, từ chối xung đột và preflight đủ module. Loader-only + layout offline RED/GREEN PASS; native APPLOAD chờ người dùng; không deploy/stage/commit. | 2026-10-29 | uncommitted | [h566-appload-root](./debug/h566-appload-root.md) |
+| 261029-ry7 | Bo K95: layer có thứ tự, layer đầu neo từng mặt cắt; lần vòng nguồn thật theo chiều kim đồng hồ, bỏ seed/BOUNDARY, giữ quét hàng loạt; bốn bộ hồi quy offline PASS, chưa deploy/native UAT | 2026-10-30 | ecd36c4 | [261029-ry7-k95-clockwise-boundary-trace-from-select](./quick/261029-ry7-k95-clockwise-boundary-trace-from-select/) |
 
 ## Deferred Items
 
@@ -612,5 +613,5 @@ Items acknowledged and deferred at milestone close, most recent first:
 ## Session Continuity
 
 Last session: 2026-10-29T11:28:45.202Z
-Stopped at: Completed quick 261029-oi3 — offline verified; native first-pass AutoCAD acceptance pending
+Stopped at: Completed quick 261029-ry7 — Bo K95 clockwise source tracing offline verified; native AutoCAD acceptance pending
 Resume file: None
