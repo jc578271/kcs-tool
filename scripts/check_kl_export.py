@@ -141,7 +141,7 @@ cp-xy cp-flat cp-clip cp-item-box cp-union-flat cp-zoom-box cp-zoom-pt cp-zoom-b
 cp-role-items cp-curve-segs cp-seg-pairs cp-ray-at cp-pocket cp-dap-pt cp-grp-at
 cp-dap-audit cp-dap-audit-end cp-dap-audit-xyz cp-dap-audit-points cp-dap-audit-result
 cp-dap-path cp-dap-span cp-dap-covers cp-dap-fail cp-dap-gap cp-dap-face cp-dap-valid cp-dap-accept cp-dap-geom-path cp-dap-geom-id cp-dap-geom-print cp-dap-set-file cp-dap-set-view cp-dap-set-lines cp-dap-set-print cp-dap-same-xy cp-dap-view-box tb-pts-segs tb-ovl tb-merge
-cp-dap-trace-edge-eq cp-dap-trace-add-edge cp-dap-trace-z cp-dap-trace-path-edges cp-dap-trace-edge-less cp-dap-trace-on-segment cp-dap-trace-contacts cp-dap-trace-cut-add cp-dap-trace-atom-add cp-dap-trace-node cp-dap-trace-degree cp-dap-trace-peel cp-dap-trace-edge-at cp-dap-trace-next cp-dap-trace-walk cp-dap-trace-area cp-dap-trace-simple-p cp-dap-trace-point-less cp-dap-trace-rotate cp-dap-trace-anchor cp-dap-trace-faces cp-dap-trace-in-ring cp-dap-trace-hole-p cp-dap-trace-collect cp-dap-trace-anchor-edges cp-dap-trace-edge-touch cp-dap-trace-anchor-components cp-dap-trace-face-has-anchor cp-dap-trace-bucket-job cp-dap-trace-jobs cp-dap-trace-normalize cp-dap-trace-same-ring cp-dap-trace-taken cp-dap-trace-make
+cp-dap-trace-edge-eq cp-dap-trace-add-edge cp-dap-trace-z cp-dap-trace-path-edges cp-dap-trace-edge-less cp-dap-trace-on-segment cp-dap-trace-contacts cp-dap-trace-cut-add cp-dap-trace-atom-add cp-dap-trace-node cp-dap-trace-degree cp-dap-trace-edge-at cp-dap-trace-next cp-dap-trace-walk cp-dap-trace-area cp-dap-trace-simple-p cp-dap-trace-point-less cp-dap-trace-rotate cp-dap-trace-anchor cp-dap-trace-collect cp-dap-trace-anchor-edges cp-dap-trace-edge-touch cp-dap-trace-anchor-components cp-dap-trace-taluy-p cp-dap-trace-fill-side cp-dap-trace-bucket-job cp-dap-trace-jobs cp-dap-trace-normalize cp-dap-trace-same-ring cp-dap-trace-taken cp-dap-trace-make
 cp-in-grp cp-free-pt cp-u-near cp-out-recs cp-out-buckets cp-out-at cp-k98-taken cp-out-here cp-lay cp-lay-bad cp-bo-seeds cp-bo-set cp-mat-aci cp-inside cp-hit
 cp-cmd cp-esc cp-view-get cp-view-put cp-bo-one
 bc-tail-first bc-count bc-retag cp-stage cp-bo-try cp-undo-close cp-undo-ready h566-perf
@@ -6262,7 +6262,12 @@ def case_dap_clockwise_gui():
                           ((x0, -10.0), (x0 + 10.0, -10.0),
                            (x0 + 10.0, -20.0), (x0, -20.0)))
                     for x0 in (0.0, 300.0)]
+        expected.append(((600.0, -10.0), (610.0, -10.0), (610.0, -20.0)))
         assert rings == sorted(expected), (rings, out.notes)
+        gap_jobs = [j for group in trace_results for j in group or [] if j[3][0] == 600.0]
+        assert len(gap_jobs) == 1 and gap_jobs[0][6] == [
+            "endpoint-final-to-first", [610.0, -20.0], [600.0, -10.0], math.sqrt(200.0)]
+        assert {str(s[0]) for e in gap_jobs[0][4] for s in e[2]} == {"gap-top", "gap-right"}
         assert not bo_requests(stream), stream
         assert bo_frozen(site, source_names) == before, "GUI DAP changed a source"
         assert [mode for mode, *_ in selections].count("C") == 1, selections
@@ -6272,9 +6277,7 @@ def case_dap_clockwise_gui():
         captured = next(result for mode, _, result in selections if mode == "C")
         assert "outside" not in [str(name) for name in captured], captured
         messages = "\n".join(str(note) for note in out.notes)
-        assert "khong-co-vong-khep-tu-lop-dau" in messages, (messages, trace_results,
-                                                                env.get("*cp-dap-why*"),
-                                                                env.get("*cp-k98-why*"))
+        assert "endpoint-final-to-first; không phải nét nguồn" in messages, messages
         assert "khac-khong-gian" in messages, messages
         assert not any("Taluy" in str(prompt) or "Đáy đắp" in str(prompt)
                        for prompt in out.prompts), out.prompts
@@ -6293,13 +6296,14 @@ def case_dap_clockwise_gui():
     assert not any("Taluy" in str(prompt) or "Đáy đắp" in str(prompt)
                    for prompt in out.prompts), out.prompts
     print("PASS: ordered Bo K95 GUI persistence and real captured-window DAP batch;"
-          " each section anchors independently, while gaps/foreign spaces/unselected"
-          " frames stay out; offline host stubs only")
+          " independent anchors, labeled dead-end closure, foreign spaces/unselected"
+          " frames excluded; offline host stubs only")
 
 
 def case_dap_clockwise_topology():
-    """Real Lisp nodes exact contacts and walks only bounded anchored faces."""
-    def solve(shapes, layers, offset=(0.0, 0.0), reverse=False, curved=None):
+    """Real Lisp follows directed first-CCW turns, with endpoint-only closure."""
+    def solve(shapes, layers, offset=(0.0, 0.0), reverse=False, curved=None, taluy=None,
+              live=False):
         site = Drawing()
         ox, oy = offset
         site.add("station", "TEXT", "LYTRINH",
@@ -6328,20 +6332,72 @@ def case_dap_clockwise_topology():
             site.ents = dict(reversed(list(site.ents.items())))
             recs.reverse()
         helpers, env, out, _ = bo_host(site)
+        if taluy is not None:
+            env["*gui-lay*"] = [(key, value) for key, value in env["*gui-lay*"]
+                                if key != "Taluy"] + [("Taluy", taluy)]
         rows = ev.invoke("cp-reg-dongs", [[[ox - 50.0, oy - 110.0],
                                              [ox + 80.0, oy + 10.0]],
                                             ["LYTRINH"]], env, helpers)
-        jobs = ev.invoke("cp-dap-trace-jobs", [recs, layers, [row[0] for row in rows],
-                                                100.0, rows], env, helpers)
+        before = bo_frozen(site, [str(rec[0]) for rec in recs])
+        if live:
+            env["*gui-lay*"].append(("Bo K95", ",".join(layers)))
+            env["*gui-rows*"] = [("Lý trình", Ename("station")),
+                                   ("Dóng TK", Ename("guide"))]
+            env["*gui-win*"] = [[ox - 50.0, oy - 110.0], [ox + 80.0, oy + 10.0]]
+            seen, trace_jobs, make = [], env["cp-dap-trace-jobs"], env["entmake"]
+            out.trace_walks = []
+            helpers["dap-walk-oracle"] = helpers.pop("cp-dap-trace-walk")
+
+            def observe_walk(*args):
+                result = ev.invoke("dap-walk-oracle", list(args), env, helpers)
+                out.trace_walks.append(result)
+                return result
+
+            env["cp-dap-trace-walk"] = observe_walk
+
+            def observe_jobs(*args):
+                result = trace_jobs(*args)
+                seen.extend(result or [])
+                return result
+
+            def native_make(pairs):
+                result = make(pairs)
+                if pairs and pairs[0] == (0, "LWPOLYLINE") and out.created:
+                    name = out.created[-1]
+                    site.ents[name]["pairs"] = [
+                        (p[0], list(p[1:])) if p[0] in (10, 11, 210) and len(p) > 2
+                        else p for p in site.ents[name]["pairs"]]
+                return result
+
+            env["cp-dap-trace-jobs"], env["entmake"] = observe_jobs, native_make
+            ev.invoke("h566-op-bolopdap", [], env, helpers)
+            jobs = seen
+            assert [ent_pts(site.ents[n]) for n in out.created] == [j[1] for j in jobs], out.notes
+        else:
+            jobs = ev.invoke("cp-dap-trace-jobs", [recs, layers, [row[0] for row in rows],
+                                                    100.0, rows], env, helpers)
+            assert not out.created
+        assert bo_frozen(site, [str(rec[0]) for rec in recs]) == before
         return site, helpers, env, out, recs, rows, jobs
 
-    square = [("top", "START", [(0.0, 0.0), (10.0, 0.0)], False),
+    square =[("top", "START", [(0.0, 0.0), (10.0, 0.0)], False),
               ("right", "SIDE", [(10.0, 0.0), (10.0, -10.0)], False),
               ("bottom", "BOTTOM", [(10.0, -10.0), (0.0, -10.0)], False),
               ("left", "LEFT", [(0.0, -10.0), (0.0, 0.0)], False)]
     layers = ["START", "LEFT", "SIDE", "BOTTOM"]
 
-    reversed_square = [(name, layer, list(reversed(pts)), closed)
+    # Driving oracle: the live entry must take the divider, not union both cells.
+    junctions = [("top", "START", [(0.0, 0.0), (20.0, 0.0)], False),
+                 square[3], square[2],
+                 ("divider", "SIDE", [(10.0, 0.0), (10.0, -10.0)], False),
+                 ("far-right", "SIDE", [(20.0, 0.0), (20.0, -10.0)], False),
+                 ("far-bottom", "BOTTOM", [(10.0, -10.0), (20.0, -10.0)], False)]
+    *_, jobs = solve(junctions, layers, live=True)
+    assert jobs and jobs[0][1] == [[0.0, 0.0], [10.0, 0.0],
+                                 [10.0, -10.0], [0.0, -10.0]], (
+        "live first-CCW divider must win over a larger exterior", jobs)
+
+    reversed_square =[(name, layer, list(reversed(pts)), closed)
                        for name, layer, pts, closed in square]
     *_, reversed_jobs = solve(reversed_square, layers, reverse=True)
     assert reversed_jobs[0][1] == [[0.0, 0.0], [10.0, 0.0],
@@ -6361,6 +6417,16 @@ def case_dap_clockwise_topology():
     assert jobs[0][1] == [[0.0, 0.0], [10.0, 0.0], [10.0, -10.0], [0.0, -10.0]], jobs[0]
     assert any(str(src[0]) == "top" for src in jobs[0][4][0][2]), jobs[0][4][0]
 
+    # An independent open excavation Taluy on the same first layer must not
+    # veto the right-hand closed fill component. Analytical input, not native geometry.
+    mixed = [("left-cut-taluy", "START", [(-30.0, -3.0), (-12.0, -11.0)], False),
+             *t_shapes]
+    for reverse in (False, True):
+        *_, mixed_jobs = solve(mixed, layers, (439245.754, 2443082.876), reverse)
+        assert len(mixed_jobs) == 1, ("open cut plus independent fill", mixed_jobs)
+        assert not any(str(src[0]) == "left-cut-taluy"
+                       for edge in mixed_jobs[0][4] for src in edge[2]), mixed_jobs
+
     # A transverse overshooting cut crosses both section sides. Its bounded
     # upper face is uniquely anchored by START; the lower face is not.
     cross_shapes = [*square, ("mid", "MID", [(-2.0, -5.0), (12.0, -5.0)], False)]
@@ -6372,8 +6438,9 @@ def case_dap_clockwise_topology():
     assert len(jobs) == 1 and jobs[0][1] == [
         [0.0, 0.0], [10.0, 0.0], [10.0, -5.0], [0.0, -5.0]], jobs
 
-    # Intersections within the old tb-xing endpoint exclusion are real; a
-    # distinct sub-micrometre gap remains open rather than being welded.
+    # Intersections within the old tb-xing endpoint exclusion are real.
+    # A gap immediately after the CW anchor yields only two vertices: it cannot
+    # justify an intermediate jump or a zero-area closing segment.
     near = [("top", "START", [(0.0, 0.0), (10.0, 0.0)], False),
             ("right", "SIDE", [(1e-5, 0.0), (1e-5, -10.0)], False),
             ("bottom", "BOTTOM", [(1e-5, -10.0), (0.0, -10.0)], False),
@@ -6388,13 +6455,15 @@ def case_dap_clockwise_topology():
     *_, jobs = solve(gap, layers)
     assert not jobs, ("a real 5e-7 gap must not be snapped closed", jobs)
 
-    # A dangling interior spur is removed from the graph, not repaired or
-    # allowed to divert the bounded outer face.
+    # The first CCW spur MUST be followed, not peeled to recover a nicer ring.
     spur = [*square, ("spur", "SPUR", [(5.0, -10.0), (5.0, -5.0)], False)]
-    _, helpers, env, _, _, _, jobs = solve(spur, [*layers, "SPUR"])
-    assert len(jobs) == 1 and ev.invoke("cp-dap-trace-same-ring", [jobs[0][1], [
-        [0.0, 0.0], [10.0, 0.0], [10.0, -10.0], [0.0, -10.0]]], env, helpers), jobs
-    assert all(str(src[0]) != "spur" for edge in jobs[0][4] for src in edge[2]), jobs[0][4]
+    _, helpers, env, out, _, _, jobs = solve(spur, [*layers, "SPUR"], live=True)
+    assert len(jobs) == 1 and jobs[0][1] == [
+        [0.0, 0.0], [10.0, 0.0], [10.0, -10.0], [5.0, -10.0], [5.0, -5.0]], jobs
+    assert any(str(src[0]) == "spur" for src in jobs[0][4][-1][2]), jobs
+    assert jobs[0][6] == ["endpoint-final-to-first", [5.0, -5.0], [0.0, 0.0], math.sqrt(50.0)]
+    assert any("không phải nét nguồn" in str(n) and "L=7.0710678119" in str(n)
+               for n in out.notes), out.notes
 
     # A later perimeter layer can close geometry but cannot stand in for the
     # configured first-layer anchor.
@@ -6464,37 +6533,156 @@ def case_dap_clockwise_topology():
                    for name, layer, pts, closed in square]
     _, helpers, env, _, recs, _, jobs = solve(two_anchors, ["START", "LEFT", "SIDE"])
     assert len(jobs) == 1, jobs
-    atoms = ev.invoke("cp-dap-trace-peel", [ev.invoke(
-        "cp-dap-trace-collect", [recs, ["START", "LEFT", "SIDE"], 0.0], env, helpers)],
-        env, helpers)
-    face = ev.invoke("cp-dap-trace-faces", [atoms], env, helpers)[0]
+    atoms = ev.invoke("cp-dap-trace-collect", [recs, ["START", "LEFT", "SIDE"], 0.0], env, helpers)
     comps = ev.invoke("cp-dap-trace-anchor-components", [atoms, "START"], env, helpers)
-    component_anchors = [(str(compsrc[0][2][0][0]),
-                          ev.invoke("cp-dap-trace-anchor", [face[1], "START", compsrc],
-                                    env, helpers)[0]) for compsrc in comps]
-    assert component_anchors == [("bottom", 3), ("top", 1)], (comps, face, component_anchors)
+    assert len(comps) == 2
+    for comp in comps:
+        hit = ev.invoke("cp-dap-trace-anchor", [atoms, "START", comp], env, helpers)
+        assert atoms[hit[0]] in comp and str(hit[1][0]) in ("bottom", "top"), hit
 
-    # Two bounded faces tied to one connected first-layer run are an explicit
-    # ambiguity, not an enumeration-order choice.
-    competing = [("top", "START", [(0.0, 0.0), (20.0, 0.0)], False),
-                 ("left", "LEFT", [(0.0, 0.0), (0.0, -10.0)], False),
-                 ("mid", "SIDE", [(10.0, 0.0), (10.0, -10.0)], False),
-                 ("right", "SIDE", [(20.0, 0.0), (20.0, -10.0)], False),
-                 ("bottom-a", "BOTTOM", [(0.0, -10.0), (10.0, -10.0)], False),
-                 ("bottom-b", "BOTTOM", [(10.0, -10.0), (20.0, -10.0)], False)]
-    _, _, _, out, _, _, jobs = solve(competing, layers)
-    assert not jobs and any("mat-cat-co-nhieu-vong-dap" in str(note)
-                            for note in out.notes), (jobs, out.notes)
+    # Independent hand-specified half-edge oracle at EVERY junction. Arrivals
+    # from west/east/south/oblique include a 333->90 degree angular wraparound.
+    route = [(0.0, 0.0), (8.0, 0.0), (8.0, -8.0), (4.0, -8.0),
+             (0.0, -6.0), (0.0, -3.0)]
+    angular = [(f"route-{i}", "START" if i == 0 else "SIDE", [a, b], False)
+               for i, (a, b) in enumerate(zip(route, route[1:] + route[:1]))]
+    branches = [((8.0, 0.0), (12.0, 0.0)), ((8.0, 0.0), (8.0, 3.0)),
+                ((8.0, -8.0), (8.0, -12.0)), ((8.0, -8.0), (12.0, -8.0)),
+                ((4.0, -8.0), (6.0, -10.0)), ((0.0, -6.0), (-3.0, -6.0)),
+                ((0.0, -6.0), (-2.0, -9.0)), ((0.0, -3.0), (-3.0, -3.0)),
+                ((0.0, 0.0), (2.0, -1.0))]
+    angular += [(f"branch-{i}", "SIDE", [a, b], False) for i, (a, b) in enumerate(branches)]
+    for offset, reverse in (((0.0, 0.0), False), ((0.0, 0.0), True),
+                            ((439045.754, 2443084.277), True)):
+        shapes = [(n, l, list(reversed(p)) if reverse else p, c) for n, l, p, c in angular]
+        _, helpers, env, out, _, _, jobs = solve(shapes, ["START", "SIDE"], offset, reverse, live=True)
+        expected = [[x + offset[0], y + offset[1]] for x, y in route]
+        directions = [[a, b] for a, b in zip(expected, expected[1:] + expected[:1])]
+        assert len(jobs) == 1 and jobs[0][1] == expected and jobs[0][6] is None, jobs
+        walks = [w for w in out.trace_walks if w[0] == expected]
+        assert len(walks) == 1 and walks[0][2] == directions, out.trace_walks
+        assert len(jobs[0][4]) == len(directions) and len(out.trace_walks) <= 2
+        for (a, b), edge in zip(directions, jobs[0][4]):
+            assert {tuple(a), tuple(b)} == {tuple(edge[0]), tuple(edge[1])}, edge
+        assert not any("endpoint-final-to-first" in str(n) for n in out.notes)
 
-    # A disconnected inner loop makes the anchored outer boundary a face with
-    # a hole, not a single valid perimeter ring.
-    inner = [("inner-top", "INNER", [(2.0, -2.0), (8.0, -2.0)], False),
-             ("inner-right", "INNER", [(8.0, -2.0), (8.0, -8.0)], False),
-             ("inner-bottom", "INNER", [(8.0, -8.0), (2.0, -8.0)], False),
-             ("inner-left", "INNER", [(2.0, -8.0), (2.0, -2.0)], False)]
-    _, _, _, out, _, _, jobs = solve([*square, *inner], [*layers, "INNER"])
-    assert not jobs and any("mat-cat-co-lo" in str(note) for note in out.notes), (
-        jobs, out.notes)
+    # Both initial directions can genuinely be CW on different open tails.
+    # Choose canonical a->b, never area score, source order or reverse-after-walk.
+    two_directions = [square[0], square[1],
+                      ("upper-tail", "LEFT", [(0.0, 0.0), (0.0, 10.0)], False)]
+    _, helpers, env, out, recs, _, jobs = solve(two_directions, layers, reverse=True, live=True)
+    assert jobs[0][1] == [[0.0, 0.0], [10.0, 0.0], [10.0, -10.0]], jobs
+    atoms = ev.invoke("cp-dap-trace-collect", [recs, layers, 0.0], env, helpers)
+    opposite = ev.invoke("cp-dap-trace-walk", [[10.0, 0.0], [0.0, 0.0], atoms], env, helpers)
+    assert ev.invoke("cp-dap-trace-area", [opposite[0]], env, helpers) < 0.0, opposite
+
+    # A real 5e-7 final gap remains two exact distinct nodes. Exactly ONE edge
+    # is labeled generated; none of the real atoms gains fake provenance.
+    endpoint_gap = [*square[:3], ("left-gap", "LEFT", [(0.0, -10.0), (0.0, -5e-7)], False)]
+    site, helpers, env, out, recs, _, jobs = solve(endpoint_gap, layers, live=True)
+    expected = [[0.0, 0.0], [10.0, 0.0], [10.0, -10.0], [0.0, -10.0], [0.0, -5e-7]]
+    assert len(jobs) == 1 and jobs[0][1] == expected, jobs
+    assert jobs[0][6] == ["endpoint-final-to-first", expected[-1], expected[0], 5e-7], jobs
+    assert len(jobs[0][4]) == len(expected) - 1
+    atoms = ev.invoke("cp-dap-trace-collect", [recs, layers, 0.0], env, helpers)
+    vertices = {tuple(p) for e in atoms for p in e[:2]}
+    assert (0.0, 0.0) in vertices and (0.0, -5e-7) in vertices
+    for i, edge in enumerate(jobs[0][4]):
+        assert {tuple(p) for p in edge[:2]} == {tuple(expected[i]), tuple(expected[i + 1])}
+        assert edge[2] and all(ev.invoke("cp-dap-trace-on-segment", [p, s[3], s[4]],
+                                        env, helpers) for s in edge[2] for p in edge[:2])
+    assert not any({tuple(p) for p in e[:2]} == {tuple(expected[-1]), tuple(expected[0])}
+                   for e in atoms), atoms
+    assert sum("endpoint-final-to-first; không phải nét nguồn" in str(n) for n in out.notes) == 1
+    assert any("(0.00000000,-0.00000050)->(0.00000000,0.00000000), L=0.0000005000" in str(n)
+               for n in out.notes), out.notes
+    before = bo_frozen(site, list(site.ents))
+    env["*gui-zone*"] = [Ename(n) for n in site.ents]
+    ev.invoke("h566-op-bolopdap", [], env, helpers)
+    assert len(out.created) == 1 and bo_frozen(site, list(site.ents)) == before
+    assert sum("endpoint-final-to-first; không phải nét nguồn" in str(n) for n in out.notes) == 1
+
+    # A loop back to a NON-start junction is not an endpoint. No supplemental
+    # segment is allowed on it, on a traversal cap or on self-crossing closure.
+    lollipop = [square[0], ("loop", "SIDE", [(10.0, 0.0), (10.0, -10.0),
+                                            (20.0, -10.0), (20.0, 0.0)], True)]
+    _, _, _, out, _, _, jobs = solve(lollipop, layers, live=True)
+    assert not jobs and any(w[4] == "chu-trinh-khong-ve-dau" for w in out.trace_walks)
+    assert all(w[3] is None for w in out.trace_walks), out.trace_walks
+    _, helpers, env, _, recs, _, _ = solve(square, layers)
+    atoms = ev.invoke("cp-dap-trace-collect", [recs, layers, 0.0], env, helpers)
+    # Host-only reduced length forces the ACTUAL Lisp traversal bound, not a new setting.
+    env["length"] = lambda seq: 1 if seq is atoms else len(seq or [])
+    capped = ev.invoke("cp-dap-trace-walk", [[0.0, 0.0], [10.0, 0.0], atoms], env, helpers)
+    del env["length"]
+    assert capped[0] is None and capped[3] is None and capped[4] == "vuot-gioi-han-duyet", capped
+    for shape, reason in (([(0.0, 0.0), (10.0, 0.0), (0.0, -10.0), (10.0, -10.0)],
+                           "duong-bao-tu-cat"),
+                          ([(0.0, 0.0), (10.0, 0.0), (20.0, 0.0)],
+                           "duong-bao-khong-dien-tich")):
+        path = [(f"path-{i}", "START" if i == 0 else "SIDE", [a, b], False)
+                for i, (a, b) in enumerate(zip(shape, shape[1:]))]
+        _, _, _, out, _, _, jobs = solve(path, layers, live=True)
+        assert not jobs and any(w[4] == reason for w in out.trace_walks), (jobs, out.trace_walks)
+        assert all(w[3] is None for w in out.trace_walks)
+
+    # Existing configured Taluy semantics classify only the chosen greedy path.
+    # They must NEVER bypass its divider to recover the old larger exterior.
+    fill = [("fill-taluy", "SLOPE", [(0.0, 0.0), (20.0, -4.0)], False),
+            ("fill-left", "LEFT", [(0.0, 0.0), (0.0, -10.0)], False),
+            ("divider", "SIDE", [(10.0, -2.0), (10.0, -10.0)], False),
+            ("fill-right", "SIDE", [(20.0, -4.0), (20.0, -10.0)], False),
+            ("fill-bottom", "BOTTOM", [(0.0, -10.0), (20.0, -10.0)], False)]
+    fill_layers = ["SLOPE", "LEFT", "SIDE", "BOTTOM"]
+    chosen = [[0.0, 0.0], [10.0, -2.0], [10.0, -10.0], [0.0, -10.0]]
+    cut = [("cut-taluy", "SLOPE", [(-30.0, -10.0), (-10.0, -2.0)], False),
+           ("cut-left", "LEFT", [(-30.0, -10.0), (-30.0, 0.0)], False),
+           ("cut-top", "BOTTOM", [(-30.0, 0.0), (-10.0, 0.0)], False),
+           ("cut-right", "SIDE", [(-10.0, 0.0), (-10.0, -2.0)], False)]
+    *_, jobs = solve(cut, fill_layers, taluy="SLOPE")
+    assert not jobs, ("closed excavation must not be emitted", jobs)
+    for offset, reverse in (((0.0, 0.0), False), ((439045.754, 2443084.277), True)):
+        shapes = [(n, l, list(reversed(p)) if reverse else p, c) for n, l, p, c in [*cut, *fill]]
+        site, helpers, env, _, recs, rows, jobs = solve(shapes, fill_layers, offset, reverse, taluy="SLOPE", live=True)
+        expected = [[x + offset[0], y + offset[1]] for x, y in chosen]
+        assert len(jobs) == 1 and jobs[0][1] == expected and jobs[0][6] is None, jobs
+        assert any(str(s[0]) == "divider" for e in jobs[0][4] for s in e[2]), jobs
+        assert not any(str(s[0]).startswith("cut-") for e in jobs[0][4] for s in e[2]), jobs
+        frozen = bo_frozen(site, [str(r[0]) for r in recs])
+        k98_out(site, "foreign-prior", "566_LOPDAP", expected, space="Paper")
+        prior = [[jobs[0][3], "566_LOPDAP", [Ename("foreign-prior")]]]
+        assert not ev.invoke("cp-dap-trace-taken", [jobs[0], prior], env, helpers)
+        k98_out(site, "same-prior", "566_LOPDAP", expected, space="Model")
+        prior.append([jobs[0][3], "566_LOPDAP", [Ename("same-prior")]])
+        assert ev.invoke("cp-dap-trace-taken", [jobs[0], prior], env, helpers)
+        again = ev.invoke("cp-dap-trace-jobs", [recs, fill_layers, [rows[0][0]], 100.0, rows], env, helpers)
+        assert len(again) == 1 and again[0][1] == expected
+        original = site.ents["fill-right"]["pairs"]
+        site.ents["fill-right"]["pairs"] = [(410, "Paper") if c == 410 else (c, v) for c, v in original]
+        assert not ev.invoke("cp-dap-trace-jobs", [recs, fill_layers, [rows[0][0]], 100.0, rows], env, helpers)
+        site.ents["fill-right"]["pairs"] = original
+        assert bo_frozen(site, [str(r[0]) for r in recs]) == frozen
+    mirrored = [(n, l, [(-x, y) for x, y in p], c) for n, l, p, c in [*cut, *fill]]
+    *_, jobs = solve(mirrored, fill_layers, taluy="SLOPE")
+    assert len(jobs) == 1 and jobs[0][1] == [
+        [-20.0, -4.0], [-10.0, -2.0], [-10.0, -10.0], [-20.0, -10.0]], jobs
+    *_, jobs = solve(fill, ["BOTTOM", "SLOPE", "LEFT", "SIDE"], taluy="SLOPE")
+    assert len(jobs) == 1 and all(p[1] == -10.0 for p in jobs[0][4][0][:2]), jobs
+    two_fills = [*fill, *(("other-" + n, l, [(x - 45.0, y) for x, y in p], c) for n, l, p, c in fill)]
+    *_, jobs = solve(two_fills, fill_layers, taluy="SLOPE")
+    assert len(jobs) == 2, jobs
+    for role, ambiguous in (
+            ("START", [square[0], ("bottom-role", "START", square[2][2], False), square[1], square[3]]),
+            ("ROLE", [(n, "ROLE" if l == "LEFT" else l, p, c) for n, l, p, c in square])):
+        _, _, _, out, _, _, jobs = solve(ambiguous, [*layers, "ROLE"], taluy=role)
+        assert not jobs and any("taluy-khong-xac-dinh-phia-dap" in str(n) for n in out.notes), out.notes
+
+    # Disconnected interior sources cannot change any prescribed junction turn;
+    # no station-wide face/hole enumeration or union veto belongs in this walk.
+    inner = [("inner", "INNER", [(2.0, -2.0), (8.0, -2.0), (8.0, -8.0), (2.0, -8.0)], True)]
+    *_, jobs = solve([*square, *inner], [*layers, "INNER"])
+    assert len(jobs) == 1 and jobs[0][1] == [list(p) for p in (
+        (0.0, 0.0), (10.0, 0.0), (10.0, -10.0), (0.0, -10.0))] and jobs[0][6] is None, jobs
 
     # Generated result and marker layers are never eligible as source geometry.
     for layer in ("566_CPDG", "566_CPDG_LDXKC", "566_CPDG_TC", "566_CPDG_OFF",
@@ -6511,6 +6699,40 @@ def case_dap_clockwise_topology():
         assert len(jobs) == 1 and jobs[0][1] == [
             [440000.0, 2443000.0], [440010.0, 2443000.0],
             [440010.0, 2442990.0], [440000.0, 2442990.0]], jobs
+
+    # Synthetic numeric seed only; no native station vertices are assumed.
+    numeric_helpers, numeric_env, _, _ = bo_host(Drawing())
+    a, b = [439246.0, 2443083.0], [439275.0, 2443071.0]
+    c, d = [439243.73, 2443067.56], [439269.73, 2443089.56]
+    numeric_env["*CP-DAP-WHY*"] = None
+    contacts = ev.invoke("cp-dap-trace-contacts", [a, b, c, d],
+                         numeric_env, numeric_helpers)
+    assert len(contacts) == 1, contacts
+    signature = None
+    for reverse in (False, True):
+        for swap in (False, True):
+            aa, bb = (b, a) if reverse else (a, b)
+            cc, dd = (d, c) if reverse else (c, d)
+            sa = ["numeric-a", "SIDE", ["numeric-a", 0], aa, bb]
+            sb = ["numeric-b", "SIDE", ["numeric-b", 0], cc, dd]
+            edges = [[aa, bb, [sa]], [cc, dd, [sb]]]
+            if swap:
+                edges.reverse()
+            atoms = ev.invoke("cp-dap-trace-node", [edges], numeric_env, numeric_helpers)
+            assert atoms and len(atoms) == 4, (reverse, swap, atoms)
+            point = contacts[0]
+            assert sum(point in edge[:2] for edge in atoms) == 4, atoms
+            assert {str(src[0]) for edge in atoms for src in edge[2]} == {
+                "numeric-a", "numeric-b"}, atoms
+            for edge in atoms:
+                for src in edge[2]:
+                    assert all(ev.invoke("cp-dap-trace-on-segment", [p, src[3], src[4]],
+                                         numeric_env, numeric_helpers) for p in edge[:2]), (edge, src)
+            current = frozenset(
+                (frozenset(tuple(point) for point in edge[:2]),
+                 tuple(sorted(str(src[0]) for src in edge[2]))) for edge in atoms)
+            assert signature is None or current == signature, (signature, current)
+            signature = current
 
     # Creation/readback/cleanup failures touch only the newly owned result.
     site, helpers, env, out, _, _, jobs = solve(square, layers)
@@ -6555,8 +6777,8 @@ def case_dap_clockwise_topology():
     assert erase(Ename(out.created[0]))
     assert not out.created and bo_frozen(site, (*sources, "prior")) == before
 
-    print("PASS: DAP exact T/crossing/overlap noding, bounded faces, independent anchors,"
-          " refusal, owned-output failures and survey translation; actual Lisp only")
+    print("PASS: DAP exact noding, live first-CCW directed junction oracles, endpoint-only"
+          " labeled closure, CW anchors/Taluy, refusal, rerun and owned-output safety; actual Lisp only")
 
 
 class DapGuiContractTests(unittest.TestCase):
@@ -6565,7 +6787,7 @@ class DapGuiContractTests(unittest.TestCase):
 
 
 class DapTopologyContractTests(unittest.TestCase):
-    def test_exact_noding_and_bounded_faces(self):
+    def test_exact_noding_and_greedy_walk(self):
         case_dap_clockwise_topology()
 
 

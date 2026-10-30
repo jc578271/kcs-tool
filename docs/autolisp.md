@@ -33,15 +33,25 @@ DAP live không dùng seed, pocket, inside-point, `BOUNDARY`, Taluy/Đáy đắp
 
 Chỉ xét các nguồn đã nằm trong selection vùng chụp và bucket trạm gần nhất, thuộc layer được chọn, cùng không gian vẽ đã biết với marker đăng ký. Không lấy nét ngoài vùng, từ trạm khác, khác/không rõ không gian, layer không chọn hoặc khung in. Các nguồn chỉ được đọc.
 
-`dap-trace.lsp` đọc đường thẳng đồng phẳng từ LINE/LWPOLYLINE/POLYLINE được hỗ trợ. Giao cắt, T-contact và hai đầu overlap được noding trong miền gốc; không hàn đầu mút gần nhau, kéo dài, nối khe hay thêm cạnh giả. Nhánh cụt chỉ bị loại khỏi graph, không sửa entity nguồn. Mặt được duyệt theo cạnh nguồn và chiều kim đồng hồ; traversal bị chặn theo số nửa cạnh. Thiếu neo/khép, cạnh hở dù nhỏ, nguồn cong/bulged/fitted/3D/không đọc được, mặt có lỗ, topology không xác định bằng số hoặc nhiều mặt khác nhau cho cùng component neo đều bị từ chối.
+`dap-trace.lsp` đọc đường thẳng đồng phẳng từ LINE/LWPOLYLINE/POLYLINE được hỗ trợ; `dap-topology.lsp` đi trực tiếp trên các cạnh nguồn đã noding. Giao cắt, T-contact và hai đầu overlap được noding trong miền gốc; không hàn/snap đầu mút gần nhau hoặc thay đổi tọa độ nguồn. Giữ nguyên bản sửa roundoff theo tọa độ; không thêm dung sai nối khe.
 
-Chỉ một vòng kín đơn, đơn giản, theo chiều kim đồng hồ và được hỗ trợ liên tục bởi nguồn thật—including cạnh đóng cuối–đầu—mới được tạo thành polyline mới trên `566_LOPDAP`, ACI 3. Đọc lại và xác nhận layer, màu, mặt phẳng, không gian và đường biên trước khi tính thành công. Nếu kiểm chứng thất bại, chỉ entity mới mà lượt chạy chứng minh đã tạo mới được phép dọn; nguồn và kết quả cũ không bị xóa/sửa. Vòng cùng owner/space đã có thì giữ nguyên, không tạo bản sao khi chạy lại. CPDG/K98 tiếp tục dùng các đường chạy riêng hiện có.
+Tại **mọi nút rẽ**, `cp-dap-trace-next` lấy tia ngược 180° với hướng đang đi làm mốc, quét **ngược chiều kim đồng hồ** và lấy tia nguồn hợp lệ đầu tiên, loại cạnh vừa đi ngược lại. Không bóc nhánh cụt, thử lại nhánh khác, gom mặt, triệt cạnh trong, chọn miền lớn/nhỏ hoặc union để đổi quyết định này. Dừng ngay khi trở về **đỉnh bắt đầu**, không đợi lặp lại cạnh xuất phát. Nét rời bên trong không tự trở thành lỗ/miền để phủ quyết đường đi đã chọn.
+
+Mỗi thành phần liên thông của layer đầu có một cạnh neo canonical: cặp đầu mút nhỏ nhất theo X rồi Y, không phụ thuộc thứ tự/chiều lưu entity. Chỉ xét hai hướng xuất phát của cạnh đó, mỗi hướng luôn tuân thủ quy tắc rẽ trên; giữ đường **thực sự clockwise**, không đi một đường khác rồi đảo danh sách đỉnh. Khi cả hai hướng đều hợp lệ, hướng đầu mút canonical nhỏ → lớn thắng, không chấm điểm diện tích. Các neo rời được xử lý độc lập; vòng trùng được gộp một lần.
+
+Khi role `Taluy` đã cấu hình thực sự có trên đường đã đi, clockwise về X tăng trên Taluy nghĩa là vật liệu dưới Taluy (đắp), X giảm là trên Taluy (đào). Chỉ chấp nhận bằng chứng đắp không đối nghịch; bỏ đường đào, từ chối phía đối nghịch/chỉ đứng không xác định. Không dựa vào bên trái/phải trạm, không đổi nhánh rẽ để ép phân loại. Không có role áp dụng thì vẫn dùng neo `Bo K95`, không bắt buộc thêm role cũ.
+
+**Ngoại lệ DAP duy nhất, được người dùng cho phép 2026-10-30:** nếu đường đi đến **điểm mút thật (bậc 1)** trước khi về đỉnh đầu, đóng polyline bằng **đúng một đoạn thẳng cuối–đầu**. Đoạn này là hình học bổ sung, **không phải nét nguồn**; không dùng để nối khe trung gian, nhảy sang nguồn gần nhất hoặc kéo dài nguồn. Không đóng bổ sung khi gặp chu trình/đỉnh/cạnh lặp không về đầu, vượt giới hạn nửa cạnh, hình học không hỗ trợ hoặc topology không xác định. Từ chối đường tự cắt/tự chạm và diện tích bằng 0, kể cả khi cạnh bổ sung gây lỗi. Khe 5e-7 vẫn là hai đỉnh riêng; chỉ được đóng theo ngoại lệ điểm mút này.
+
+Job tạm giữ `job[4]` là các atom nguồn thật; `job[6]` tùy chọn là `("endpoint-final-to-first" cuối đầu chiều-dài)` cho đoạn bổ sung, không thêm provenance giả. Vòng đã khép bằng nguồn có `job[6] = nil`. Chỉ sau khi tạo và đọc lại hợp lệ mới in `DAP nối bổ sung cuối-đầu [endpoint-final-to-first; không phải nét nguồn]` cùng hai đầu mút và chiều dài. Đây là metadata tạm/chẩn đoán, không phải hồ sơ audit bền vững; cần giữ log nếu muốn đối chiếu đoạn bổ sung.
+
+Chỉ tạo polyline mới đơn, kín, clockwise trên `566_LOPDAP`, ACI 3. Mọi cạnh đi trước cạnh đóng bổ sung phải có provenance nguồn thật. Đọc lại và xác nhận layer, màu, mặt phẳng, không gian và đúng các đỉnh trước khi tính thành công. Nếu kiểm chứng thất bại, chỉ entity mới mà lượt chạy chứng minh đã tạo mới được phép dọn; nguồn và kết quả cũ không bị xóa/sửa. Vòng cùng owner/space đã có thì giữ nguyên, không tạo bản sao hoặc in lại chẩn đoán tạo mới khi chạy lại. CPDG/K98 và helper lịch sử `cp-dap-pt` không nhận ngoại lệ nối cuối–đầu này.
 
 ## Các điều kiện toàn vẹn
 
 - Giữ đúng danh tính nguồn, phạm vi mặt cắt, không gian vẽ và bộ lọc ownership đã đăng ký.
-- Không coi “tạo được polyline” là đủ: phải kiểm tra vòng kín, đơn giản, chiều kim đồng hồ và mọi cạnh có provenance nguồn.
-- Thiếu cạnh khép hoặc có topology mơ hồ thì báo/từ chối; không tự vẽ nắp, nối khe, tăng dung sai hoặc sửa hình học nguồn.
+- Không coi “tạo được polyline” là đủ: kiểm tra kín, đơn giản, clockwise, provenance của cạnh nguồn và nhãn riêng cho đúng một cạnh cuối–đầu bổ sung nếu có.
+- Chỉ ngoại lệ điểm mút DAP live mô tả trên được đóng cuối–đầu. Ngoài ngoại lệ đó, thiếu khép/topology mơ hồ phải từ chối; không tự vẽ nắp, nối khe, tăng dung sai hoặc sửa nguồn.
 - Chỉ dọn ứng viên mới chứng minh được thuộc lượt chạy; không xóa nguồn hoặc kết quả cũ để ép thành công.
 - Offline PASS không phải native acceptance. Triển khai, AutoCAD UAT và xác nhận kết quả vẫn là việc thủ công về sau.
 
@@ -49,7 +59,7 @@ Chỉ một vòng kín đơn, đơn giản, theo chiều kim đồng hồ và đ
 
 Giữ nguyên hồi quy `case_dap_source_extent` trong `scripts/check_kl_export.py` cho helper lịch sử `cp-dap-pt`: đoạn nối nằm ngoài hộp pocket nhưng trong hộp nguồn bắt buộc phải được giữ ở cả hai thứ tự đối tượng; nét ngoài hộp nguồn không được kéo vào qua khung in. ROAD trong fixture là hình học phân tích, không được coi là nét thực trong bản vẽ.
 
-Hồi quy DAP live phải chạy actual parsed AutoLISP qua harness offline: noding T/giao cắt/overlap, khe hở, anchor theo layer đầu, ambiguity, station/space isolation, provenance, readback/cleanup và rerun. Giữ CPDG/K98 cùng các assertion legacy đang áp dụng; không dùng Python geometry thay thế hay native-boundary mock để chứng minh đường DAP mới.
+Hồi quy DAP live phải chạy actual parsed AutoLISP qua `h566-op-bolopdap` và harness offline: noding T/giao cắt/overlap; oracle từng nửa cạnh qua nhiều nút với tia tới từ tây/đông/nam/chéo và wrap góc; đi divider/spur đúng quy tắc, không union; dừng ngay tại đỉnh đầu; đóng đúng một cạnh ở điểm mút thật (kể cả khe 5e-7 vẫn hai đỉnh riêng) và không metadata giả cho vòng nguồn đã kín; không đóng trên chu trình không về đầu/cap/tự cắt/diện tích 0; Taluy đắp/đào áp dụng trên đường đã chọn; anchor clockwise theo layer đầu bất kỳ, đảo chiều/thứ tự/đối xứng/tọa độ khảo sát, captured batch, station/space isolation, protected sources, provenance, readback/owned-only cleanup và rerun. Giữ CPDG/K98 cùng các assertion legacy đang áp dụng; không dùng Python geometry thay thế hay native-boundary mock để chứng minh DAP mới.
 
 ```bash
 uv run --no-sync python -X utf8 scripts/check_kl_export.py

@@ -1,6 +1,6 @@
 # AutoLISP KCS Tool
 
-`hoang_566.lsp` vẫn là điểm APPLOAD duy nhất, nạp **45 module** theo manifest
+`hoang_566.lsp` vẫn là điểm APPLOAD duy nhất, nạp **46 module** theo manifest
 `*H566-MODULES*`. `hoang_566.dcl` phải nằm cạnh file entry; trang PLD có thêm
 ô layer `Bo K95` cho đường bao DAP, dùng lại hộp chọn layer đã có.
 Không còn thư mục `commands/` hay bản sao toàn bộ chương trình.
@@ -73,10 +73,11 @@ chỉ bảo đảm phạm vi lệnh được ObjectARX công bố, không phải
 | 39 | `functions/dap-jobs.lsp` | 397 | Nguồn/job DAP lịch sử, `cp-dap-pt` |
 | 40 | `functions/dap-audit.lsp` | 331 | Audit nguồn DAP |
 | 41 | `functions/boundary-records.lsp` | 400 | Bản ghi/kiểm tra kết quả biên |
-| 42 | `functions/dap-trace.lsp` | 393 | Noding nguồn, duyệt mặt và tạo kết quả DAP |
-| 43 | `actions/boundary.lsp` | 552 | `cp-bo-run`, UNDO và ba wrapper CPDG/K98/DAP |
-| 44 | `functions/csv-parse.lsp` | 392 | Đọc/chuẩn hóa CSV |
-| 45 | `functions/csv-export.lsp` | 412 | Xuất CSV, CPDGX riêng, `gui-snap-once` cuối |
+| 42 | `functions/dap-topology.lsp` | 136 | Duyệt greedy CCW từ tia ngược, neo/Taluy và đóng điểm mút có nhãn |
+| 43 | `functions/dap-trace.lsp` | 261 | Noding nguồn, job/neo, tạo/readback DAP và chẩn đoán cạnh bổ sung |
+| 44 | `actions/boundary.lsp` | 552 | `cp-bo-run`, UNDO và ba wrapper CPDG/K98/DAP |
+| 45 | `functions/csv-parse.lsp` | 392 | Đọc/chuẩn hóa CSV |
+| 46 | `functions/csv-export.lsp` | 412 | Xuất CSV, CPDGX riêng, `gui-snap-once` cuối |
 
 Mốc 200–400 dòng là mục tiêu mềm, không cắt nhỏ hàm stateful để vừa mốc.
 Có đúng ba ngoại lệ đo được: `trim-repair.lsp` **407** dòng giữ nhóm
@@ -86,8 +87,8 @@ weld/layer/demo và trivia; `actions/boundary.lsp` **552** dòng giữ nguyên
 nằm trong **76–400** dòng. Kiểm tra layout từ chối vượt 400 ở file ngoài ba
 ngoại lệ này.
 
-Kiểm tra bố cục hiện tại khóa đúng manifest **45 module**, startup dependencies
-(bao gồm lời gọi bắc cầu/đích quote), preflight loader, encoding và giới hạn thước; hiện có **528 defun** và **14 startup form**. Các ca âm kiểm tra module
+Kiểm tra bố cục hiện tại khóa đúng manifest **46 module**, startup dependencies
+(bao gồm lời gọi bắc cầu/đích quote), preflight loader, encoding và giới hạn thước; hiện có **525 defun** và **14 startup form**. Các ca âm kiểm tra module
 thiếu/trùng/không khai báo, cú pháp, encoding, thứ tự và vượt giới hạn.
 
 ## DAP trực tiếp: Bo K95
@@ -95,11 +96,33 @@ thiếu/trùng/không khai báo, cú pháp, encoding, thứ tự và vượt gi�
 `Bo K95` là danh sách layer có thứ tự, lưu qua snapshot hiện có. Layer đầu tiên
 làm cạnh neo **riêng cho từng mặt cắt đã đăng ký** trong vùng chọn một lần; không
 lưu ENAME và không suy ra từ Taluy/Đáy đắp cũ. `dap-trace.lsp` chỉ đọc đường
-thẳng đồng phẳng; noding giao điểm/T-contact và overlap thật, bỏ nhánh cụt trong
-graph, giữ nguyên khe hở. Nguồn cong/không đọc được, thiếu cạnh neo/khép hoặc có
-mặt có lỗ hoặc nhiều mặt khép cho cùng component đều bị từ chối. Chỉ vòng nguồn đơn, kín, theo
-chiều kim đồng hồ mới tạo polyline mới trên `566_LOPDAP` màu ACI 3; nguồn và kết
-quả cũ không bị sửa. CPDG/K98 vẫn đi theo luồng riêng hiện có.
+thẳng đồng phẳng; noding giao điểm/T-contact và overlap thật, giữ nguyên bản sửa
+roundoff và tọa độ nguồn. `dap-topology.lsp` đi trực tiếp: từ tia ngược 180° với
+hướng đang đi, quét CCW lấy tia nguồn đầu tiên (trừ cạnh vừa đi ngược lại), dừng
+ngay khi về đỉnh đầu. Không peel/backtrack, gom mặt/union hoặc triệt divider để
+đổi nhánh. Nét rời bên trong không tự phủ quyết đường đi bằng suy diễn lỗ/miền.
+
+Mỗi thành phần layer đầu lấy cạnh canonical nhỏ nhất theo X rồi Y; chỉ xét hai
+hướng xuất phát, giữ đường thực sự clockwise, không đảo đỉnh sau khi đi. Nếu cả
+hai hợp lệ, hướng canonical nhỏ → lớn thắng, không chọn theo diện tích. Role
+`Taluy` có sẵn chỉ phân loại trên đường đã đi: CW tăng X = phía dưới/đắp, giảm X
+= phía trên/đào; bỏ đào, từ chối bằng chứng đối nghịch/chỉ đứng. Không ép đổi
+nhánh, không hardcode trái/phải hoặc thêm role bắt buộc.
+
+**Chỉ DAP live** được phép thêm đúng **một đoạn thẳng cuối–đầu khi tới điểm mút
+thật (bậc 1)**. Không hàn/snap khe trung gian, kéo dài hay sửa nguồn; không đóng
+khi chu trình không về đầu, lặp cạnh, vượt giới hạn hoặc nguồn không hỗ trợ. Từ
+chối tự cắt/tự chạm và diện tích 0. Đoạn bổ sung KHÔNG có provenance nguồn:
+`job[4]` chỉ giữ atom thật; `job[6]` tùy chọn ghi `endpoint-final-to-first`, hai
+đầu mút và chiều dài. Sau readback hợp lệ mới in chẩn đoán “không phải nét nguồn”;
+vòng đã khép bằng nguồn không có đoạn/metadata bổ sung. Metadata chỉ tạm, muốn
+đối chiếu cần giữ log. Không có knob dung sai nối khe.
+
+Kết quả mới trên `566_LOPDAP` ACI 3 vẫn phải kín, đơn, clockwise và qua readback
+layer/màu/mặt phẳng/space/đỉnh; chỉ dọn nét mới chứng minh được thuộc lượt chạy.
+Giữ nguyên nguồn/kết quả cũ và suppress rerun. CPDG/K98 cùng helper lịch sử không
+nhận ngoại lệ đóng điểm mút này. Chi tiết và checkpoint native thủ công nằm trong
+`../docs/autolisp.md`; offline PASS không phải native acceptance.
 
 ## Ngữ nghĩa khi nạp
 
@@ -124,7 +147,7 @@ quả cũ không bị sửa. CPDG/K98 vẫn đi theo luồng riêng hiện có.
 ## Triển khai và APPLOAD
 
 1. Sao chép **toàn bộ nội dung bên trong** `autolisp/` vào `C:/h566/`, gồm
-   file entry, DCL và cả các thư mục con chứa 45 module. Không copy nguyên
+   file entry, DCL và cả các thư mục con chứa 46 module. Không copy nguyên
    thư mục `autolisp` thành `C:/h566/autolisp/`; không gom các file module
    ra ngoài thư mục con. Cấu trúc sau khi copy:
 
@@ -301,7 +324,7 @@ Commit kiểm thử chỉ chứa mã test; README/SUMMARY và cập nhật STATE
 Không có bằng chứng chạy trong AutoCAD thật. Người dùng cần kiểm tra thủ công
 trên **bản sao dùng một lần**, trong **phiên AutoCAD mới chưa nạp bản cũ**:
 
-1. APPLOAD entry từ toàn bộ cây 45 module, bằng đường dẫn tuyệt đối có dấu
+1. APPLOAD entry từ toàn bộ cây 46 module, bằng đường dẫn tuyệt đối có dấu
    cách/Unicode ngoài Support paths; dùng root override nếu cần, theo chính
    sách bảo mật hiện có. Xác nhận chỉ `H566` là lệnh công khai từ nguồn mới,
    không suy luận từ phiên còn lệnh cũ.
