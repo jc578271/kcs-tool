@@ -116,6 +116,154 @@
   (reverse out)
 )
 
+;; Decimal drawing coordinates avoid 32-bit integer overflow at survey offsets.
+;; DIMZIN may omit zeroes, but does not change the reported numeric value.
+(defun kb-side-num (v)
+  (rtos v 2 8)
+)
+
+;; kb-side-read is one source's ordered segments plus layer, elevation and
+;; handle, or nil with *CP-K98-WHY* set for a real failure. Floor-only sources
+;; are valid here; the caller decides whether they can carry a side. Read only.
+(defun kb-side-read (it / en ed typ normal elev obj segs)
+  (setq en (car it)
+        ed (if en (h566-read en '(0 5 8 210 38)))
+        typ (if ed (cdr (assoc 0 ed)))
+        normal (if ed (cdr (assoc 210 ed))))
+  (cond
+    ((not (member typ '("LWPOLYLINE" "POLYLINE")))
+      (setq *CP-K98-WHY* "bien-nguon-khong-phai-polyline"))
+    ((tb-closed-p en)
+      (setq *CP-K98-WHY* "bien-nguon-dang-dong"))
+    ((and normal (not (equal normal '(0.0 0.0 1.0) 1e-9)))
+      (setq *CP-K98-WHY* "bien-nguon-khong-cung-mat-phang-XY"))
+    (T
+      (setq elev
+        (cond
+          ((= typ "LWPOLYLINE") (if (assoc 38 ed) (cdr (assoc 38 ed)) 0.0))
+          (T
+            (setq obj (h566-object en))
+            (if obj (vl-catch-all-apply 'vla-get-Elevation (list obj))))))
+      (if (or (not (numberp elev)) (vl-catch-all-error-p elev))
+        (setq *CP-K98-WHY* "bien-khong-doc-duoc-cao-do"))))
+  (if (null *CP-K98-WHY*)
+    (progn
+      (setq segs (kb-src-segs it))
+      (if (null segs) (setq *CP-K98-WHY* "bien-khong-tim-thay-day-noi"))))
+  (if (null *CP-K98-WHY*)
+    (list segs (cdr (assoc 8 ed)) elev (cdr (assoc 5 ed)))
+    nil)
+)
+
+;; kb-side-floor-p is T for a floor-like edge: the same test kb-floors uses.
+(defun kb-side-floor-p (sa / a b dx dy)
+  (setq a (car sa) b (cadr sa)
+        dx (- (car b) (car a)) dy (- (cadr b) (cadr a)))
+  (and (>= (abs dx) (abs dy)) (> (+ (abs dx) (abs dy)) 1e-8))
+)
+
+;; kb-side-bearing is T when the source has a floor-like edge and at least one
+;; edge that could be a side. An all-floor stroke carries no side at all.
+(defun kb-side-bearing (segs / nf n sa)
+  (setq nf 0 n 0)
+  (foreach sa segs
+    (setq n (1+ n))
+    (if (kb-side-floor-p sa) (setq nf (1+ nf))))
+  (and (> nf 0) (< nf n))
+)
+
+;; kb-side-sign is -1 when the source lies entirely left of the calibrated TK,
+;; +1 when entirely right, nil when it spans. Same rule as kb-out-sides.
+(defun kb-side-sign (it tx / x0 x1)
+  (setq x0 (nth 1 it) x1 (nth 3 it))
+  (cond
+    ((<= x1 (+ tx 1e-6)) -1.0)
+    ((>= x0 (- tx 1e-6)) 1.0)
+    (T nil))
+)
+
+;; kb-side-same is an exact endpoint match between two source points.
+(defun kb-side-same (p q)
+  (equal (list (car p) (cadr p)) (list (car q) (cadr q)))
+)
+
+;; kb-side-out is the outward, floor-adjacent side spec of one source:
+;; ((layer elevation) (outer next) ((next outer))). kb-bottom finds the outward
+;; end of this source's own floor; the copied edge is the real source segment
+;; incident to that end, never a terminal edge near the top. Only the upper end
+;; of the two-vertex copy is extended. None or several candidates refuse.
+(defun kb-side-out (vs side / segs lay elev hd fb outer hit nxt a b sa why)
+  (setq segs (car vs) lay (cadr vs) elev (caddr vs) hd (cadddr vs)
+        fb (kb-bottom segs side))
+  (setq why (strcat " [en=" (if hd hd "?") " layer=" (if lay lay "?")
+                    " side=" (if (< side 0.0) "-1" "+1")
+                    (if fb (strcat " floor=(" (kb-side-num (car (cadr fb))) ","
+                                             (kb-side-num (cadr (cadr fb))) ")") "")
+                    "]"))
+  (if (null fb)
+    (setq *CP-K98-WHY* (strcat "bien-khong-tim-thay-day-noi" why))
+    (progn
+      (setq outer (cadr fb) hit 0 nxt nil)
+      (foreach sa segs
+        (if (and (not (kb-side-floor-p sa))
+                 (or (kb-side-same (car sa) outer)
+                     (kb-side-same (cadr sa) outer)))
+          (progn
+            (setq hit (1+ hit) a (car sa) b (cadr sa)
+                  nxt (if (kb-side-same a outer) b a))))
+      )
+      (cond
+        ((= hit 0)
+         (setq *CP-K98-WHY* (strcat "bien-khong-co-canh-goc-day" why)) nil)
+        ((> hit 1)
+         (setq *CP-K98-WHY* (strcat "bien-nhieu-canh-goc-day" why)) nil)
+        ((<= (cadr nxt) (cadr outer))
+         (setq *CP-K98-WHY* (strcat "bien-canh-goc-day-khong-huong-len" why)) nil)
+        (T (list (list lay elev) (list outer nxt) (list (list nxt outer)))))))
+)
+
+;; kb-side-copy-check returns 0 for unchanged, 1 for a positive upward extension,
+;; and nil for any invalid readback. Only the last vertex may move.
+(defun kb-side-copy-check (en spec / ed expected pts lay elev normal i good high adj end dx dy mx my len2 along cross)
+  (setq ed (h566-read en '(0 8 210 38))
+        expected (cadr spec)
+        lay (cdr (assoc 8 ed))
+        elev (if (assoc 38 ed) (cdr (assoc 38 ed)) 0.0)
+        normal (cdr (assoc 210 ed))
+        pts (if ed (kg-chain (tb-segs en)))
+        good (and ed pts (= (cdr (assoc 0 ed)) "LWPOLYLINE")
+                  (= lay (if (= (strcase (substr (car (car spec)) 1 5)) "H566_")
+                           (car (car spec)) (strcat "H566_" (car (car spec)))))
+                  (equal elev (cadr (car spec)) 1e-9)
+                  (or (null normal) (equal normal '(0.0 0.0 1.0) 1e-9))
+                  (not (tb-closed-p en))
+                  (= (length pts) (length expected))))
+  (if good
+    (progn
+      (setq i 0)
+      (while (and good (< i (1- (length expected))))
+        (if (not (equal (list (car (nth i pts)) (cadr (nth i pts)))
+                        (list (car (nth i expected)) (cadr (nth i expected)))
+                        1e-8))
+          (setq good nil))
+        (setq i (1+ i)))
+      (if good
+        (progn
+          (setq high (car (reverse expected)) adj (cadr (reverse expected))
+                end (car (reverse pts))
+                dx (- (car high) (car adj)) dy (- (cadr high) (cadr adj))
+                mx (- (car end) (car high)) my (- (cadr end) (cadr high)))
+          (if (equal end high 1e-8)
+            0
+            (progn
+              (setq len2 (+ (* dx dx) (* dy dy))
+                    along (/ (+ (* mx dx) (* my dy)) len2)
+                    cross (- (* mx dy) (* my dx)))
+              (if (and (> my 1e-8) (> along 0.0)
+                       (<= (abs cross) (* 1e-6 (sqrt len2))))
+                1)))))))
+)
+
 ;; kb-out-sides is the outward end of each classed LDXKC bottom, per station.
 ;; items are source-entity records (ename minx miny maxx maxy).
 ;; A pair is (segment-list side): side -1.0 extends toward smaller X, +1.0 toward

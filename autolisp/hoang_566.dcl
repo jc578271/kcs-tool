@@ -246,6 +246,10 @@ kcs_gui : dialog {
       key = "op_bienk98";
       label = "mở rộng đáy k98";
     }
+    : button {
+      key = "op_morongbienk98";
+      label = "Mở rộng biên K98";
+    }
   }
   : row {
     : button {

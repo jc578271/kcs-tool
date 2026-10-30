@@ -6,11 +6,11 @@ current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
-stopped_at: context exhaustion at 79% (2026-10-30)
-last_updated: "2026-10-30T10:37:50.005Z"
-last_activity: 2026-10-30
-last_activity_desc: "Debug nối nét thấp 0/23: sửa loại cạnh ngược theo node và cho quay lại đúng cạnh nguồn ở nhánh cụt; giữ first-CCW/max-X/ACI 2 và guard cạnh có hướng. Bốn bộ offline PASS; chưa native/commit/deploy."
-state_head: 035b30800426592eac4b193e8194f435a8e50ce0
+stopped_at: K98 repeated six-output log; installed code verified current, awaiting same-drawing explicit reload
+last_updated: "2026-10-30T18:10:13.690Z"
+last_activity: 2026-10-31
+last_activity_desc: "Người dùng vẫn báo 6 pline/skip10. Bốn file C:\\h566 đã byte-identical với repo hai-output, không cần chép lại. Cần LOAD trực tiếp station-roles/k98-layers/k98-side/bienk98 trong đúng drawing rồi gửi marker/kết quả. Runtime cũ/override chỉ là giả thuyết; không sửa tiếp hình học, không host/commit/native approval."
+state_head: 34712d7d977078bc2d3586a248a84d63dee123d8
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,8 +35,8 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-30 - GSD debug low-line-zero-output: sửa hai hồi quy đã tái hiện—loại cạnh ngược bằng node của graph, không so tọa độ 1e-9; nhánh cụt quét hết vòng rồi quay lại đúng cạnh nguồn thay vì hủy toàn bộ đường. Giữ min-X/first-CCW/max-X/ACI 2, guard cạnh có hướng và không sao chép nguồn dự phòng. Low-line/KL/GUI/layout offline PASS; ca native 0/23 chờ chạy lại, chưa commit/deploy.
-Last Activity Description: Đã sửa xử lý cạnh ngược gần trùng và quay đầu nhánh cụt; bốn bộ offline PASS. Không cần DXF để bàn giao bản sửa đã tái hiện; native chưa xác nhận, chưa commit/deploy.
+Last activity: 2026-10-31 - User báo vẽ 6 pline nhưng sai cạnh; đã sửa đúng yêu cầu 2 cạnh sát đáy ngoài của 2 object K98 ngoài cùng mỗi mặt cắt. Dùng shared role rule + kb-bottom, copy cạnh nguồn thực tại đầu đáy ngoài; không chọn giữa hoặc tangent đầu trên.
+Last Activity Description: Final static PASS 47 files; focused PASS 3 tests (10.187 s), oracle 2 outputs có bend/reversal và giữ exact native flat-source case; GUI PASS; layout PASS 46 modules/536 defuns. Giữ Undo/sysvar/nguồn/output cũ và mở rộng đáy; bỏ helper terminal-chain cũ không còn caller. Cần nạp/cập nhật cả k98-side.lsp và bienk98.lsp; chưa deploy/commit/native acceptance. Xem .planning/debug/k98-side-floor-refusal.md.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -600,6 +600,7 @@ None yet.
 | 261029-ry7 | Bo K95: layer có thứ tự, layer đầu neo từng mặt cắt; lần vòng nguồn thật theo chiều kim đồng hồ, bỏ seed/BOUNDARY, giữ quét hàng loạt; bốn bộ hồi quy offline PASS, chưa deploy/native UAT | 2026-10-30 | ecd36c4 | [261029-ry7-k95-clockwise-boundary-trace-from-select](./quick/261029-ry7-k95-clockwise-boundary-trace-from-select/) |
 | 261030-inx | Nối nét thấp: tự tìm min-X, lấy nhánh CCW đầu tiên từ tia ngược hướng đi, dừng tại max-X; nét kết quả vàng ACI 2; từ chối đường cụt/vòng thay vì sao chép nguồn. Bốn bộ kiểm tra offline PASS; chưa deploy/native UAT, chưa commit. | 2026-10-30 | uncommitted | [261030-inx-low-line-leftmost-ccw-yellow](./quick/261030-inx-low-line-leftmost-ccw-yellow/) |
 | 120 | GSD fast: bổ sung docs/autolisp.md nguyên nhân 0/23 và quy tắc Nối nét thấp: reverse ray theo node, quay lại đúng cạnh nguồn khi cụt, first-CCW, guard cạnh có hướng và ACI 2; ghi nhận người dùng xác nhận ca native chạy được, không suy rộng toàn DWG. Chỉ tài liệu; chưa commit. | 2026-10-30 | uncommitted | — |
+| 261030-ovt | Mở rộng biên K98: thêm nút riêng, tạo hai PLINE trùng toàn bộ hai biên rồi EXTEND đầu trên; giữ nguồn và mở rộng đáy cũ. Static/focused/KL/GUI/layout/low-line offline PASS; chưa commit/deploy/native UAT. | 2026-10-30 | uncommitted | [261030-ovt-autolisp-mo-rong-bien-k98](./quick/261030-ovt-autolisp-mo-rong-bien-k98/) |
 
 ## Deferred Items
 
@@ -614,6 +615,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-10-30T02:57:51.433Z
-Stopped at: context exhaustion at 79% (2026-10-30)
+Last session: 2026-10-30T17:58:26.377Z
+Stopped at: context exhaustion at 75% (2026-10-31)
 Resume file: None

@@ -8,6 +8,7 @@
   (action_tile "f_daydap" "(gui-request \"pld\" \"Đáy đắp\" \"layers\")")
   (action_tile "f_bok95" "(gui-request \"pld\" \"Bo K95\" \"layers\")")
   (action_tile "op_bienk98" "(gui-request \"pld\" \"bienk98\" \"op\")")
+  (action_tile "op_morongbienk98" "(gui-request \"pld\" \"morongbienk98\" \"op\")")
   (action_tile "op_danhcap" "(gui-request \"pld\" \"danhcap\" \"op\")")
   (action_tile "op_bok98" "(gui-request \"pld\" \"bok98\" \"op\")")
   (action_tile "op_bolopdap" "(gui-request \"pld\" \"bolopdap\" \"op\")")
@@ -28,8 +29,8 @@
 ;; window prompts are guarded; the native command owns its own *error* cleanup,
 ;; so a native failure propagates instead of being claimed as success here.
 (defun gui-op (key / p1 p2 zone *GUI-ZONE*)
-  (if (not (member key (list "giuak98" "bienk98" "danhcap" "cpdg" "dongtk"
-                             "bok98" "bolopdap")))
+  (if (not (member key (list "giuak98" "bienk98" "morongbienk98" "danhcap"
+                             "cpdg" "dongtk" "bok98" "bolopdap")))
     (princ "\nThao tác không hợp lệ. Không chạy lệnh.")
     (progn
       (setq p1 (vl-catch-all-apply 'getpoint
@@ -55,6 +56,7 @@
                   (cond
                     ( (= key "giuak98") (h566-op-giuak98) )
                     ( (= key "bienk98") (h566-op-bienk98) )
+                    ( (= key "morongbienk98") (h566-op-morongbienk98) )
                     ( (= key "danhcap") (h566-op-danhcap) )
                     ( (= key "dongtk") (h566-op-dongtk) )
                     ( (= key "bok98") (h566-op-bok98) )

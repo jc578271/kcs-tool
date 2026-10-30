@@ -130,7 +130,7 @@ tb-pt tb-segs tb-lwverts tb-heavyverts tb-closed-p tb-keep tb-drop tb-h566-lay t
 bc-lo bc-hi bc-mid bc-meet bc-lay-esc bc-lay-str bc-lay-has bc-records
 bc-keep-p bc-in bc-grow bc-union bc-area bc-cover bc-gather bc-cells
 bc-widths bc-median bc-seed-span bc-axis-span bc-pack bc-has-wide bc-bands bc-proj
-tb-v- tb-dot tb-cross tb-len tb-at kb-src-segs kb-bottom kb-floors kb-inpt kb-k98-lays kb-out-sides
+tb-v- tb-dot tb-cross tb-len tb-at kb-src-segs kb-bottom kb-floors kb-inpt kb-k98-lays kb-out-sides kb-side-copy-check kb-side-num kb-side-read kb-side-floor-p kb-side-bearing kb-side-sign kb-side-same kb-side-out
 cp-cen cp-u-pt cp-u-span cp-u-cell cp-near-tim cp-cell-tim cp-cell-rec
 cp-cens-box cp-k98-class cp-k98-buckets cp-k98-jobs cp-k98-bot cp-k98-bot-jobs cp-k98-map-lay cp-wall-drop
 cp-k98-cpdg-cache cp-k98-cpdg-floor cp-k98-midgap
@@ -145,7 +145,7 @@ cp-dap-trace-edge-eq cp-dap-trace-add-edge cp-dap-trace-z cp-dap-trace-path-edge
 cp-in-grp cp-free-pt cp-u-near cp-out-recs cp-out-buckets cp-out-at cp-k98-taken cp-out-here cp-lay cp-lay-bad cp-bo-seeds cp-bo-set cp-mat-aci cp-inside cp-hit
 cp-cmd cp-esc cp-view-get cp-view-put cp-bo-one
 bc-tail-first bc-count bc-retag cp-stage cp-bo-try cp-undo-close cp-undo-ready h566-perf
-lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-run lt-gui-quad-run h566-op-cpdgx h566-op-bolopdap c:H566 h566-op-dongtk
+lt-gui-rows lt-gui-seed lt-gui-stat lt-gui-run lt-gui-quad-run h566-op-cpdgx h566-op-bolopdap c:H566 h566-op-dongtk h566-op-bienk98 kb-extend-run h566-op-morongbienk98
 ltq-txt ltq-csv ltq-tknum ltq-upper-pair ltq-turn
 ltq-same-p ltq-mid-p ltq-dup-p ltq-ring-error ltq-norm ltq-log-angles ltq-shape
 ltq-col-ys ltq-band-y-p ltq-tks ltq-sts ltq-st-col ltq-tk-xs ltq-tk-for ltq-tk-top ltq-tk-own ltq-shared ltq-bind ltq-entry-of
@@ -287,6 +287,7 @@ class Drawing:
 def drawing_host(drawing, store=None):
     body = load_source()
     helpers = {name.lower(): ev.read_form(body(name)) for name in HELPERS + ["cpg-export"]}
+    helpers["kb-extend-run"] = ev.read_form(without_defun(body("kb-extend-run"), "*error*"))
     env = ev.environment()
     out = SimpleNamespace(
         lines=[],
@@ -1180,6 +1181,9 @@ def drawing_host(drawing, store=None):
         "cp-out-buckets",
         "cp-k98-buckets",
         "kb-out-sides",
+        "kb-extend-run",
+        "kb-side-read",
+        "kb-side-out",
     ):
         env[name] = global_defun(name)
     # The one native-boundary lifecycle owns an inner *error* defun; load it
@@ -5851,7 +5855,8 @@ def case_gui_routing():
             raise RuntimeError("capture command failed")
         return command(*args)
     env["command"] = observed_command
-    keys = ("giuak98", "bienk98", "danhcap", "cpdg", "dongtk", "bok98", "bolopdap")
+    keys = ("giuak98", "bienk98", "morongbienk98", "danhcap", "cpdg", "dongtk",
+            "bok98", "bolopdap")
 
     def endpoint(key):
         def call(*args):
@@ -5899,7 +5904,7 @@ def case_gui_routing():
         if failure == "selection":
             env["ssget"] = lambda *_a: (_ for _ in ()).throw(RuntimeError("selection failed"))
         out.points, out.corners = [[0.0, 0.0]], [[10.0, 10.0]]
-        env["gui-op"]("bolopdap")
+        env["gui-op"]("morongbienk98")
         assert not calls and env["*gui-zone*"] is None, failure
         assert echoes and set(echoes) == {0}, (failure, echoes)
         assert out.vars["CMDECHO"] == 1 and out.vars["OSMODE"] == 37, (failure, out.vars)
@@ -5912,6 +5917,8 @@ def case_gui_routing():
         ("tick", [], []), ("", [], []), (None, [], []),
         ("giuak98", [RuntimeError("esc")], []),
         ("cpdg", [[0.0, 0.0]], [RuntimeError("esc")]),
+        ("morongbienk98", [RuntimeError("esc")], []),
+        ("morongbienk98", [[0.0, 0.0]], [RuntimeError("esc")]),
         ("cpdg", [None], []), ("cpdg", [[0.0, 0.0]], [None]),
     ):
         calls.clear()
@@ -5927,12 +5934,13 @@ def case_gui_routing():
     # Both nil and an empty native set must refuse dispatch after real capture.
     ssget = env["ssget"]
     for empty in (None, []):
-        calls.clear()
-        env["ssget"] = lambda *args, value=empty: value
-        out.points, out.corners = [[0.0, 0.0]], [[10.0, 10.0]]
-        env["gui-op"]("cpdg")
-        assert not calls and env["*gui-zone*"] is None
-        assert env["*gui-from*"] is None and env["*gui-win*"] is None
+        for key in ("cpdg", "morongbienk98"):
+            calls.clear()
+            env["ssget"] = lambda *args, value=empty: value
+            out.points, out.corners = [[0.0, 0.0]], [[10.0, 10.0]]
+            env["gui-op"](key)
+            assert not calls and env["*gui-zone*"] is None
+            assert env["*gui-from*"] is None and env["*gui-win*"] is None
     env["ssget"] = ssget
 
     # Retain the original shared capture/cleanup and direct-error assertions.
@@ -6004,7 +6012,7 @@ def case_gui_routing():
         # The real operation's native handler owns these flags; the endpoint is stubbed.
         env["*gui-from*"] = None
         env["*gui-win*"] = None
-    print("PASS: focused real GUI routing, seven private operations, callbacks/request/"
+    print("PASS: focused real GUI routing, eight private operations, callbacks/request/"
           "H566 loop, invalid/cancel/empty capture/error propagation; host stubs only")
     case_dap_clockwise_tracer()
     case_dap_clockwise_gui()
@@ -6791,6 +6799,487 @@ class DapTopologyContractTests(unittest.TestCase):
         case_dap_clockwise_topology()
 
 
+def native_cmd(out, site, stream):
+    def command(args):
+        args = list(args)
+        stream.append(args)
+        verb = str(args[0]).upper()
+        if verb == "_.UNDO":
+            mark = str(args[1]).upper() if len(args) > 1 else ""
+            if mark in ("_BEGIN", "BEGIN", "_BE", "BE"):
+                out.vars["UNDOCTL"] = out.vars.get("UNDOCTL", 0) | 8
+            else:
+                out.vars["UNDOCTL"] = out.vars.get("UNDOCTL", 0) & ~8
+            return True
+        if verb == "_.-BOUNDARY":
+            # One synthetic outline per accepted request, appended in order.
+            name = f"bo{len(out.created)}"
+            site.ents[name] = {
+                "typ": "LWPOLYLINE",
+                "lay": "0",
+                "pairs": [[0, "LWPOLYLINE"], [8, "0"]],
+                "box": (-1.0, -1.0, 1.0, 1.0),
+            }
+            out.created.append(name)
+        return True
+    return command
+
+
+def extend_cmd(out, site, stream):
+    """Record native commands and model EXTEND edges and endpoints.
+
+    The boundary response is either "" (every entity present when the
+    command runs) or an explicit selection set. Only a proper crossing is
+    an edge in the extension direction; a collinear boundary is not. The
+    chosen end moves to the nearest crossing, or stays put when none is
+    reachable. This is a bounded model of native EXTEND, not a host run.
+    """
+    base = native_cmd(out, site, stream)
+
+    def point(pair):
+        if not pair or pair[0] not in (10, 11):
+            return None
+        if len(pair) > 2 and all(isinstance(value, (int, float))
+                                 for value in pair[1:3]):
+            return [pair[1], pair[2]]
+        value = pair[1]
+        return list(value[:2]) if isinstance(value, (list, tuple)) else None
+
+    def verts(name):
+        pairs = site.ents[name]["pairs"]
+        if site.ents[name]["typ"] == "LINE":
+            a = next((point(pair) for pair in pairs
+                      if pair and pair[0] == 10), None)
+            b = next((point(pair) for pair in pairs
+                      if pair and pair[0] == 11), None)
+            return [a, b] if a and b else []
+        return [point(pair) for pair in pairs
+                if pair and pair[0] == 10 and point(pair)]
+
+    def segs(name):
+        pts = verts(name)
+        return list(zip(pts, pts[1:]))
+
+    def crossing(origin, direction, a, b):
+        ex, ey = b[0] - a[0], b[1] - a[1]
+        den = direction[0] * ey - direction[1] * ex
+        if abs(den) < 1e-12:
+            return None
+        t = ((a[0] - origin[0]) * ey
+             - (a[1] - origin[1]) * ex) / den
+        u = ((a[0] - origin[0]) * direction[1]
+             - (a[1] - origin[1]) * direction[0]) / den
+        if t > 1e-9 and (out.vars.get("EDGEMODE", 0) == 1
+                         or -1e-9 <= u <= 1 + 1e-9):
+            return t
+        return None
+
+    def command(args):
+        base(args)
+        args = list(args)
+        if str(args[0]).upper() != "_.EXTEND":
+            return True
+        spec = args[1] if len(args) > 1 else ""
+        explicit = isinstance(spec, (list, tuple))
+        if explicit:
+            assert len(args) >= 5 and args[2] == "" and args[-1] == "", (
+                "EXTEND must end cutting-edge selection before picking copies", args)
+        names = ([str(name) for name in spec] if explicit else list(site.ents))
+        tokens = [tok for tok in args[3 if explicit else 2:-1]
+                  if isinstance(tok, (list, tuple)) and len(tok) == 2]
+        for tok in tokens:
+            name = str(tok[0])
+            pick = tok[1]
+            if name not in site.ents:
+                continue
+            pts = verts(name)
+            if len(pts) < 2:
+                continue
+            first, last = pts[0], pts[-1]
+            near, far = ((first, pts[1])
+                         if ((first[0] - pick[0]) ** 2
+                             + (first[1] - pick[1]) ** 2)
+                         <= ((last[0] - pick[0]) ** 2
+                             + (last[1] - pick[1]) ** 2)
+                         else (last, pts[-2]))
+            dx, dy = near[0] - far[0], near[1] - far[1]
+            best = None
+            for other in names:
+                if other == name or other not in site.ents:
+                    continue
+                for a, b in segs(other):
+                    t = crossing(near, (dx, dy), a, b)
+                    if t is not None and (best is None or t < best):
+                        best = t
+            if best is None:
+                continue
+            moved = [near[0] + best * dx, near[1] + best * dy]
+            if len(near) > 2:
+                moved.append(near[2])
+            ent = site.ents[name]
+            pairs = ent["pairs"]
+            if near is first:
+                index = next(i for i, pair in enumerate(pairs)
+                             if pair and pair[0] == 10)
+            elif ent["typ"] == "LINE":
+                index = next(i for i, pair in enumerate(pairs)
+                             if pair and pair[0] == 11)
+            else:
+                index = [i for i, pair in enumerate(pairs)
+                         if pair and pair[0] == 10][-1]
+            old = pairs[index]
+            if len(old) > 2:
+                new = [old[0], moved[0], moved[1]]
+            else:
+                new = [old[0], moved]
+            pairs[index] = tuple(new) if isinstance(old, tuple) else new
+            moved_pts = verts(name)
+            xs = [point[0] for point in moved_pts]
+            ys = [point[1] for point in moved_pts]
+            ent["box"] = (min(xs), min(ys), max(xs), max(ys))
+        return True
+    return command
+
+
+def station_host(site, store=None):
+    helpers, env, out = drawing_host(site, store)
+    env.update(
+        {
+            "*gui-from*": True,
+            "*gui-win*": [[-50.0, -100.0], [50.0, 100.0]],
+            "*gui-lay*": [
+                ("Lý trình", "LYTRINH"),
+                ("Dóng TK", "DONG"),
+                ("Text TK", "TEXTK"),
+                ("K98", "K98,H566_vongtron"),
+            ],
+            "*gui-rows*": [
+                ("Lý trình", Ename("stext")),
+                ("Dóng TK", Ename("sdong")),
+            ],
+            "*gui-zone*": [Ename(name) for name in site.ents],
+            "*cpdg-off*": 0.0,
+            "*cpdg-tk-off*": 0.0,
+            "*cpdg-rad*": 100.0,
+            "*lt-text*": ["LYTRINH"],
+            "*lt-dong*": ["DONG"],
+            "*lt-kl*": ["K98", "H566_vongtron"],
+        }
+    )
+    out.vars.update(
+        {"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0, "CMDECHO": 1,
+         "TRIMEXTENDMODE": 0, "CECOLOR": "BYLAYER", "HPGAPTOL": 0.0}
+    )
+    helpers.pop("cp-cmd")
+    return helpers, env, out
+
+
+class K98SideExtensionTests(unittest.TestCase):
+    def test_floor_only_native_stroke_is_skipped_not_refused(self):
+        """The exact logged native source: one K98 stroke, no side at all."""
+        layer = "TK-DBO-1803-Mc kết cấu nền mã 3"
+        points = [(431853.75434913, 2442082.30852976),
+                  (431856.15420945, 2442082.18218087)]
+        dr = Drawing()
+        dr.add("flat", "LWPOLYLINE", layer,
+               (points[0][0], points[0][1], points[1][0], points[1][1]),
+               closed=False)
+        dr.ents["flat"]["pairs"] = [
+            (0, "LWPOLYLINE"), (5, "2748996"), (8, layer), (70, 0),
+            (10, list(points[0])), (10, list(points[1])),
+        ]
+        helpers, env, out = drawing_host(dr)
+        record = ["flat", *dr.ents["flat"]["box"]]
+        # Use the live eligibility path, not the superseded terminal-chain helper.
+        source = ev.invoke("kb-side-read", [record], env, helpers)
+        self.assertIsNotNone(source)
+        self.assertEqual((source[1], source[3]), (layer, "2748996"))
+        self.assertFalse(ev.invoke("kb-side-bearing", [source[0]], env, helpers))
+        self.assertIsNone(env.get("*cp-k98-why*"), env.get("*cp-k98-why*"))
+        self.assertEqual(dr.ents["flat"]["pairs"][-1], (10, list(points[1])))
+        self.assertEqual(out.edmods, [])
+
+    def test_diagnostic_coordinates_accept_survey_magnitudes(self):
+        helpers, env, out = station_host(bo_site())
+        before = dict(out.vars)
+        for value, expected in (
+            (0.0, "0.00000000"),
+            (1234567.125, "1234567.12500000"),
+            (-2345678.625, "-2345678.62500000"),
+        ):
+            self.assertEqual(ev.evaluate(["kb-side-num", value], env, helpers), expected)
+        self.assertEqual(out.vars, before)
+
+    def test_side_button_routes_to_real_extension(self):
+        import copy
+
+        self.assertEqual(DCL_BUTTONS["op_morongbienk98"], "Mở rộng biên K98")
+
+        def profile(site, name, points):
+            ent = site.ents[name]
+            ent["pairs"] = [pair for pair in ent["pairs"] if pair[0] != 10]
+            ent["pairs"].extend((10, list(point)) for point in points)
+            xs, ys = [point[0] for point in points], [point[1] for point in points]
+            ent["box"] = (min(xs), min(ys), max(xs), max(ys))
+
+        def attempt(site, box=((-20.0, -100.0), (18.0, 10.0)), radius=100.0,
+                    corrupt_copy=False):
+            store = {}
+            helpers, env, out = station_host(site, store)
+            env.update({"*gui-from*": None, "*gui-win*": None, "*gui-zone*": None,
+                        "*gui-page*": "pld", "*cpdg-rad*": radius})
+            out.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 37,
+                             "CMDECHO": 1, "TRIMEXTENDMODE": 2, "EDGEMODE": 1,
+                             "CLAYER": "CURRENT", "CECOLOR": "3", "MILLISECS": 1000,
+                             "VIEWCTR": [5.0, 5.0], "VIEWSIZE": 20.0,
+                             "VIEWMODE": 0, "TILEMODE": 1, "CVPORT": 2,
+                             "SCREENSIZE": [1600, 900]})
+            stream, captures = [], []
+            env["cp-cmd"] = extend_cmd(out, site, stream)
+            base_ssget = env["ssget"]
+
+            def observed_ssget(mode, *args):
+                result = base_ssget(mode, *args)
+                captures.append((mode, args, result))
+                return result
+
+            env["ssget"] = observed_ssget
+            self.assertTrue(env["gui-snap-save"]())
+            saved_settings = dict(store)
+            saved_inputs = {key: copy.deepcopy(env[key]) for key in
+                            ("*gui-lay*", "*gui-rows*", "*cpdg-rad*", "*cpdg-off*",
+                             "*cpdg-tk-off*")}
+            out.saved_inputs = saved_inputs
+            p1, p2 = [list(point) for point in box]
+            out.points, out.corners = [p1], [p2]
+            out.scripts = [["op_morongbienk98"], ["close"]]
+            env["*gui-tick*"] = [("cpdg", "1"), ("danhcap", "1")]
+            if corrupt_copy:
+                make = env["entmake"]
+
+                def corrupt(pairs):
+                    result = make(pairs)
+                    if pairs and pairs[0] == (0, "LWPOLYLINE") and out.created:
+                        ent = site.ents[out.created[-1]]
+                        index = next(i for i, pair in enumerate(ent["pairs"])
+                                     if pair[0] == 10)
+                        pair = ent["pairs"][index]
+                        ent["pairs"][index] = ([10, pair[1] + 1.0, pair[2]]
+                                                if len(pair) > 2 else
+                                                [10, [pair[1][0] + 1.0, pair[1][1]]])
+                    return result
+
+                env["entmake"] = corrupt
+            run_body("c:h566", env, helpers)
+            self.assertEqual(out.dialog_names, ["kcs_gui", "kcs_gui"])
+            self.assertIsNone(env["*gui-req*"])
+            self.assertEqual(store, saved_settings)
+            self.assertIsNone(env["*gui-from*"])
+            self.assertIsNone(env["*gui-win*"])
+            self.assertIsNone(env["*gui-zone*"])
+            return helpers, env, out, stream, captures
+
+        def snapshot(site):
+            return copy.deepcopy(site.ents)
+
+        def vertices(site, name):
+            return [((pair[1], pair[2]) if len(pair) > 2
+                     else tuple(pair[1][:2]))
+                    for pair in site.ents[name]["pairs"]
+                    if pair[0] == 10]
+
+        def unchanged(site, before):
+            for name, ent in before.items():
+                self.assertEqual(site.ents.get(name), ent, name)
+
+        site = bo_site()
+        # Per registered section only the TWO outer eligible objects get one
+        # outward, floor-adjacent side each. The middle object is not a target.
+        # Both outer sources carry a bent top edge, so extending the terminal
+        # tangent (what the old helper did) lands somewhere else; only the real
+        # source segment incident to the outward floor endpoint is copied.
+        # Synthetic shape, not a trace of the user's drawing.
+        def side_site(reverse=False):
+            site = bo_site()
+            left = [(-10.4, -19.0), (-10.0, -19.6), (-10.0, -20.0),
+                    (-6.0, -20.0), (-6.0, -19.0)]
+            right = [(10.0, -20.0), (16.0, -20.0), (16.0, -19.6),
+                     (16.4, -19.0)]
+            if reverse:
+                left, right = left[::-1], right[::-1]
+            profile(site, "lout", left)
+            profile(site, "rin", [(0.0, -19.0), (0.0, -20.0),
+                                  (3.0, -20.0), (3.0, -19.0)])
+            profile(site, "rout", right)
+            site.add("flat", "LWPOLYLINE", "K98", (-4.0, -40.0, -1.0, -39.9),
+                     closed=False)
+            profile(site, "flat", [(-4.0, -40.0), (-1.0, -39.9)])
+            site.add("upper-floor", "LINE", "WALL", (-100.0, -18.0, 100.0, -18.0))
+            site.add("upper-inverted", "LINE", "WALL", (-100.0, -17.0, 100.0, -17.0))
+            k98_out(site, "prior", "H566_K98", k98_rect(-15.0, -30.0, 20.0, -29.0))
+            return site
+
+        expected = [((-10.0, -20.0), (-10.0, -18.0)),
+                    ((16.0, -20.0), (16.0, -18.0))]
+        for reverse in (False, True):
+            site = side_site(reverse)
+            before, old_layers = snapshot(site), set(site.lay_state.items())
+            helpers, env, out, stream, captures = attempt(site)
+            self.assertEqual(len(out.created), 2,
+                             (out.created, out.notes, reverse))
+            actual = [tuple((round(point[0], 8), round(point[1], 8))
+                            for point in vertices(site, name))
+                      for name in out.created]
+            self.assertEqual(sorted(actual), sorted(expected), (actual, reverse))
+            # Copied bases are the outward floor endpoints, never an inner end
+            # and never the middle object.
+            self.assertEqual({chain[0] for chain in actual},
+                             {chain[0] for chain in expected}, actual)
+            # The old near-top tangent would have ended at these points; the
+            # floor-adjacent source segment must not produce them.
+            tops = {point for chain in actual for point in chain}
+            self.assertNotIn((-11.06666667, -18.0), tops)
+            self.assertNotIn((17.06666667, -18.0), tops)
+            self.assertTrue(any("bỏ qua 3 biên" in str(note) for note in out.notes),
+                            (out.notes, reverse))
+            self.assertFalse(any("bien-day-noi-mo-hoac-khong-o-giua" in str(note)
+                                 for note in out.notes), out.notes)
+            extends = [args for args in stream if str(args[0]).upper() == "_.EXTEND"]
+            self.assertEqual(len(extends), 1, stream)
+            self.assertEqual(extends[0][1], "")
+            self.assertEqual(extends[0][-1], "")
+            tokens = extends[0][2:-1]
+            self.assertEqual({str(token[0]) for token in tokens},
+                             set(out.created), tokens)
+            self.assertEqual(len(tokens), 2, tokens)
+            self.assertEqual({tuple(round(value, 8) for value in token[1])
+                              for token in tokens},
+                             {(-10.0, -19.7, 0.0), (16.0, -19.7, 0.0)})
+            self.assertNotIn("flat", {str(token[0]) for token in tokens})
+            self.assertTrue(all(site.ents[name]["typ"] == "LWPOLYLINE"
+                                and site.ents[name]["lay"] == "H566_K98"
+                                and (62, 3) in site.ents[name]["pairs"]
+                                and (70, 0) in site.ents[name]["pairs"]
+                                for name in out.created))
+            self.assertEqual(out.vars["UNDOCTL"], 1)
+            self.assertEqual((out.vars["OSMODE"], out.vars["CMDECHO"],
+                              out.vars["TRIMEXTENDMODE"], out.vars["EDGEMODE"],
+                              out.vars["CLAYER"], out.vars["CECOLOR"]),
+                             (37, 1, 2, 1, "CURRENT", "3"))
+            self.assertEqual({key: env[key] for key in out.saved_inputs},
+                             out.saved_inputs)
+            self.assertEqual(set(site.lay_state.items()), old_layers)
+            for name, ent in before.items():
+                if name not in out.created:
+                    self.assertEqual(site.ents.get(name), ent, name)
+
+        # Captured geometry beyond the station radius is not promoted to a source.
+        site = bo_site()
+        k98_u(site, "outside-circle", 150.0, 154.0)
+        site.add("upper", "LINE", "WALL", (-100.0, -18.0, 200.0, -18.0))
+        before = snapshot(site)
+        _, _, out, stream, _ = attempt(site, box=((-20.0, -100.0), (200.0, 10.0)))
+        self.assertEqual(len(out.created), 2, (out.created, out.notes))
+        tokens = [token for args in stream if str(args[0]).upper() == "_.EXTEND"
+                  for token in args[2:-1]]
+        self.assertEqual(len(tokens), 2)
+        unchanged(site, before)
+        self.assertNotIn("outside-circle", {str(token[0]) for token in tokens})
+
+        # Another drawing space is captured and in-radius, but cannot inherit
+        # the Model-space registration's ownership.
+        site = bo_site()
+        k98_u(site, "foreign-space", 20.0, 24.0)
+        site.ents["foreign-space"]["owner"] = "Layout1"
+        before = snapshot(site)
+        _, _, out, _, _ = attempt(site, box=((-20.0, -100.0), (50.0, 10.0)))
+        self.assertFalse(out.created, (out.created, out.notes))
+        self.assertTrue(any("khong-xac-dinh-duoc-tram-cung-khong-gian" in str(note)
+                            for note in out.notes), out.notes)
+        unchanged(site, before)
+
+        # Missing/nonpositive scope and missing persisted registrations all stop
+        # before entity creation.
+        for radius in (None, 0.0, -1.0):
+            site = bo_site()
+            before = snapshot(site)
+            _, _, out, _, _ = attempt(site, radius=radius)
+            self.assertFalse(out.created, (radius, out.created, out.notes))
+            self.assertTrue(any("bán kính CPDG" in str(note) for note in out.notes), out.notes)
+            unchanged(site, before)
+        site = bo_site()
+        for ent in site.ents.values():
+            ent["pairs"] = [pair for pair in ent["pairs"] if pair[0] != -3]
+        before = snapshot(site)
+        _, _, out, _, _ = attempt(site)
+        self.assertFalse(out.created, (out.created, out.notes))
+        self.assertTrue(any("Không thấy lý trình" in str(note) for note in out.notes), out.notes)
+        unchanged(site, before)
+
+        # An eligible outer source whose outward floor end has no real side
+        # segment is genuinely unsupported: it refuses by name with the source
+        # identity, and nothing is created or written.
+        site = bo_site()
+        profile(site, "lout", [(-10.0, -20.0), (-6.0, -20.0), (-6.0, -18.0)])
+        before = snapshot(site)
+        _, _, out, stream, _ = attempt(site)
+        self.assertFalse(out.created, (out.created, out.notes))
+        note = next((str(note) for note in out.notes
+                     if "bien-khong-co-canh-goc-day" in str(note)), "")
+        self.assertIn("en=", note)
+        self.assertIn("layer=K98", note)
+        self.assertFalse(any("_.EXTEND" == str(args[0]).upper() for args in stream),
+                         stream)
+        unchanged(site, before)
+
+        # A batch of floor-only strokes has nothing to extend at all: it is not
+        # a success and must not touch the drawing, but it is not an error.
+        site = bo_site()
+        for name, points in (("lout", [(-10.0, -20.0), (-8.4, -19.87)]),
+                             ("lin", [(-3.0, -20.0), (-1.5, -19.87)]),
+                             ("rin", [(0.0, -20.0), (1.5, -19.87)]),
+                             ("rout", [(8.0, -20.0), (9.5, -19.87)])):
+            profile(site, name, points)
+        before = snapshot(site)
+        _, _, out, stream, _ = attempt(site)
+        self.assertFalse(out.created, (out.created, out.notes))
+        self.assertFalse(any("_.EXTEND" == str(args[0]).upper() for args in stream),
+                         stream)
+        self.assertTrue(any("bỏ qua 4 biên" in str(note) for note in out.notes),
+                        out.notes)
+        self.assertFalse(any("Không mở rộng biên K98:" in str(note)
+                             for note in out.notes), out.notes)
+        self.assertTrue(any("Không có gì để vẽ" in str(note) for note in out.notes),
+                        out.notes)
+        unchanged(site, before)
+
+        # A successful EXTEND response without an upper crossing is not success:
+        # remove only outputs proven new in this call and keep the old result.
+        site = bo_site()
+        k98_out(site, "prior", "H566_K98", k98_rect(-15.0, -30.0, 20.0, -29.0))
+        before = snapshot(site)
+        _, _, out, stream, _ = attempt(site)
+        self.assertFalse(out.created, (out.created, out.notes))
+        self.assertTrue(any("không xác nhận được mọi đầu trên" in str(note)
+                            for note in out.notes), out.notes)
+        self.assertFalse(any("đã tạo và Extend" in str(note) for note in out.notes), out.notes)
+        self.assertEqual([args[0] for args in stream if str(args[0]).upper() == "_.EXTEND"],
+                         ["_.EXTEND"])
+        unchanged(site, before)
+
+        # Corrupt a new base after entmake acknowledgement: readback fails and
+        # cleanup must never consume the pre-existing output.
+        site = bo_site()
+        k98_out(site, "prior", "H566_K98", k98_rect(-15.0, -30.0, 20.0, -29.0))
+        site.add("upper", "LINE", "WALL", (-100.0, -18.0, 100.0, -18.0))
+        before = snapshot(site)
+        _, _, out, _, _ = attempt(site, corrupt_copy=True)
+        self.assertFalse(out.created, (out.created, out.notes))
+        self.assertTrue(any("không xác nhận được mọi đầu trên" in str(note)
+                            for note in out.notes), out.notes)
+        unchanged(site, before)
+
+
 def main():
     case_source_visibility()
     case_bo_k98()
@@ -7561,8 +8050,9 @@ def main():
     # selection. The command itself is still dispatched without a guard.
     assert op_body.count("vl-catch-all-apply") == 2, "only the window prompts are guarded"
     assert "(gui-capture p1 p2 nil)" in op_body
-    for call in ("(h566-op-giuak98)", "(h566-op-bienk98)", "(h566-op-danhcap)", "(h566-op-bok98)",
-                 "(h566-op-bolopdap)", "(h566-op-cpdg)"):
+    for call in ("(h566-op-giuak98)", "(h566-op-bienk98)", "(h566-op-morongbienk98)",
+                 "(h566-op-danhcap)", "(h566-op-bok98)", "(h566-op-bolopdap)",
+                 "(h566-op-cpdg)"):
         assert call in op_body, call
     # The shared capture keeps native Crossing semantics: it may move the view,
     # never the zone, and never widens the scan to the whole database.
@@ -8254,27 +8744,31 @@ def main():
     assert ev.invoke("cp-view-put", [saved], e, h)
     assert o.commands[-1] == ["_.ZOOM", "_C", [995.0, 525.0, 0.0], 100.0], o.commands[-1]
 
-    # Both commands read only the one K98 list and classify every U. BIENK98
-    # wiring: one spec per outward pair, one kb-bottom call, one EXTEND loop.
+    # Both entry points are thin, explicit-mode wrappers; the shared worker
+    # retains the original bottom path and owns the command's real error handler.
     body = load_source()
-    bien = body("h566-op-bienk98")
+    bottom_wrapper = body("h566-op-bienk98")
+    side_wrapper = body("h566-op-morongbienk98")
+    worker = body("kb-extend-run")
     cpdg = body("cp-bo-run")
+    assert '(kb-extend-run "bottom")' in bottom_wrapper, bottom_wrapper
+    assert '(kb-extend-run "sides")' in side_wrapper, side_wrapper
     assert '(cp-bo-run "CPDG")' in body("h566-op-cpdg"), "CPDG names its mode"
     assert '(cp-bo-run "K98")' in body("h566-op-bok98"), "bo k98 names its mode"
-    params = ev.read_form(bien)[2]
+    params = ev.read_form(worker)[2]
     assert "lay" in params[params.index("/") + 1 :]
     params = ev.read_form(body("cp-k98-class"))[2]
     split = params.index("/")
     assert params[:split] == ["items", "tx"], params
     assert "le-segs" not in params and "road-segs" not in params and "ymax" not in params
     # The window selects anchors, not source bottoms; circles filter the latter.
-    assert '(ssget "X" flt)' not in bien, "no all-drawing pairwise gather"
+    assert '(ssget "X" flt)' not in worker, "no all-drawing pairwise gather"
     assert "defun kb-clusters" not in load_text()
     assert "defun cp-lay-segs" not in load_text()
     assert "defun cp-under-p" not in load_text()
-    assert "bc-records lays" in bien and "cp-k98-in-circles it cens" in bien
-    assert '(ssget "C"' not in bien
-    assert "kb-k98-lays" in bien and "tb-pick-lays" in bien
+    assert "bc-records lays" in worker and "cp-k98-in-circles it cens" in worker
+    assert '(ssget "C"' not in worker
+    assert "kb-k98-lays" in worker and "tb-pick-lays" in worker
     assert "kb-k98-lays" in cpdg and "tb-pick-lays" in cpdg
     assert "cp-k98-jobs" in cpdg and "cp-ask-lays" not in cpdg
     assert "cp-reg-dongs box txtlay" in cpdg
@@ -8664,7 +9158,7 @@ def main():
         start, end = ev.defun_span(code, "*error*")
         return source[start:end]
 
-    for name in ("h566-op-bienk98", "h566-op-giuak98", "cp-bo-run"):
+    for name in ("kb-extend-run", "h566-op-giuak98", "cp-bo-run"):
         err = handler_text(name, body(name))
         assert "cp-esc" not in err, name
         assert "vla-EndUndoMark" not in err, name
@@ -8691,32 +9185,32 @@ def main():
     assert "(list cen size tm cv)" in vget
     assert '"_C"' in vput and '"_P"' not in vput and "0 1)" in vput
     assert '(numberp (setq cur (vl-catch-all-apply \'getvar (list "CMDACTIVE"))))' in vput
-    assert "cp-reg-dongs box txtlay" in bien
-    assert "(setq sides (kb-out-sides items cens *CPDG-RAD* rrows))" in bien
-    assert "cpg-disk" not in bien
-    assert "(setq cl (car pr) sb (kb-bottom cl (cadr pr)))" in bien
-    assert bien.count("(kb-bottom ") == 1
-    assert "(kb-inpt (car sa) (cadr sa))" in bien
+    assert "cp-reg-dongs box txtlay" in worker
+    assert "(setq sides (kb-out-sides items cens *CPDG-RAD* rrows))" in worker
+    assert "cpg-disk" not in worker
+    assert "(setq cl (car pr) sb (kb-bottom cl (cadr pr)))" in worker
+    assert worker.count("(kb-bottom ") == 1
+    assert "(kb-inpt (car sa) (cadr sa))" in worker
     # EXTEND takes one (ename pick-point) selection pair per object in UCS,
     # not an ename token followed by a separate point token.
-    assert "(list en (trans (kb-inpt (car sa) (cadr sa)) 0 1))" in bien
+    assert "(list en (trans (kb-inpt (car sa) (cadr sa)) 0 1))" in worker
     # One complete EXTEND stream from the precomputed todo list, not one
     # incremental command per pick; the owned group wraps it.
-    assert '(cp-cmd (append (list "_.EXTEND" "") todo (list "")))' in bien
-    assert '(command "_.EXTEND" "")' not in bien
-    assert "(tb-cur-ed (list (cons 8 (car pr))))" in bien and "(entlast)" in bien
-    assert "(cp-undo-ready (getvar \"UNDOCTL\"))" in bien
-    assert "(cp-undo-close uopen" in bien
-    assert '(command "_.UNDO"' not in bien
+    assert '(cp-cmd (append (list "_.EXTEND" "") todo (list "")))' in worker
+    assert '(command "_.EXTEND" "")' not in worker
+    assert "(tb-cur-ed (list (cons 8 (car pr))))" in worker and "(entlast)" in worker
+    assert "(cp-undo-ready (getvar \"UNDOCTL\"))" in worker
+    assert "(cp-undo-close uopen" in worker
+    assert '(command "_.UNDO"' not in worker
     assert "cp-k98-demo" not in load_text()
     for name in ("kb-k98-lays", "gui-field-bind", "gui-field-pick", "gui-fill",
-                 "cp-bo-run", "h566-op-bienk98"):
+                 "cp-bo-run", "kb-extend-run"):
         for old in ("K98 TC", "K98 LDXKC"):
             assert old not in body(name), (name, old)
 
     # The retired surfaces and the distance-to-tim split are gone from every
     # production helper; both callers use the shared gap classifier.
-    for name in ("cp-k98-class", "cp-k98-jobs", "kb-out-sides", "cp-bo-run", "h566-op-bienk98"):
+    for name in ("cp-k98-class", "cp-k98-jobs", "kb-out-sides", "cp-bo-run", "kb-extend-run"):
         for old in ("cp-tim-gap", "cp-tim-on", "cp-tim-keep", "cp-tim-xs",
                     "cp-lay-segs", "cp-under-p", "kb-clusters"):
             assert old not in body(name), (name, old)
@@ -9336,7 +9830,7 @@ def main():
     dongs = body("cp-reg-dongs")
     assert "cp-reg-recs" in dongs and "cp-st-resolve" not in dongs
     assert "cp-st-ev" not in dongs and "*ST-EV*" not in dongs
-    for name in ("cp-bo-run", "h566-op-bienk98", "h566-op-danhcap"):
+    for name in ("cp-bo-run", "kb-extend-run", "h566-op-danhcap"):
         assert "(cpg-off)" not in body(name), name
         assert "(cpg-tk-off)" not in body(name), name
         assert "(gui-src \"Lý trình\")" not in body(name), name
@@ -9385,180 +9879,6 @@ def main():
         register_guide(site, "sdong", "stext", tk=False)
         return site
 
-    def station_host(site):
-        h, e, o = drawing_host(site)
-        e.update(
-            {
-                "*gui-from*": True,
-                "*gui-win*": [[-50.0, -100.0], [50.0, 100.0]],
-                "*gui-lay*": [
-                    ("Lý trình", "LYTRINH"),
-                    ("Dóng TK", "DONG"),
-                    ("Text TK", "TEXTK"),
-                    ("K98", "K98,H566_vongtron"),
-                ],
-                "*gui-rows*": [
-                    ("Lý trình", Ename("stext")),
-                    ("Dóng TK", Ename("sdong")),
-                ],
-                # The zone is the captured native selection, not a re-derived box.
-                "*gui-zone*": [Ename(name) for name in site.ents],
-                "*cpdg-off*": 0.0,
-                "*cpdg-tk-off*": 0.0,
-                "*cpdg-rad*": 100.0,
-                "*lt-text*": ["LYTRINH"],
-                "*lt-dong*": ["DONG"],
-                "*lt-kl*": ["K98", "H566_vongtron"],
-            }
-        )
-        o.vars.update(
-            {"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0, "CMDECHO": 1,
-             "TRIMEXTENDMODE": 0, "CECOLOR": "BYLAYER", "HPGAPTOL": 0.0}
-        )
-        # Only the native edges are stubbed; the command bodies stay real.
-        h.pop("cp-cmd")
-        return h, e, o
-
-    def native_cmd(out, site, stream):
-        def command(args):
-            args = list(args)
-            stream.append(args)
-            verb = str(args[0]).upper()
-            if verb == "_.UNDO":
-                mark = str(args[1]).upper() if len(args) > 1 else ""
-                if mark in ("_BEGIN", "BEGIN", "_BE", "BE"):
-                    out.vars["UNDOCTL"] = out.vars.get("UNDOCTL", 0) | 8
-                else:
-                    out.vars["UNDOCTL"] = out.vars.get("UNDOCTL", 0) & ~8
-                return True
-            if verb == "_.-BOUNDARY":
-                # One synthetic outline per accepted request, appended in order.
-                name = f"bo{len(out.created)}"
-                site.ents[name] = {
-                    "typ": "LWPOLYLINE",
-                    "lay": "0",
-                    "pairs": [[0, "LWPOLYLINE"], [8, "0"]],
-                    "box": (-1.0, -1.0, 1.0, 1.0),
-                }
-                out.created.append(name)
-            return True
-        return command
-
-    def extend_cmd(out, site, stream):
-        """Record native commands and model EXTEND edges and endpoints.
-
-        The boundary response is either "" (every entity present when the
-        command runs) or an explicit selection set. Only a proper crossing is
-        an edge in the extension direction; a collinear boundary is not. The
-        chosen end moves to the nearest crossing, or stays put when none is
-        reachable. This is a bounded model of native EXTEND, not a host run.
-        """
-        base = native_cmd(out, site, stream)
-
-        def point(pair):
-            if not pair or pair[0] not in (10, 11):
-                return None
-            if len(pair) > 2 and all(isinstance(value, (int, float))
-                                     for value in pair[1:3]):
-                return [pair[1], pair[2]]
-            value = pair[1]
-            return list(value[:2]) if isinstance(value, (list, tuple)) else None
-
-        def verts(name):
-            pairs = site.ents[name]["pairs"]
-            if site.ents[name]["typ"] == "LINE":
-                a = next((point(pair) for pair in pairs
-                          if pair and pair[0] == 10), None)
-                b = next((point(pair) for pair in pairs
-                          if pair and pair[0] == 11), None)
-                return [a, b] if a and b else []
-            return [point(pair) for pair in pairs
-                    if pair and pair[0] == 10 and point(pair)]
-
-        def segs(name):
-            pts = verts(name)
-            return list(zip(pts, pts[1:]))
-
-        def crossing(origin, direction, a, b):
-            ex, ey = b[0] - a[0], b[1] - a[1]
-            den = direction[0] * ey - direction[1] * ex
-            if abs(den) < 1e-12:
-                return None
-            t = ((a[0] - origin[0]) * ey
-                 - (a[1] - origin[1]) * ex) / den
-            u = ((a[0] - origin[0]) * direction[1]
-                 - (a[1] - origin[1]) * direction[0]) / den
-            if t > 1e-9 and (out.vars.get("EDGEMODE", 0) == 1
-                             or -1e-9 <= u <= 1 + 1e-9):
-                return t
-            return None
-
-        def command(args):
-            base(args)
-            args = list(args)
-            if str(args[0]).upper() != "_.EXTEND":
-                return True
-            spec = args[1] if len(args) > 1 else ""
-            explicit = isinstance(spec, (list, tuple))
-            if explicit:
-                assert len(args) >= 5 and args[2] == "" and args[-1] == "", (
-                    "EXTEND must end cutting-edge selection before picking copies", args)
-            names = ([str(name) for name in spec] if explicit else list(site.ents))
-            tokens = [tok for tok in args[3 if explicit else 2:-1]
-                      if isinstance(tok, (list, tuple)) and len(tok) == 2]
-            for tok in tokens:
-                name = str(tok[0])
-                pick = tok[1]
-                if name not in site.ents:
-                    continue
-                pts = verts(name)
-                if len(pts) < 2:
-                    continue
-                first, last = pts[0], pts[-1]
-                near, far = ((first, pts[1])
-                             if ((first[0] - pick[0]) ** 2
-                                 + (first[1] - pick[1]) ** 2)
-                             <= ((last[0] - pick[0]) ** 2
-                                 + (last[1] - pick[1]) ** 2)
-                             else (last, pts[-2]))
-                dx, dy = near[0] - far[0], near[1] - far[1]
-                best = None
-                for other in names:
-                    if other == name or other not in site.ents:
-                        continue
-                    for a, b in segs(other):
-                        t = crossing(near, (dx, dy), a, b)
-                        if t is not None and (best is None or t < best):
-                            best = t
-                if best is None:
-                    continue
-                moved = [near[0] + best * dx, near[1] + best * dy]
-                if len(near) > 2:
-                    moved.append(near[2])
-                ent = site.ents[name]
-                pairs = ent["pairs"]
-                if near is first:
-                    index = next(i for i, pair in enumerate(pairs)
-                                 if pair and pair[0] == 10)
-                elif ent["typ"] == "LINE":
-                    index = next(i for i, pair in enumerate(pairs)
-                                 if pair and pair[0] == 11)
-                else:
-                    index = [i for i, pair in enumerate(pairs)
-                             if pair and pair[0] == 10][-1]
-                old = pairs[index]
-                if len(old) > 2:
-                    new = [old[0], moved[0], moved[1]]
-                else:
-                    new = [old[0], moved]
-                pairs[index] = tuple(new) if isinstance(old, tuple) else new
-                moved_pts = verts(name)
-                xs = [point[0] for point in moved_pts]
-                ys = [point[1] for point in moved_pts]
-                ent["box"] = (min(xs), min(ys), max(xs), max(ys))
-            return True
-        return command
-
     def frozen(site, names):
         return {name: repr((site.ents[name]["pairs"], site.ents[name]["box"]))
                 for name in names}
@@ -9573,7 +9893,7 @@ def main():
     # A nonidentity UCS: the pick token must be translated from WCS, not raw.
     bo.ucs = [3.0, -2.0]
     be["cp-cmd"] = native_cmd(bo, site, streams)
-    bh["h566-op-bienk98"] = ev.read_form(without_defun(body("h566-op-bienk98"), "*error*"))
+    bh["h566-op-bienk98"] = ev.read_form(body("h566-op-bienk98"))
     run_body("h566-op-bienk98", be, bh)
     assert len(bo.created) == 2, bo.created
     copies = [site.ents[name] for name in bo.created]
@@ -9675,7 +9995,10 @@ def main():
         e["*gui-zone*"] = [en for en in e["*gui-zone*"]
                             if str(en) not in ("frontage", "sidewall")]
         e["cp-cmd"] = native_cmd(o, site, streams)
-        h[command.lower()] = ev.read_form(without_defun(body(command), "*error*"))
+        command_body = body(command)
+        if command == "cp-bo-run":
+            command_body = without_defun(command_body, "*error*")
+        h[command.lower()] = ev.read_form(command_body)
         if command == "cp-bo-run":
             e["kind"] = "CPDG"
         run_body(command.lower(), e, h)
@@ -9763,13 +10086,14 @@ def main():
             ev.evaluate(expr, local, h)
         return o
 
-    for name, note in (("h566-op-bienk98", "lệnh còn bận"),
+    for name, note in (("kb-extend-run", "lệnh còn bận"),
                        ("h566-op-giuak98", "lệnh còn bận"),
                        ("cp-bo-run", "CPDG còn bận")):
         busy = run_error(
             name,
             {"msg": "boom", "olderr": None, "mode": None, "uopen": True,
-             "oldgap": 0.2, "vneed": True, "vget": ["w"], "chg": True,
+             "opname": "mở rộng đáy k98", "oldgap": 0.2, "vneed": True,
+             "vget": ["w"], "chg": True,
              "nmade": 3, "newlays": ["566_CPDG_TC"], "clay": "0",
              "osmd": 0, "cmdch": 1},
         )
@@ -9802,7 +10126,7 @@ def main():
         e["cp-cmd"] = native_cmd(o, site, streams)
         # Count actual geometry API reads, not the removed native reader.
         o.com_reads.clear()
-        h["h566-op-bienk98"] = ev.read_form(without_defun(body("h566-op-bienk98"), "*error*"))
+        h["h566-op-bienk98"] = ev.read_form(body("h566-op-bienk98"))
         run_body("h566-op-bienk98", e, h)
         assert len(o.created) == 2, o.created
         assert len([args for args in streams
