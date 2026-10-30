@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: context exhaustion at 79% (2026-10-30)
-last_updated: "2026-10-30T02:57:52.146Z"
+last_updated: "2026-10-30T10:37:50.005Z"
 last_activity: 2026-10-30
-last_activity_desc: Bo K95 clockwise source tracing hoàn tất offline, giữ batch và CPDG/K98; KL/low-line/GUI/layout PASS; chưa deploy/native UAT.
-state_head: 1514979e12e10d2bf310934c03806b973dd1feac
+last_activity_desc: "Debug nối nét thấp 0/23: sửa loại cạnh ngược theo node và cho quay lại đúng cạnh nguồn ở nhánh cụt; giữ first-CCW/max-X/ACI 2 và guard cạnh có hướng. Bốn bộ offline PASS; chưa native/commit/deploy."
+state_head: 035b30800426592eac4b193e8194f435a8e50ce0
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,8 +35,8 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-30 - Completed quick task 261029-ry7: Bo K95 dùng layer có thứ tự, neo riêng từng mặt cắt và lần vòng nguồn thật theo chiều kim đồng hồ; giữ quét hàng loạt, bỏ seed/BOUNDARY. KL/low-line/GUI/layout offline PASS; source commit ecd36c4; chưa deploy/native UAT.
-Last Activity Description: Bo K95 clockwise source tracing hoàn tất offline, giữ batch và CPDG/K98; chưa deploy hoặc nghiệm thu AutoCAD.
+Last activity: 2026-10-30 - GSD debug low-line-zero-output: sửa hai hồi quy đã tái hiện—loại cạnh ngược bằng node của graph, không so tọa độ 1e-9; nhánh cụt quét hết vòng rồi quay lại đúng cạnh nguồn thay vì hủy toàn bộ đường. Giữ min-X/first-CCW/max-X/ACI 2, guard cạnh có hướng và không sao chép nguồn dự phòng. Low-line/KL/GUI/layout offline PASS; ca native 0/23 chờ chạy lại, chưa commit/deploy.
+Last Activity Description: Đã sửa xử lý cạnh ngược gần trùng và quay đầu nhánh cụt; bốn bộ offline PASS. Không cần DXF để bàn giao bản sửa đã tái hiện; native chưa xác nhận, chưa commit/deploy.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -598,6 +598,8 @@ None yet.
 | 116 | GSD fast: bỏ tự vẽ chấm vàng điểm bo DAP và layer H566_DIEMBO; xóa helper cp-bo-dot không còn dùng. Seed tính toán, zoom Taluy, validator và bảo vệ Undo giữ nguyên; hồi quy không tạo chấm khi thành công/thất bại/đã bo. KL/low-line/layout offline PASS; không host/deploy, không xóa chấm cũ trong DWG, chưa stage/commit. | 2026-10-29 | uncommitted | — |
 | 117 | GSD debug APPLOAD: thêm fallback bản cài chuẩn C:/h566 khi support/history không tìm thấy root; giữ root override, ưu tiên thư mục đã phát hiện, từ chối xung đột và preflight đủ module. Loader-only + layout offline RED/GREEN PASS; native APPLOAD chờ người dùng; không deploy/stage/commit. | 2026-10-29 | uncommitted | [h566-appload-root](./debug/h566-appload-root.md) |
 | 261029-ry7 | Bo K95: layer có thứ tự, layer đầu neo từng mặt cắt; lần vòng nguồn thật theo chiều kim đồng hồ, bỏ seed/BOUNDARY, giữ quét hàng loạt; bốn bộ hồi quy offline PASS, chưa deploy/native UAT | 2026-10-30 | ecd36c4 | [261029-ry7-k95-clockwise-boundary-trace-from-select](./quick/261029-ry7-k95-clockwise-boundary-trace-from-select/) |
+| 261030-inx | Nối nét thấp: tự tìm min-X, lấy nhánh CCW đầu tiên từ tia ngược hướng đi, dừng tại max-X; nét kết quả vàng ACI 2; từ chối đường cụt/vòng thay vì sao chép nguồn. Bốn bộ kiểm tra offline PASS; chưa deploy/native UAT, chưa commit. | 2026-10-30 | uncommitted | [261030-inx-low-line-leftmost-ccw-yellow](./quick/261030-inx-low-line-leftmost-ccw-yellow/) |
+| 120 | GSD fast: bổ sung docs/autolisp.md nguyên nhân 0/23 và quy tắc Nối nét thấp: reverse ray theo node, quay lại đúng cạnh nguồn khi cụt, first-CCW, guard cạnh có hướng và ACI 2; ghi nhận người dùng xác nhận ca native chạy được, không suy rộng toàn DWG. Chỉ tài liệu; chưa commit. | 2026-10-30 | uncommitted | — |
 
 ## Deferred Items
 

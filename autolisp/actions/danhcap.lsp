@@ -5,7 +5,7 @@
                      txtlay cens keep w1 w2
                      uopen fuzz cnt-closed
                      cnt-skip skip-typ cnt-join
-                     items pts path seen paths bad perf)
+                     items pts path seen paths bad perf *tb-low-diag*)
 
   ;; install the handler before any prompt, and never bind the symbol T
   (setq olderr *error*)
@@ -160,6 +160,7 @@
                 )
               )
               (setq perf (h566-perf "doc-dinh-net" perf))
+              (setq *tb-low-diag* T)
               (setq paths (vl-catch-all-apply 'tb-low-paths (list items fuzz)))
               (setq perf (h566-perf "noi-net" perf))
               (if (vl-catch-all-error-p paths)
@@ -168,18 +169,13 @@
                   (setq paths nil)
                 )
               )
-              (if (null paths)
-                (foreach path items
-                  (setq paths (cons (list (cadr path) (list (car path))) paths))
-                )
-              )
               (setq bad nil)
               (foreach path paths
                 (setq ed (tb-prefer-ed (cadr path) picked))
                 (if (null ed)
                   (setq ed (h566-read (car (cadr path)) '(8 38)))
                 )
-                (if (tb-red-poly ed (car path) (tb-lay-col (car picked)))
+                (if (tb-red-poly ed (car path) 2)
                   (setq cnt-join (1+ cnt-join))
                   (if (null bad)
                     (progn

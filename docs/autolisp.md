@@ -55,7 +55,25 @@ Chỉ tạo polyline mới đơn, kín, clockwise trên `566_LOPDAP`, ACI 3. M�
 - Chỉ dọn ứng viên mới chứng minh được thuộc lượt chạy; không xóa nguồn hoặc kết quả cũ để ép thành công.
 - Offline PASS không phải native acceptance. Triển khai, AutoCAD UAT và xác nhận kết quả vẫn là việc thủ công về sau.
 
+## Nối nét thấp — hướng quét và cạnh quay ngược
+
+Luồng live: `h566-op-danhcap` → `tb-low-paths` → `tb-low-one` → `tb-walk`. Giữ nguyên bộ lọc layer đã chọn, vùng chụp, trạm/không gian vẽ và bảo vệ nguồn. Mỗi thành phần liên thông xử lý độc lập, không nhảy sang thành phần khác để ép có kết quả.
+
+- Xuất phát tại điểm nguồn có **X nhỏ nhất**; hòa X thì chọn Y nhỏ hơn, không ưu tiên đầu bậc 1. Hướng tới ban đầu là +X, nên tia ngược làm mốc là −X. Dừng tại nút đầu tiên đạt X lớn nhất của toàn bộ thành phần, không ép một Y đích riêng.
+- Tại mỗi lần tới nút, lấy tia ngược 180° với hướng vừa đi, quét **ngược chiều kim đồng hồ** và lấy nhánh hợp lệ **đầu tiên**. Không ưu tiên nhánh đi sang phải hoặc thử nhánh khác để ép tới đích.
+- Nhận diện tia quay ngược bằng **identity nút của graph**: mọi cạnh về nút trước đều thuộc nhóm tia ngược, kể cả nguồn gần trùng. Không so tọa độ thô bằng `1e-9` để quyết định việc này trong khi noder đang nối tiếp xúc theo dung sai `0.05`. Không đổi dung sai, tọa độ nguồn hoặc tự nối thêm khe.
+- Tia quay ngược nằm **cuối vòng quét**, không bị cấm tuyệt đối. Chỉ khi không còn nhánh khác, quay lại trên **đúng cạnh nguồn vừa đi**; sau khi trở về nút, tiếp tục quét theo hướng tới mới. Đây là đi trên nguồn thật, không phải bỏ qua nhánh cụt, thử nhánh sau với hướng tới cũ, vẽ đoạn nối hay đóng cuối–đầu.
+- Cho phép gặp lại một nút hoặc đi qua cạnh cũ theo chiều ngược. Chỉ coi lặp **cùng cạnh, cùng hướng** (`edge index`, `origin node`) là chu trình; giữ giới hạn tối đa `2 × số cạnh`. Không dùng tập đỉnh đã thăm hoặc cạnh không phân hướng để loại đường hợp lệ.
+- Chưa tới max-X mà lặp cạnh có hướng, vượt giới hạn hoặc không còn đường hợp lệ thì từ chối; không xuất đường đi dở và không khôi phục fallback sao chép từng nét nguồn. Giữ chẩn đoán `[H566 low-line refuse]` để phân biệt lý do dừng.
+- Chỉ nét kết quả mới là polyline mở trên `H566_noinetthap`, **ACI 2 (vàng)**. Không lấy màu layer đầu, không đổi màu/sửa/xóa nguồn hoặc kết quả cũ.
+
+**Bài học ca 0/23 ngày 2026-10-30:** đã đọc đủ 23 nét nhưng log báo `no-forward-ray`, `stop=min`. Hai lỗi mã được tái hiện riêng là nhận cạnh ngược bằng tọa độ quá chặt so với graph và cấm luôn đường quay lại ở nhánh cụt; khi đó toàn tuyến bị hủy trước bước tạo polyline. Mã cũ còn trả đường dở hoặc sao chép nguồn dự phòng nên “vẽ được” không đủ chứng minh đã đi đúng tuyến. Sau bản sửa, người dùng xác nhận ca native này **đã chạy được**; không suy rộng thành nghiệm thu toàn bộ DWG hoặc mọi dạng hình học.
+
+Các quy tắc trên chỉ áp dụng Nối nét thấp. Không đưa dung sai `0.05`, quay đầu nhánh cụt hoặc chính sách polyline mở sang DAP/K95/K98. DAP live vẫn theo noding exact, vòng clockwise và ngoại lệ đóng cuối–đầu riêng đã mô tả ở trên.
+
 ## Kiểm tra khi thay đổi
+
+Hồi quy Nối nét thấp chạy actual parsed AutoLISP qua `scripts/check_low_line.py`: min/max-X, first-CCW, quay lại nhánh cụt trên đúng cạnh nguồn, nguồn gần trùng ở tọa độ cục bộ và khảo sát, đảo thứ tự/chiều nguồn, đi lại qua nút/cạnh ngược, từ chối chu trình cạnh có hướng, ACI 2, không fallback và bảo vệ nguồn. Giữ các ca noding/gap, registered-circle, captured-zone và off-screen selection hiện có; không thay oracle bằng “có tạo được nét”.
 
 Giữ nguyên hồi quy `case_dap_source_extent` trong `scripts/check_kl_export.py` cho helper lịch sử `cp-dap-pt`: đoạn nối nằm ngoài hộp pocket nhưng trong hộp nguồn bắt buộc phải được giữ ở cả hai thứ tự đối tượng; nét ngoài hộp nguồn không được kéo vào qua khung in. ROAD trong fixture là hình học phân tích, không được coi là nét thực trong bản vẽ.
 

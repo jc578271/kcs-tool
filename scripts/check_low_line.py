@@ -4,10 +4,12 @@ Runs the real low-line defuns from autolisp/hoang_566.lsp through the bounded
 evaluator in check_cpdg_boundary.py (loaded via check_kl_export.py), against a
 synthetic drawing. Never loads AutoCAD and never reads a drawing.
 
-Rule under test: at a junction, sweep counterclockwise starting from the ray
-OPPOSITE the actual incoming stroke and take the first eligible outgoing
-branch. The left-start selection and the rightward-availability filter stay as
-they were.
+Rule under test: each component starts at its actual minimum-X source point
+(ties choose lower Y), takes the first eligible ray counterclockwise from the
+reverse incoming ray, and stops at its first actual maximum-X node. The back ray
+is last in that sweep: a dead end returns on its incoming source edge, while
+near-duplicate copies cannot masquerade as forward branches. A trace that repeats
+a directed edge before maximum X is refused, never returned as a prefix.
 
 Run: uv run --no-sync python -X utf8 scripts/check_low_line.py
 """
@@ -29,7 +31,7 @@ ev = kl.ev
 # Not in the shared HELPERS table; loaded here from the same production source.
 LOW_HELPERS = (
     "tb-cross tb-param tb-xing tb-uniq-num tb-node-at tb-add-node tb-out tb-probe "
-    "tb-hit-p tb-low-p tb-best tb-index-live tb-comp tb-start tb-walk tb-low-paths "
+    "tb-hit-p tb-low-p tb-best tb-index-live tb-comp tb-start tb-low-refusal tb-walk tb-low-paths "
     "tb-low-bands tb-low-one "
     "tb-low-has tb-low-demo"
 ).split()
@@ -51,6 +53,7 @@ def host(drawing=None):
     for name in LOW_HELPERS:
         helpers[name] = ev.read_form(body(name))
     env["last"] = lisp_last
+    env["*tb-low-diag*"] = None
     env["angle"] = lisp_angle
     return helpers, env, out
 
@@ -73,41 +76,38 @@ def same(got, want):
 
 
 def case_west_arrival(helpers, env):
-    """Arrival westward at a left-only fork takes the upper (CCW) branch."""
-    got = low_paths(
-        helpers,
-        env,
-        [
-            ["main", [[-4.0, 0.0, 0.0], [-4.0, 4.0, 0.0], [2.0, 4.0, 0.0],
-                      [2.0, 2.0, 0.0], [0.0, 2.0, 0.0]]],
-            ["upper", [[0.0, 2.0, 0.0], [-1.0, 3.0, 0.0]]],
-            ["lower", [[0.0, 2.0, 0.0], [-1.0, 1.0, 0.0]]],
-        ],
-    )
+    """Preserve the west-arrival oracle and return a max-reaching permutation path."""
+    upper = [0, 1, [0.0, 2.0], [-1.0, 3.0], "upper"]
+    lower = [1, 2, [0.0, 2.0], [-1.0, 1.0], "lower"]
+    assert best(helpers, env, [upper, lower], [-1.0, 0.0])[4] == "upper"
+    got = low_paths(helpers, env, [
+        ["main", [[-4.0, 0.0, 0.0], [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]]],
+        ["down", [[0.0, 0.0, 0.0], [0.0, -1.0, 0.0], [4.0, -1.0, 0.0]]],
+    ])
     assert len(got) == 1, got
     path, ids = got[0]
-    assert same(path[0], [-4.0, 0.0]), path
-    assert same(path[-1], [-1.0, 3.0]), path
-    assert "upper" in ids and "lower" not in ids, ids
+    assert same(path[0], [-4.0, 0.0]) and same(path[-1], [4.0, -1.0]), path
+    assert "down" in ids and "main" in ids, ids
     return path
 
 
 def case_east_arrival(helpers, env):
-    """Arrival eastward: reverse ray west, so a downward branch comes first."""
-    got = low_paths(
-        helpers,
-        env,
-        [
-            ["main", [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]]],
-            ["down", [[2.0, 0.0, 0.0], [3.0, -1.0, 0.0]]],
-            ["straight", [[2.0, 0.0, 0.0], [4.0, 0.0, 0.0]]],
-            ["up", [[2.0, 0.0, 0.0], [3.0, 1.0, 0.0]]],
-        ],
-    )
+    """East arrival takes the first downward ray and returns from its dead end."""
+    down = [0, 1, [2.0, 0.0], [3.0, -1.0], "down"]
+    straight = [1, 2, [2.0, 0.0], [4.0, 0.0], "straight"]
+    up = [2, 3, [2.0, 0.0], [3.0, 1.0], "up"]
+    assert best(helpers, env, [down, straight, up], [1.0, 0.0])[4] == "down"
+    got = low_paths(helpers, env, [
+        ["main", [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]]],
+        ["down", [[2.0, 0.0, 0.0], [3.0, -1.0, 0.0]]],
+        ["straight", [[2.0, 0.0, 0.0], [4.0, 0.0, 0.0]]],
+        ["up", [[2.0, 0.0, 0.0], [3.0, 1.0, 0.0]]],
+    ])
     assert len(got) == 1, got
-    path, ids = got[0]
-    assert same(path[-1], [3.0, -1.0]), path
-    assert "down" in ids and "straight" not in ids and "up" not in ids, ids
+    assert [tuple(point[:2]) for point in got[0][0]] == [
+        (0.0, 0.0), (2.0, 0.0), (3.0, -1.0), (2.0, 0.0), (4.0, 0.0),
+    ], got
+    assert set(got[0][1]) == {"main", "down", "straight"}, got
 
 
 def case_direct_angles(helpers, env):
@@ -142,17 +142,149 @@ def case_direct_angles(helpers, env):
     assert best(helpers, env, [short, long], [1.0, 0.0])[4] == "short"
 
 
+def case_max_x_first_node(helpers, env):
+    """Walk the first max-X node reached, not another endpoint at lower Y."""
+    reps = [[x, y, 0.0] for x, y in (
+        (0.0, 0.0), (3.0, 0.0), (4.0, 2.0), (2.0, 2.0),
+        (1.0, 3.0), (5.0, 4.0), (3.0, 1.0), (5.0, -4.0),
+    )]
+    edges = [
+        [0, 1, reps[0], reps[1], "lead-a"],
+        [1, 2, reps[1], reps[2], "lead-b"],
+        [2, 3, reps[2], reps[3], "lead-c"],
+        [3, 4, reps[3], reps[4], "upper-a"],
+        [4, 5, reps[4], reps[5], "upper-max"],
+        [3, 6, reps[3], reps[6], "lower-a"],
+        [6, 7, reps[6], reps[7], "lower-max"],
+    ]
+    component = list(range(len(edges)))
+    start = ev.invoke("tb-start", [reps, edges, component], env, helpers)
+    walk = ev.invoke("tb-walk", [reps, edges, component, start, 0.05], env, helpers)
+    assert [tuple(point[:2]) for point in walk[0]] == [
+        (0.0, 0.0), (3.0, 0.0), (4.0, 2.0), (2.0, 2.0),
+        (1.0, 3.0), (5.0, 4.0),
+    ], walk
+    assert set(walk[1]) == {"lead-a", "lead-b", "lead-c", "upper-a", "upper-max"}, walk
+    assert (5.0, -4.0) not in [tuple(point[:2]) for point in walk[0]], walk
+
+
+def case_revisited_junction(helpers, env):
+    """A repeated vertex or reverse bridge is not a repeated directed edge."""
+    junction = [2.0, 0.0, 0.0]
+    lead = ["lead", [[0.0, 0.0, 0.0], junction]]
+    cases = [
+        ([lead,
+          ["down", [junction, [2.0, -1.0, 0.0]]],
+          ["across", [[2.0, -1.0, 0.0], [3.0, -1.0, 0.0]]],
+          ["return", [[3.0, -1.0, 0.0], junction]],
+          ["exit", [junction, [5.0, 2.0, 0.0]]]],
+         [(0.0, 0.0), (2.0, 0.0), (2.0, -1.0), (3.0, -1.0),
+          (2.0, 0.0), (5.0, 2.0)]),
+        ([lead,
+          ["bridge", [junction, [4.0, 0.0, 0.0]]],
+          ["down", [[4.0, 0.0, 0.0], [4.0, -1.0, 0.0]]],
+          ["across", [[4.0, -1.0, 0.0], [5.0, -1.0, 0.0]]],
+          ["up", [[5.0, -1.0, 0.0], [5.0, 1.0, 0.0]]],
+          ["return", [[5.0, 1.0, 0.0], [4.0, 0.0, 0.0]]],
+          ["exit", [junction, [6.0, 4.0, 0.0]]]],
+         [(0.0, 0.0), (2.0, 0.0), (4.0, 0.0), (4.0, -1.0),
+          (5.0, -1.0), (5.0, 1.0), (4.0, 0.0), (2.0, 0.0), (6.0, 4.0)]),
+    ]
+    for items, expected in cases:
+        for sources in (items, [[name, list(reversed(points))]
+                                for name, points in reversed(items)]):
+            got = low_paths(helpers, env, sources)
+            assert len(got) == 1, got
+            assert [tuple(point[:2]) for point in got[0][0]] == expected, got
+            assert set(got[0][1]) == {name for name, _points in items}, got
+
+
+def case_back_ray_contacts(helpers, env):
+    """A tolerance-merged duplicate is still the back ray, at survey coordinates too."""
+    for ox, oy in ((0.0, 0.0), (431609.82951305, 2441095.92757881)):
+        start, junction, end = [[ox + x, oy, 0.0] for x in (0.0, 2.0, 5.0)]
+        items = [
+            ["lead", [start, junction]],
+            ["duplicate", [start, [ox + 2.000001, oy + 0.000001, 0.0]]],
+            ["exit", [junction, end]],
+        ]
+        for sources in (items, list(reversed(items)),
+                        [[name, list(reversed(points))] for name, points in items]):
+            got = low_paths(helpers, env, sources)
+            assert len(got) == 1, got
+            assert got[0][0] == [start, junction, end], got
+            assert set(got[0][1]) == {"lead", "exit"}, got
+
+
+def case_refusal_diagnostics(helpers, env, out):
+    """Report genuine refusals, not a successful return through a junction."""
+    previous = env.get("*tb-low-diag*")
+    env["*tb-low-diag*"] = True
+    junction = [2.0, 0.0, 0.0]
+    lead = ["lead", [[0.0, 0.0, 0.0], junction]]
+    loop = [lead,
+            ["down", [junction, [2.0, -1.0, 0.0]]],
+            ["across", [[2.0, -1.0, 0.0], [3.0, -1.0, 0.0]]],
+            ["return", [[3.0, -1.0, 0.0], junction]],
+            ["exit", [junction, [5.0, 2.0, 0.0]]]]
+    for items, reason, maximum, stop, next_point in (
+        ([["vertical", [[0.0, 0.0, 0.0], [0.0, 2.0, 0.0]]]],
+         "max-x-at-start-node", "0.00000000", "0.00000000,0.00000000", "nil"),
+        ([["short", [[0.0, 0.0, 0.0], [0.03, 0.0, 0.0]]]],
+         "all-edges-collapsed", "0.03000000", "0.00000000,0.00000000", "nil"),
+        ([["zero", [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]]],
+         "no-nonzero-segments", "0.00000000", "0.00000000,0.00000000", "nil"),
+    ):
+        before = len(out.notes)
+        assert low_paths(helpers, env, items) == [], reason
+        notes = [str(note) for note in out.notes[before:]
+                 if "[H566 low-line refuse]" in str(note)]
+        assert len(notes) == 1, (reason, notes)
+        assert all(field in notes[0] for field in (
+            "reason=" + reason, "min=(0.00000000,0.00000000)",
+            "max-x=" + maximum, "stop=(" + stop + ")", "next=" + next_point,
+        )), notes
+    before = len(out.notes)
+    assert len(low_paths(helpers, env, [lead])) == 1
+    assert len(low_paths(helpers, env, loop)) == 1
+    assert len(out.notes) == before, out.notes[before:]
+
+    # Defensive cycle guard: an interior-face start, unlike tb-start's min-X,
+    # repeats a directed edge even though this connected graph has an exit.
+    reps = [[x, y, 0.0] for x, y in (
+        (0, 0), (1, 0), (1, 1), (0, 1), (-1, -1), (2, -1),
+    )]
+    edges = [[a, b, reps[a], reps[b], str(index)]
+             for index, (a, b) in enumerate(((0, 1), (1, 2), (2, 3),
+                                            (3, 0), (0, 4), (0, 5)))]
+    walk = ev.invoke("tb-walk", [reps, edges, list(range(len(edges))),
+                                  [1, reps[1]], 0.05], env, helpers)
+    assert not walk[0], walk
+    assert "reason=repeated-directed-edge" in str(out.notes[-1]), out.notes
+    before = len(out.notes)
+    env["*tb-low-diag*"] = None
+    assert low_paths(helpers, env, [["short", [[0.0, 0.0, 0.0],
+                                             [0.03, 0.0, 0.0]]]]) == []
+    assert len(out.notes) == before, out.notes[before:]
+    env["*tb-low-diag*"] = previous
+
+
 def case_south_arrival(helpers, env):
-    """A southward arrival reverses north; south precedes east in the CCW sweep."""
+    """A southward arrival follows the first south ray, then returns to continue."""
+    south = [0, 1, [0.0, 0.0], [0.0, -1.0], "south"]
+    east = [1, 2, [0.0, 0.0], [1.0, 0.0], "east"]
+    assert best(helpers, env, [south, east], [0.0, -1.0])[4] == "south"
     got = low_paths(helpers, env, [
         ["main", [[-2.0, 2.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 0.0]]],
         ["south", [[0.0, 0.0, 0.0], [0.0, -1.0, 0.0]]],
         ["east", [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]],
     ])
     assert len(got) == 1, got
-    path, ids = got[0]
-    assert same(path[-1], [0.0, -1.0]), ("south arrival", path)
-    assert "south" in ids and "east" not in ids, ids
+    assert [tuple(point[:2]) for point in got[0][0]] == [
+        (-2.0, 2.0), (0.0, 2.0), (0.0, 0.0), (0.0, -1.0),
+        (0.0, 0.0), (1.0, 0.0),
+    ], got
+    assert set(got[0][1]) == {"main", "south", "east"}, got
 
 
 def case_demo(helpers, env, out):
@@ -168,10 +300,8 @@ def case_permutations(helpers, env, reference):
         helpers,
         env,
         [
-            ["lower", [[-1.0, 1.0, 0.0], [0.0, 2.0, 0.0]]],
-            ["main", [[0.0, 2.0, 0.0], [2.0, 2.0, 0.0], [2.0, 4.0, 0.0],
-                      [-4.0, 4.0, 0.0], [-4.0, 0.0, 0.0]]],
-            ["upper", [[-1.0, 3.0, 0.0], [0.0, 2.0, 0.0]]],
+            ["down", [[4.0, -1.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 0.0]]],
+            ["main", [[4.0, 0.0, 0.0], [0.0, 0.0, 0.0], [-4.0, 0.0, 0.0]]],
         ],
     )
     assert len(permuted) == 1, permuted
@@ -181,7 +311,7 @@ def case_permutations(helpers, env, reference):
 
 
 def case_shapes(helpers, env):
-    """Empty, degenerate, split, tolerance and loop inputs keep their shape."""
+    """Empty, tolerance, T/intersection/overlap noding and max-X loop shapes."""
     assert low_paths(helpers, env, []) == []
     assert low_paths(helpers, env, [["z", [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]]]) == []
 
@@ -205,33 +335,228 @@ def case_shapes(helpers, env):
     ])
     assert len(wide) == 2, wide
 
+    tee = low_paths(helpers, env, [
+        ["main", [[0.0, 0.0, 0.0], [4.0, 0.0, 0.0]]],
+        ["stem", [[2.0, 0.0, 0.0], [2.0, 1.0, 0.0]]],
+    ])
+    assert len(tee) == 1 and [tuple(p[:2]) for p in tee[0][0]] == [
+        (0.0, 0.0), (2.0, 0.0), (4.0, 0.0)
+    ], tee
+
+    crossing = low_paths(helpers, env, [
+        ["diagonal-a", [[0.0, 0.0, 0.0], [4.0, 4.0, 0.0]]],
+        ["diagonal-b", [[0.0, 4.0, 0.0], [4.0, 0.0, 0.0]]],
+    ])
+    assert len(crossing) == 1 and all(
+        same(point, expected) for point, expected in zip(
+            crossing[0][0], [(0.0, 0.0), (2.0, 2.0), (4.0, 0.0)], strict=True
+        )
+    ), crossing
+
+    overlap = low_paths(helpers, env, [
+        ["long", [[0.0, 0.0, 0.0], [5.0, 0.0, 0.0]]],
+        ["inside", [[2.0, 0.0, 0.0], [4.0, 0.0, 0.0]]],
+    ])
+    assert len(overlap) == 1 and [tuple(p[:2]) for p in overlap[0][0]] == [
+        (0.0, 0.0), (2.0, 0.0), (4.0, 0.0), (5.0, 0.0)
+    ], overlap
+
     loop = low_paths(helpers, env, [
         ["ab", [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]]],
         ["bc", [[2.0, 0.0, 0.0], [1.0, 2.0, 0.0]]],
         ["ca", [[1.0, 2.0, 0.0], [0.0, 0.0, 0.0]]],
     ])
-    assert len(loop) == 1 and len(loop[0][0]) == 3, loop
-    assert same(loop[0][0][0], [0.0, 0.0]), loop
+    assert len(loop) == 1 and len(loop[0][0]) == 2, loop
+    assert same(loop[0][0][0], [0.0, 0.0]) and same(loop[0][0][-1], [2.0, 0.0]), loop
 
 
 def case_direction_resets(helpers, env):
-    """Each component starts again from +X, not the last direction walked.
-
-    The lead component ends heading south. The loop then starts at its leftmost
-    node: a leaked south heading would turn north first, +X turns east first.
-    """
+    """Each component starts +X after a prior component ends southeastward."""
+    previous_best = helpers["tb-best"]
+    helpers["tb-best-original"] = previous_best
+    directions = []
+    helpers["tb-best"] = ev.read_form(
+        "(defun tb-best (cands dir tol) (record-low-direction dir) "
+        "(tb-best-original cands dir tol))"
+    )
+    env["record-low-direction"] = lambda direction: directions.append(list(direction))
     got = low_paths(helpers, env, [
-        ["lead", [[5.0, 2.0, 0.0], [6.0, 2.0, 0.0], [6.0, 0.0, 0.0]]],
+        ["lead", [[-10.0, 2.0, 0.0], [-9.0, 0.0, 0.0]]],
         ["ab", [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]]],
         ["bc", [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0]]],
         ["ca", [[0.0, 2.0, 0.0], [0.0, 0.0, 0.0]]],
     ])
     assert len(got) == 2, got
-    lead = [path for path, _ids in got if same(path[0], [5.0, 2.0])]
+    lead = [path for path, _ids in got if same(path[0], [-10.0, 2.0])]
     loop = [path for path, _ids in got if same(path[0], [0.0, 0.0])]
     assert len(lead) == 1 and len(loop) == 1, got
-    assert same(lead[0][-1], [6.0, 0.0]), lead[0]
+    assert same(lead[0][-1], [-9.0, 0.0]), lead[0]
     assert same(loop[0][1], [2.0, 0.0]), loop[0]
+    assert directions == [[1.0, 0.0], [1.0, 0.0]], directions
+    helpers["tb-best"] = previous_best
+    helpers.pop("tb-best-original")
+    env.pop("record-low-direction")
+
+
+def run_low_line_command(drawing, selected_layers, source_colors=None, routing_error=False):
+    """Run the real Đánh cấp action through its registered synthetic host."""
+    body = kl.load_source()
+    helpers, env, out = host(drawing)
+    for name in ("tb-open-pts tb-blocked-p tb-prefer-ed tb-lay-col tb-red-poly "
+                 "tb-lays-wild tb-lays-blocked").split():
+        helpers[name] = ev.read_form(body(name))
+    helpers["h566-op-danhcap"] = ev.read_form(
+        kl.without_defun(body("h566-op-danhcap"), "*error*")
+    )
+    if routing_error:
+        helpers["tb-low-paths"] = ev.read_form(
+            "(defun tb-low-paths (items tol) (test-low-line-route-error))"
+        )
+
+        def fail_route():
+            raise ValueError("synthetic routing error")
+
+        env["test-low-line-route-error"] = fail_route
+        env["vl-catch-all-error-message"] = lambda _error: "synthetic routing error"
+    if source_colors:
+        native_tblsearch = env["tblsearch"]
+        out.source_layer_records = {}
+
+        def colored_tblsearch(table, name):
+            record = native_tblsearch(table, name)
+            if table == "LAYER" and record and name in source_colors:
+                colored = [pair for pair in record if pair[0] != 62] + [(62, source_colors[name])]
+                out.source_layer_records[name] = colored
+                return colored
+            return record
+
+        env["tblsearch"] = colored_tblsearch
+
+    window = [[-20.0, -250.0], [20.0, 20.0]]
+    env.update({
+        "*gui-from*": True,
+        "*gui-win*": window,
+        "*gui-lay*": [("Lý trình", "LYTRINH"),
+                       ("Nối nét thấp", ",".join(selected_layers))],
+        "*gui-rows*": None,
+        "*cpdg-off*": None,
+        "*cpdg-tk-off*": None,
+        "*cpdg-rad*": 10.0,
+    })
+    out.vars.update({"OSMODE": 16383, "CMDACTIVE": 0, "CMDECHO": 1})
+    env["*gui-zone*"] = [kl.Ename(name) for name in env["ssget"]("C", *window) or []]
+    kl.run_body("h566-op-danhcap", env, helpers)
+    return out
+
+
+def case_leftmost_ccw_yellow():
+    """Actual command proves extrema, first-ray refusal, and fixed result color."""
+    def execute(segments, layers, colors=None, routing_error=False):
+        drawing = kl.Drawing()
+        drawing.add("guide", "LINE", "DONG", (0.0, -100.0, 0.0, 0.0))
+        drawing.add("station", "TEXT", "LYTRINH", (-1.0, -201.0, 1.0, -200.0),
+                    text="Km35+0.00", text_x=0.0)
+        for name, layer, start, end in segments:
+            drawing.add(name, "LINE", layer, (*start, *end))
+        drawing.add("old-result", "LWPOLYLINE", "H566_noinetthap",
+                    (8.0, -8.0, 9.0, -8.0))
+        drawing.ents["old-result"]["pairs"].extend([
+            (62, 5), (90, 2), (70, 0), (10, [8.0, -8.0, 0.0]),
+            (10, [9.0, -8.0, 0.0])
+        ])
+        assert kl.register_guide(drawing, "guide", "station")
+        before = copy.deepcopy(drawing.ents)
+        out = run_low_line_command(drawing, layers, colors, routing_error)
+        assert all(drawing.ents[name] == ent for name, ent in before.items())
+        return drawing, out
+
+    def result_vertices(drawing, out):
+        assert len(out.created) == 1, (out.created, out.notes)
+        result = drawing.ents[out.created[0]]
+        vertices = [tuple(pair[1:3]) if len(pair) > 2 else tuple(pair[1][:2])
+                    for pair in result["pairs"] if pair[0] == 10]
+        assert result["lay"] == "H566_noinetthap", result
+        assert next(pair[1] for pair in result["pairs"] if pair[0] == 62) == 2, result
+        assert not any(pair[0] == 420 for pair in result["pairs"]), result
+        return vertices
+
+    segments = [
+        ("main-1", "SRC_A", (0.0, 3.0), (2.0, 2.0)),
+        ("main-2", "SRC_A", (2.0, 2.0), (0.0, 0.0)),
+        ("main-3", "SRC_A", (0.0, 0.0), (2.0, -2.0)),
+        ("main-4", "SRC_A", (2.0, -2.0), (4.0, 0.0)),
+        ("branch-1", "SRC_B", (2.0, -2.0), (1.0, -3.0)),
+        ("branch-2", "SRC_B", (1.0, -3.0), (1.0, -4.0)),
+        ("branch-3", "SRC_B", (1.0, -4.0), (5.0, -4.0)),
+    ]
+    expected = [(0.0, 0.0), (2.0, -2.0), (1.0, -3.0),
+                (1.0, -4.0), (5.0, -4.0)]
+    drawing, out = execute(segments, ["SRC_A", "SRC_B"], {"SRC_A": 1, "SRC_B": 4})
+    assert result_vertices(drawing, out) == expected
+    assert not any("[H566 low-line refuse]" in str(note) for note in out.notes), out.notes
+    assert {name: next(pair[1] for pair in record if pair[0] == 62)
+            for name, record in out.source_layer_records.items()} == {"SRC_A": 1, "SRC_B": 4}
+    assert all((70, 0) in record for record in out.source_layer_records.values())
+
+    reversed_sources = [(name, layer, end, start)
+                        for name, layer, start, end in reversed(segments)]
+    drawing, out = execute(reversed_sources, ["SRC_B", "SRC_A"],
+                           {"SRC_A": 1, "SRC_B": 4})
+    assert result_vertices(drawing, out) == expected
+
+    drawing, out = execute([
+        ("end", "SRC_A", (0.0, 0.0), (-1.0, 0.0)),
+        ("leftmost-interior", "SRC_A", (-1.0, 0.0), (2.0, -1.0)),
+        ("to-max", "SRC_A", (2.0, -1.0), (5.0, -1.0)),
+    ], ["SRC_A"], {"SRC_A": 3})
+    assert result_vertices(drawing, out) == [(-1.0, 0.0), (2.0, -1.0), (5.0, -1.0)]
+
+    dead_end = [
+        ("lead", "SRC_A", (0.0, 0.0), (2.0, 0.0)),
+        ("first-dead-end", "SRC_A", (2.0, 0.0), (3.0, -1.0)),
+        ("later-route", "SRC_A", (2.0, 0.0), (1.0, 1.0)),
+        ("later-max", "SRC_A", (1.0, 1.0), (5.0, 1.0)),
+    ]
+    drawing, out = execute(dead_end, ["SRC_A"])
+    assert result_vertices(drawing, out) == [
+        (0.0, 0.0), (2.0, 0.0), (3.0, -1.0), (2.0, 0.0),
+        (1.0, 1.0), (5.0, 1.0),
+    ]
+    assert not any("[H566 low-line refuse]" in str(note) for note in out.notes), out.notes
+
+    loop = [
+        ("lead", "SRC_A", (0.0, 0.0), (2.0, 0.0)),
+        ("loop-1", "SRC_A", (2.0, 0.0), (2.0, -1.0)),
+        ("loop-2", "SRC_A", (2.0, -1.0), (3.0, -1.0)),
+        ("loop-3", "SRC_A", (3.0, -1.0), (3.0, 0.0)),
+        ("loop-4", "SRC_A", (3.0, 0.0), (2.0, 0.0)),
+        ("later-route", "SRC_A", (2.0, 0.0), (1.0, 2.0)),
+        ("later-max", "SRC_A", (1.0, 2.0), (5.0, 3.0)),
+    ]
+    drawing, out = execute(loop, ["SRC_A"])
+    assert result_vertices(drawing, out) == [
+        (0.0, 0.0), (2.0, 0.0), (2.0, -1.0), (3.0, -1.0),
+        (3.0, 0.0), (2.0, 0.0), (1.0, 2.0), (5.0, 3.0),
+    ]
+    assert not any("[H566 low-line refuse]" in str(note) for note in out.notes), out.notes
+
+    drawing, out = execute(dead_end + [
+        ("independent-valid", "SRC_A", (6.0, 0.0), (9.0, 0.0))
+    ], ["SRC_A"])
+    assert len(out.created) == 2, (out.created, out.notes)
+    vertices = sorted(tuple(tuple(pair[1:3]) if len(pair) > 2 else tuple(pair[1][:2])
+                            for pair in drawing.ents[name]["pairs"] if pair[0] == 10)
+                      for name in out.created)
+    assert vertices == [
+        ((0.0, 0.0), (2.0, 0.0), (3.0, -1.0), (2.0, 0.0), (1.0, 1.0), (5.0, 1.0)),
+        ((6.0, 0.0), (9.0, 0.0)),
+    ], vertices
+    assert all(next(pair[1] for pair in drawing.ents[name]["pairs"] if pair[0] == 62) == 2
+               for name in out.created)
+
+    drawing, out = execute([("valid-source", "SRC_A", (0.0, 0.0), (5.0, 0.0))],
+                           ["SRC_A"], routing_error=True)
+    assert out.created == [], (out.created, out.notes)
 
 
 def case_registered_command():
@@ -519,23 +844,29 @@ def main():
     case_demo(helpers, env, out)
     case_permutations(helpers, env, reference)
     case_shapes(helpers, env)
+    case_max_x_first_node(helpers, env)
+    case_revisited_junction(helpers, env)
+    case_back_ray_contacts(helpers, env)
+    case_refusal_diagnostics(helpers, env, out)
     case_direction_resets(helpers, env)
+    case_leftmost_ccw_yellow()
     case_registered_command()
     case_offscreen_window()
     case_band_equivalence()
     measured = case_many_sections()
     print("Many-section operation counts:", measured)
     print(
-        "PASS: real low-line defuns: reverse-ray CCW junction choice on "
-        "west/east/south/oblique arrivals and wraparound, deterministic equal-angle "
-        "tie, all six tb-low-demo cases, permutation/reversal invariance, and "
-        "empty/degenerate/split/tolerance/loop/reset shapes; real Đánh cấp uses "
-        "registered circles with source TK visible/off/frozen/deleted and rejects "
-        "invalid radius, partial pairs and markers outside the captured zone, even "
-        "with the retired diagnostic toggle left on; separated XY bands preserve "
-        "duplicates, input tie order and geometry without global all-pairs joining; "
-        "a window larger than the view keeps its off-screen sections because the "
-        "captured zone decides and no command re-selects by Crossing"
+        "PASS: parsed low-line Lisp starts at actual min-X, follows the first "
+        "reverse-ray CCW branch through revisited junctions/reverse bridges to "
+        "the first max-X node, returns along source dead ends, distinguishes "
+        "tolerance-merged back rays, and refuses directed-edge cycles "
+        "and routing errors without fallback copies, and creates only ACI-2 output; "
+        "west/east/south/oblique/wrap/equal-angle oracles, all six tb-low-demo cases, "
+        "source/layer permutation, endpoint and refusal cases, 0.03/0.2 gap policy, "
+        "T/crossing/overlap noding and direction reset also pass. Real Đánh cấp "
+        "retains registered-circle, source-TK, visibility, captured-zone and "
+        "off-screen selection coverage; separated XY bands preserve duplicates, "
+        "input tie order and geometry without global all-pairs joining"
     )
     print(
         "OFFLINE ONLY: bounded helper evaluation with a local angle/last stub; "

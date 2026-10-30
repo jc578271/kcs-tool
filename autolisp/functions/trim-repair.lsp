@@ -279,25 +279,11 @@
 )
 
 ;; tb-best takes the first branch met counterclockwise from the reverse of the
-;; actual incoming direction. A branch that turns back left loses when another
-;; branch still runs right. tb-low-p only breaks an equal-angle tie.
-(defun tb-best (cands dir tol / best bsweep b right fwd dx dy sweep back)
-  (setq right nil)
-  (foreach b cands
-    (setq dx (- (car (cadddr b)) (car (caddr b))))
-    (if (> dx 1e-4) (setq right T))
-  )
-  (setq fwd nil)
-  (foreach b cands
-    (setq dx (- (car (cadddr b)) (car (caddr b))))
-    (if (or (null right) (not (< dx -1e-4)))
-      (setq fwd (cons b fwd))
-    )
-  )
-  (if (null fwd) (setq fwd cands))
+;; actual incoming direction. tb-low-p only breaks an equal-angle tie.
+(defun tb-best (cands dir tol / best bsweep b dx dy sweep back)
   (setq back (angle dir '(0.0 0.0)))
   (setq best nil bsweep nil)
-  (foreach b fwd
+  (foreach b cands
     (setq dx (- (car (cadddr b)) (car (caddr b)))
           dy (- (cadr (cadddr b)) (cadr (caddr b))))
     (setq sweep (- (angle '(0.0 0.0) (list dx dy)) back))
@@ -341,67 +327,123 @@
   seen
 )
 
-;; tb-start is the free end at the left, or the leftmost node when the group is a loop.
-(defun tb-start (reps edges comp / nodes n k e d x y cls best)
-  (setq nodes nil)
+;; Return the node and exact source point with minimum X, then minimum Y.
+(defun tb-start (reps edges comp / best k e item n p x y)
+  (setq best nil)
   (foreach k comp
     (setq e (nth k edges))
-    (foreach n (list (car e) (cadr e))
-      (if (not (member n nodes)) (setq nodes (cons n nodes)))
-    )
-  )
-  (setq best nil)
-  (foreach n nodes
-    (setq d 0)
-    (foreach k comp
-      (setq e (nth k edges))
-      (if (or (= (car e) n) (= (cadr e) n)) (setq d (1+ d)))
-    )
-    (setq x (car (nth n reps)) y (cadr (nth n reps)))
-    (setq cls (if (= d 1) 0 1))
-    (if (or (null best)
-            (< cls (car best))
-            (and (= cls (car best)) (< x (cadr best)))
-            (and (= cls (car best)) (equal x (cadr best) 1e-9) (< y (caddr best))))
-      (setq best (list cls x y n))
-    )
-  )
-  (cadddr best)
-)
-
-(defun tb-walk (reps edges comp start tol / cur cands best path ids forked skip ph pt seen keep b dir)
-  (setq cur start path nil ids nil forked nil skip nil seen (list start))
-  ;; No incoming edge yet: +X gives the reverse -X ray at the start.
-  (setq dir (list 1.0 0.0))
-  (setq cands (tb-out edges comp cur skip))
-  (while cands
-    (setq keep nil)
-    (foreach b cands
-      (if (not (member (cadr b) seen)) (setq keep (cons b keep)))
-    )
-    (if (null keep)
-      (setq cands nil)
-      (progn
-        (setq cands keep)
-        (if (> (length cands) 1) (setq forked T))
-        (setq best (tb-best cands dir tol))
-        (setq ph (caddr best) pt (cadddr best))
-        (setq dir (list (- (car pt) (car ph)) (- (cadr pt) (cadr ph))))
-        (if (or (null path) (not (tb-hit-p (last path) ph tol)))
-          (setq path (append path (list ph)))
-        )
-        (if (not (tb-hit-p (last path) pt tol))
-          (setq path (append path (list pt)))
-        )
-        (if (not (member (nth 4 best) ids))
-          (setq ids (cons (nth 4 best) ids))
-        )
-        (setq skip (cons (car best) skip))
-        (setq cur (cadr best))
-        (setq seen (cons cur seen))
-        (setq cands (tb-out edges comp cur skip))
+    (foreach item (list (list (car e) (caddr e))
+                        (list (cadr e) (cadddr e)))
+      (setq n (car item) p (cadr item) x (car p) y (cadr p))
+      (if (or (null best)
+              (< x (car best))
+              (and (= x (car best)) (< y (cadr best))))
+        (setq best (list x y n p))
       )
     )
   )
-  (list path ids forked)
+  (list (nth 2 best) (nth 3 best))
+)
+
+;; Read-only, opt-in diagnostics; the action binds the flag locally, not in settings.
+(defun tb-low-refusal (reason minpt maxx stop next count / text item p)
+  (if *tb-low-diag*
+    (progn
+      (setq text (strcat "\n[H566 low-line refuse] reason=" reason
+                        " edges=" (itoa count) " max-x=" (rtos maxx 2 8)))
+      (foreach item (list (list "min" minpt) (list "stop" stop) (list "next" next))
+        (setq p (cadr item))
+        (setq text (strcat text " " (car item) "="
+          (if p (strcat "(" (rtos (car p) 2 8) "," (rtos (cadr p) 2 8) ")") "nil"))))
+      (princ text)))
+  nil
+)
+
+(defun tb-walk (reps edges comp start tol / cur cands best path ids forked used ph pt keep b dir
+                    maxx nodept k e p incoming steps cap valid done reason)
+  (setq cur (car start) path (list (cadr start)) ids nil forked nil
+        used nil dir (list 1.0 0.0)
+        incoming nil steps 0 cap (* 2 (length comp)) maxx nil valid T done nil)
+  (foreach k comp
+    (setq e (nth k edges))
+    (foreach p (list (caddr e) (cadddr e))
+      (if (or (null maxx) (> (car p) maxx)) (setq maxx (car p)))
+    )
+  )
+  (setq nodept nil)
+  (foreach k comp
+    (setq e (nth k edges))
+    (cond
+      ((and (= (car e) cur) (= (car (caddr e)) maxx)) (setq nodept (caddr e)))
+      ((and (= (cadr e) cur) (= (car (cadddr e)) maxx)) (setq nodept (cadddr e)))
+    )
+  )
+  (if nodept (setq done T))
+  (while (and valid (not done) (< steps cap))
+    (setq cands (tb-out edges comp cur nil))
+    ;; Identify the back ray by graph nodes, including near-duplicate sources.
+    ;; It is last in the sweep, not forbidden at a dead end.
+    (if incoming
+      (progn
+        (setq keep nil)
+        (foreach b cands
+          (if (/= (cadr b) (nth 3 incoming))
+            (setq keep (cons b keep))
+          )
+        )
+        (setq cands (if keep (reverse keep)
+                      (tb-out edges (list (nth 2 incoming)) cur nil)))
+      )
+    )
+    (cond
+      ((null cands) (setq valid nil reason "no-forward-ray"))
+      (T
+        (if (> (length cands) 1) (setq forked T))
+        (setq best (tb-best cands dir tol))
+        ;; Revisiting a junction or an earlier edge in reverse is not a cycle.
+        (if (member (list (car best) cur) used)
+          (setq valid nil reason "repeated-directed-edge")
+          (progn
+            (setq ph (caddr best) pt (cadddr best)
+                  dir (list (- (car pt) (car ph)) (- (cadr pt) (cadr ph)))
+                  incoming (list ph pt (car best) cur))
+            (if (not (tb-hit-p (last path) ph tol))
+              (setq path (append path (list ph)))
+            )
+            (if (not (tb-hit-p (last path) pt tol))
+              (setq path (append path (list pt)))
+            )
+            (if (not (member (nth 4 best) ids))
+              (setq ids (cons (nth 4 best) ids))
+            )
+            (setq used (cons (list (car best) cur) used)
+                  cur (cadr best) steps (1+ steps) nodept nil)
+            (foreach k comp
+              (setq e (nth k edges))
+              (cond
+                ((and (= (car e) cur) (= (car (caddr e)) maxx))
+                  (setq nodept (caddr e)))
+                ((and (= (cadr e) cur) (= (car (cadddr e)) maxx))
+                  (setq nodept (cadddr e)))
+              )
+            )
+            (if nodept
+              (progn
+                (if (not (equal (last path) nodept))
+                  (setq path (append path (list nodept)))
+                )
+                (setq done T)
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  (if (or (not (and valid done)) (< (length path) 2))
+    (tb-low-refusal
+      (if reason reason (if done "max-x-at-start-node" "half-edge-cap"))
+      (cadr start) maxx (if incoming (cadr incoming) (cadr start))
+      (if (and (not valid) cands) (cadddr best) nil) (length comp)))
+  (if (and valid done) (list path ids forked) (list nil nil forked))
 )

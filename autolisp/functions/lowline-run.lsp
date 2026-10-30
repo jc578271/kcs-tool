@@ -43,7 +43,7 @@
 ;; ponytail: pairwise splitting stays inside overlapping XY bands; use a spatial
 ;; index only if a single dense cross-section itself becomes too large.
 (defun tb-low-one (items tol / raw it e p q s o u pt params lab segs p0 p1
-                           reps got ia ib edges used live seed comp walk path ids forked out)
+                           reps got ia ib edges used live seed comp walk path ids forked out minpt maxx)
   (setq raw nil)
   (foreach it items
     (setq e (car it) p nil)
@@ -78,8 +78,9 @@
     (setq lab (distance (car s) (cadr s)))
     (setq u (car params) params (cdr params))
     (while params
-      (setq p0 (tb-at (car s) (cadr s) (* u lab) lab))
-      (setq p1 (tb-at (car s) (cadr s) (* (car params) lab) lab))
+      (setq p0 (if (= u 0.0) (car s) (tb-at (car s) (cadr s) (* u lab) lab)))
+      (setq p1 (if (= (car params) 1.0) (cadr s)
+                 (tb-at (car s) (cadr s) (* (car params) lab) lab)))
       (if (> (distance (list (car p0) (cadr p0)) (list (car p1) (cadr p1))) 1e-8)
         (setq segs (cons (list p0 p1 (caddr s)) segs))
       )
@@ -96,6 +97,18 @@
       (setq edges (cons (list ia ib (car s) (cadr s) (caddr s)) edges))
     )
   )
+  ;; No component survives: these bounds describe this selected XY band.
+  (if (and *tb-low-diag* (null edges))
+    (progn
+      (foreach it items
+        (foreach p (cadr it)
+          (if (or (null minpt) (< (car p) (car minpt))
+                  (and (= (car p) (car minpt)) (< (cadr p) (cadr minpt))))
+            (setq minpt p))
+          (setq maxx (if maxx (max maxx (car p)) (car p)))))
+      (if minpt
+        (tb-low-refusal (if raw "all-edges-collapsed" "no-nonzero-segments")
+                        minpt maxx minpt nil 0))))
   (setq used nil out nil)
   (while (setq live (tb-index-live (length edges) used))
     (setq seed (car live))
@@ -120,7 +133,7 @@
   hit
 )
 
-;; tb-low-demo checks a fork, a mid-edge touch, a plain join, and a lone line.
+;; tb-low-demo checks a fork, noding, joins, a dead-end return, and a lone line.
 (defun tb-low-demo (/ p pts)
   (setq p (tb-low-paths
             (list
@@ -166,7 +179,8 @@
               (list 'back (list '(2.0 0.0 0.0) '(1.0 -1.0 0.0))))
             0.05))
   (setq pts (if (= (length p) 1) (car (car p)) nil))
-  (if (and pts (tb-low-has pts 0.0 0.0) (tb-low-has pts 4.0 0.0) (not (tb-low-has pts 1.0 -1.0)))
+  (if (and pts (= (length pts) 5) (tb-low-has pts 1.0 -1.0)
+           (tb-low-has pts 4.0 0.0))
     T
     (princ "\ntb-low-demo back failed"))
   (setq p (tb-low-paths (list (list 'a (list '(0.0 0.0 0.0) '(1.0 0.0 0.0)))) 0.05))
