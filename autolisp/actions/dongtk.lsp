@@ -5,7 +5,7 @@
 ;; extension. Both dots must be selected in one drawing space. Repeating the
 ;; command replaces that key's owned GUIDE instead of duplicating it.
 (defun h566-op-dongtk (/ olderr osmd cmdch uopen p1 p2 zone recs n done made
-                        old en key ustate keys marks m layer)
+                        old en key ustate keys marks m ok)
   (setq olderr *error*)
   (setq osmd (getvar "OSMODE") cmdch (getvar "CMDECHO") uopen nil)
   (defun *error* (msg)
@@ -52,6 +52,10 @@
       (cond
         ( (null recs)
           (princ "\nKhông thấy marker đăng ký hợp lệ. Vẽ dóng TK dừng.") )
+        ;; A protected destination is refused before any owned undo group or
+        ;; entity; its flags are not repaired and prior owned GUIDEs stay.
+        ( (and (tblsearch "LAYER" "H566_dongtk") (cp-lay-bad "H566_dongtk"))
+          (princ "\nLayer H566_dongtk đang khóa hoặc đóng băng. Vẽ dóng TK dừng, chưa tạo nét.") )
         ( T
           (setq made 0 done T)
           (setq uopen (and (member "COMMAND-S" (atoms-family 1))
@@ -64,23 +68,30 @@
             (princ "\nChưa mở được nhóm hoàn tác riêng. Vẽ dóng TK dừng, chưa tạo nét.")
             (progn
               (cp-reg-app)
+              ;; One fixed GUIDE layer, created and coloured inside this owned
+              ;; group. A failed create/set/readback is never reported as success.
+              (setq ok (h566-fixed-layer "H566_dongtk" 2))
+              (if (not ok) (setq done nil))
               (foreach en recs
-                (if (and (cp-reg-in-zone (cp-reg-tdot en) zone)
+                (if (and ok
+                         (cp-reg-in-zone (cp-reg-tdot en) zone)
                          (cp-reg-in-zone (cp-reg-bdot en) zone)
                          (cp-reg-space-p en))
                   (progn
                     (setq key (strcat (cp-reg-stag en) "|" (cp-reg-sguide en)))
                     (setq old (cp-reg-owned-of marks key "GUIDE"))
-                    (setq layer (tb-h566-lay (cp-reg-olay en)))
-                    (if (and (not (cp-lay-bad layer)) (entmake
+                    ;; Destination naming is not source provenance: the original
+                    ;; source layer still rides in the GUIDE payload.
+                    (if (entmake
                           (append
-                            (tb-line-data (list (cons 8 (cp-reg-olay en)))
+                            (tb-line-data (list (cons 8 "H566_dongtk")
+                                                (cons 62 2))
                                           (cp-reg-top en) (cp-reg-bot en))
                             (cp-reg-xdata "GUIDE" (cp-reg-stag en)
                                           (cp-reg-sguide en) (cp-reg-olay en)
                                           (nth 9 en) (nth 12 en)
                                           (cp-reg-top en) (cp-reg-bot en)
-                                          (cp-reg-axis en)))))
+                                          (cp-reg-axis en))))
                       (progn
                         (setq made (1+ made))
                         (foreach n old
@@ -93,8 +104,10 @@
               )
               (setq ustate (cp-undo-close uopen (> made 0) nil))
               (setq uopen (car ustate))
-              (if (not done)
+              (if (and (not done) ok)
                 (princ "\nMột số cặp marker không vẽ được; kiểm tra nét còn lại."))
+              (if (not ok)
+                (princ "\nKhông tạo hoặc không đặt được màu layer H566_dongtk. Vẽ dóng TK không ghi nhận thành công."))
               (if uopen
                 (princ "\nChưa xác nhận đóng nhóm hoàn tác; kiểm tra nét mới."))
             )
@@ -102,8 +115,9 @@
           (setvar "OSMODE" osmd)
           (setvar "CMDECHO" cmdch)
           (setq *error* olderr)
-          (princ (strcat "\nVẽ dóng TK đã kẻ " (itoa made)
-                         " nét trên layer H566_ cộng layer gốc, chỉ từ marker đã Đăng ký. Không đọc lại hình nguồn, không Extend. Một lệnh U hoàn tác cả nhóm."))
+          (if ok
+            (princ (strcat "\nVẽ dóng TK đã kẻ " (itoa made)
+                           " nét trên layer H566_dongtk, màu vàng (ACI 2), chỉ từ marker đã Đăng ký. Không đọc lại hình nguồn, không Extend. Một lệnh U hoàn tác cả nhóm.")))
         )
       )
     )

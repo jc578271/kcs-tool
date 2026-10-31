@@ -79,6 +79,10 @@
                           (= etyp (cond ((= role "TAG") "TEXT")
                                         ((= role "GUIDE") "LINE") (T "SOLID")))
                           (or (equal (strcase (cdr (assoc 8 ed))) (strcase layer))
+                              ;; Generated GUIDEs name one fixed output layer;
+                              ;; their payload still records the source layer.
+                              (and (= role "GUIDE")
+                                   (= (strcase (cdr (assoc 8 ed))) "H566_DONGTK"))
                               (and (/= role "GUIDE")
                                    (= (strcase (cdr (assoc 8 ed))) "H566_LYTRINH")))))
                  (cp-reg-pt-p top) (cp-reg-pt-p bot)

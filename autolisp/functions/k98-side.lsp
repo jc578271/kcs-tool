@@ -225,15 +225,19 @@
 ;; kb-side-copy-check returns 0 for unchanged, 1 for a positive upward extension,
 ;; and nil for any invalid readback. Only the last vertex may move.
 (defun kb-side-copy-check (en spec / ed expected pts lay elev normal i good high adj end dx dy mx my len2 along cross)
-  (setq ed (h566-read en '(0 8 210 38))
+  (setq ed (h566-read en '(0 8 210 38 62 420))
         expected (cadr spec)
         lay (cdr (assoc 8 ed))
         elev (if (assoc 38 ed) (cdr (assoc 38 ed)) 0.0)
         normal (cdr (assoc 210 ed))
         pts (if ed (kg-chain (tb-segs en)))
         good (and ed pts (= (cdr (assoc 0 ed)) "LWPOLYLINE")
-                  (= lay (if (= (strcase (substr (car (car spec)) 1 5)) "H566_")
-                           (car (car spec)) (strcat "H566_" (car (car spec)))))
+                  ;; One fixed result layer and visible ACI, never a source layer
+                  ;; or an inherited TrueColor.
+                  (= (type lay) 'STR)
+                  (= (strcase lay) "H566_BIENK98")
+                  (equal (cdr (assoc 62 ed)) 6)
+                  (null (assoc 420 ed))
                   (equal elev (cadr (car spec)) 1e-9)
                   (or (null normal) (equal normal '(0.0 0.0 1.0) 1e-9))
                   (not (tb-closed-p en))

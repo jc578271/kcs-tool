@@ -1,11 +1,41 @@
 ﻿
 
+;; h566-fixed-layer ensures one dedicated output layer exists and its visible
+;; colour is exactly aci. Only that layer record's colour changes; flags, state
+;; and every other property stay as they are. A missing layer is created (the
+;; caller owns the undo group). nil means unusable, so the caller must not
+;; report success.
+(defun h566-fixed-layer (layer aci / rec obj made col tc meth)
+  (if (null (tblsearch "LAYER" layer))
+    (cp-lay layer aci)
+  )
+  (if (cp-lay-bad layer)
+    nil
+    (progn
+      (setq rec (tblobjname "LAYER" layer))
+      (setq obj (if rec (vl-catch-all-apply 'vlax-ename->vla-object (list rec))))
+      (if (or (null obj) (vl-catch-all-error-p obj))
+        nil
+        (progn
+          (setq made (vl-catch-all-apply 'vla-put-Color (list obj aci)))
+          (setq col (vl-catch-all-apply 'vla-get-Color (list obj)))
+          (setq tc (vl-catch-all-apply 'vla-get-TrueColor (list obj)))
+          (setq meth (if (or (null tc) (vl-catch-all-error-p tc))
+                       nil
+                       (vl-catch-all-apply 'vla-get-ColorMethod (list tc))))
+          (if (or (vl-catch-all-error-p made)
+                  (vl-catch-all-error-p col)
+                  (/= col aci)
+                  (not (equal meth 195)))
+            nil
+            T))))))
+
 (defun kb-extend-run (side-mode / olderr osmd cmdch uopen lay lays badch wc ltab f70
                      p1 p2 w1 w2 whole box cl sa
                      items it txtlay cens rrows sides pr sb
                      cnt-skip cnt-draw specs done
                      todo en mode ustate opname buckets b row owners chains ch elig raw sgn sg vs
-                     dest dflag src-ed prior newent owned status moved failed)
+                     dest dflag src-ed prior newent owned status moved failed lbad)
 
   ;; install the handler before any prompt, and never bind the symbol T
   (setq opname (if (= side-mode "sides") "mở rộng biên K98" "mở rộng đáy k98")
@@ -208,24 +238,6 @@
                     )
                     ;; Skipped counts source objects, not copied edges.
                     (setq cnt-skip (- (length items) (length specs)))
-                    ;; No source or prior output layer is repaired to make this work.
-                    (foreach pr specs
-                      (if (null *CP-K98-WHY*)
-                        (progn
-                          (setq dest (if (= (strcase (substr (car (car pr)) 1 5)) "H566_")
-                                       (car (car pr)) (strcat "H566_" (car (car pr))))
-                                ltab (tblsearch "LAYER" dest))
-                          (if ltab
-                            (progn
-                              (setq dflag (cdr (assoc 70 ltab)))
-                              (if (or (not (numberp dflag))
-                                      (/= 0 (logand 1 dflag))
-                                      (/= 0 (logand 4 dflag)))
-                                (setq *CP-K98-WHY* "layer-dau-ra-dang-khoa-hoac-dong-bang")))
-                          )
-                        )
-                      )
-                    )
                     (if *CP-K98-WHY*
                       (progn
                         (setq specs nil)
@@ -254,6 +266,28 @@
           )
           )
 
+          ;; One fixed result layer per mode. A protected destination refuses
+          ;; before any owned undo group or entity; its flags are never repaired.
+          (setq dest (if (= side-mode "sides") "H566_bienk98" "H566_dayk98"))
+          (if (and specs (null *CP-K98-WHY*))
+            (progn
+              (setq ltab (tblsearch "LAYER" dest))
+              (if ltab
+                (progn
+                  (setq dflag (cdr (assoc 70 ltab)))
+                  (if (or (not (numberp dflag))
+                          (/= 0 (logand 1 dflag))
+                          (/= 0 (logand 4 dflag)))
+                    (setq *CP-K98-WHY* "layer-dau-ra-dang-khoa-hoac-dong-bang")))
+              )
+              (if *CP-K98-WHY*
+                (progn
+                  (setq specs nil)
+                  (if (= side-mode "sides")
+                    (princ (strcat "\nKhông mở rộng biên K98: " *CP-K98-WHY*
+                                   ". Chưa sửa hình học."))
+                    (princ (strcat "\nKhông mở rộng đáy K98: " *CP-K98-WHY*
+                                   ". Chưa sửa hình học.")))))))
           (if (null specs)
             (progn
               (if (= side-mode "sides")
@@ -282,14 +316,16 @@
                     (progn
                       (if (= side-mode "sides")
                         (progn
-                          (setq owned nil failed nil moved 0)
+                          (setq owned nil failed nil moved 0
+                                lbad (not (h566-fixed-layer "H566_bienk98" 6)))
+                          (if lbad (setq failed T))
                           (foreach pr specs
                             (if (not failed)
                               (progn
                                 (setq prior (entlast)
-                                      src-ed (tb-cur-ed
-                                        (list (cons 8 (car (car pr)))
-                                              (cons 38 (cadr (car pr)))))
+                                      src-ed (list (cons 8 "H566_bienk98")
+                                                   (cons 62 6)
+                                                   (cons 38 (cadr (car pr))))
                                       newent (entmake (tb-poly-data src-ed (cadr pr) nil))
                                       en (entlast))
                                 (if (and newent en (not (equal prior en)))
@@ -323,22 +359,30 @@
                               (foreach pr owned
                                 (if (h566-live-p (car pr)) (entdel (car pr))))
                               (setq cnt-draw 0)
-                              (princ "\nMở rộng biên K98 không xác nhận được mọi đầu trên; đã dọn các pline mới của lượt này. Không sửa nguồn hoặc kết quả cũ."))
+                              (if lbad
+                                (princ "\nKhông tạo hoặc không đặt được màu layer H566_bienk98; đã dọn các pline mới của lượt này. Không sửa nguồn hoặc kết quả cũ.")
+                                (princ "\nMở rộng biên K98 không xác nhận được mọi đầu trên; đã dọn các pline mới của lượt này. Không sửa nguồn hoặc kết quả cũ.")))
                           )
                         )
                         (progn
-                          (foreach pr specs
-                            (if (entmake (tb-poly-data
-                                           (tb-cur-ed (list (cons 8 (car pr))))
-                                           (cadr pr) nil))
-                              (progn
-                                (setq en (entlast) cnt-draw (1+ cnt-draw))
-                                ;; EXTEND takes one (ename pick-point) selection pair
-                                ;; per object; the WCS pick becomes a UCS token here.
-                                (foreach sa (cddr pr)
-                                  (setq todo (append todo
-                                    (list (list en (trans (kb-inpt (car sa) (cadr sa)) 0 1)))))
+                          (setq lbad (not (h566-fixed-layer "H566_dayk98" 6)))
+                          (if lbad (setq failed T))
+                          (if (not failed)
+                            (foreach pr specs
+                              (if (entmake (tb-poly-data
+                                             (list (cons 8 "H566_dayk98")
+                                                   (cons 62 6))
+                                             (cadr pr) nil))
+                                (progn
+                                  (setq en (entlast) cnt-draw (1+ cnt-draw))
+                                  ;; EXTEND takes one (ename pick-point) selection pair
+                                  ;; per object; the WCS pick becomes a UCS token here.
+                                  (foreach sa (cddr pr)
+                                    (setq todo (append todo
+                                      (list (list en (trans (kb-inpt (car sa) (cadr sa)) 0 1)))))
+                                  )
                                 )
+                                (setq failed T)
                               )
                             )
                           )
@@ -363,13 +407,17 @@
                     (if (and (not failed) (= moved (length specs)))
                       (princ (strcat "\nMở rộng biên K98 đã tạo và Extend " (itoa cnt-draw)
                                      " pline theo hai cạnh K98, bỏ qua " (itoa cnt-skip)
-                                     " biên. Nét mới nằm trên layer H566_ cộng layer nguồn, màu hiện hành. Một lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
+                                     " biên. Nét mới nằm trên layer H566_bienk98, màu tím (ACI 6). Một lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))
                       (if (not failed)
                         (princ "\nMở rộng biên K98 không xác nhận hoàn tất; không ghi nhận thành công.")))
-                    (princ (strcat "\nmở rộng đáy k98 đã đè " (itoa cnt-draw)
-                                   " pline lên đáy K98 và Extend các đầu biên ngoài, bỏ qua "
-                                   (itoa cnt-skip)
-                                   " biên. Nét mới nằm trên layer H566_ cộng layer nguồn, màu hiện hành. Một lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa.")))
+                    (if failed
+                      (if lbad
+                        (princ "\nKhông tạo hoặc không đặt được màu layer H566_dayk98; chưa ghi nhận thành công.")
+                        (princ "\nmở rộng đáy k98 không tạo được pline; chưa ghi nhận thành công."))
+                      (princ (strcat "\nmở rộng đáy k98 đã đè " (itoa cnt-draw)
+                                     " pline lên đáy K98 và Extend các đầu biên ngoài, bỏ qua "
+                                     (itoa cnt-skip)
+                                     " biên. Nét mới nằm trên layer H566_dayk98, màu tím (ACI 6). Một lệnh U hoàn tác cả nhóm. Không ghi bản vẽ ra đĩa."))))
                 )
               )
             )

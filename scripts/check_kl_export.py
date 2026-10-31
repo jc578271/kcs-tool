@@ -109,7 +109,7 @@ def without_defun(text, name):
 
 
 HELPERS = """
-h566-radius-p h566-object h566-live-p h566-stop h566-kind h566-rgb h566-width h566-read h566-polyverts h566-tail h566-retag cp-reg-com-data
+h566-radius-p h566-object h566-live-p h566-stop h566-kind h566-rgb h566-width h566-read h566-polyverts h566-tail h566-retag h566-fixed-layer cp-reg-com-data
 cpg-ati cpg-at cpg-flat-l cpg-cut-k cpg-flat cpg-oknum cpg-allnum cpg-intlen
 cpg-num cpg-station-m cpg-near cpg-own cpg-cen cpg-bind cpg-disk cpg-x-hit cpg-tim-near
 cpg-dup-x cpg-fixed cpg-cell cpg-to-m2 cpg-dq-l cpg-csv-f cpg-csv cpg-safe-lay
@@ -166,6 +166,16 @@ tb-pick-lays cp-gui-names cp-gui-join
 
 class Ename(str):
     """Distinguish synthetic entity names from ordinary AutoLISP strings."""
+
+
+class LayerRef:
+    """A LAYER table record, distinct from any created drawing entity."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def __repr__(self):
+        return f"<layer {self.name}>"
 
 
 class CatchError:
@@ -241,6 +251,8 @@ class Drawing:
         # Native layer state. A native Crossing selection omits entities on an
         # off or frozen layer; a database (X) scan still returns them.
         self.lay_state = {}
+        # Real LAYER table records (a native layer has its own colour/flags).
+        self.layers = {}
 
     def handle(self):
         self.seq += 1
@@ -329,7 +341,12 @@ def drawing_host(drawing, store=None):
         closed=0,
         temp_paths=[],
     )
-    out.layers = {ent["lay"] for ent in drawing.ents.values()} | {"0"}
+    out.layers = ({ent["lay"] for ent in drawing.ents.values()} | {"0"}
+                  | set(drawing.layers))
+    for name in out.layers:
+        # Every existing layer is a real record; tests may seed its colour.
+        drawing.layers.setdefault(
+            name, [(0, "LAYER"), (2, name), (70, 0), (62, 7), (6, "Continuous")])
     # One store can be shared by two hosts to model a real AutoCAD restart.
     store = {} if store is None else store
     active_list = [None]
@@ -570,14 +587,17 @@ def drawing_host(drawing, store=None):
         assert table == "LAYER", table
         if name not in out.layers:
             return None
+        stored = next((pair[1] for pair in drawing.layers.get(name, [])
+                       if pair and pair[0] == 62), 7)
+        color = abs(stored) if isinstance(stored, int) else 7
         state = drawing.lay_state.get(name)
         if state == "off":
-            return [(70, 0), (62, -7)]
+            return [(70, 0), (62, -color)]
         if state == "frozen":
-            return [(70, 1), (62, 7)]
+            return [(70, 1), (62, color)]
         if state == "locked":
-            return [(70, 4), (62, 7)]
-        return [(70, 0)]
+            return [(70, 4), (62, color)]
+        return [(70, 0), (62, color)]
 
     layer_cursor = iter(())
 
@@ -608,7 +628,10 @@ def drawing_host(drawing, store=None):
 
         typ = field(0)
         if typ == "LAYER":
-            out.layers.add(field(2))
+            name = field(2)
+            out.layers.add(name)
+            drawing.layers[name] = [tuple(pair) if isinstance(pair, tuple) else list(pair)
+                                    for pair in pairs]
             return pairs
         drawing.nent += 1
         name = f"new{drawing.nent}"
@@ -715,6 +738,10 @@ def drawing_host(drawing, store=None):
         pair = next((p for p in drawing.ents[name]["pairs"] if p[0] == code), None)
         return env["cdr"](pair) if pair is not None else default
 
+    def pair_field(pairs, code, default=None):
+        pair = next((p for p in pairs if p[0] == code), None)
+        return env["cdr"](pair) if pair is not None else default
+
     def vertices(name):
         ent = drawing.ents[name]
         if "coords" in ent:
@@ -745,7 +772,17 @@ def drawing_host(drawing, store=None):
         return result
 
     def property_read(name, prop):
-        out.com_reads.append((prop, name))
+        out.com_reads.append((prop, name if not isinstance(name, LayerRef)
+                              else "layer:" + name.name))
+        if isinstance(name, LayerRef):
+            pairs = drawing.layers.get(name.name)
+            if pairs is None:
+                raise RuntimeError("missing layer record")
+            if prop == "Color":
+                return pair_field(pairs, 62, 7)
+            if prop == "TrueColor":
+                return ("layercolor", name)
+            raise AssertionError("unsupported layer property " + prop)
         ent = drawing.ents[name]
         if ent["typ"] == "CIRCLE" and prop in (
                 "TextString", "Height", "StartPoint", "EndPoint", "InsertionPoint"):
@@ -807,11 +844,25 @@ def drawing_host(drawing, store=None):
         return widths[index] if widths else (field(name, 43, 0.0),) * 2
 
     def to_object(name):
+        if isinstance(name, LayerRef):
+            if name.name not in drawing.layers:
+                raise RuntimeError("missing layer record")
+            return name
         if name not in drawing.ents:
             raise RuntimeError("erased or missing entity")
         return name
 
     def write_property(name, prop, value):
+        if isinstance(name, LayerRef):
+            pairs = drawing.layers.get(name.name)
+            if pairs is None:
+                raise RuntimeError("missing layer record")
+            if prop != "Color":
+                raise AssertionError("unsupported layer property " + prop)
+            # Setting an ACI clears any competing TrueColor, as in native AutoCAD.
+            drawing.layers[name.name] = [
+                p for p in pairs if p and p[0] not in (62, 420)] + [(62, value)]
+            return None
         ent = drawing.ents[name]
         if ent.get("property_error") == "put-" + prop:
             raise RuntimeError("synthetic setter failure")
@@ -847,6 +898,13 @@ def drawing_host(drawing, store=None):
                 pairs[i] = (42, value)
                 return None
         raise AssertionError("coordinate setter must retain each vertex's bulge slot")
+
+    def color_method(color):
+        # ACI-based colour is method 195; an explicit TrueColor is 194.
+        if isinstance(color, tuple) and color[:1] == ("layercolor",):
+            pairs = drawing.layers[color[1].name]
+            return 194 if any(p and p[0] == 420 for p in pairs) else 195
+        return 194 if field(color[1], 420) is not None else 195
 
     def array_list(value):
         # Native conversion may throw for an uninitialised/empty SafeArray.
@@ -906,6 +964,8 @@ def drawing_host(drawing, store=None):
             "pi": math.pi,
             "tblsearch": tblsearch,
             "tblnext": tblnext,
+            "tblobjname": lambda table, name: (
+                LayerRef(name) if table == "LAYER" and name in drawing.layers else None),
             "entmake": entmake,
             "entlast": lambda: Ename(order()[-1]) if order() else None,
             "entnext": entnext,
@@ -999,7 +1059,7 @@ def drawing_host(drawing, store=None):
             "vla-put-layer": lambda name, value: write_property(name, "Layer", value),
             "vla-put-color": lambda name, value: write_property(name, "Color", value),
             "vla-put-coordinates": lambda name, value: write_property(name, "Coordinates", value),
-            "vla-get-colormethod": lambda color: 194 if field(color[1], 420) is not None else 195,
+            "vla-get-colormethod": color_method,
             "vla-get-red": lambda color: (field(color[1], 420) >> 16) & 255,
             "vla-get-green": lambda color: (field(color[1], 420) >> 8) & 255,
             "vla-get-blue": lambda color: field(color[1], 420) & 255,
@@ -7157,8 +7217,8 @@ class K98SideExtensionTests(unittest.TestCase):
                              {(-10.0, -19.7, 0.0), (16.0, -19.7, 0.0)})
             self.assertNotIn("flat", {str(token[0]) for token in tokens})
             self.assertTrue(all(site.ents[name]["typ"] == "LWPOLYLINE"
-                                and site.ents[name]["lay"] == "H566_K98"
-                                and (62, 3) in site.ents[name]["pairs"]
+                                and site.ents[name]["lay"] == "H566_bienk98"
+                                and (62, 6) in site.ents[name]["pairs"]
                                 and (70, 0) in site.ents[name]["pairs"]
                                 for name in out.created))
             self.assertEqual(out.vars["UNDOCTL"], 1)
@@ -7398,7 +7458,7 @@ class K98SideExtensionTests(unittest.TestCase):
         self.assertEqual(len(bo.created), 2, (bo.created, bo.notes))
         copies = [site.ents[name] for name in bo.created]
         self.assertEqual([ent["lay"] for ent in copies],
-                         ["H566_K98A", "H566_K98A"])
+                         ["H566_dayk98", "H566_dayk98"])
         made = sorted([tuple(round(value, 6) for value in point)
                        for point in vertices(ent)] for ent in copies)
         self.assertEqual(made, [[(-8.0, -20.0), (-12.0, -20.0)],
@@ -7479,6 +7539,332 @@ class K98SideExtensionTests(unittest.TestCase):
                                      [[0.0, 0.0], [60.0, 0.0]], 30.0, None],
                                     ie, ih))
         self.assertEqual(ie["*cp-k98-why*"], "dong-hang-khong-xac-dinh")
+
+
+class OutputLayerColorTests(unittest.TestCase):
+    """Fixed output layer/colour contract for K98 results and TK guides."""
+
+    @staticmethod
+    def profile(site, name, points):
+        ent = site.ents[name]
+        ent["pairs"] = [pair for pair in ent["pairs"] if pair[0] != 10]
+        ent["pairs"].extend((10, list(point)) for point in points)
+        xs, ys = [point[0] for point in points], [point[1] for point in points]
+        ent["box"] = (min(xs), min(ys), max(xs), max(ys))
+
+    def bent_site(self):
+        """Station with two real bent outer profiles and a prior result."""
+        site = bo_site()
+        self.profile(site, "lout", [(-10.4, -19.0), (-10.0, -19.6), (-10.0, -20.0),
+                                    (-6.0, -20.0), (-6.0, -19.0)])
+        self.profile(site, "rin", [(0.0, -19.0), (0.0, -20.0),
+                                   (3.0, -20.0), (3.0, -19.0)])
+        self.profile(site, "rout", [(10.0, -20.0), (16.0, -20.0), (16.0, -19.6),
+                                    (16.4, -19.0)])
+        site.add("upper", "LINE", "WALL", (-100.0, -18.0, 100.0, -18.0))
+        k98_out(site, "prior", "H566_K98", k98_rect(-15.0, -30.0, 20.0, -29.0))
+        return site
+
+    def host(self, site, cecolor="BYLAYER", clayer="0"):
+        helpers, env, out = station_host(site)
+        out.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 37,
+                         "CMDECHO": 1, "TRIMEXTENDMODE": 2, "EDGEMODE": 1,
+                         "CLAYER": clayer, "CECOLOR": cecolor})
+        stream = []
+        env["cp-cmd"] = extend_cmd(out, site, stream)
+        out.stream = stream
+        return helpers, env, out
+
+    @staticmethod
+    def aci(site, layer):
+        return next(pair[1] for pair in site.layers[layer]
+                    if pair and pair[0] == 62)
+
+    def assert_fixed(self, site, name, layer):
+        ent = site.ents[name]
+        self.assertEqual(ent["lay"], layer)
+        self.assertIn((62, 6), ent["pairs"], ent["pairs"])
+        self.assertFalse(any(pair and pair[0] == 420 for pair in ent["pairs"]),
+                         "an inherited TrueColor must not override the ACI")
+        self.assertEqual(self.aci(site, layer), 6)
+        self.assertFalse(any(pair and pair[0] == 420 for pair in site.layers[layer]),
+                         "the dedicated LAYER record keeps a stale TrueColor")
+
+    def test_bottom_and_side_actions_emit_fixed_magenta(self):
+        for cecolor, clayer in (("3", "CURRENT"), ("BYLAYER", "0"),
+                                ("RGB:255,0,255", "OTHER")):
+            bottom = bo_site()
+            helpers, env, out = self.host(bottom, cecolor, clayer)
+            run_body("h566-op-bienk98", env, helpers)
+            self.assertEqual(len(out.created), 2, (cecolor, out.created, out.notes))
+            for name in out.created:
+                self.assert_fixed(bottom, name, "H566_dayk98")
+
+            sides = self.bent_site()
+            before = copy.deepcopy(sides.ents)
+            helpers, env, out = self.host(sides, cecolor, clayer)
+            run_body("h566-op-morongbienk98", env, helpers)
+            self.assertEqual(len(out.created), 2, (cecolor, out.created, out.notes))
+            for name in out.created:
+                self.assert_fixed(sides, name, "H566_bienk98")
+            for name, ent in before.items():
+                self.assertEqual(sides.ents.get(name), ent, name)
+
+    def test_side_copy_readback_uses_cad_layer_case_rules(self):
+        spec = [["K98", 0.0], [[0.0, 0.0], [1.0, 1.0]], []]
+        for layer in ("H566_bienk98", "H566_BIENK98", "h566_bienk98",
+                      "H566_dayk98", "K98"):
+            site = Drawing()
+            site.add("side", "LWPOLYLINE", layer, (0.0, 0.0, 2.0, 2.0),
+                     closed=False)
+            site.ents["side"]["pairs"] = [
+                (0, "LWPOLYLINE"), (8, layer), (62, 6), (70, 0),
+                (10, [0.0, 0.0]), (10, [2.0, 2.0])]
+            helpers, env, _ = drawing_host(site)
+            expected = 1 if layer.upper() == "H566_BIENK98" else None
+            self.assertEqual(ev.invoke("kb-side-copy-check", [Ename("side"), spec],
+                                       env, helpers), expected, layer)
+
+    def test_failed_color_method_readback_refuses_output(self):
+        def unreadable(_object):
+            raise RuntimeError("color readback failed")
+
+        for getter in ("vla-get-truecolor", "vla-get-colormethod"):
+            site = Drawing()
+            helpers, env, out = drawing_host(site)
+            env[getter] = unreadable
+            self.assertIsNone(ev.invoke("h566-fixed-layer", ["H566_bienk98", 6],
+                                        env, helpers), getter)
+            self.assertEqual(out.created, [], getter)
+
+    def test_existing_writable_targets_normalise_only_their_colour(self):
+        side = self.bent_site()
+        side.layers["H566_bienk98"] = [
+            (0, "LAYER"), (2, "H566_bienk98"), (70, 0), (62, 3),
+            (420, 0x00FF00), (6, "Dashed"), (370, 50)]
+        side.layers["WALL"] = [(0, "LAYER"), (2, "WALL"), (70, 0), (62, 5),
+                               (6, "Continuous")]
+        helpers, env, out = self.host(side, "RGB:255,0,255", "OTHER")
+        before_ents = copy.deepcopy(side.ents)
+        before_wall = copy.deepcopy(side.layers["WALL"])
+        before_source = copy.deepcopy(side.layers["K98"])
+        run_body("h566-op-morongbienk98", env, helpers)
+        self.assertEqual(len(out.created), 2, (out.created, out.notes))
+        record = side.layers["H566_bienk98"]
+        self.assertIn((62, 6), record)
+        self.assertFalse(any(pair and pair[0] == 420 for pair in record))
+        self.assertIn((70, 0), record)
+        self.assertIn((6, "Dashed"), record)
+        self.assertIn((370, 50), record)
+        self.assertEqual(side.layers["WALL"], before_wall)
+        self.assertEqual(side.layers["K98"], before_source)
+        for name, ent in before_ents.items():
+            self.assertEqual(side.ents.get(name), ent, name)
+
+        bottom = bo_site()
+        bottom.layers["H566_dayk98"] = [
+            (0, "LAYER"), (2, "H566_dayk98"), (70, 0), (62, 3),
+            (420, 0x00FF00), (6, "Dashed"), (370, 50)]
+        helpers, env, out = self.host(bottom)
+        run_body("h566-op-bienk98", env, helpers)
+        self.assertEqual(len(out.created), 2, (out.created, out.notes))
+        record = bottom.layers["H566_dayk98"]
+        self.assertIn((62, 6), record)
+        self.assertFalse(any(pair and pair[0] == 420 for pair in record))
+        self.assertIn((70, 0), record)
+        self.assertIn((6, "Dashed"), record)
+        self.assertIn((370, 50), record)
+
+    def test_protected_fixed_targets_refuse_before_any_output(self):
+        for mode, target, writer in (
+                ("bottom", "H566_dayk98", "h566-op-bienk98"),
+                ("sides", "H566_bienk98", "h566-op-morongbienk98")):
+            for state in ("locked", "frozen"):
+                site = self.bent_site() if mode == "sides" else bo_site()
+                site.layers[target] = [
+                    (0, "LAYER"), (2, target), (70, 0), (62, 7), (6, "Continuous")]
+                site.lay_state[target] = state
+                helpers, env, out = self.host(site)
+                before = copy.deepcopy(site.ents)
+                before_layers = copy.deepcopy(site.layers)
+                run_body(writer, env, helpers)
+                self.assertEqual(out.created, [], (mode, state, out.notes))
+                self.assertFalse(any(str(args[0]).upper() == "_.EXTEND"
+                                     for args in out.stream), (mode, state, out.stream))
+                self.assertTrue(any("layer-dau-ra-dang-khoa-hoac-dong-bang" in str(note)
+                                    for note in out.notes), (mode, state, out.notes))
+                self.assertEqual(site.ents, before, (mode, state))
+                self.assertEqual(site.layers, before_layers, (mode, state))
+                # The former source-derived destination stays writable.
+                if mode == "sides":
+                    self.assertIn("H566_K98", site.layers)
+                    self.assertNotIn(site.lay_state.get("H566_K98"),
+                                     ("locked", "frozen"))
+
+    def tk_site(self):
+        site = Drawing()
+        site.add("s1", "TEXT", "LYTRINH", (99.4, 98.0, 100.6, 100.0),
+                 text="Km35+0.00", text_x=100.0)
+        site.add("g1", "LINE", "DONG", (100.0, 0.0, 100.0, 50.0))
+        add_tk_sample(site, "g1")
+        self.assertTrue(register_guide(site, "g1", "s1"))
+        return site
+
+    @staticmethod
+    def payload(site, name):
+        return next(pair[1] for pair in site.ents[name]["pairs"]
+                    if pair and pair[0] == -3)
+
+    @staticmethod
+    def guide_payload(top):
+        return ["H566REG", (1000, "V2"), (1000, "GUIDE"),
+                (1000, top[3]), (1000, top[4]), (1000, top[5]), (1000, top[6]),
+                (1000, top[7]), [1010, *top[8]], [1010, *top[9]],
+                (1040, top[10])]
+
+    @staticmethod
+    def line_points(site, name):
+        points = []
+        for pair in site.ents[name]["pairs"]:
+            if pair and pair[0] in (10, 11):
+                points.append(list(pair[1:]) if isinstance(pair[1], (int, float))
+                              else list(pair[1]))
+        return points
+
+    def top_record(self, site):
+        helpers, env, _ = drawing_host(site)
+        marks = ev.invoke("cp-reg-marks", [], env, helpers)
+        return next(mark for mark in marks if mark[1] == "TOP")
+
+    def draw(self, site, cecolor="BYLAYER", clayer="0"):
+        helpers, env, out = drawing_host(site)
+        helpers.pop("cp-cmd", None)
+        env["cp-cmd"] = native_cmd(out, site, [])
+        out.vars.update({"CMDACTIVE": 0, "UNDOCTL": 1, "OSMODE": 0,
+                         "CMDECHO": 1, "TRIMEXTENDMODE": 0,
+                         "CLAYER": clayer, "CECOLOR": cecolor})
+        env.update({
+            "*gui-from*": True,
+            "*gui-win*": [[50.0, -50.0], [400.0, 450.0]],
+            "*gui-zone*": [Ename(name) for name in site.ents],
+            "*gui-lay*": [("Lý trình", "LYTRINH"), ("Dóng TK", "DONG"),
+                          ("Text TK", "TEXTK")],
+            "*cpdg-off*": 0.0, "*cpdg-tk-off*": 0.0, "*cpdg-rad*": 50.0,
+        })
+        helpers["h566-op-dongtk"] = ev.read_form(
+            without_defun(load_source()("h566-op-dongtk"), "*error*"))
+        run_body("h566-op-dongtk", env, helpers)
+        return env, out
+
+    @staticmethod
+    def guides(site):
+        return sorted(
+            name for name, ent in site.ents.items()
+            if ent["typ"] == "LINE"
+            and any(pair and pair[0] == -3 and pair[1][0] == "H566REG"
+                    and pair[1][1][1] == "V2" and pair[1][2] == (1000, "GUIDE")
+                    and pair[1][4][1] != ""
+                    for pair in ent["pairs"]))
+
+    def test_registered_guides_emit_fixed_yellow_output(self):
+        site = self.tk_site()
+        top = self.top_record(site)
+        expected = self.guide_payload(top)
+        site.layers["DONG"] = [(0, "LAYER"), (2, "DONG"), (70, 0), (62, 5),
+                               (420, 0x0000FF), (6, "Continuous")]
+        site.layers["H566_dongtk"] = [
+            (0, "LAYER"), (2, "H566_dongtk"), (70, 0), (62, 7),
+            (420, 0xFFFFFF), (6, "Dashed"), (370, 25)]
+        before = copy.deepcopy(site.ents)
+        env, out = self.draw(site, "RGB:255,0,255", "OTHER")
+        self.assertEqual(len(out.created), 1, (out.created, out.notes))
+        name = out.created[0]
+        ent = site.ents[name]
+        self.assertEqual(ent["lay"], "H566_dongtk")
+        self.assertIn((62, 2), ent["pairs"])
+        self.assertFalse(any(pair and pair[0] == 420 for pair in ent["pairs"]))
+        self.assertEqual(self.line_points(site, name), [top[8], top[9]])
+        # The original source layer and both handles survive as provenance.
+        self.assertEqual(self.payload(site, name), expected)
+        record = site.layers["H566_dongtk"]
+        self.assertIn((62, 2), record)
+        self.assertFalse(any(pair and pair[0] == 420 for pair in record))
+        self.assertIn((70, 0), record)
+        self.assertIn((6, "Dashed"), record)
+        self.assertIn((370, 25), record)
+        self.assertEqual(site.layers["DONG"][:6],
+                         [(0, "LAYER"), (2, "DONG"), (70, 0), (62, 5),
+                          (420, 0x0000FF), (6, "Continuous")])
+        for name_, old in before.items():
+            self.assertEqual(site.ents.get(name_), old, name_)
+        self.assertEqual(out.vars["CECOLOR"], "RGB:255,0,255")
+        self.assertEqual(out.vars["CLAYER"], "OTHER")
+
+    def test_guides_replace_owned_output_and_keep_foreign_entities(self):
+        site = self.tk_site()
+        top = self.top_record(site)
+        expected = self.guide_payload(top)
+        # A legacy owned GUIDE still on its former source-derived layer.
+        site.add("legacy-guide", "LINE", "H566_DONG",
+                 (top[8][0], top[8][1], top[9][0], top[9][1]))
+        site.ents["legacy-guide"]["pairs"].append([-3, expected])
+        # Fixed-layer entities that must never become owned output.
+        site.add("fake-unmarked", "LINE", "H566_dongtk", (0.0, 0.0, 0.0, 1.0))
+        site.add("fake-legacy", "LINE", "H566_dongtk", (0.0, 0.0, 0.0, 1.0))
+        site.ents["fake-legacy"]["pairs"].append(
+            [-3, ["H566REG", (1000, "TK"), (1000, "OLD")]])
+        missing = list(expected)
+        missing[4] = (1000, "")
+        site.add("fake-malformed", "LINE", "H566_dongtk", (0.0, 0.0, 0.0, 1.0))
+        site.ents["fake-malformed"]["pairs"].append([-3, missing])
+        wrong_role = list(expected)
+        wrong_role[2] = (1000, "TAG")
+        site.add("fake-role", "LINE", "H566_dongtk", (0.0, 0.0, 0.0, 1.0))
+        site.ents["fake-role"]["pairs"].append([-3, wrong_role])
+
+        helpers, env, _ = drawing_host(site)
+        marks = ev.invoke("cp-reg-marks", [], env, helpers)
+        owned = {str(mark[2]) for mark in marks if mark[1] == "GUIDE"}
+        self.assertIn("legacy-guide", owned)
+        self.assertFalse(owned & {"fake-unmarked", "fake-legacy",
+                                  "fake-malformed", "fake-role"}, owned)
+
+        env, out = self.draw(site)
+        self.assertEqual(len(out.created), 1, (out.created, out.notes))
+        self.assertNotIn("legacy-guide", site.ents)
+        self.assertEqual(len(self.guides(site)), 1, self.guides(site))
+        self.assertEqual(site.ents[out.created[0]]["lay"], "H566_dongtk")
+        self.assertEqual(self.payload(site, out.created[0]), expected)
+
+        # A repeat replaces that key's GUIDE instead of duplicating it.
+        first = out.created[0]
+        env, out = self.draw(site)
+        self.assertEqual(len(out.created), 1, (out.created, out.notes))
+        self.assertNotIn(first, site.ents)
+        self.assertEqual(len(self.guides(site)), 1, self.guides(site))
+
+        # Draw still works when the original source guide is gone.
+        site.ents.pop("g1")
+        env, out = self.draw(site)
+        self.assertEqual(len(out.created), 1, (out.created, out.notes))
+        self.assertEqual(len(self.guides(site)), 1, self.guides(site))
+        for fake in ("fake-unmarked", "fake-legacy", "fake-malformed", "fake-role"):
+            self.assertIn(fake, site.ents)
+
+    def test_protected_guide_target_keeps_previous_owned_output(self):
+        for state in ("locked", "frozen"):
+            site = self.tk_site()
+            _, first = self.draw(site)
+            self.assertEqual(len(first.created), 1, (first.created, first.notes))
+            site.lay_state["H566_dongtk"] = state
+            before = copy.deepcopy(site.ents)
+            _, out = self.draw(site)
+            self.assertEqual(out.created, [], (state, out.created, out.notes))
+            self.assertTrue(any("H566_dongtk" in str(note) for note in out.notes),
+                            (state, out.notes))
+            self.assertTrue(any("khóa hoặc đóng băng" in str(note)
+                                for note in out.notes), (state, out.notes))
+            self.assertEqual(site.ents, before, state)
 
 
 def main():
@@ -9399,7 +9785,12 @@ def main():
     # incremental command per pick; the owned group wraps it.
     assert '(cp-cmd (append (list "_.EXTEND" "") todo (list "")))' in worker
     assert '(command "_.EXTEND" "")' not in worker
-    assert "(tb-cur-ed (list (cons 8 (car pr))))" in worker and "(entlast)" in worker
+    # Both fixed destinations are explicit; no current-color inheritance.
+    assert '(cons 8 "H566_dayk98")' in worker and '(cons 8 "H566_bienk98")' in worker
+    assert "(cons 62 6)" in worker and "(entlast)" in worker
+    assert '(h566-fixed-layer "H566_dayk98" 6)' in worker
+    assert '(h566-fixed-layer "H566_bienk98" 6)' in worker
+    assert "tb-cur-ed" not in worker
     assert "(cp-undo-ready (getvar \"UNDOCTL\"))" in worker
     assert "(cp-undo-close uopen" in worker
     assert '(command "_.UNDO"' not in worker
@@ -10105,7 +10496,7 @@ def main():
     run_body("h566-op-bienk98", be, bh)
     assert len(bo.created) == 2, bo.created
     copies = [site.ents[name] for name in bo.created]
-    assert all(ent["lay"] == "H566_K98" for ent in copies), copies
+    assert all(ent["lay"] == "H566_dayk98" for ent in copies), copies
     made = sorted(
         sorted((round(pair[1], 6), round(pair[2], 6))
                for pair in ent["pairs"] if pair[0] == 10)
@@ -11294,8 +11685,8 @@ def main():
     dsource = frozen(dsite, ["s1", "s2", "g1", "g2"])
     dout = draw_tk(dsite, list(dsite.ents))
     assert guide_lines(dsite) == [
-        ("H566_DONG", (100.0, 50.0), (100.0, 0.0)),
-        ("H566_DONG", (300.0, 400.0), (300.0, 350.0))], guide_lines(dsite)
+        ("H566_dongtk", (100.0, 50.0), (100.0, 0.0)),
+        ("H566_dongtk", (300.0, 400.0), (300.0, 350.0))], guide_lines(dsite)
     assert frozen(dsite, ["s1", "s2", "g1", "g2"]) == dsource
 
     # A repeat replaces each key's owned GUIDE instead of duplicating it.
@@ -11331,7 +11722,7 @@ def main():
     msite.add("plain", "LINE", "H566_DONG", (100.0, 0.0, 100.0, 50.0))
     mout = draw_tk(msite, list(msite.ents))
     assert guide_lines(msite) == [
-        ("H566_DONG", (100.0, 50.0), (100.0, 0.0))], guide_lines(msite)
+        ("H566_dongtk", (100.0, 50.0), (100.0, 0.0))], guide_lines(msite)
     before_dup = guide_lines(msite)
     # A second TOP dot for the same key invalidates that key, nothing else.
     mh, me_, _ = drawing_host(msite)
@@ -11383,7 +11774,7 @@ def main():
     assert {usite.ents[str(mark[2])]["lay"] for mark in umarks} == {"H566_lytrinh", "H566_vongtron"}
     draw_tk(usite, list(usite.ents))
     assert guide_lines(usite) == [
-        ("H566_DONG", (100.0, 60.0), (100.0, 10.0))], guide_lines(usite)
+        ("H566_dongtk", (100.0, 60.0), (100.0, 10.0))], guide_lines(usite)
 
     # ---- One marker scan per Draw TK, including empty/legacy-only drawings. ----
     for legacy_only in (False, True):
@@ -11682,8 +12073,9 @@ def main():
         " output; a bulk zone resolves the same guide identities as separate scans,"
         " in either entity order, through both the resolver and GUI GIUAK98, even"
         " with a same-Y tight pair in another column; Vẽ dóng TK draws only from"
-        " persisted markers on H566_<original layer>, repeats replace each key's"
-        " line, a changed re-registration retires its stale line, hidden sources"
+        " persisted markers on H566_dongtk with the original source-layer"
+        " provenance, repeats replace each key's line, a changed re-registration"
+        " retires its stale line, hidden sources"
         " still draw, and lone/duplicated/legacy markers are refused; a zoom or"
         " selection failure refuses the operation and restores the view and object"
         " snap mode"
@@ -11959,7 +12351,7 @@ def main():
     le["*cpdg-rad*"] = 3.125  # Explicit registration fixture input.
     assert ev.invoke("cp-reg-one", [Ename("guide"), Ename("station")], le, lh) is None
     assert not lo.created
-    locked_site.lay_state["H566_DONG"] = "locked"
+    locked_site.lay_state["H566_dongtk"] = "locked"
     assert not draw_tk(locked_site, list(locked_site.ents)).created
     assert frozen(locked_site, list(locked_site.ents)) == locked_before
 
