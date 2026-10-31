@@ -262,11 +262,11 @@ kcs_gui : dialog {
     }
     : button {
       key = "op_bolopdap";
-      label = "bo lớp đắp";
+      label = "bo k95";
     }
     : button {
       key = "op_cpdg";
-      label = "cpdg";
+      label = "bo cpdg";
     }
   }
   : row {

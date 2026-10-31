@@ -8321,7 +8321,7 @@ def main():
                 "op_bolopdap", "op_cpdg"):
         assert 'key = "%s"' % key in dtext, key
     assert 'label = "bo k98"' in dtext, "bo k98 button label"
-    assert 'label = "bo lớp đắp"' in dtext, "bo lớp đắp button label"
+    assert 'label = "bo k95"' in dtext, "bo k95 button label"
     assert 'key = "op_giuak98"' not in dtext, "Đăng ký replaces the old dóng TK button"
     # One shared radius input, edited on Lý trình only. Vẽ hình and Tính KL read
     # the stored value for object filtering; they never edit it.
