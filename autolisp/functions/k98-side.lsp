@@ -264,35 +264,77 @@
                 1)))))))
 )
 
-;; kb-out-sides is the outward end of each classed LDXKC bottom, per station.
-;; items are source-entity records (ename minx miny maxx maxy).
-;; A pair is (segment-list side): side -1.0 extends toward smaller X, +1.0 toward
-;; larger X. Every LDXKC object is processed, so two on one side both extend.
-;; An object that spans the tim X is not outward and refuses the request.
-(defun kb-out-sides (items cens rad rows / out b ldx it tx x0 x1)
+;; A floor-only source is an internal lift only when every endpoint meets a
+;; real vertex of one side-bearing profile on the same layer and in the same
+;; space, and every segment is covered by a lower floor of that profile.
+;; Exact XYZ contacts: matching extents or a shared gap prove nothing.
+(defun kb-lift-p (it segs sources / lift row ps attached sa sb a b ha hb floors)
+  (setq lift nil)
+  ;; ponytail: per-station pairwise scan; index endpoints if large buckets warrant it.
+  (foreach row sources
+    (setq ps (cadr row))
+    (if (and (null lift) (not (equal (car it) (car (car row))))
+             (equal (caddr (car segs)) (caddr (car ps)))
+             (cp-reg-same-space (car it) (car (car row)))
+             (kb-side-bearing ps))
+      (progn
+        (setq attached T)
+        (foreach sa segs
+          (setq a (car sa) b (cadr sa) ha nil hb nil)
+          (foreach sb ps
+            (if (or (equal a (car sb)) (equal a (cadr sb))) (setq ha T))
+            (if (or (equal b (car sb)) (equal b (cadr sb))) (setq hb T)))
+          (if (not (and ha hb)) (setq attached nil)))
+        (if attached
+          (progn
+            (setq floors (kb-floors (append ps segs)) lift T)
+            (foreach sa segs
+              (if (member sa floors) (setq lift nil)))))
+      )
+    )
+  )
+  lift
+)
+
+;; kb-out-sides returns each classed LDXKC source's own segments and outward side.
+;; Validate every member first. Skip floorless strokes and proven internal lifts,
+;; not independent sources sharing a layer, side or gap. Standalone flat bottoms
+;; and tim-crossing TC objects still participate in the unchanged role rule.
+(defun kb-out-sides (items cens rad rows / out b sources row elig ldx it tx x0 x1 segs has sa)
   (setq out nil *CP-K98-WHY* nil)
   (foreach b (cp-k98-buckets items cens rad rows)
-    ;; One refusal refuses the whole request: a later station must never clear
-    ;; the reason and leave partial outward sides behind.
+    ;; A later station must never clear a refusal and leave partial sides behind.
     (if (null *CP-K98-WHY*)
       (progn
-        (setq ldx nil tx (cadr b))
-        (foreach it (cp-k98-class (cddr b) tx)
-          (if (= (car it) "566_CPDG_LDXKC")
-            (setq ldx (append ldx (list it)))
+        (setq sources nil elig nil ldx nil tx (cadr b))
+        (foreach it (cddr b)
+          (if (and (null *CP-K98-WHY*) (cp-k98-ok it))
+            (progn
+              (setq segs (kb-src-segs it) has nil)
+              (foreach sa segs
+                (if (kb-side-floor-p sa) (setq has T)))
+              (if has (setq sources (append sources (list (list it segs))))))
           )
+        )
+        (if (null *CP-K98-WHY*)
+          (foreach row sources
+            (if (or (kb-side-bearing (cadr row))
+                    (not (kb-lift-p (car row) (cadr row) sources)))
+              (setq elig (append elig (list (car row)))))))
+        (if (and (null *CP-K98-WHY*) elig)
+          (foreach it (cp-k98-class elig tx)
+            (if (= (car it) "566_CPDG_LDXKC")
+              (setq ldx (append ldx (list it)))))
         )
         (if (null *CP-K98-WHY*)
           (foreach it ldx
             (setq x0 (nth 1 (cdr it)) x1 (nth 3 (cdr it)))
             (cond
-              ( (<= x1 (+ tx 1e-6))
-                (setq out (cons (list (kb-src-segs (cdr it)) -1.0) out)) )
-              ( (>= x0 (- tx 1e-6))
-                (setq out (cons (list (kb-src-segs (cdr it)) 1.0) out)) )
-              ( T (setq *CP-K98-WHY* "ldxkc-khong-huong-ra-ngoai") )
-            )
-          )
+              ((<= x1 (+ tx 1e-6))
+               (setq out (cons (list (kb-src-segs (cdr it)) -1.0) out)))
+              ((>= x0 (- tx 1e-6))
+               (setq out (cons (list (kb-src-segs (cdr it)) 1.0) out)))
+              (T (setq *CP-K98-WHY* "ldxkc-khong-huong-ra-ngoai"))))
         )
       )
     )

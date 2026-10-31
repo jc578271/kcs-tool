@@ -130,7 +130,7 @@ tb-pt tb-segs tb-lwverts tb-heavyverts tb-closed-p tb-keep tb-drop tb-h566-lay t
 bc-lo bc-hi bc-mid bc-meet bc-lay-esc bc-lay-str bc-lay-has bc-records
 bc-keep-p bc-in bc-grow bc-union bc-area bc-cover bc-gather bc-cells
 bc-widths bc-median bc-seed-span bc-axis-span bc-pack bc-has-wide bc-bands bc-proj
-tb-v- tb-dot tb-cross tb-len tb-at kb-src-segs kb-bottom kb-floors kb-inpt kb-k98-lays kb-out-sides kb-side-copy-check kb-side-num kb-side-read kb-side-floor-p kb-side-bearing kb-side-sign kb-side-same kb-side-out
+tb-v- tb-dot tb-cross tb-len tb-at kb-src-segs kb-bottom kb-floors kb-inpt kb-k98-lays kb-out-sides kb-lift-p kb-side-copy-check kb-side-num kb-side-read kb-side-floor-p kb-side-bearing kb-side-sign kb-side-same kb-side-out
 cp-cen cp-u-pt cp-u-span cp-u-cell cp-near-tim cp-cell-tim cp-cell-rec
 cp-cens-box cp-k98-class cp-k98-buckets cp-k98-jobs cp-k98-bot cp-k98-bot-jobs cp-k98-map-lay cp-wall-drop
 cp-k98-cpdg-cache cp-k98-cpdg-floor cp-k98-midgap
@@ -7279,6 +7279,207 @@ class K98SideExtensionTests(unittest.TestCase):
                             for note in out.notes), out.notes)
         unchanged(site, before)
 
+    def test_bottom_ranking_skips_floorless_sources(self):
+        """A source with no floor-like edge cannot be a bottom. It must not
+        tie the role cutoff or take an outer slot from a real bottom, while a
+        genuine tie between real bottoms still refuses."""
+        def sides_of(drawing):
+            records = [[Ename(name), *ent["box"]]
+                       for name, ent in drawing.ents.items()]
+            helpers, env, _out = drawing_host(drawing)
+            sides = ev.invoke("kb-out-sides",
+                              [records, [[0.0, -19.5]], 30.0, None], env, helpers)
+            return sides, env.get("*cp-k98-why*")
+
+        site = Drawing()
+        k98_u(site, "lout", -10.0, -6.0)
+        k98_u(site, "rout", 8.0, 12.0)
+        # Same K98 layer, no horizontal edge at all. A vertical side stroke can
+        # never yield an outward bottom end, yet its X extent ties a real bottom
+        # at the 2nd/3rd cutoff and refuses the whole run.
+        site.add("lside", "LINE", "K98", (8.0, -20.0, 8.0, -19.0))
+        site.add("rside", "LINE", "K98", (12.0, -20.0, 12.0, -19.0))
+        sides, why = sides_of(site)
+        self.assertIsNone(why, why)
+        self.assertIsNotNone(sides, why)
+        self.assertEqual([side for _segs, side in sides], [-1.0, 1.0])
+
+        # A standalone flat bottom is still a real candidate, not a lift.
+        site = Drawing()
+        site.add("flat-left", "LINE", "K98", (-12.0, -20.0, -8.0, -20.0))
+        k98_u(site, "right", 8.0, 12.0)
+        sides, why = sides_of(site)
+        self.assertIsNone(why, why)
+        self.assertEqual([side for _segs, side in sides], [-1.0, 1.0])
+
+        # Three real bottoms tie the 2nd/3rd cutoff: that ambiguity stays a
+        # refusal, never an arbitrary pick.
+        site = Drawing()
+        k98_u(site, "far", -14.0, -10.0)
+        k98_u(site, "left8", -12.0, -8.0)
+        k98_u(site, "right8", 8.0, 12.0)
+        sides, why = sides_of(site)
+        self.assertIsNone(sides)
+        self.assertEqual(why, "dong-hang-khong-xac-dinh")
+
+    def test_multi_layer_bottom_skips_attached_lift_connectors(self):
+        """Attached internal lifts are not independent bottoms. Keep each real
+        bottom's identity across layers; matching X extents alone cannot prove
+        that two sources belong together. Synthetic, not the user's station."""
+        import copy
+
+        def profile(site, name, layer, points):
+            xs, ys = [p[0] for p in points], [p[1] for p in points]
+            site.add(name, "LWPOLYLINE", layer,
+                     (min(xs), min(ys), max(xs), max(ys)), closed=False)
+            site.ents[name]["pairs"].extend((10, list(p)) for p in points)
+
+        def vertices(ent):
+            return [((pair[1], pair[2]) if len(pair) > 2
+                     else tuple(pair[1][:2])) for pair in ent["pairs"]
+                    if pair and pair[0] == 10]
+
+        def records_of(site, layers):
+            return [[Ename(name), *ent["box"]] for name, ent in site.ents.items()
+                    if ent["lay"] in layers]
+
+        def multi_site():
+            site = Drawing()
+            site.add("stext", "TEXT", "LYTRINH", (-0.6, -1.0, 0.6, 0.0),
+                     text="Km35+0.00", text_x=0.0)
+            site.add("sdong", "LINE", "DONG", (0.0, -100.0, 0.0, 0.0))
+            # As in the archived DAP audit, each lift meets explicit vertices
+            # of its parent profile. No proximity, bbox or shared-gap inference.
+            profile(site, "outer-left", "K98A",
+                    [(-8.0, -19.0), (-8.0, -19.5), (-8.0, -20.0),
+                     (-12.0, -20.0), (-12.0, -19.5), (-12.0, -19.0)])
+            profile(site, "outer-left-lift", "K98A",
+                    [(-8.0, -19.5), (-12.0, -19.5)])
+            profile(site, "outer-right", "K98A",
+                    [(8.0, -19.0), (8.0, -19.5), (8.0, -20.0),
+                     (12.0, -20.0), (12.0, -19.5), (12.0, -19.0)])
+            profile(site, "outer-right-lift", "K98A",
+                    [(8.0, -19.5), (12.0, -19.5)])
+            # K98B is an independent inner layer with valid bottoms of its own.
+            profile(site, "inner-left", "K98B",
+                    [(-4.0, -19.0), (-4.0, -20.0), (-8.0, -20.0), (-8.0, -19.0)])
+            profile(site, "inner-right", "K98B",
+                    [(4.0, -20.0), (8.0, -20.0), (8.0, -19.0), (4.0, -19.0)])
+            register_guide(site, "sdong", "stext")
+            return site
+
+        site = multi_site()
+        helpers, env, _out = drawing_host(site)
+        records = records_of(site, ("K98A", "K98B"))
+        # RED: the shared entity-level ranking ties the 2nd/3rd cutoff, exactly
+        # as the native run reported for its many-layer K98 station.
+        self.assertIsNone(ev.invoke("cp-k98-class", [records, 0.0], env, helpers))
+        self.assertEqual(env["*cp-k98-why*"], "dong-hang-khong-xac-dinh")
+        sides = ev.invoke("kb-out-sides",
+                          [records, [[0.0, 0.0]], 100.0, None], env, helpers)
+        self.assertIsNotNone(sides)
+        self.assertEqual([side for _segs, side in sides], [-1.0, 1.0])
+        self.assertEqual({seg[2] for segs, _side in sides for seg in segs},
+                         {"K98A"})
+        # Copies use only the selected profile's own real segments, never a
+        # merged list of separate source entities, even on the same layer.
+        for (segs, _side), name in zip(sides, ("outer-left", "outer-right")):
+            expected = ev.invoke("kb-src-segs", [[Ename(name)]], env, helpers)
+            self.assertEqual(segs, expected, name)
+
+        # The live bottom action extends the outer layer's real floor ends.
+        before = copy.deepcopy(site.ents)
+        streams = []
+        bh, be, bo = station_host(site)
+        be["*gui-lay*"] = [(label, "K98A,K98B" if label == "K98" else value)
+                           for label, value in be["*gui-lay*"]]
+        be["cp-cmd"] = extend_cmd(bo, site, streams)
+        run_body("h566-op-bienk98", be, bh)
+        self.assertEqual(len(bo.created), 2, (bo.created, bo.notes))
+        copies = [site.ents[name] for name in bo.created]
+        self.assertEqual([ent["lay"] for ent in copies],
+                         ["H566_K98A", "H566_K98A"])
+        made = sorted([tuple(round(value, 6) for value in point)
+                       for point in vertices(ent)] for ent in copies)
+        self.assertEqual(made, [[(-8.0, -20.0), (-12.0, -20.0)],
+                                [(8.0, -20.0), (12.0, -20.0)]], made)
+        extends = [args for args in streams if str(args[0]).upper() == "_.EXTEND"]
+        self.assertEqual(len(extends), 1, streams)
+        self.assertEqual(len(extends[0][2:-1]), 2, extends)
+        for name, ent in before.items():
+            self.assertEqual(site.ents.get(name), ent, name)
+
+        # Neither a near contact, another layer/space, nor a duplicate real
+        # bottom proves an internal lift. Keep each as a genuine tied source.
+        for case in ("gap", "layer", "space", "bottom"):
+            rejected = multi_site()
+            name = "outer-left-lift"
+            if case == "gap":
+                profile(rejected, name, "K98A",
+                        [(-8.0, -19.5), (-12.0, -19.5 + 5e-7)])
+            elif case == "layer":
+                profile(rejected, name, "K98B",
+                        [(-8.0, -19.5), (-12.0, -19.5)])
+            elif case == "space":
+                rejected.ents[name]["owner"] = "Layout1"
+            else:
+                profile(rejected, name, "K98A",
+                        [(-8.0, -20.0), (-12.0, -20.0)])
+            rh, re, _ro = drawing_host(rejected)
+            self.assertIsNone(ev.invoke("kb-out-sides",
+                                        [records_of(rejected, ("K98A", "K98B")),
+                                         [[0.0, 0.0]], 100.0, None], re, rh), case)
+            self.assertEqual(re["*cp-k98-why*"], "dong-hang-khong-xac-dinh", case)
+
+        # Distinct U objects with the SAME layer, side and gap remain distinct.
+        # The layer/gap grouping prototype incorrectly merged the two left U's.
+        separate = Drawing()
+        k98_u(separate, "left-low", -12.0, -8.0, y0=-25.0, y1=-24.0)
+        k98_u(separate, "left-high", -12.0, -8.0)
+        k98_u(separate, "right", 8.0, 12.0)
+        sh, se, _so = drawing_host(separate)
+        self.assertIsNone(ev.invoke("kb-out-sides",
+                                    [records_of(separate, ("K98",)),
+                                     [[0.0, 0.0]], 30.0, None], se, sh))
+        self.assertEqual(se["*cp-k98-why*"], "dong-hang-khong-xac-dinh")
+
+        # A genuine cutoff tie between different layers remains ambiguous too.
+        layered = Drawing()
+        for name, layer, x0, x1 in (("far", "K98A", -14.0, -10.0),
+                                    ("left8", "K98B", -12.0, -8.0),
+                                    ("right8", "K98A", 8.0, 12.0)):
+            profile(layered, name, layer,
+                    [(x0, -19.0), (x0, -20.0), (x1, -20.0), (x1, -19.0)])
+        lh, le, _lo = drawing_host(layered)
+        self.assertIsNone(ev.invoke("kb-out-sides",
+                                    [records_of(layered, ("K98A", "K98B")),
+                                     [[0.0, 0.0]], 30.0, None], le, lh))
+        self.assertEqual(le["*cp-k98-why*"], "dong-hang-khong-xac-dinh")
+
+        # A real within-layer cutoff tie stays a refusal.
+        tie = Drawing()
+        for name, x0, x1 in (("far", -14.0, -10.0), ("left8", -12.0, -8.0),
+                             ("right8", 8.0, 12.0)):
+            k98_u(tie, name, x0, x1)
+        th, te, _to = drawing_host(tie)
+        self.assertIsNone(ev.invoke("kb-out-sides",
+                                    [records_of(tie, ("K98",)), [[0.0, 0.0]],
+                                     30.0, None], te, th))
+        self.assertEqual(te["*cp-k98-why*"], "dong-hang-khong-xac-dinh")
+
+        # One refusing station discards the whole request; no partial sides.
+        iso = Drawing()
+        for name, x0, x1 in (("s1l", -10.0, -6.0), ("s1r", 8.0, 12.0),
+                             ("s2l10", 44.0, 50.0), ("s2l8", 48.0, 52.0),
+                             ("s2r8", 68.0, 72.0)):
+            k98_u(iso, name, x0, x1)
+        ih, ie, _io = drawing_host(iso)
+        self.assertIsNone(ev.invoke("kb-out-sides",
+                                    [records_of(iso, ("K98",)),
+                                     [[0.0, 0.0], [60.0, 0.0]], 30.0, None],
+                                    ie, ih))
+        self.assertEqual(ie["*cp-k98-why*"], "dong-hang-khong-xac-dinh")
+
 
 def main():
     case_source_visibility()
@@ -9214,7 +9415,14 @@ def main():
         for old in ("cp-tim-gap", "cp-tim-on", "cp-tim-keep", "cp-tim-xs",
                     "cp-lay-segs", "cp-under-p", "kb-clusters"):
             assert old not in body(name), (name, old)
-    assert "(cp-k98-class (cddr b) tx)" in body("kb-out-sides")
+    # The bottom route ranks only floor-bearing sources; a floorless side
+    # stroke has no outward bottom end and must not tie the shared cutoff.
+    assert "(cp-k98-ok it)" in body("kb-out-sides")
+    assert "(kb-side-floor-p sa)" in body("kb-out-sides")
+    # Eligibility excludes only attached, covered lifts; independent sources
+    # retain their identities in the unchanged shared role rule.
+    assert "(kb-lift-p (car row) (cadr row) sources)" in body("kb-out-sides")
+    assert "(cp-k98-class elig tx)" in body("kb-out-sides")
     assert "cp-k98-class (cddr b) tx" in body("cp-k98-jobs")
     # GIUAK98 only writes registration markers: no guide copy, clip or EXTEND.
     giuak = body("h566-op-giuak98")
