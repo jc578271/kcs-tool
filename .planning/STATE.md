@@ -601,7 +601,7 @@ None yet.
 | 261030-inx | Nối nét thấp: tự tìm min-X, lấy nhánh CCW đầu tiên từ tia ngược hướng đi, dừng tại max-X; nét kết quả vàng ACI 2; từ chối đường cụt/vòng thay vì sao chép nguồn. Bốn bộ kiểm tra offline PASS; chưa deploy/native UAT, chưa commit. | 2026-10-30 | uncommitted | [261030-inx-low-line-leftmost-ccw-yellow](./quick/261030-inx-low-line-leftmost-ccw-yellow/) |
 | 120 | GSD fast: bổ sung docs/autolisp.md nguyên nhân 0/23 và quy tắc Nối nét thấp: reverse ray theo node, quay lại đúng cạnh nguồn khi cụt, first-CCW, guard cạnh có hướng và ACI 2; ghi nhận người dùng xác nhận ca native chạy được, không suy rộng toàn DWG. Chỉ tài liệu; chưa commit. | 2026-10-30 | uncommitted | — |
 | 261030-ovt | Mở rộng biên K98: thêm nút riêng, tạo hai PLINE trùng toàn bộ hai biên rồi EXTEND đầu trên; giữ nguồn và mở rộng đáy cũ. Static/focused/KL/GUI/layout/low-line offline PASS; chưa commit/deploy/native UAT. | 2026-10-30 | uncommitted | [261030-ovt-autolisp-mo-rong-bien-k98](./quick/261030-ovt-autolisp-mo-rong-bien-k98/) |
-| 122 | Rút gọn docs/autolisp.md và ghi bài học lỗi mở rộng đáy K98 nhiều layer | 2026-10-31 | — | — |
+| 122 | Rút docs/autolisp.md thành danh sách lỗi ngắn, thêm lỗi K98 nhiều layer | 2026-10-31 | — | — |
 
 ## Deferred Items
 
