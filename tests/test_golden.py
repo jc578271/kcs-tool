@@ -156,13 +156,15 @@ def test_cli_ingest_volume(tmp_path, monkeypatch):
     src.write_bytes(FIXTURE.read_bytes())
     monkeypatch.chdir(tmp_path)
 
-    assert main(["start", "--source", str(src)]) == 0
+    assert main(["--workspace", str(tmp_path), "start", "--source", str(src)]) == 0
     run_dir = next((tmp_path / "runs").iterdir())
     run_id = run_dir.name
 
     assert (
         main(
             [
+                "--workspace",
+                str(tmp_path),
                 "ingest",
                 "--run",
                 run_id,
@@ -178,7 +180,7 @@ def test_cli_ingest_volume(tmp_path, monkeypatch):
     )
     assert (
         main(
-            ["volume", "--run", run_id, "--start", "Km30+620", "--end", "Km30+800"]
+            ["--workspace", str(tmp_path), "volume", "--run", run_id, "--start", "Km30+620", "--end", "Km30+800"]
         )
         == 0
     )

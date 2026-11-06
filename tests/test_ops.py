@@ -47,11 +47,13 @@ def _fixture_run(tmp_path, monkeypatch):
     src = tmp_path / "combined.csv"
     src.write_bytes(_combined_csv(tmp_path).read_bytes())
     monkeypatch.chdir(tmp_path)
-    assert cli_main.main(["start", "--source", str(src)]) == 0
+    assert cli_main.main(["--workspace", str(tmp_path), "start", "--source", str(src)]) == 0
     run_dir = next((tmp_path / "runs").iterdir())
     assert (
         cli_main.main(
             [
+                "--workspace",
+                str(tmp_path),
                 "ingest",
                 "--run",
                 run_dir.name,
@@ -276,7 +278,7 @@ def test_cli_verify_missing_tabular_is_envelope(tmp_path, monkeypatch):
     src = tmp_path / "combined.csv"
     src.write_bytes(_combined_csv(tmp_path).read_bytes())
     monkeypatch.chdir(tmp_path)
-    assert cli_main.main(["start", "--source", str(src)]) == 0
+    assert cli_main.main(["--workspace", str(tmp_path), "start", "--source", str(src)]) == 0
     run_dir = next((tmp_path / "runs").iterdir())
     env = op_verify_golden(str(run_dir))
     assert env["status"] == "error"

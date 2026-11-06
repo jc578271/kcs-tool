@@ -103,6 +103,7 @@ from kcs_core.result import (
 )
 from kcs_core.run import StartRunError, start_run, verify_sources
 from kcs_core.station import Station, parse_station
+from kcs_core import workspace as workspace_paths
 from kcs_core.tabular import IngestError, SeriesMapping, TabularMapping, ingest_tabular
 from kcs_core.takeoff import TakeoffError
 
@@ -132,13 +133,15 @@ def exit_code(status: str) -> int:
     return _EXIT_CODES.get(status, 2)
 
 
-def resolve_run(run: str) -> Path:
-    """A run directory path, or a run_id under cwd/runs/ (moved from
-    kcs_cli._resolve_run so every driver resolves runs the same way)."""
-    target = Path(run)
-    if not target.exists():
-        target = Path.cwd() / "runs" / run
-    return target
+def resolve_run(run: str, workspace=None, cwd: Path | None = None) -> Path:
+    """Resolve a run through the shared explicit workspace policy."""
+    return workspace_paths.resolve_run(run, workspace=workspace, cwd=cwd)
+
+
+def _run_input(run_dir: Path, value):
+    return workspace_paths.workspace_input(
+        workspace_paths.workspace_for_run(run_dir), value
+    )
 
 
 def _error_envelope(e: Exception) -> dict:
@@ -246,14 +249,18 @@ def op_start(
 ) -> dict:
     """Start a new immutable run (lifted from _cmd_start)."""
     try:
+        workspace = workspace_paths.resolve_workspace(root, cwd=Path.cwd())
+        source_paths = [workspace_paths.workspace_input(workspace, source) for source in sources]
         run_dir = start_run(
-            Path(root) if root else Path.cwd(),
-            [Path(s) for s in sources],
+            workspace,
+            source_paths,
             label=label,
             stations=stations,
             resolve_station=dict(resolve_station or {}),
             role=role,
         )
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     except StartRunError as e:
         return _error_envelope(e)
     return envelope("ok", data={"run": str(run_dir)}, artifacts=[str(run_dir)])
@@ -262,7 +269,10 @@ def op_start(
 def op_check(run: str) -> dict:
     """Verify recorded sources are unchanged (lifted from _cmd_check): ok on
     active, paused (exit 2) on the permanent tamper lock."""
-    target = resolve_run(run)
+    try:
+        target = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(target)
     except FileNotFoundError:
@@ -272,7 +282,10 @@ def op_check(run: str) -> dict:
 
 def op_ingest(run: str, source, sheet=None, station_col=None, area_pairs=None) -> dict:
     """Ingest a tidy tabular source into the run (lifted from _cmd_ingest)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     areas: list[SeriesMapping] = []
     errors: list[str] = []
     for item in area_pairs or []:
@@ -287,7 +300,7 @@ def op_ingest(run: str, source, sheet=None, station_col=None, area_pairs=None) -
         return envelope("error", errors=errors)
     mapping = TabularMapping(sheet=sheet, station_col=station_col, areas=areas)
     try:
-        ingest_tabular(run_dir, Path(source), mapping)
+        ingest_tabular(run_dir, _run_input(run_dir, source), mapping)
     except (IngestError, OSError, ValueError) as e:
         return _error_envelope(e)
     return envelope("ok", artifacts=[str(run_dir / "tabular.json")])
@@ -295,7 +308,10 @@ def op_ingest(run: str, source, sheet=None, station_col=None, area_pairs=None) -
 
 def op_volume(run: str, start: str, end: str, series: list[str] | None = None) -> dict:
     """Compute AEA volumes and persist volume.json (lifted from _cmd_volume)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         table = load_tabular(run_dir)
         result = compute_aea(table, start, end, series=series)
@@ -309,11 +325,14 @@ def op_discover(run: str, dxf, region: str, assign=None) -> dict:
     """Propose sections in a CAD region (lifted from _cmd_discover). D-06/CR-05:
     a promoted or edited profile survives rediscover; the default profile is
     written only on the first discover when no profile.json exists yet."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         work = run_dir / "work"
         work.mkdir(parents=True, exist_ok=True)
-        src = Path(dxf).resolve()
+        src = _run_input(run_dir, dxf).resolve()
         target = work / src.name
         if src != target.resolve():
             shutil.copy2(src, target)
@@ -327,7 +346,7 @@ def op_discover(run: str, dxf, region: str, assign=None) -> dict:
             write_profile(run_dir, profile)
         assignment = None
         if assign:
-            assignment = json.loads(Path(assign).read_text(encoding="utf-8"))
+            assignment = json.loads(_run_input(run_dir, assign).read_text(encoding="utf-8"))
         proposals = discover(run_dir, model, reg, profile, assign=assignment)
         write_sections(run_dir, proposals)
     except (CadError, GeometryError) as e:
@@ -339,9 +358,12 @@ def op_discover(run: str, dxf, region: str, assign=None) -> dict:
 
 def op_confirm(run: str, summary_path) -> dict:
     """Confirm one complete section summary (lifted from _cmd_confirm)."""
-    run_dir = resolve_run(run)
     try:
-        summary = json.loads(Path(summary_path).read_text(encoding="utf-8"))
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
+    try:
+        summary = json.loads(_run_input(run_dir, summary_path).read_text(encoding="utf-8"))
         path = confirm_section(run_dir, summary)
     except ProfileError as e:
         return _error_envelope(e)
@@ -353,7 +375,10 @@ def op_confirm(run: str, summary_path) -> dict:
 def op_areas(run: str, section: str | None = None) -> dict:
     """Compute per-section per-kind areas (lifted from _cmd_areas); a paused
     run_status keeps status paused so the CLI exits 2 (D-10)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         payload = compute_areas(run_dir)
         path = write_areas(run_dir, payload)
@@ -372,7 +397,10 @@ def op_repair_propose(run: str, section: str | None = None) -> dict:
     """Persist repairs.json for one section (lifted from _propose_repair) so a
     later op_repair_accept has a proposal_id to reference (IN-01, MAP-03).
     A proposal op: its pending-approval checkpoint stays on the envelope (D-11)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not section:
         return envelope("error", errors=["--section is required with --propose"])
     try:
@@ -413,7 +441,10 @@ def op_repair_propose(run: str, section: str | None = None) -> dict:
 
 def op_repair_accept(run: str, proposal_id: str | None = None) -> dict:
     """Apply one repair proposal (lifted from _cmd_repair --accept)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not proposal_id:
         return envelope("error", errors=["--proposal-id is required with --accept or --reject"])
     try:
@@ -427,7 +458,10 @@ def op_repair_reject(
     run: str, proposal_id: str | None = None, path: str = "exclude", reason: str | None = None
 ) -> dict:
     """Reject one repair proposal (lifted from _cmd_repair --reject)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not proposal_id:
         return envelope("error", errors=["--proposal-id is required with --accept or --reject"])
     if not reason:
@@ -451,9 +485,12 @@ def op_remaining(
     """Reconstruct nền-only remaining quantities (lifted from _cmd_remaining).
     Mismatch/overrun rows keep status paused (exit 2) with one checkpoint per
     bad status — they are the unresolved gate items (QTY-04)."""
-    run_dir = resolve_run(run)
     try:
-        mp = json.loads(Path(map_path).read_text(encoding="utf-8"))
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
+    try:
+        mp = json.loads(_run_input(run_dir, map_path).read_text(encoding="utf-8"))
         mapping = ReconcileMapping(
             bvtc=mp["bvtc"],
             prior_nen=list(mp.get("prior_nen", [])),
@@ -464,7 +501,7 @@ def op_remaining(
         )
         kareas = None
         if k_areas:
-            kareas = json.loads(Path(k_areas).read_text(encoding="utf-8"))
+            kareas = json.loads(_run_input(run_dir, k_areas).read_text(encoding="utf-8"))
         rows = reconcile_run(
             run_dir,
             mapping,
@@ -511,7 +548,10 @@ def op_lift_preview(
     A proposal op: never appends lift_approvals.json (D-11). With no explicit
     ring the confirmed summary derives the envelope/upper-reference/centerline
     (D-14); preview warnings ride the envelope errors, never stdout."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not section_id:
         return envelope("error", errors=["--section is required with --preview"])
     try:
@@ -519,7 +559,7 @@ def op_lift_preview(
         if status != "active":
             raise LiftError([f"run is {status}; refusing to preview lifts"])
         if envelope_json is not None:
-            ring = _ring_from_json(envelope_json)
+            ring = _ring_from_json(_run_input(run_dir, envelope_json))
             if upper_ref is None or centerline is None:
                 raise LiftError(["--upper-ref and --centerline are required with --envelope-json"])
             ref_y, cl_x = Decimal(str(upper_ref)), Decimal(str(centerline))
@@ -542,7 +582,7 @@ def op_lift_preview(
         )
         if override:
             profile = apply_section_override(
-                profile, json.loads(Path(override).read_text(encoding="utf-8"))
+                profile, json.loads(_run_input(run_dir, override).read_text(encoding="utf-8"))
             )
         section = generate_lifts(
             polygon,
@@ -588,7 +628,10 @@ def op_lift_approve_section(
     """Approve one section's persisted lift preview (lifted from _cmd_lift
     --approve-section). Never generates a preview (D-11); requires an explicit
     non-generic reviewer (D-14)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not section_id:
         return envelope("error", errors=["--section is required with --approve-section"])
     if (errs := _official_reviewer_error(reviewer)) is not None:
@@ -611,7 +654,10 @@ def op_lift_approve_range(
 ) -> dict:
     """Approve the whole range gate (lifted from _cmd_lift --approve-range).
     The only token that licenses the DWG write (D-16); explicit reviewer (D-14)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not range_id:
         return envelope("error", errors=["--range-id is required with --approve-range"])
     if (errs := _official_reviewer_error(reviewer)) is not None:
@@ -635,7 +681,10 @@ def op_lift_commit(
     build_commit_instructions runs assert_lift_writable (now the shared
     assert_official_writable gate). Core never writes a DWG (D-16). The driver
     is persisted on the official commit record (D-14)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not range_id or not output:
         return envelope("error", errors=["--range-id and --output are required with --commit"])
     try:
@@ -655,7 +704,10 @@ def op_lift_commit(
 def op_dossier_checking(run: str, draft: bool | None = None) -> dict:
     """Write the per-station checking workbook (lifted from _cmd_dossier
     --checking); a paused run yields the DRAFT workbook (D-17)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         path = write_checking(run_dir, draft=draft)
     except DossierError as e:
@@ -674,7 +726,10 @@ def op_dossier_select(
     template=None,
 ) -> dict:
     """Fingerprint-gated template selection (lifted from _cmd_dossier --select)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not (start and end and k_class):
         return envelope("error", errors=["--start, --end and --k-class are required with --select"])
     if templates_root is None:
@@ -717,7 +772,10 @@ def op_dossier_fill(
 ) -> dict:
     """Clone+fill the matching template into dossier/staging (lifted from
     _cmd_dossier --fill); cell-diff gated, staging only (D-05)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not range_id or not (start and end and k_class):
         return envelope(
             "error",
@@ -743,7 +801,10 @@ def op_dossier_fill(
 def op_dossier_manifest(run: str, template=None, staged=None) -> dict:
     """Build the ordered print manifest (lifted from _cmd_dossier --manifest).
     A proposal op: never writes a dossier approval (D-11)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not template:
         return envelope("error", errors=["--template is required with --manifest"])
     staged = Path(staged) if staged else _latest_staging(run_dir, ".xlsm")
@@ -770,7 +831,10 @@ def op_dossier_approve_manifest(run: str, reviewer=None, driver: str = "cli") ->
     """Approve the current print_manifest.json content-bound (lifted from
     _cmd_dossier --approve-manifest). Never rebuilds the manifest (D-11);
     requires an explicit non-generic reviewer (D-14)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     manifest = _load_json(run_dir / "dossier" / "print_manifest.json")
     if not manifest:
         return envelope(
@@ -788,7 +852,10 @@ def op_dossier_approve_manifest(run: str, reviewer=None, driver: str = "cli") ->
 def op_dossier_pdf(run: str, range_id: str | None = None, staged=None) -> dict:
     """Export the staged combined print-set PDF (lifted from _cmd_dossier --pdf);
     gated on a valid print_manifest approval and a clean cell diff."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not range_id:
         return envelope("error", errors=["--range-id is required with --pdf"])
     staged = Path(staged) if staged else _latest_staging(run_dir, ".xlsm")
@@ -818,7 +885,10 @@ def op_dossier_approve_pdf(
     _cmd_dossier --approve-pdf). Approval (pdf_token) and promotion
     (promote_pair) are the two official writes of this op (D-13); explicit
     reviewer (D-14)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not range_id or not (start and end) or not template:
         return envelope(
             "error",
@@ -924,9 +994,12 @@ def _lobe_ids(lobes):
 def op_pdf_pages(run: str, source) -> dict:
     """List the PDF/image pages (sizes, word counts, thumbnails); no
     get_drawings at this step (D-01)."""
-    run_dir = resolve_run(run)
     try:
-        pages = pdfimg.list_pages(run_dir, Path(source))
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
+    try:
+        pages = pdfimg.list_pages(run_dir, _run_input(run_dir, source))
     except PdfImgError as e:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError) as e:
@@ -941,9 +1014,12 @@ def op_pdf_pages(run: str, source) -> dict:
 def op_pdf_regions(run: str, source, page: int, rect) -> dict:
     """Mark one region rectangle on one page; the record and preview PNG land
     under run/pdf/regions (D-02) and the source is never saved."""
-    run_dir = resolve_run(run)
     try:
-        record = pdfimg.mark_region(run_dir, Path(source), page, _pdf_rect(rect))
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
+    try:
+        record = pdfimg.mark_region(run_dir, _run_input(run_dir, source), page, _pdf_rect(rect))
     except PdfImgError as e:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError) as e:
@@ -975,7 +1051,10 @@ def op_pdf_calibration_propose(
     proposal; a title-block range is never the identity (G-07-1). A proposal
     op: never appends approvals.json (D-11); the D-11 triple rides data and
     the checkpoint."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not section:
         return envelope("error", errors=["--section is required with --calibrate"])
     try:
@@ -985,7 +1064,7 @@ def op_pdf_calibration_propose(
         anchor_data = _json_arg(anchors) or {}
         cal = pdfimg.derive_calibration(
             run_dir,
-            Path(source),
+            _run_input(run_dir, source),
             page=page,
             region=_pdf_rect(rect),
             h_anchors=anchor_data.get("h"),
@@ -997,8 +1076,10 @@ def op_pdf_calibration_propose(
             datum_elev=anchor_data.get("datum_elev"),
         )
         if external is not None:
-            cal = pdfimg.attach_external_measure(run_dir, cal, Path(external), locator, kind)
-        proposal = pdfimg.propose_station(run_dir, Path(source), page, {"rect": _pdf_rect(rect)})
+            cal = pdfimg.attach_external_measure(
+                run_dir, cal, _run_input(run_dir, external), locator, kind
+            )
+        proposal = pdfimg.propose_station(run_dir, _run_input(run_dir, source), page, {"rect": _pdf_rect(rect)})
         original = station if isinstance(station, str) else (station or {}).get("original")
         if not original:
             original = proposal["original"]
@@ -1055,7 +1136,10 @@ def op_pdf_calibration_approve(
     The proposal file resolves through pdfimg.resolve_calibration_path so a
     bare canonical --section approves the derived pdf-p{page}-{canonical} file,
     and the token carries the STORED derived section id (G-07-4, D-14)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not section:
         return envelope("error", errors=["--section is required with --approve-calibration"])
     if (errs := _official_reviewer_error(reviewer)) is not None:
@@ -1102,7 +1186,10 @@ def op_pdf_reject(
     op_repair_reject. The row carries the D-14 provenance block, so
     classify_decisions renders it 'rejected' with audit.py unchanged; a later
     approve of new content stays valid (append-only ledger, D-04)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not section:
         return envelope("error", errors=["--section is required with --reject-calibration"])
     if not reason:
@@ -1185,7 +1272,10 @@ def op_pending(run: str) -> dict:
     verify_sources runs FIRST — a locked run reports the lock and never a
     pending list. No new state store; status paused (exit 2) when items await a
     decision, ok when none."""
-    target = resolve_run(run)
+    try:
+        target = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(target)
     except FileNotFoundError:
@@ -1465,12 +1555,15 @@ def op_culvert_inventory(run: str, source) -> dict:
     ocr_needed flags, raw identity labels, and one region record per BOQ
     raster. Image tables are never reported as read (T-09-05); the source is
     never saved and run/pdf/ is untouched."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
-        inventory = culvert.inventory_pages(run_dir, Path(source))
+        inventory = culvert.inventory_pages(run_dir, _run_input(run_dir, source))
     except (CulvertError, PdfImgError) as e:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError, TypeError) as e:
@@ -1489,7 +1582,10 @@ def op_culvert_scope_propose(run: str) -> dict:
     in suspect[]; nothing is confirmed here — filename, page-count and
     sheet-count never pre-fill include_ids (D-01). A proposal op: never appends
     approvals.json (D-11); the culvert_scope gate rides the checkpoint."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
@@ -1528,7 +1624,10 @@ def op_culvert_scope_approve(
     are rewritten and the culvert_scope token hashes that component's slice of
     scope.json — every other component stays unconfirmed with its pending
     lists, and the run is never marked complete by one approve (D-04)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not component:
         return envelope(
             "error",
@@ -1575,14 +1674,17 @@ def op_culvert_propose(
     or region_id is required: a region_id loads the KEPT region's stored
     rect_unrotated and any other status is refused (D-03); proposals then carry
     the D-07 cluster_id/preview_png context."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
         records = culvert.propose_fields(
             run_dir,
-            Path(source) if source is not None else None,
+            _run_input(run_dir, source) if source is not None else None,
             page,
             _pdf_rect(rect) if rect is not None else None,
             region_id=region_id,
@@ -1722,7 +1824,10 @@ def op_culvert_ocr_propose(
     side-by-side artifacts are still listed beside the error so the engineer
     can look at the clips. Empty words after a successful OCR run stay ok with
     an empty list. The op never installs anything (D-09)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not region_id:
         return envelope("error", errors=["--region-id is required with --ocr-propose (D-03)"])
     previews = _ocr_region_artifacts(run_dir, region_id)
@@ -1783,7 +1888,10 @@ def op_culvert_ocr_switch_propose(run: str, region_id, driver: str = "cli") -> d
     waits. No OCR runs here, no proposal with method ocr is written by this
     op, nothing is approved (no write_approvals) and this is NOT a new
     approve gate (D-04); inventory_pages and propose_fields stay vector-only."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not region_id:
         return envelope("error", errors=["--region-id is required with --ocr-switch (D-04)"])
     try:
@@ -1826,13 +1934,16 @@ def op_culvert_region_propose(
     preview PNG under run/culvert/regions; a whole-page rect stays pending with
     its D-03 basis. A proposal op: never appends approvals.json (D-11); the
     region decision rides the checkpoint (keep/drop, D-03)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
         region = culvert.propose_region(
-            run_dir, Path(source), page, _pdf_rect(rect), region_id=region_id
+            run_dir, _run_input(run_dir, source), page, _pdf_rect(rect), region_id=region_id
         )
     except (CulvertError, PdfImgError) as e:
         return _error_envelope(e)
@@ -1866,7 +1977,10 @@ def op_culvert_region_decide(run: str, region_id, decision: str) -> dict:
     proposed, drop from proposed/pending/kept; a locked run refuses here and an
     unknown id errors naming the candidate regions. No approvals.json row: the
     region status itself is the gate on extract via region_id."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not region_id:
         return envelope(
             "error",
@@ -1897,7 +2011,10 @@ def op_culvert_grid_propose(run: str, region_id, driver: str = "cli") -> dict:
     table, or a page-frame/title-block table) stays status pending and cannot
     be extract-approved. A proposal op: never appends approvals.json (D-11);
     the culvert_extract gate rides the checkpoint for a proposed grid."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
@@ -1941,7 +2058,10 @@ def op_culvert_ocr_grid_propose(
     a named error envelope — never ok with an empty grid (PDF-08, Pitfall 4);
     the region's original/processed clip pair is still listed beside the error
     when it exists. find_tables is never called on the raster (PDF-07)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not region_id:
         return envelope("error", errors=["--region-id is required with --ocr-grid (D-03)"])
     previews = _ocr_region_artifacts(run_dir, region_id)
@@ -2000,7 +2120,10 @@ def op_culvert_extract_approve(
     nothing is written onto the record. One approve path per evidence kind
     (D-16): a pdf proposal (its own evidence_id), a grid (cell ids, PDF-05) or
     an xlsx cell record (its own id). The token is append-only (MAP-06)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not evidence_id:
         return envelope("error", errors=["--evidence-id is required with --approve-extract"])
     if (errs := _official_reviewer_error(reviewer)) is not None:
@@ -2063,7 +2186,10 @@ def op_culvert_reject(
     """Record a culvert extract refusal as an append-only approvals.json row
     (MAP-05, D-04): reviewer gate and reason required, provenance splatted at
     row level, the proposal itself unchanged."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not evidence_id:
         return envelope("error", errors=["--evidence-id is required with --reject"])
     if not reason:
@@ -2102,7 +2228,10 @@ def op_culvert_edit(run: str, evidence_id, patches, driver: str = "cli") -> dict
     row is appended (edit is not an approve, MAP-06). A cell supplement
     refreshes the issue queue and the group stays waiting — sibling cells of the
     same cause are not approved by it (D-12)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not evidence_id:
         return envelope("error", errors=["--evidence-id is required with --edit"])
     try:
@@ -2147,7 +2276,10 @@ def op_culvert_grid_edit(run: str, grid_id, edits, driver: str = "cli") -> dict:
     (MAP-06) — no ledger row is appended, no empty cell is filled and the
     source PDF is never touched (T-09-02). A pending grid is refused: its only
     fix is a smaller region re-proposal (PDF-05)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
@@ -2180,7 +2312,10 @@ def op_culvert_convention_propose(run: str, region_id) -> dict:
     examples. Nothing is auto-applied; a proposal op never appends
     approvals.json (D-11) and the culvert_convention gate rides the
     checkpoint."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not region_id:
         return envelope(
             "error",
@@ -2228,7 +2363,10 @@ def op_culvert_convention_approve(
     STORED table (approve rewrites nothing, MAP-06). Confirming conventions
     approves no value — no culvert_extract and no culvert_operand row is
     written here."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not region_id:
         return envelope(
             "error",
@@ -2283,7 +2421,10 @@ def op_culvert_operand_approve(
     {evidence, convention, field_ids} — distinct from culvert:extract and
     areas:confirm (T-09-07) — and Phase 11 consumes the persisted operand view
     under run/culvert/operands/."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not evidence_id:
         return envelope("error", errors=["--evidence-id is required with --approve-operand"])
     if (errs := _official_reviewer_error(reviewer)) is not None:
@@ -2410,7 +2551,10 @@ def op_culvert_takeoff_propose(run: str, bindings=None) -> dict:
     of the closed FORMULAS and one binding per parameter role, so a cached workbook
     total can never stand in for a formula. Nothing is approved here (D-11); each
     group rides its own culvert_takeoff checkpoint keyed by scope_id (D-16)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     parsed, parse_error = _takeoff_json(bindings, "--bindings")
     if parse_error is not None:
         return parse_error
@@ -2466,7 +2610,10 @@ def op_culvert_takeoff_compute(run: str) -> dict:
     while that rule is still pending every computable line is shown as a
     full-precision Decimal string flagged chưa chốt with no final total
     (D-14). Missing operands stay a named state, never a 0 (CUL-05)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
@@ -2521,7 +2668,10 @@ def op_culvert_takeoff_approve(
     the culvert_takeoff row hashes exactly that persisted group, so a later role,
     formula or rule change stale-dates this scope alone and every other group stays
     pending — one approve never completes the culvert (D-16, MAP-06)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not scope_id:
         return envelope(
             "error",
@@ -2557,7 +2707,10 @@ def op_culvert_takeoff_edit(run: str, patches=None) -> dict:
     whole list and nothing is half-rewritten. A rewritten group no longer matches
     its culvert_takeoff token, which stale-dates that scope alone. No ledger row
     is appended — an edit is not an approval (D-11)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     parsed, parse_error = _takeoff_json(patches, "--patches")
     if parse_error is not None:
         return parse_error
@@ -2596,7 +2749,10 @@ def op_culvert_takeoff_exclusions(run: str, items=None) -> dict:
     adjustment literal. Each item carries its own status and source locator and
     only the four listing keys are stored, so an exclusion is never a quantity.
     Nothing is approved here (D-11) and compute omits every listed identity."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     parsed, parse_error = _takeoff_json(items, "--items")
     if parse_error is not None:
         return parse_error
@@ -2636,7 +2792,10 @@ def op_culvert_rule_propose(run: str, kind, rules=None) -> dict:
     purchase rows with no basis, waste, stock length or rounding mode; an empty
     survey writes rules [] and the checkpoint asks. A caller rules list is an
     override and is persisted as given. No ledger row (D-11)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not kind:
         return envelope(
             "error",
@@ -2699,7 +2858,10 @@ def op_culvert_rule_discover_kgm(run: str) -> dict:
     PROPOSAL with the source locator of every paired cell, so this op appends no
     ledger row — the existence of a table in the dossier is never an approval
     (D-11), and approval stays --rule-approve --kind kgm."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
@@ -2750,7 +2912,10 @@ def op_culvert_rule_approve(
     runs first, then the culvert_rule row hashes the stored rules/{kind}.json, so a
     kg/m edit never stale-dates the rounding approval and editing the table
     stale-dates its own row and every dependent line (MAP-06)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not kind:
         return envelope(
             "error",
@@ -2794,7 +2959,10 @@ def op_culvert_convention_units(
     convention token and every operand view over it go stale) and the
     before/after preview rides the envelope. This is an EDIT: no ledger row is
     appended and no convention is approved here (D-11)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not region_id:
         return envelope(
             "error",
@@ -2840,9 +3008,12 @@ def op_pipe_scan(run: str, source) -> dict:
     """Classify every page of a recorded PDF and export image_or_scan pages as
     preview PNGs under run/culvert/pipe_scan/pages/ (T-pipe-01/T-pipe-02). Page
     points and pixels are evidence; no metre is produced here (D-05)."""
-    run_dir = resolve_run(run)
     try:
-        data = pipe_scan.scan_raster(run_dir, source)
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
+    try:
+        data = pipe_scan.scan_raster(run_dir, _run_input(run_dir, source))
     except (PipeScanError, PdfImgError) as e:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError, TypeError) as e:
@@ -2857,7 +3028,10 @@ def op_pipe_scan(run: str, source) -> dict:
 def op_pipe_rows(run: str, rows_json) -> dict:
     """Store the human-entered rows verbatim (T-pipe-02): a row_id that is a
     path, or a duplicate, writes nothing."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         rows = json.loads(rows_json)
     except (TypeError, ValueError) as e:
@@ -2879,7 +3053,10 @@ def op_pipe_volume(run: str) -> dict:
     """The Decimal annulus of confirmed rows only, summed into total_m3
     (T-pipe-03). Reads rows.json and opens no PDF; an empty included set gives
     total_m3 null, never zero."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         data = pipe_scan.volume(run_dir)
     except (PipeScanError, PdfImgError) as e:
@@ -2918,12 +3095,15 @@ def op_culvert_xlsx_read(run: str, source, sheet=None) -> dict:
     supplement never approves the group (D-12). verify_sources runs first — a
     locked run refuses here (ING-07). Nothing is saved, recalculated or opened
     through Excel COM (D-10)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
-        read = culvert.read_xlsx_evidence(run_dir, Path(source), sheet=sheet)
+        read = culvert.read_xlsx_evidence(run_dir, _run_input(run_dir, source), sheet=sheet)
         roles = []
         for artifact in read["artifacts"]:
             roles.extend(culvert.propose_roles(run_dir, artifact))
@@ -2965,7 +3145,10 @@ def op_host_probe(run: str, probe, root=None) -> dict:
     never derives human_confirmed (T-08-01). No CLI driver: the probe measures
     an MCP host capability and a CLI driver has no host to probe — the op stays
     in the shared core for the MCP tool and RUN-02 parity."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if root is not None and not run_dir.exists():
         run_dir = Path(root) / run
     if not isinstance(probe, dict) or str(probe.get("elicitation") or "") not in (
@@ -3008,9 +3191,12 @@ def op_host_probe(run: str, probe, root=None) -> dict:
 def op_pdf_paths(run: str, source, page: int, rect) -> dict:
     """Candidate vector paths clipped to a region, persisted under
     run/pdf/paths (D-09); stroke style is evidence, never a role."""
-    run_dir = resolve_run(run)
     try:
-        paths = pdfimg.propose_paths(run_dir, Path(source), page, _pdf_rect(rect))
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
+    try:
+        paths = pdfimg.propose_paths(run_dir, _run_input(run_dir, source), page, _pdf_rect(rect))
         target = run_dir / "pdf" / "paths" / f"page-{page}.json"
         pdfimg.require_run_artifact(run_dir, target)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -3051,7 +3237,10 @@ def op_pdf_geometry_propose(
     path runs instead: one line is corrected on the persisted summary, the
     overlay is regenerated, and a FRESH geometry approval is required — no
     approval token is written here (D-11)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if edit is not None:
         return _pdf_geometry_edit(run_dir, section, edit)
     try:
@@ -3083,7 +3272,7 @@ def op_pdf_geometry_propose(
             )
         summary = pdfimg.normalize_to_engineering(
             run_dir,
-            Path(source),
+            _run_input(run_dir, source),
             page,
             _pdf_rect(rect),
             proposal["calibration"],
@@ -3213,7 +3402,10 @@ def op_pdf_geometry_approve(
     BEFORE geometry_token hashes the content, so the token always covers the
     confirmed list (D-14, T-07-17); an unknown id is an error envelope and
     writes no token."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not section:
         return envelope("error", errors=["--section is required with --approve-geometry"])
     if (errs := _official_reviewer_error(reviewer)) is not None:
@@ -3302,7 +3494,10 @@ def op_pdf_volume(run: str, start: str, end: str, series: list[str] | None = Non
     """AEA volume over CONFIRMED PDF sections through the unchanged kernel
     (D-09): compute_areas gates on the two-step tokens; a paused run_status is
     envelope status paused (exit 2) and writes no volume.json (D-14)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         payload = compute_areas(run_dir)
         if payload.get("run_status") != "complete":
@@ -3331,7 +3526,10 @@ def op_pdf_raster_draft(run: str, section: str | None, drafts, proposer) -> dict
     record and never appends approvals.json — a host proposal cannot authorize
     compute; the user confirms the points through the geometry propose/approve
     gates (D-10)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not section:
         return envelope("error", errors=["--section is required with --draft"])
     try:
@@ -3364,7 +3562,10 @@ def op_pdf_join(run: str, source, page: int, rect, ids) -> dict:
     the joined dict kept for inspection — never status ok, never a checkpoint
     pointing at a CAD repair path (PDF ingest writes no DXF for
     op_repair_propose), never an invented vertex (T-07-19)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         if isinstance(ids, str):
             ordered = [s.strip() for s in ids.split(",")]
@@ -3375,7 +3576,7 @@ def op_pdf_join(run: str, source, page: int, rect, ids) -> dict:
             return envelope(
                 "error", errors=["--ids (comma-separated path ids) is required with --join"]
             )
-        paths = pdfimg.propose_paths(run_dir, Path(source), page, _pdf_rect(rect))
+        paths = pdfimg.propose_paths(run_dir, _run_input(run_dir, source), page, _pdf_rect(rect))
         joined = pdfimg.join_path_fragments(paths, ordered)
     except PdfImgError as e:
         return _error_envelope(e)
@@ -3391,7 +3592,10 @@ def op_pdf_select_primary(run: str, canonical_id: str, section: str | None = Non
     canonical station (D-04): the named section computes, the others become
     excluded traceable references. Competing geometry is never merged or
     averaged (T-07-03)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not section:
         return envelope("error", errors=["--section is required with --primary"])
     if not canonical_id:
@@ -3414,7 +3618,10 @@ def op_verify_golden(run: str) -> dict:
     """Verify the run's tabular data against BOTH committed golden fixtures —
     the same call the MCP verify_golden tool makes. Status ok on a pass,
     blocked on any mismatch (D-06)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         report = verify_golden(run_dir)
     except (VolumeError, GoldenGateError) as e:
@@ -3448,7 +3655,10 @@ def op_audit_export(run: str) -> dict:
     """Build the audit pack from persisted artifacts only (T-06-04). While any
     gate is unresolved or golden has not passed, the pack is a draft:
     audit-DRAFT.json, status paused; the accepted audit.json write is 06-03."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not run_dir.is_dir():
         return envelope("error", errors=[f"no such run: {run_dir}"])
     try:
@@ -3492,7 +3702,10 @@ def op_culvert_reconcile_propose(run: str) -> dict:
     null with a named reason rather than a 0 (D-16). Nothing is approved: each
     row group rides a culvert_reconcile checkpoint with action keep (D-04) and
     no ledger row is appended (D-11)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
@@ -3547,7 +3760,10 @@ def op_culvert_reconcile_adjust(
     column is FOR. This is an EDIT: no ledger row is appended (D-11), and only
     rows.json is rewritten — `takeoff/results.json` and `lines.json` are handed
     to no writer (T-12-03)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not row_id or value is None or value == "":
         return envelope(
             "error",
@@ -3585,7 +3801,10 @@ def op_culvert_reconcile_approve(
     rows.json, so editing any member stale-dates the group and only that group.
     `--row-ids` is a JSON list (or comma-separated list) of the rows the engineer
     kept; a row not named is deselected, stays pending and leaves the hash."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not group_id:
         return envelope(
             "error",
@@ -3633,7 +3852,10 @@ def op_culvert_purchase_compute(run: str) -> dict:
     why, and nothing is defaulted to 0 %, to a bar length or to ROUND_UP (D-07).
     This is the compute half only: there is no purchase store, no purchase approve
     op and no skip flag (D-08)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
@@ -3685,7 +3907,10 @@ def op_culvert_reference_close(
     with the blockers and appends NO approvals row, because a partial set is never
     a golden. A successful close appends the culvert_reference token — the STEP-1
     gate only: it writes no release token and licenses no file (D-15)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if (errs := _official_reviewer_error(reviewer)) is not None:
         return envelope("error", errors=errs)
     try:
@@ -3722,7 +3947,10 @@ def op_culvert_reference_verify(run: str) -> dict:
     golden yet, so there is nothing to verify against — and a closed set whose
     displayed value or pinned source sha has moved is an error naming the first
     divergent row. No reviewer gate: reading the golden approves nothing."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
@@ -3749,7 +3977,10 @@ def op_culvert_output_build(run: str) -> dict:
     recomputed from it (D-09, D-05). The set stays DRAFT while any culvert
     accepted condition is unresolved, and a DRAFT build reports status paused
     (exit 2): there is no force or skip flag on either driver (T-12-04)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
@@ -3815,7 +4046,10 @@ def op_culvert_output_export(run: str, export_id=None) -> dict:
     not a pass. The set is selected by `--export-id`, never by newest-file
     mtime. This is the export half only: it promotes no file, writes no
     approvals row and leaves the release gate to its own step (D-15, T-12-04)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not str(export_id or "").strip():
         return envelope(
             "error",
@@ -3870,7 +4104,10 @@ def op_culvert_output_release(
 
     There is no skip/force argument on either driver: this op IS the gate
     (T-12-04)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not confirm:
         return envelope(
             "paused",
@@ -3990,7 +4227,10 @@ def op_eval_catalog(run: str) -> dict:
     (D-01, D-10). `ok` is reachable only for a catalog whose content still hashes
     to the version it was locked at; locking itself is a later, separately
     approved step and this op approves nothing (D-04, T-13-03)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
@@ -4018,12 +4258,16 @@ def op_eval_designate(run: str, source, group: str | None = None) -> dict:
     measures nothing, so it is never `ok`. A KM122 path is refused here — this
     adapter designates hold-out samples, and KM122 is the development set
     (D-01, T-13-02)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
-        catalog = kcs_eval.designate_sources(run_dir, source or [], group)
+        sources = [_run_input(run_dir, item) for item in source or []]
+        catalog = kcs_eval.designate_sources(run_dir, sources, group)
     except EvalError as e:
         return _error_envelope(e)
     except PdfImgError as e:
@@ -4046,7 +4290,10 @@ def op_eval_gold_sheet(run: str, output: str | None = None) -> dict:
     no extractor reading is offered as a suggestion, and this op approves nothing.
     An existing target or a `.xlsm` suffix is an error, never an overwrite
     (D-16, T-13-07)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
@@ -4081,7 +4328,10 @@ def op_eval_lock(
     sheet, a missing recheck or an empty required cell is `paused` with the named
     blocker, never ok (D-04, D-10). There is deliberately no skip or force
     argument here or on the CLI: this op IS the gate."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if (errs := _official_reviewer_error(reviewer)) is not None:
         return envelope("error", errors=errs)
     try:
@@ -4154,7 +4404,10 @@ def op_eval_score(run: str) -> dict:
     not locked is `paused` too. There is no skip or force argument here or on the
     CLI: this op IS the gate, and a failed pass stays failed in the history
     (D-13)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
@@ -4189,7 +4442,10 @@ def op_eval_report(run: str) -> dict:
     unmeasured — writing the report is not measuring anything, so `ok` never
     means the acceptance passed and no PDF is produced for this report (D-09).
     No reviewer gate: a report approves nothing (T-13-03)."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":
@@ -4226,7 +4482,10 @@ def op_eval_host_log(run: str, db) -> dict:
     conversation payload is a protobuf blob (D-07). The store is read through a
     `mode=ro` sqlite URI and is byte-identical afterwards (T-13-01); the extract
     lands at `run/eval/host_log.json`, hashed by `db_sha256`."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not db:
         return envelope(
             "error",
@@ -4271,7 +4530,10 @@ def op_eval_parity(run: str) -> dict:
     riding on `n_steps` 0 must never print the D-10 RUN-02 pass (CR-03, D-10). A
     missing-list pause writes nothing — an absent file leaves RUN-02
     `not_measured` rather than recording a comparison that never happened."""
-    run_dir = resolve_run(run)
+    try:
+        run_dir = resolve_run(run)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     try:
         status = verify_sources(run_dir)
         if status != "active":

@@ -191,7 +191,7 @@ def test_check_cli_active_then_locked(tmp_path, capsys, monkeypatch):
     monkeypatch.chdir(tmp_path)
     run_id = run_dir.name
 
-    rc_active = main(["check", "--run", run_id])
+    rc_active = main(["--workspace", str(tmp_path), "check", "--run", run_id])
     assert rc_active == 0
     assert "active" in capsys.readouterr().out
 

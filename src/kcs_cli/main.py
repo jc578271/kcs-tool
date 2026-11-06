@@ -101,6 +101,7 @@ from kcs_core.ops import (
     op_volume,
 )
 from kcs_core.station import Ambiguous, NamedPeg, Station, parse_station
+from kcs_core import workspace as workspace_paths
 
 
 def _cmd_start(args: argparse.Namespace) -> int:
@@ -118,6 +119,7 @@ def _cmd_start(args: argparse.Namespace) -> int:
             stations=args.station,
             resolve_station=resolve,
             role=args.role,
+            root=getattr(args, "workspace_root", None),
         )
     )
 
@@ -614,6 +616,9 @@ def _cmd_repair(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="kcs")
+    parser.add_argument(
+        "--workspace", type=Path, help="job workspace (before the subcommand)"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_start = sub.add_parser("start", help="start a new immutable run")
@@ -1580,6 +1585,27 @@ def main(argv: list[str] | None = None) -> int:
     _reconfigure_utf8()
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command in ("parse-station", "ocr"):
+        return args.func(args)
+
+    invocation = Path.cwd()
+    try:
+        if args.command == "start":
+            args.workspace_root = workspace_paths.resolve_workspace(
+                args.workspace, cwd=invocation
+            )
+        elif getattr(args, "run", None):
+            run_dir = workspace_paths.resolve_run(
+                args.run, workspace=args.workspace, cwd=invocation
+            )
+            args.run = str(run_dir)
+            args.workspace_root = workspace_paths.workspace_for_run(run_dir)
+        else:
+            args.workspace_root = workspace_paths.resolve_workspace(
+                args.workspace, cwd=invocation
+            )
+    except workspace_paths.WorkspaceError as e:
+        return render_envelope(envelope("error", errors=e.errors))
     return args.func(args)
 
 
