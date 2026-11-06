@@ -27,54 +27,45 @@ K95_GOLDEN = GOLDEN / "k95_km30620_km30800.json"
 K98_GOLDEN = GOLDEN / "k98_km30087_km30220.json"
 
 
+SAMPLE_ROOT = (
+    Path(__file__).resolve().parents[1]
+    / "workspaces"
+    / "1. chi_lang"
+    / "13 Nghiem thu dot 13 Km30+087-Km32+000"
+    / "01 Ho so KCS"
+)
+
+
 def _templates_root() -> Path:
-    return Path(__file__).resolve().parents[1] / "templates"
+    """KCS forms retained inside their owning job workspace."""
+    return SAMPLE_ROOT
 
 
 def _main_templates_root() -> Path | None:
-    """The main repo's templates/ tree (gitignored, absent from the worktree).
-
-    The worktree has no templates/ (it is gitignored and lives only in the main
-    checkout), so walk up from this test file to the first ancestor that owns a
-    templates/ directory — the main repo root."""
-    p = Path(__file__).resolve()
-    for parent in p.parents:
-        t = parent / "templates"
-        if t.is_dir():
-            return t
-    return None
+    """Return the known golden-workbook subtree without scanning other jobs."""
+    return SAMPLE_ROOT if SAMPLE_ROOT.is_dir() else None
 
 
 def _golden_sample(k_class: str) -> Path | None:
-    """Exact-name rglob for the golden K95/K98 sample under the main templates
-    tree; None when the tree or the sample is absent (skip, never fail)."""
-    root = _main_templates_root()
-    if root is None:
+    """Resolve the exact local K95/K98 golden form; never search other workspaces."""
+    names = {
+        "K95": ("02 Dap nen K95", "04-1 KCS K95 Km30+620 - Km30+800 dot 13 ok.xlsm"),
+        "K98": ("03 Dap K98", "04-1_1 KCS dap K98 Km30087-Km30220 dot 13.xlsm"),
+    }
+    if k_class not in names:
         return None
-    needle = (
-        "04-1 KCS K95 Km30+620 - Km30+800 dot 13 ok.xlsm"
-        if k_class == "K95"
-        else "04-1_1 KCS dap K98 Km30087-Km30220 dot 13.xlsm"
-    )
-    for p in root.rglob("*.xlsm"):
-        if "~$" in p.name:
-            continue
-        if p.name == needle:
-            return p
-    return None
+    folder, filename = names[k_class]
+    sample = SAMPLE_ROOT / folder / filename
+    return sample if sample.is_file() else None
 
 
 def _sample_xlsm(parent_contains: str) -> Path | None:
-    """First sample .xlsm under templates/ whose parent folder contains the
-    given label (e.g. 'Dap nen K95' for K95, 'Dap K98' for K98). Excel lock
-    files (~$) are skipped."""
-    root = _templates_root()
-    if not root.is_dir():
+    """Find a non-lock workbook under the local KCS sample subtree only."""
+    if not SAMPLE_ROOT.is_dir():
         return None
-    for p in root.rglob("*.xlsm"):
-        if "~$" in p.name or parent_contains not in str(p.parent):
-            continue
-        return p
+    for path in SAMPLE_ROOT.rglob("*.xlsm"):
+        if "~$" not in path.name and parent_contains in str(path.parent):
+            return path
     return None
 
 
@@ -108,14 +99,14 @@ def test_fill_and_recalc(tmp_path):
     and leaves the source template sha256 unchanged (DOC-01, D-02).
 
     The live path needs a real .xlsm to open in Excel, so a sample K95 .xlsm is
-    copied from the local templates/ tree when present; otherwise the test is
+    copied from the local workspace sample tree when present; otherwise the test is
     skipped (Excel is present but no sample template is committed)."""
     from kcs_core.office import fill_and_recalc
 
     _require_excel()
     sample = _sample_xlsm("Dap nen K95")
     if sample is None:
-        pytest.skip("no sample K95 .xlsm under templates/")
+        pytest.skip("no sample K95 .xlsm under the local workspace sample subtree")
 
     template = tmp_path / "template.xlsm"
     shutil.copy2(sample, template)
@@ -144,7 +135,7 @@ def test_clone_package_parts(tmp_path):
     _require_excel()
     sample = _sample_xlsm("Dap K98") or _sample_xlsm("Dap nen K95")
     if sample is None:
-        pytest.skip("no sample .xlsm under templates/")
+        pytest.skip("no sample .xlsm under the local workspace sample subtree")
 
     src_has_vba = _has_vba_part(sample)
     template = tmp_path / "t.xlsm"
@@ -180,7 +171,7 @@ def test_export_pdf(tmp_path):
 
     sample = _sample_xlsm("Dap nen K95")
     if sample is None:
-        pytest.skip("no sample K95 .xlsm under templates/")
+        pytest.skip("no sample K95 .xlsm under the local workspace sample subtree")
 
     staged = tmp_path / "staged.xlsm"
     shutil.copy2(sample, staged)
@@ -363,14 +354,20 @@ def test_fill_dossier_golden(tmp_path):
     for k_class, fixture_path, range_id, start, end in arms:
         sample = _golden_sample(k_class)
         if sample is None:
-            pytest.skip(f"no golden {k_class} sample under templates/")
+            pytest.skip(f"no golden {k_class} sample under the local workspace sample subtree")
         fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
-        run_dir = _seed_golden_run(tmp_path / k_class, fixture, range_id)
+        workspace = tmp_path / k_class
+        run_dir = _seed_golden_run(workspace, fixture, range_id)
+        source_root = _main_templates_root()
+        assert source_root is not None
+        local_template = workspace / "template-source" / sample.relative_to(source_root)
+        local_template.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(sample, local_template)
         source_before = hashlib.sha256(sample.read_bytes()).hexdigest()
 
         staging = fill_dossier(
             run_dir, range_id, k_class, start, end,
-            templates_root=_main_templates_root(),
+            templates_root=workspace,
         )
 
         # staged .xlsm with a DIAGNOSTIC-prefixed name
@@ -418,7 +415,7 @@ def test_page_count_agreement(tmp_path):
     _require_excel()
     sample = _golden_sample("K95")
     if sample is None:
-        pytest.skip("no golden K95 sample under templates/")
+        pytest.skip("no golden K95 sample under the local workspace sample subtree")
 
     run_dir = start_run(tmp_path, [DUMMY])
     staged = tmp_path / "staged.xlsm"

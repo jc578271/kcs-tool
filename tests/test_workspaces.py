@@ -647,3 +647,331 @@ async def test_run_relative_eval_and_lift_outputs(tmp_path, monkeypatch):
     assert (run_dir / "eval" / "mcp.xlsx").is_file()
     assert not (repo / "mcp-outside.xlsx").exists()
     assert not (repo / "mcp-outside.dwg").exists()
+
+
+def _migration_script():
+    import importlib.util
+
+    path = (
+        Path(__file__).resolve().parents[1]
+        / ".planning/quick/261106-eju-reorganize-repository-into-workspaces-an/migrate-workspaces.py"
+    )
+    spec = importlib.util.spec_from_file_location("kcs_workspace_migration", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _migration_checkout(root, optional=("out", "runs", "scratch", "screenshots")):
+    for relative in (
+        "templates/1. chi_lang/cong_HNCL",
+        "templates/4. tra_linh/xe_may",
+        "templates/4. tra_linh/cong_tron",
+        "templates/1. chi_lang/13 Nghiem thu dot 13 Km30+087-Km32+000/01 Ho so KCS",
+    ):
+        (root / relative).mkdir(parents=True, exist_ok=True)
+    (root / "templates/empty-directory").mkdir()
+    (root / "templates/binary-source.bin").write_bytes(b"\x00KCS\xfftemplate bytes\n")
+    for name, content in (
+        ("GEMINI.md", b"old routing evidence\x00\n"),
+        (".claude/CLAUDE.md", b"old project grounding\x00\n"),
+        ("docs/cham-chuyen.md", b"unique cham evidence\x00\n"),
+        ("docs/cong-tron.md", b"unique pipe evidence\x00\n"),
+        ("docs/cong-hop-hcds.md", b"unique contract evidence\x00\n"),
+    ):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    if "out" in optional:
+        (root / "out/job/output.bin").parent.mkdir(parents=True)
+        (root / "out/job/output.bin").write_bytes(b"out\x00artifact")
+    if "runs" in optional:
+        manifest = root / "runs/old-run/run.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_bytes(b'{"cwd":"C:/old/path","approved":false}\n')
+        (manifest.parent / "audit.bin").write_bytes(b"audit\x00data")
+    if "scratch" in optional:
+        (root / "scratch/notes.txt").parent.mkdir(parents=True)
+        (root / "scratch/notes.txt").write_bytes(b"scratch evidence")
+    if "screenshots" in optional:
+        for name in ("2.png", "3.png", "4.png", "5.png", "6.png", "7.png", "8.png", "image.png"):
+            path = root / "screenshots" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"not decoded; exact bytes:" + name.encode("ascii"))
+    return root
+
+
+def test_migration_script_preserves_bytes_and_journals(tmp_path, monkeypatch):
+    script = _migration_script()
+    root = _migration_checkout(tmp_path / "checkout")
+    before = tmp_path / "migration-before.json"
+    progress = tmp_path / "migration-progress.json"
+    payload = script.prepare(root, before)
+    original_manifest = payload["historical_manifests"][0]
+    screenshot_hashes = {item["source"]: item["sha256"] for item in payload["tracked_screenshots"]}
+    rename_calls = []
+    real_rename = script.os.rename
+
+    def recording_rename(source, destination):
+        rename_calls.append((Path(source), Path(destination)))
+        return real_rename(source, destination)
+
+    monkeypatch.setattr(script.os, "rename", recording_rename)
+    monkeypatch.setattr(script.shutil, "copytree", lambda *args, **kwargs: pytest.fail("copy fallback used"))
+    record = script.apply(root, before, progress)
+
+    assert [source.name for source, _ in rename_calls] == [
+        "templates", "out", "runs", "scratch", "screenshots"
+    ]
+    assert not (root / "templates").exists()
+    assert (root / "workspaces/empty-directory").is_dir()
+    assert (root / "workspaces/binary-source.bin").read_bytes() == b"\x00KCS\xfftemplate bytes\n"
+    assert (root / "workspaces/_legacy/runs/old-run/run.json").read_bytes() == (
+        b'{"cwd":"C:/old/path","approved":false}\n'
+    )
+    assert script._sha256(root / original_manifest["destination"]) == original_manifest["sha256"]
+    for destination, digest in screenshot_hashes.items():
+        moved = root / destination.replace("screenshots/", "workspaces/_legacy/screenshots/", 1)
+        assert script._sha256(moved) == digest
+    for archive in payload["guide_archives"]:
+        assert (root / archive["destination"]).read_bytes() == (root / archive["source"]).read_bytes()
+    assert record["warning"].startswith("Historical run manifests")
+    assert record["status"] == "awaiting-final-check"
+    preservation = script.check(root, before, progress_path=progress)
+    assert preservation["files"] == record["expected_preservation"]["files"]
+    assert json.loads((root / script.RECORD_REL).read_text(encoding="utf-8"))["status"] == "complete"
+    assert json.loads(progress.read_text(encoding="utf-8"))["status"] == "complete"
+    record_bytes = (root / script.RECORD_REL).read_bytes()
+    with pytest.raises(script.MigrationError):
+        script.apply(root, before, progress)
+    assert (root / script.RECORD_REL).read_bytes() == record_bytes
+
+
+def test_migration_preflight_refuses_collision_link_and_other_volume(tmp_path, monkeypatch):
+    script = _migration_script()
+    root = _migration_checkout(tmp_path / "collision")
+    (root / "workspaces").mkdir()
+    with pytest.raises(script.MigrationError, match="target already exists"):
+        script._preflight(root)
+    assert (root / "templates/binary-source.bin").is_file()
+
+    linked_root = _migration_checkout(tmp_path / "linked")
+    fake_link = linked_root / "templates/fake-junction"
+    fake_link.mkdir()
+    original_link_test = script._is_link_or_junction
+    monkeypatch.setattr(
+        script, "_is_link_or_junction",
+        lambda path: Path(path) == fake_link or original_link_test(Path(path)),
+    )
+    with pytest.raises(script.MigrationError, match="link or junction"):
+        script._preflight(linked_root)
+    assert not (linked_root / "workspaces").exists()
+    monkeypatch.setattr(script, "_is_link_or_junction", original_link_test)
+
+    cross_volume_root = _migration_checkout(tmp_path / "cross-volume")
+    monkeypatch.setattr(script, "_same_volume", lambda source, destination: source.name != "out")
+    with pytest.raises(script.MigrationError, match="cross-volume"):
+        script._preflight(cross_volume_root)
+    assert (cross_volume_root / "templates/binary-source.bin").is_file()
+    assert (cross_volume_root / "out/job/output.bin").is_file()
+    assert not (cross_volume_root / "workspaces").exists()
+
+
+def test_migration_records_absent_optional_roots(tmp_path):
+    script = _migration_script()
+    root = _migration_checkout(tmp_path / "checkout", optional=())
+    before = tmp_path / "migration-before.json"
+    progress = tmp_path / "migration-progress.json"
+    payload = script.prepare(root, before)
+    assert [item["source"] for item in payload["moves"] if not item["present"]] == [
+        "out", "runs", "scratch", "screenshots"
+    ]
+    assert payload["historical_manifests"] == []
+    assert payload["tracked_screenshots"] == []
+    script.apply(root, before, progress)
+    assert script.check(root, before, progress_path=progress)["files"] == 1
+    assert not (root / "workspaces/_legacy/out").exists()
+
+
+def test_migration_partial_failure_keeps_moves_and_journal(tmp_path, monkeypatch):
+    script = _migration_script()
+    root = _migration_checkout(tmp_path / "checkout")
+    before = tmp_path / "migration-before.json"
+    progress_path = tmp_path / "migration-progress.json"
+    script.prepare(root, before)
+    real_rename = script.os.rename
+
+    def fail_on_runs(source, destination):
+        if Path(source).name == "runs":
+            raise OSError("injected file lock")
+        return real_rename(source, destination)
+
+    monkeypatch.setattr(script.os, "rename", fail_on_runs)
+    with pytest.raises(script.MigrationError, match="without rollback"):
+        script.apply(root, before, progress_path)
+    journal = json.loads(progress_path.read_text(encoding="utf-8"))
+    assert journal["status"] == "partial"
+    assert journal["completed_moves"] == [
+        {"from": "templates", "to": "workspaces"},
+        {"from": "out", "to": "workspaces/_legacy/out"},
+    ]
+    assert not (root / "templates").exists()
+    assert not (root / "out").exists()
+    assert (root / "runs/old-run/run.json").is_file()
+    assert not (root / script.RECORD_REL).exists()
+
+
+def test_local_sample_paths_and_fingerprints():
+    import importlib.util
+
+    import kcs_core.template_map as template_map
+
+    repo = Path(__file__).resolve().parents[1]
+    sample_root = (
+        repo
+        / "workspaces"
+        / "1. chi_lang"
+        / "13 Nghiem thu dot 13 Km30+087-Km32+000"
+        / "01 Ho so KCS"
+    )
+    samples = {
+        "K95": sample_root / "02 Dap nen K95" / (
+            "04-1 KCS K95 Km30+620 - Km30+800 dot 13 ok.xlsm"
+        ),
+        "K98": sample_root / "03 Dap K98" / (
+            "04-1_1 KCS dap K98 Km30087-Km30220 dot 13.xlsm"
+        ),
+    }
+    for k_class, path in samples.items():
+        assert path.is_file(), f"required local {k_class} sample is missing: {path}"
+
+    office_path = Path(__file__).with_name("test_office.py")
+    spec = importlib.util.spec_from_file_location("kcs_office_sample_lookups", office_path)
+    office_tests = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(office_tests)
+    assert office_tests._golden_sample("K95") == samples["K95"]
+    assert office_tests._golden_sample("K98") == samples["K98"]
+    for k_class, path in samples.items():
+        fingerprint = template_map.fingerprint(path)
+        assert template_map.validate_fingerprint(
+            fingerprint, template_map.load_cell_map(k_class)
+        ) == []
+
+
+def test_confirmed_user_rename_matches_before_image_before_remaining_moves(tmp_path, monkeypatch):
+    script = _migration_script()
+    root = _migration_checkout(tmp_path / "checkout")
+    before = tmp_path / "migration-before.json"
+    verification = tmp_path / "manual-rename-verified.json"
+    retry_journal = tmp_path / "migration-progress-retry.json"
+    failed_journal = tmp_path / "migration-progress-original.json"
+    script.prepare(root, before)
+    failed_bytes = b'{"status":"partial","completed_moves":[],"completed_archives":[]}\n'
+    failed_journal.write_bytes(failed_bytes)
+    script.os.rename(root / "templates", root / "workspaces")
+    supplemental_relative = "4. tra_linh/xe_may/1. Đối chiếu công nợ 558 - 566 Nghệ An (1).xlsx"
+    supplemental = root / "workspaces" / supplemental_relative
+    supplemental.write_bytes(b"separately recorded user workbook")
+
+    inventory = script._inventory
+    monkeypatch.setattr(
+        script, "_inventory",
+        lambda *_: pytest.fail("previous full workspace comparison was repeated"),
+    )
+    verified = script.verify_manual_rename(
+        root, before, verification, prior_extra_paths=[supplemental_relative]
+    )
+    monkeypatch.setattr(script, "_inventory", inventory)
+    assert verified["status"] == "verified-user-performed"
+    assert verified["comparison"]["originals_match"] is True
+    assert verified["supplemental_entries"]["files"][0]["path"] == f"workspaces/{supplemental_relative}"
+    record = script.apply(
+        root, before, retry_journal, user_renamed=True, verification_path=verification
+    )
+
+    assert record["verified_user_moves"][0]["performed_by"] == "user"
+    assert record["moves"][0]["performed_by"] == "user (verified against preflight)"
+    preservation = script.check(root, before, progress_path=retry_journal)
+    assert preservation["files"] == record["expected_preservation"]["files"]
+    assert failed_journal.read_bytes() == failed_bytes
+    assert not (root / "templates").exists()
+    assert not (root / "out").exists()
+    assert not (root / "runs").exists()
+    assert json.loads(retry_journal.read_text(encoding="utf-8"))["status"] == "complete"
+    completed_record = json.loads((root / script.RECORD_REL).read_text(encoding="utf-8"))
+    assert completed_record["supplemental_entries"] == verified["supplemental_entries"]["files"]
+    assert completed_record["status"] == "complete"
+
+
+def test_confirmed_user_rename_rejects_inventory_mismatch_before_writes(tmp_path):
+    script = _migration_script()
+    root = _migration_checkout(tmp_path / "checkout")
+    before = tmp_path / "migration-before.json"
+    verification = tmp_path / "manual-rename-verified.json"
+    script.prepare(root, before)
+    script.os.rename(root / "templates", root / "workspaces")
+    (root / "workspaces/binary-source.bin").write_bytes(b"changed after user rename")
+
+    with pytest.raises(script.MigrationError, match="original workspaces/ entries differ"):
+        script.verify_manual_rename(root, before, verification)
+    assert not verification.exists()
+    assert (root / "out/job/output.bin").is_file()
+    assert not (root / "workspaces/_legacy").exists()
+
+    source_root = _migration_checkout(tmp_path / "source-changed")
+    source_before = tmp_path / "source-changed-before.json"
+    source_verification = tmp_path / "source-changed-verified.json"
+    source_progress = tmp_path / "source-changed-progress.json"
+    script.prepare(source_root, source_before)
+    script.os.rename(source_root / "templates", source_root / "workspaces")
+    script.verify_manual_rename(source_root, source_before, source_verification)
+    changed_source = source_root / "out/job/output.bin"
+    changed_source.write_bytes(b"changed after preflight")
+
+    with pytest.raises(script.MigrationError, match="historical source changed since preflight"):
+        script.apply(
+            source_root, source_before, source_progress,
+            user_renamed=True, verification_path=source_verification,
+        )
+    assert changed_source.read_bytes() == b"changed after preflight"
+    assert not source_progress.exists()
+    assert not (source_root / "workspaces/_legacy").exists()
+
+
+def test_shared_guides_are_workspace_agnostic():
+    import re
+
+    repo = Path(__file__).resolve().parents[1]
+    shared = [
+        repo / "README.md",
+        repo / "GEMINI.md",
+        repo / "docs/cham-chuyen.md",
+        repo / "docs/cong-tron.md",
+        repo / "docs/cong-hop-hcds.md",
+        repo / "docs/nen-duong.md",
+    ]
+    contents = {path: path.read_text(encoding="utf-8") for path in shared}
+    for path, text in contents.items():
+        for target in re.findall(r"\]\(([^)#]+\.md)(?:#[^)]*)?\)", text):
+            assert (path.parent / target).is_file(), f"broken guide link in {path}: {target}"
+
+    combined = "\n".join(contents.values())
+    for fixed_job_value in (
+        "CÔNG TY TNHH XÂY DỰNG 564",
+        "2900871998",
+        "1020/2024/HĐ-HL",
+        "Km35+580.88",
+        "4,218,846,940",
+        "29-09-26",
+        "BVHC dao dap dot 13",
+    ):
+        assert fixed_job_value not in combined
+
+    assert "--workspace" in combined
+    assert "root=<workspace path>" in combined
+    assert "workspaces/_legacy/" in combined
+    assert "scratch/" in combined
+    assert "Decimal" in combined
+    assert "Excel COM" in combined
+    assert "read-only" in combined
+    assert "local history only for its matching job" in contents[repo / "README.md"]

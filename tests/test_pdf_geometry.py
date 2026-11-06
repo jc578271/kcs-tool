@@ -602,7 +602,7 @@ def test_pdf_geometry_cli_lobes(tmp_path, monkeypatch):
     rect = "70,380,260,520"
 
     def _cli(*extra):
-        assert main(["pdf", "--run", run_dir.name, *extra]) == 0
+        assert main(["pdf", "--run", str(run_dir), *extra]) == 0
 
     _cli(
         "--calibrate",

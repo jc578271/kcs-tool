@@ -786,7 +786,7 @@ def test_cli_repair(tmp_path, monkeypatch):
     summary = _tracer_summary(model)
     confirm_section(run_dir, summary)
     monkeypatch.chdir(tmp_path)
-    run_id = run_dir.name
+    run_id = str(run_dir)
 
     rc = main(["repair", "--run", run_id, "--proposal-id", bridge.proposal_id, "--accept"])
     assert rc == 0
@@ -827,7 +827,7 @@ def test_cli_repair_propose(tmp_path, monkeypatch):
     proposals = discover(run_dir, model, region, _profile())
     write_sections(run_dir, proposals)
     monkeypatch.chdir(tmp_path)
-    run_id = run_dir.name
+    run_id = str(run_dir)
     rc = main(["repair", "--run", run_id, "--propose", "--section", "sec-30620"])
     assert rc == 0
     repairs = json.loads((run_dir / "repairs.json").read_text(encoding="utf-8"))

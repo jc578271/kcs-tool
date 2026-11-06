@@ -409,7 +409,7 @@ def test_calibrate_cli_station_overrides_proposal(tmp_path, monkeypatch):
             "pdf",
             "--calibrate",
             "--run",
-            run_dir.name,
+            str(run_dir),
             "--source",
             str(src),
             "--page",

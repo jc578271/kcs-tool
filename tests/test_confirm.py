@@ -194,7 +194,7 @@ def test_cli_discover_confirm_areas(tmp_path, monkeypatch, tracer_summary):
     dxf = work / "tracer_section.dxf"
     dxf.write_bytes(TRACER.read_bytes())
     monkeypatch.chdir(tmp_path)
-    run_id = run_dir.name
+    run_id = str(run_dir)
 
     rc = main(["discover", "--run", run_id, "--dxf", str(dxf), "--region=-1,-1,11,4"])
     assert rc == 0
@@ -283,7 +283,7 @@ def test_cli_areas_exit_2_when_paused(tmp_path, monkeypatch, tracer_summary):
     _write_sections(run_dir, ["sec-30620", "sec-30640"])
     _confirm(run_dir, tracer_summary)
     monkeypatch.chdir(tmp_path)
-    run_id = run_dir.name
+    run_id = str(run_dir)
     rc = main(["areas", "--run", run_id])
     assert rc == 2
     areas = json.loads((run_dir / "areas.json").read_text(encoding="utf-8"))
@@ -318,7 +318,7 @@ def test_cr05_discover_does_not_clobber_profile(tmp_path, monkeypatch):
     )
     write_profile(run_dir, v2)
     monkeypatch.chdir(tmp_path)
-    run_id = run_dir.name
+    run_id = str(run_dir)
     for _ in range(2):
         rc = main(["discover", "--run", run_id, "--dxf", str(dxf), "--region=-1,-1,11,4"])
         assert rc == 0
@@ -340,7 +340,7 @@ def test_wr04_areas_json_copies_units(tmp_path, monkeypatch, tracer_summary):
     dxf = work / "tracer_section.dxf"
     dxf.write_bytes(TRACER.read_bytes())
     monkeypatch.chdir(tmp_path)
-    run_id = run_dir.name
+    run_id = str(run_dir)
     assert (
         main(["discover", "--run", run_id, "--dxf", str(dxf), "--region=-1,-1,11,4"])
         == 0

@@ -277,8 +277,8 @@ def test_fingerprint_live_regression(tmp_path, monkeypatch):
     """Gap 1 (DOC-01): fingerprint() sees live cells through a row/column bounds
     test, not the always-False Worksheet membership gate. No monkeypatch of
     fingerprint or validate_fingerprint. The synthetic workbook proves the
-    writable and derived sets; the real golden K95 arm skips when the templates
-    tree is absent."""
+    writable and derived sets; both local K95/K98 golden forms are required
+    and validated without starting Excel."""
     import openpyxl
 
     import kcs_core.template_map as tm
@@ -329,33 +329,31 @@ def test_fingerprint_live_regression(tmp_path, monkeypatch):
         oob_errors = tm.validate_fingerprint(fp, oob_expected)
         assert any("Lýtrinh!N99" in e for e in oob_errors)
 
-    # real-samples arm: golden K95 and K98 (skips when the templates tree is
-    # absent). The committed maps must validate clean in FULL against the live
-    # golden templates (gap 2, DOC-01) — capacity now included. The writable
-    # count is derived dynamically from the committed map, not hard-coded
-    # (cross-plan data contract, 05-06 checker note).
+    # Both local golden forms are required inputs to this regression. Their
+    # exact workspace paths avoid scanning unrelated jobs and a missing file is
+    # a failure, never a newly introduced skip.
     repo_root = Path(__file__).resolve().parents[1]
-    templates_root = repo_root / "templates"
-    if not templates_root.is_dir():
-        pytest.skip("no real templates tree")
-    golden = next(
-        templates_root.rglob("04-1 KCS K95 Km30+620 - Km30+800 dot 13 ok.xlsm"),
-        None,
+    sample_root = (
+        repo_root
+        / "workspaces"
+        / "1. chi_lang"
+        / "13 Nghiem thu dot 13 Km30+087-Km32+000"
+        / "01 Ho so KCS"
     )
-    if golden is None:
-        pytest.skip("no golden K95 sample")
+    golden = sample_root / "02 Dap nen K95" / (
+        "04-1 KCS K95 Km30+620 - Km30+800 dot 13 ok.xlsm"
+    )
+    golden98 = sample_root / "03 Dap K98" / (
+        "04-1_1 KCS dap K98 Km30087-Km30220 dot 13.xlsm"
+    )
+    assert golden.is_file(), f"required local K95 golden is missing: {golden}"
+    assert golden98.is_file(), f"required local K98 golden is missing: {golden98}"
     real_fp = tm.fingerprint(golden)
     assert len(real_fp.writable_inputs) == len(_load(K95_FP)["writable_inputs"])
     for role in ("per_station_area", "interval_length", "interval_volume", "printed_total"):
         assert real_fp.derived_formulas[role]
     assert tm.validate_fingerprint(real_fp, _load(K95_FP)) == []
 
-    golden98 = next(
-        templates_root.rglob("04-1_1 KCS dap K98 Km30087-Km30220 dot 13.xlsm"),
-        None,
-    )
-    if golden98 is None:
-        pytest.skip("no golden K98 sample")
     real_fp98 = tm.fingerprint(golden98)
     assert len(real_fp98.writable_inputs) == len(_load(K98_FP)["writable_inputs"])
     assert tm.validate_fingerprint(real_fp98, _load(K98_FP)) == []

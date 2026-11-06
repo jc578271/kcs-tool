@@ -231,7 +231,7 @@ def test_cli_sheet_flag(tmp_path, monkeypatch):
         [
             "ingest",
             "--run",
-            run_dir.name,
+            str(run_dir),
             "--source",
             str(src),
             "--sheet",
