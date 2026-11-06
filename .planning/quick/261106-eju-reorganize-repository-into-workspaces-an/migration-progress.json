@@ -1,0 +1,6 @@
+{
+  "status": "partial",
+  "completed_moves": [],
+  "completed_archives": [],
+  "error": "PermissionError: [WinError 5] Access is denied: 'D:\\\\cty566\\\\kcs-tool\\\\templates' -> 'D:\\\\cty566\\\\kcs-tool\\\\workspaces'"
+}

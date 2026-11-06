@@ -1,0 +1,80 @@
+{
+  "status": "complete",
+  "completed_moves": [
+    {
+      "from": "out",
+      "to": "workspaces/_legacy/out"
+    },
+    {
+      "from": "runs",
+      "to": "workspaces/_legacy/runs"
+    },
+    {
+      "from": "scratch",
+      "to": "workspaces/_legacy/scratch"
+    },
+    {
+      "from": "screenshots",
+      "to": "workspaces/_legacy/screenshots"
+    }
+  ],
+  "completed_archives": [
+    {
+      "from": "docs/cham-chuyen.md",
+      "to": "workspaces/4. tra_linh/xe_may/docs/cham-chuyen-history-261106-eju.md"
+    },
+    {
+      "from": "docs/cong-tron.md",
+      "to": "workspaces/4. tra_linh/cong_tron/docs/cong-tron-history-261106-eju.md"
+    },
+    {
+      "from": "docs/cong-hop-hcds.md",
+      "to": "workspaces/1. chi_lang/cong_HNCL/docs/cong-hop-hcds-history-261106-eju.md"
+    },
+    {
+      "from": "GEMINI.md",
+      "to": "workspaces/_legacy/docs/shared-guides-before-261106-eju/GEMINI.md"
+    },
+    {
+      "from": ".claude/CLAUDE.md",
+      "to": "workspaces/_legacy/docs/shared-guides-before-261106-eju/CLAUDE.md"
+    }
+  ],
+  "verified_user_moves": [
+    {
+      "from": "templates",
+      "to": "workspaces",
+      "performed_by": "user",
+      "files": 4263,
+      "bytes": 5313173509,
+      "verified_at_utc": "2026-11-06T08:46:33.862971+00:00",
+      "before_record_sha256": "f2275731293498dc0cb34113b15458a124f3682708feb4b1c0882278c0c7d48a",
+      "supplemental_entries": {
+        "directories": [],
+        "files": [
+          {
+            "path": "workspaces/4. tra_linh/xe_may/1. Đối chiếu công nợ 558 - 566 Nghệ An (1).xlsx",
+            "size": 38103,
+            "sha256": "754400a100790d8c522ae40c2ced370f2283b6670323a6162147f31d84f7a505"
+          }
+        ]
+      }
+    }
+  ],
+  "created_directories": [
+    "workspaces/_legacy"
+  ],
+  "record": "workspaces/_legacy/migration-261106-eju.json",
+  "preservation_check": {
+    "files": 5163,
+    "bytes": 5819402255,
+    "supplemental_files": [
+      {
+        "path": "workspaces/4. tra_linh/xe_may/1. Đối chiếu công nợ 558 - 566 Nghệ An (1).xlsx",
+        "size": 38103,
+        "sha256": "754400a100790d8c522ae40c2ced370f2283b6670323a6162147f31d84f7a505"
+      }
+    ],
+    "supplemental_directories": []
+  }
+}

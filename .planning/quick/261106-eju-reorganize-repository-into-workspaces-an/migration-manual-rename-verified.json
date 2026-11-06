@@ -1,0 +1,44 @@
+{
+  "format": 1,
+  "status": "verified-user-performed",
+  "root": "D:\\cty566\\kcs-tool",
+  "before_record": "D:\\cty566\\kcs-tool\\.planning\\quick\\261106-eju-reorganize-repository-into-workspaces-an\\migration-before.json",
+  "before_record_sha256": "f2275731293498dc0cb34113b15458a124f3682708feb4b1c0882278c0c7d48a",
+  "verified_at_utc": "2026-11-06T08:46:33.862971+00:00",
+  "workspace_signature": {
+    "device": 17498978291294128845,
+    "inode": 1970324837143647,
+    "modified_ns": 1793346973861177700
+  },
+  "comparison": {
+    "originals_match": true,
+    "source": "previous complete read-only comparison; no missing/changed originals or directories",
+    "supplemental_paths": {
+      "directories": [],
+      "files": [
+        {
+          "path": "workspaces/4. tra_linh/xe_may/1. Đối chiếu công nợ 558 - 566 Nghệ An (1).xlsx",
+          "size": 38103,
+          "sha256": "754400a100790d8c522ae40c2ced370f2283b6670323a6162147f31d84f7a505"
+        }
+      ]
+    }
+  },
+  "user_move": {
+    "from": "templates",
+    "to": "workspaces",
+    "performed_by": "user",
+    "files": 4263,
+    "bytes": 5313173509
+  },
+  "supplemental_entries": {
+    "directories": [],
+    "files": [
+      {
+        "path": "workspaces/4. tra_linh/xe_may/1. Đối chiếu công nợ 558 - 566 Nghệ An (1).xlsx",
+        "size": 38103,
+        "sha256": "754400a100790d8c522ae40c2ced370f2283b6670323a6162147f31d84f7a505"
+      }
+    ]
+  }
+}

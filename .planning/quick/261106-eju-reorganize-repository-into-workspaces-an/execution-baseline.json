@@ -1,0 +1,28 @@
+{
+  "captured_at_utc": "2026-11-06T04:13:55Z",
+  "head": "8230cf4c4d61fbb2f256a0313a7ee69503bb260c",
+  "branch": "v1.4",
+  "worktree": "D:/cty566/kcs-tool",
+  "is_worktree": false,
+  "current_staged_paths": [],
+  "preexisting_dirty": {
+    ".gsd/dispatch-isolation-sentinel.json": "c7043ce830d5646230a884eaa626333f49f7c2ba614ecf07588ed389d6207fbb",
+    "src/kcs_cli/cham.py": "ee80f074284d8aed92ae71a736ed417039eacb44bcda5c5f1b66918af765235e",
+    "tests/test_cham.py": "6b39bb86f031a2411526da8f8278a835e0d77e9defd76f596ba61b90c5a31cfd"
+  },
+  "preexisting_untracked": [
+    ".planning/debug/local-handwriting-gpu.md",
+    ".planning/quick/261106-eju-reorganize-repository-into-workspaces-an/261106-eju-PLAN.md",
+    ".planning/quick/261106-eju-reorganize-repository-into-workspaces-an/261106-eju-CONTEXT.md"
+  ],
+  "protected_path_baseline": "C:/Users/ngleh/AppData/Local/Temp/kcs-workspace-baseline-NLVE46/state.json",
+  "historical_baseline_index": "fd40af7f0e53627b26750a8c61f1009a438ea10d; its 58 staged paths are now committed by 8230cf4 and must not be re-staged or changed",
+  "migration_paths": {
+    "templates": "exists",
+    "workspaces": "absent",
+    "out": "exists",
+    "runs": "exists",
+    "scratch": "exists",
+    "screenshots": "exists"
+  }
+}

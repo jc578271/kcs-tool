@@ -622,23 +622,36 @@ def recognize_pngs(crops, groups=None, how="join") -> list:
     use_cuda = "CUDAExecutionProvider" in onnxruntime.get_available_providers()
     if use_cuda:
         _win_cuda_bins()
+    cuda_init_failed = False
     try:
         engine = RapidOCR(params={**params, "EngineConfig.onnxruntime.use_cuda": use_cuda})
     except Exception as exc:
         if not use_cuda:
             raise OcrError(str(exc)) from exc
-        print("RapidOCR CPUExecutionProvider (CUDA init failed)", file=sys.stderr)
+        cuda_init_failed = True
         try:
             engine = RapidOCR(params={**params, "EngineConfig.onnxruntime.use_cuda": False})
         except Exception as cpu_exc:
             raise OcrError(str(cpu_exc)) from cpu_exc
+
+    providers = {
+        name: getattr(engine, f"text_{name}").session.session.get_providers()[0]
+        for name in ("det", "cls", "rec")
+    }
+    if all(provider == "CUDAExecutionProvider" for provider in providers.values()):
+        status = "RapidOCR CUDAExecutionProvider"
+    elif all(provider == "CPUExecutionProvider" for provider in providers.values()):
+        if cuda_init_failed:
+            reason = "CUDA init failed"
+        elif use_cuda:
+            reason = "CUDAExecutionProvider listed but session uses CPU"
+        else:
+            reason = "CUDAExecutionProvider absent"
+        status = f"RapidOCR CPUExecutionProvider ({reason})"
     else:
-        print(
-            "RapidOCR CUDAExecutionProvider"
-            if use_cuda
-            else "RapidOCR CPUExecutionProvider (CUDAExecutionProvider absent)",
-            file=sys.stderr,
-        )
+        details = ", ".join(f"{name}={provider}" for name, provider in providers.items())
+        status = f"RapidOCR mixed providers: {details}"
+    print(status, file=sys.stderr)
     try:
         cls = engine.text_cls(crops)
         img_list = getattr(cls, "img_list", None)

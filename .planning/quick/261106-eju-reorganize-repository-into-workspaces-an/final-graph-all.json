@@ -1,0 +1,34 @@
+Changes: 6 files, 16 symbols
+Affected processes: 319
+Risk level: critical
+
+Changed symbols:
+  Section Antigravity (agy) — KCS workspace routing → GEMINI.md
+  Section Workspace selection and paths → GEMINI.md
+  Section KCS Tool → README.md
+  Section Select a workspace → README.md
+  Function recognize_pngs → src/kcs_cli/cham.py
+  Class FakeSession → tests/test_cham.py
+  Method __init__ → tests/test_cham.py
+  Method get_providers → tests/test_cham.py
+  Class FakeComponent → tests/test_cham.py
+  Method __init__ → tests/test_cham.py
+  Method __call__ → tests/test_cham.py
+  Class FakeRapidOCR → tests/test_cham.py
+  Method __init__ → tests/test_cham.py
+  Method _text_cls → tests/test_cham.py
+  Method _text_det → tests/test_cham.py
+... and 1 more
+
+Affected execution flows:
+  • Unresolved_critical → Verify_sources (10 steps) — changed: recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs
+  • Unresolved_critical → Sha256_file (10 steps) — changed: recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs
+  • Culvert_reference_close → _valid_section_name (9 steps) — changed: recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs
+  • Culvert_reference_close → Summary_hash (8 steps) — changed: recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs
+  • Culvert_reference_close → _load (8 steps) — changed: recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs
+  • Reference_negative_checks → Read (7 steps) — changed: recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs
+  • _cmd_culvert → _reparse (7 steps) — changed: recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs
+  • _cmd_culvert → _within (7 steps) — changed: recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs
+  • Export_dossier_pdf → _dec (7 steps) — changed: recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs
+  • Layout_negative_checks → Strip_lisp (6 steps) — changed: recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs, recognize_pngs
+... and 309 more

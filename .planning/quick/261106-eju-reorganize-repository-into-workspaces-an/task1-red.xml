@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="0.329" timestamp="2026-11-06T11:30:42.051425+07:00" hostname="hoang"><testcase classname="tests.test_workspaces" name="test_cli_start_requires_workspace_selection" time="0.009"><failure message="assert 0 == 1">tmp_path = WindowsPath('C:/Users/ngleh/AppData/Local/Temp/pytest-of-ngleh/pytest-3398/test_cli_start_requires_worksp0')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x00000247EBB67620&gt;
+capsys = &lt;_pytest.capture.CaptureFixture object at 0x00000247EBB676B0&gt;
+
+    def test_cli_start_requires_workspace_selection(tmp_path, monkeypatch, capsys):
+        source = tmp_path / "source.csv"
+        source.write_text("station,area\nKm30+087,10\n", encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+    
+        result = main(["start", "--source", "source.csv"])
+    
+&gt;       assert result == 1
+E       assert 0 == 1
+
+D:\cty566\kcs-tool\tests\test_workspaces.py:13: AssertionError</failure></testcase></testsuite></testsuites>

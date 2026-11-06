@@ -1,0 +1,13 @@
+{
+  "command": "PYTHONDONTWRITEBYTECODE=1 .venv/Scripts/python.exe -X utf8 -m pytest -q -p no:cacheprovider --junitxml=.planning/quick/261106-eju-reorganize-repository-into-workspaces-an/task1-red.xml tests/test_workspaces.py::test_cli_start_requires_workspace_selection",
+  "exitCode": 1,
+  "output": "<?xml version=\"1.0\" encoding=\"utf-8\"?><testsuites name=\"pytest tests\"><testsuite name=\"pytest\" errors=\"0\" failures=\"1\" skipped=\"0\" tests=\"1\" time=\"0.329\" timestamp=\"2026-11-06T11:30:42.051425+07:00\" hostname=\"hoang\"><testcase classname=\"tests.test_workspaces\" name=\"test_cli_start_requires_workspace_selection\" time=\"0.009\"><failure message=\"assert 0 == 1\">tmp_path = WindowsPath('C:/Users/ngleh/AppData/Local/Temp/pytest-of-ngleh/pytest-3398/test_cli_start_requires_worksp0')\nmonkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x00000247EBB67620&gt;\ncapsys = &lt;_pytest.capture.CaptureFixture object at 0x00000247EBB676B0&gt;\n\n    def test_cli_start_requires_workspace_selection(tmp_path, monkeypatch, capsys):\n        source = tmp_path / \"source.csv\"\n        source.write_text(\"station,area\\nKm30+087,10\\n\", encoding=\"utf-8\")\n        monkeypatch.chdir(tmp_path)\n    \n        result = main([\"start\", \"--source\", \"source.csv\"])\n    \n&gt;       assert result == 1\nE       assert 0 == 1\n\nD:\\cty566\\kcs-tool\\tests\\test_workspaces.py:13: AssertionError</failure></testcase></testsuite></testsuites>",
+  "reportPath": ".planning/quick/261106-eju-reorganize-repository-into-workspaces-an/task1-red.xml",
+  "runStartedAt": "2026-11-06T11:30:42.051425+07:00",
+  "reportModifiedAt": "2026-11-06 11:30:42.379527300 +0700",
+  "targetTest": "tests.test_workspaces#test_cli_start_requires_workspace_selection",
+  "targetFile": "tests/test_workspaces.py",
+  "expected": "CLI start without explicit or containing workspace exits 1 and creates no runs directory.",
+  "actual": "The target assertion failed: main returned 0 and created a runs directory under the arbitrary cwd.",
+  "semanticAssessment": "The intended pytest test executed and failed on its behavior assertion, not collection, syntax, fixture setup, or import; this is valid RED evidence."
+}

@@ -198,6 +198,7 @@ def _fake_rapidocr(
     det=None,
     crop=None,
     rec_texts=None,
+    session_providers=("CPUExecutionProvider",),
 ):
     """A fake rapidocr package whose RapidOCR records params, cls, det, and rec."""
     package = tmp_path / "fakepkg"
@@ -206,6 +207,11 @@ def _fake_rapidocr(
     seen = [] if rec is None else rec
     cls_seen = [] if cls is None else cls
     rec_queue = list(rec_texts) if rec_texts is not None else None
+    providers_by_stage = (
+        session_providers
+        if isinstance(session_providers, dict)
+        else {name: session_providers for name in ("det", "cls", "rec")}
+    )
 
     class FakeResult:
         def __init__(self, txts):
@@ -224,27 +230,45 @@ def _fake_rapidocr(
             self.img = img
             self.return_word_box = return_word_box
 
+    class FakeSession:
+        def __init__(self, name):
+            self.providers = providers_by_stage[name]
+
+        def get_providers(self):
+            return list(self.providers)
+
+    class FakeComponent:
+        def __init__(self, callback, name):
+            self._callback = callback
+            self.session = types.SimpleNamespace(session=FakeSession(name))
+
+        def __call__(self, *args, **kwargs):
+            return self._callback(*args, **kwargs)
+
     class FakeRapidOCR:
         def __init__(self, params=None):
             calls.append(params or {})
             if raise_on_cuda and (params or {}).get("EngineConfig.onnxruntime.use_cuda"):
                 raise RuntimeError("no cuda")
+            self.text_cls = FakeComponent(self._text_cls, "cls")
+            self.text_det = FakeComponent(self._text_det, "det")
+            self.text_rec = FakeComponent(self._text_rec, "rec")
 
         def __call__(self, img):
             # The assertion that the engine object is never called: reaching here fails.
             raise AssertionError("the engine object must not be called")
 
-        def text_cls(self, img_list):
+        def _text_cls(self, img_list):
             cls_seen.append(list(img_list))
             return FakeCls(list(img_list))
 
-        def text_det(self, img):
+        def _text_det(self, img):
             if det is None:
                 raise AssertionError("text_det must not run on the fast path")
             det.append(img)
             return FakeDet()
 
-        def text_rec(self, args):
+        def _text_rec(self, args):
             seen.append(args)
             batch = list(args.img)
             if rec_queue is not None:
@@ -314,6 +338,78 @@ def test_recognize_pngs_rebuilds_on_cpu_when_cuda_init_fails(
     assert calls[1]["EngineConfig.onnxruntime.use_cuda"] is False
     assert "RapidOCR CPUExecutionProvider (CUDA init failed)" in capsys.readouterr().err
     assert got == ["07:01"]
+
+
+def test_recognize_pngs_reports_cpu_when_cuda_is_listed_but_sessions_fall_back(monkeypatch, tmp_path, capsys):
+    import onnxruntime
+
+    calls = []
+    _fake_rapidocr(monkeypatch, tmp_path, calls)
+    monkeypatch.setattr(
+        onnxruntime,
+        "get_available_providers",
+        lambda: ["CUDAExecutionProvider", "CPUExecutionProvider"],
+    )
+    img = np.zeros((8, 8, 3), dtype=np.uint8)
+
+    got = cham.recognize_pngs([img])
+
+    stderr = capsys.readouterr().err
+    assert (
+        "RapidOCR CPUExecutionProvider "
+        "(CUDAExecutionProvider listed but session uses CPU)"
+    ) in stderr
+    assert "RapidOCR CUDAExecutionProvider" not in stderr
+    assert got == ["07:01"]
+
+
+def test_recognize_pngs_reports_cuda_when_every_session_uses_cuda(monkeypatch, tmp_path, capsys):
+    import onnxruntime
+
+    calls = []
+    _fake_rapidocr(
+        monkeypatch,
+        tmp_path,
+        calls,
+        session_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+    )
+    monkeypatch.setattr(
+        onnxruntime,
+        "get_available_providers",
+        lambda: ["CUDAExecutionProvider", "CPUExecutionProvider"],
+    )
+
+    cham.recognize_pngs([np.zeros((8, 8, 3), dtype=np.uint8)])
+
+    assert capsys.readouterr().err == "RapidOCR CUDAExecutionProvider\n"
+
+
+def test_recognize_pngs_reports_each_provider_when_sessions_are_mixed(monkeypatch, tmp_path, capsys):
+    import onnxruntime
+
+    calls = []
+    _fake_rapidocr(
+        monkeypatch,
+        tmp_path,
+        calls,
+        session_providers={
+            "det": ("CUDAExecutionProvider", "CPUExecutionProvider"),
+            "cls": ("CPUExecutionProvider",),
+            "rec": ("CUDAExecutionProvider", "CPUExecutionProvider"),
+        },
+    )
+    monkeypatch.setattr(
+        onnxruntime,
+        "get_available_providers",
+        lambda: ["CUDAExecutionProvider", "CPUExecutionProvider"],
+    )
+
+    cham.recognize_pngs([np.zeros((8, 8, 3), dtype=np.uint8)])
+
+    assert capsys.readouterr().err == (
+        "RapidOCR mixed providers: det=CUDAExecutionProvider, "
+        "cls=CPUExecutionProvider, rec=CUDAExecutionProvider\n"
+    )
 
 
 def test_recognize_pngs_batches_once_and_keeps_order(monkeypatch, tmp_path):
