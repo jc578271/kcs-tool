@@ -1316,12 +1316,14 @@ def pipe_volume(run: str) -> str:
 
 
 @mcp.tool()
-def pipe_catalog(source: str, xlsx: str) -> str:
-    """Write a new .xlsx index of short CỐNG TRÒN title sheets: page, barrels,
-    diameter_m, chainage, route. This is not concrete m3 and it does not OCR.
-    `xlsx` must be a new .xlsx that does not sit beside the source PDF. Call
-    this once — do not walk the PDF from a scratch script."""
-    return _dumps(ops.op_pipe_catalog(source, xlsx))
+def pipe_catalog(source: str, xlsx: str, root: str | None = None) -> str:
+    """Write a new .xlsx title-sheet index within one selected workspace.
+
+    Relative source/output paths are workspace-relative. Pass root explicitly;
+    MCP has no server-wide selected workspace. Output must be new and not beside
+    the source PDF. This is not concrete m3 and does not OCR.
+    """
+    return _dumps(ops.op_pipe_catalog(source, xlsx, root=root))
 
 
 def main() -> None:

@@ -395,19 +395,32 @@ def test_cli_lift_approve_section_requires_reviewer(tmp_path, monkeypatch):
     assert "--reviewer" in err
 
 def test_dossier_select_templates_root_default(tmp_path, monkeypatch):
-    """op_dossier_select falls back to the repo templates root like the CLI;
-    only when that is absent too does it error 'no templates root found'
-    (WR-05, D-12 driver parity)."""
-    import kcs_core.ops as ops_mod
+    """Dossier selection searches only the owning run workspace, never the
+    checkout-wide template tree or another job's files."""
     from kcs_core.ops import op_dossier_select
 
     run_dir = _fixture_run(tmp_path, monkeypatch)
-    # no templates root anywhere: the default path still runs and errors on
-    # the missing root, not on a dead parameter
-    monkeypatch.setattr(ops_mod, "_repo_templates_root", lambda: None)
-    env = op_dossier_select(str(run_dir), "30620", "30800", "K95")
+    (run_dir / "remaining.json").write_text(
+        json.dumps(
+            {
+                "rows": [
+                    {
+                        "station": {
+                            "original": original,
+                            "metres": metres,
+                            "canonical_id": metres,
+                        },
+                        "status": "ok",
+                    }
+                    for original, metres in (("Km30+620", "30620"), ("Km30+800", "30800"))
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    env = op_dossier_select(str(run_dir), "Km30+620", "Km30+800", "K95")
     assert env["status"] == "error"
-    assert "no templates root found" in " ".join(env.get("errors", []))
+    assert "no exact template matches" in " ".join(env.get("errors", []))
 
 
 # ---------------------------------------------------------------------------

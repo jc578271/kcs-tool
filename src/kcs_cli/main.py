@@ -10,7 +10,6 @@ from kcs_core.ops import (
     exit_code as _envelope_exit_code,
 )
 from kcs_core.ops import (
-    _repo_templates_root,
     envelope,
     op_areas,
     op_audit_export,
@@ -258,7 +257,7 @@ def _cmd_dossier(args: argparse.Namespace) -> int:
                 args.start,
                 args.end,
                 args.k_class,
-                templates_root=args.templates or _repo_templates_root(),
+                templates_root=args.templates,
                 template=args.template,
             )
         )
@@ -530,7 +529,9 @@ def _cmd_pipe(args: argparse.Namespace) -> int:
             return render_envelope(
                 envelope("error", errors=["--catalog requires --source and --xlsx"])
             )
-        return render_envelope(op_pipe_catalog(args.source, args.xlsx))
+        return render_envelope(
+            op_pipe_catalog(args.source, args.xlsx, root=args.workspace_root)
+        )
     if not args.run:
         return render_envelope(
             envelope("error", errors=["--run is required unless --catalog"])
@@ -564,13 +565,16 @@ def _cmd_ocr(args: argparse.Namespace) -> int:
 
 
 def _cmd_cham(args: argparse.Namespace) -> int:
-    """kcs cham <thư-mục-ngày>: count TimeMark trips from one day folder. The
-    module is imported here, not at module level, so the CLI keeps starting when
-    the day folder is absent or pymupdf is not importable."""
+    """Count TimeMark trips after validating the workspace and sidecar paths."""
+    try:
+        day = workspace_paths.validate_cham_day(args.workspace_root, args.day)
+    except workspace_paths.WorkspaceError as exc:
+        return render_envelope(envelope("error", errors=exc.errors))
+
     from kcs_cli import cham
 
     try:
-        return cham.run(args.day)
+        return cham.run(day)
     except cham.OcrError as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -639,21 +643,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_ps.set_defaults(func=_cmd_parse_station)
 
     p_check = sub.add_parser("check", help="verify recorded sources are unchanged")
-    p_check.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_check.add_argument("--run", required=True, help="run dir path or run_id under workspace/runs/")
     p_check.set_defaults(func=_cmd_check)
 
     p_verify = sub.add_parser(
         "verify", help="verify the run against both committed golden fixtures"
     )
-    p_verify.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_verify.add_argument("--run", required=True, help="run dir path or run_id under workspace/runs/")
     p_verify.set_defaults(func=_cmd_verify)
 
     p_audit = sub.add_parser("audit", help="build the audit pack from persisted run artifacts")
-    p_audit.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_audit.add_argument("--run", required=True, help="run dir path or run_id under workspace/runs/")
     p_audit.set_defaults(func=_cmd_audit)
 
     p_ingest = sub.add_parser("ingest", help="ingest a tidy tabular source into the run")
-    p_ingest.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_ingest.add_argument("--run", required=True, help="run dir path or run_id under workspace/runs/")
     p_ingest.add_argument("--source", required=True, type=Path)
     p_ingest.add_argument("--sheet")
     p_ingest.add_argument("--station-col", required=True)
@@ -667,7 +671,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ingest.set_defaults(func=_cmd_ingest)
 
     p_volume = sub.add_parser("volume", help="compute AEA volumes for a chainage range")
-    p_volume.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_volume.add_argument("--run", required=True, help="run dir path or run_id under workspace/runs/")
     p_volume.add_argument("--start", required=True)
     p_volume.add_argument("--end", required=True)
     p_volume.add_argument(
@@ -679,7 +683,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_volume.set_defaults(func=_cmd_volume)
 
     p_remaining = sub.add_parser("remaining", help="reconstruct nền-only remaining quantities")
-    p_remaining.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_remaining.add_argument("--run", required=True, help="run dir path or run_id under workspace/runs/")
     p_remaining.add_argument("--map", required=True, type=Path, help="UTF-8 JSON column-role map")
     p_remaining.add_argument(
         "--k-region",
@@ -704,7 +708,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_remaining.set_defaults(func=_cmd_remaining)
 
     p_lift = sub.add_parser("lift", help="generate/preview/approve/commit a K95/K98 lift cut")
-    p_lift.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_lift.add_argument("--run", required=True, help="run dir path or run_id under workspace/runs/")
     p_lift.add_argument(
         "--section",
         action="append",
@@ -741,7 +745,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_lift.set_defaults(func=_cmd_lift)
 
     p_discover = sub.add_parser("discover", help="propose sections in a CAD region")
-    p_discover.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_discover.add_argument("--run", required=True, help="run dir path or run_id under workspace/runs/")
     p_discover.add_argument("--dxf", required=True, type=Path, help="working DXF path")
     p_discover.add_argument("--region", required=True, help="xmin,ymin,xmax,ymax")
     p_discover.add_argument(
@@ -752,18 +756,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_discover.set_defaults(func=_cmd_discover)
 
     p_confirm = sub.add_parser("confirm", help="confirm one complete section summary")
-    p_confirm.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_confirm.add_argument("--run", required=True, help="run dir path or run_id under workspace/runs/")
     p_confirm.add_argument("--section", required=True, help="section id, e.g. sec-30620")
     p_confirm.add_argument("--summary", required=True, type=Path, help="input summary JSON")
     p_confirm.set_defaults(func=_cmd_confirm)
 
     p_areas = sub.add_parser("areas", help="compute per-section per-kind areas")
-    p_areas.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_areas.add_argument("--run", required=True, help="run dir path or run_id under workspace/runs/")
     p_areas.add_argument("--section", help="section id; default all confirmed sections")
     p_areas.set_defaults(func=_cmd_areas)
 
     p_repair = sub.add_parser("repair", help="propose, accept, or reject a repair")
-    p_repair.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_repair.add_argument("--run", required=True, help="run dir path or run_id under workspace/runs/")
     p_repair.add_argument("--proposal-id", help="required with --accept or --reject")
     accept_reject = p_repair.add_mutually_exclusive_group(required=True)
     accept_reject.add_argument("--accept", action="store_true", help="apply the proposal")
@@ -782,7 +786,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_repair.set_defaults(func=_cmd_repair)
 
     p_dossier = sub.add_parser("dossier", help="export KCS dossier artifacts")
-    p_dossier.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_dossier.add_argument("--run", required=True, help="run dir path or run_id under workspace/runs/")
     dossier_action = p_dossier.add_mutually_exclusive_group(required=True)
     dossier_action.add_argument(
         "--checking", action="store_true", help="write the per-station checking workbook (xlsx)"
@@ -820,7 +824,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_dossier.add_argument("--k-class", choices=["K95", "K98"], help="K class")
     p_dossier.add_argument("--range-id", help="range id; required with --fill/--pdf/--approve-pdf")
     p_dossier.add_argument(
-        "--templates", type=Path, help="templates root (default repo templates/)"
+        "--templates", type=Path, help="workspace template search root (default run workspace)"
     )
     p_dossier.add_argument(
         "--template",
@@ -846,7 +850,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pdf = sub.add_parser(
         "pdf", help="PDF/image ingest: pages, regions, calibration, paths, geometry, volume"
     )
-    p_pdf.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_pdf.add_argument("--run", required=True, help="run dir path or run_id under workspace/runs/")
     pdf_action = p_pdf.add_mutually_exclusive_group(required=True)
     pdf_action.add_argument("--pages", action="store_true", help="list pages + thumbnails (D-01)")
     pdf_action.add_argument(
@@ -965,7 +969,7 @@ def build_parser() -> argparse.ArgumentParser:
         "propose/approve/discover rule tables, propose reconciliation rows and "
         "build the DRAFT quantity workbook",
     )
-    p_culvert.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_culvert.add_argument("--run", required=True, help="run dir path or run_id under workspace/runs/")
     culvert_action = p_culvert.add_mutually_exclusive_group(required=True)
     culvert_action.add_argument(
         "--inventory",
@@ -1389,7 +1393,7 @@ def build_parser() -> argparse.ArgumentParser:
         "title-sheet catalog to a new .xlsx (diameter, chainage, barrels — not m3)",
     )
     p_pipe.add_argument(
-        "--run", help="run dir path or run_id under cwd/runs/ (not used by --catalog)"
+        "--run", help="run dir path or run_id under workspace/runs/ (not used by --catalog)"
     )
     pipe_action = p_pipe.add_mutually_exclusive_group(required=True)
     pipe_action.add_argument(
@@ -1425,7 +1429,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="list decision gates awaiting a human from persisted artifacts "
         "(D-12, D-13); locked runs report the lock",
     )
-    p_pending.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_pending.add_argument("--run", required=True, help="run dir path or run_id under workspace/runs/")
     p_pending.set_defaults(func=_cmd_pending)
 
     p_ocr = sub.add_parser(
@@ -1468,7 +1472,7 @@ def build_parser() -> argparse.ArgumentParser:
         "and write the per-requirement acceptance report (Markdown + new xlsx, "
         "never a PDF)",
     )
-    p_eval.add_argument("--run", required=True, help="run dir path or run_id under cwd/runs/")
+    p_eval.add_argument("--run", required=True, help="run dir path or run_id under workspace/runs/")
     eval_action = p_eval.add_mutually_exclusive_group(required=True)
     eval_action.add_argument(
         "--catalog",
@@ -1558,7 +1562,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cham.add_argument(
         "day",
         type=Path,
-        help="thư mục ngày, e.g. templates/xe_may/images/29-09-26",
+        help="day folder inside the selected workspace, e.g. xe_may/images/2026-11-06",
     )
     p_cham.set_defaults(func=_cmd_cham)
 

@@ -1788,18 +1788,25 @@ def test_select_template_live_map(tmp_path, monkeypatch):
     assert "explicit" in str(ei.value).lower()
 
 
-def test_cli_select_no_templates_root(tmp_path, capsys, monkeypatch):
-    """Gap 13 I7 (DOC-01): kcs dossier --select with no templates root exits 1
-    with a message naming the missing root, never a TypeError traceback."""
+def test_cli_select_uses_run_workspace_default(tmp_path, capsys, monkeypatch):
+    """CLI selection defaults to the explicit run's workspace, not the repo
+    tree, and surfaces the workspace-local missing-template result."""
     from kcs_cli.main import main
+    from kcs_core import ops
     from kcs_core.run import start_run
 
     run_dir = start_run(tmp_path, [FIXTURE / "dummy_source.dwg"])
-    _seed_remaining(run_dir, [("Km30+087", "100.00", "ok")])
-    # CR: op_dossier_select now falls back to the repo root for CLI/MCP
-    # parity, so both resolvers must be absent to exercise the no-root path.
-    monkeypatch.setattr("kcs_cli.main._repo_templates_root", lambda: None)
-    monkeypatch.setattr("kcs_core.ops._repo_templates_root", lambda: None)
+    _seed_remaining(
+        run_dir,
+        [("Km30+087", "100.00", "ok"), ("Km30+800", "200.00", "ok")],
+    )
+    roots = []
+
+    def no_template(root, *args, **kwargs):
+        roots.append(Path(root))
+        raise ops.template_map.TemplateMapError(["no workspace-local template matches"])
+
+    monkeypatch.setattr(ops.template_map, "select_template", no_template)
     rc = main(
         [
             "dossier", "--select",
@@ -1810,7 +1817,8 @@ def test_cli_select_no_templates_root(tmp_path, capsys, monkeypatch):
         ]
     )
     assert rc == 1
-    assert "templates" in capsys.readouterr().err
+    assert roots == [tmp_path]
+    assert "workspace-local template" in capsys.readouterr().err
 
 
 def test_dossier_counts_agreement(tmp_path):

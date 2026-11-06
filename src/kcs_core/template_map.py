@@ -16,13 +16,15 @@ Rules enforced in this module from the phase decisions:
 - cell_diff walks the core mapping's insertion order and reports the first plus
   every remaining mapped mismatch; totals-only agreement is insufficient (D-03).
 
-Path resolution (I3, I4): templates/ and the committed fixture paths resolve
-checkout-relative to this repository; a missing templates tree refuses
-selection with no fallback.
+Path resolution: callers provide a search root inside the run owner's workspace;
+committed fingerprint fixtures remain repository-local. Runtime output trees and
+escaping links are excluded from template discovery.
 """
 
 import json
+import os
 import re
+import stat
 import zipfile
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -478,6 +480,68 @@ def _fingerprint_gate(
         raise TemplateMapError(errors)
 
 
+_RUNTIME_ROOTS = {"runs", "out", "scratch", "logs", "screenshots"}
+
+
+def _is_reparse(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    return bool(is_junction and is_junction())
+
+
+def _within(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _template_candidates(root: Path):
+    """Walk regular template files without following escaping links or run output."""
+    root = Path(root).resolve(strict=True)
+    if not root.is_dir() or root.name.casefold() in _RUNTIME_ROOTS:
+        return
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    path = Path(entry.path)
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=False)
+                        is_file = entry.is_file(follow_symlinks=False)
+                    except OSError as exc:
+                        raise TemplateMapError([f"cannot inspect template candidate {path}: {exc}"]) from exc
+                    if _is_reparse(path):
+                        resolved = path.resolve(strict=False)
+                        if not _within(resolved, root):
+                            raise TemplateMapError(
+                                [f"template candidate escapes template search root: {path}"]
+                            )
+                        if path.suffix.lower() == ".xlsm" and path.is_file():
+                            yield path
+                        continue
+                    if is_dir:
+                        if current == root and path.name.casefold() in _RUNTIME_ROOTS:
+                            continue
+                        stack.append(path)
+                    elif is_file and path.suffix.lower() == ".xlsm":
+                        if not _within(path.resolve(strict=True), root):
+                            raise TemplateMapError(
+                                [f"template candidate escapes template search root: {path}"]
+                            )
+                        yield path
+        except OSError as exc:
+            raise TemplateMapError([f"cannot inspect template search root {current}: {exc}"]) from exc
+
+
 def select_template(
     templates_root: Path,
     k_class: str,
@@ -503,22 +567,34 @@ def select_template(
     `expected` overrides the committed cell map (load_cell_map already accepts
     the override); it selects which map validates, never bypassing the gate."""
     k_class = k_class.upper()
-    templates_root = Path(templates_root)
+    root_lexical = Path(os.path.abspath(templates_root))
+    try:
+        templates_root = root_lexical.resolve(strict=True)
+    except OSError as exc:
+        raise TemplateMapError([f"template search root is unavailable: {root_lexical}"]) from exc
+    if not templates_root.is_dir():
+        raise TemplateMapError([f"template search root is not a directory: {templates_root}"])
     expected = load_cell_map(k_class, expected)
 
     if explicit is not None:
         path = Path(explicit)
+        if not path.is_absolute():
+            path = root_lexical / path
+        lexical_path = Path(os.path.abspath(path))
+        if not _within(lexical_path, root_lexical) or not _within(
+            path.resolve(strict=False), templates_root
+        ):
+            raise TemplateMapError([f"explicit template is outside the selection root: {path}"])
         _fingerprint_gate(path, k_class, expected, station_count, lift_count)
         return path
 
-    exact: list[Path] = []
-    for path in templates_root.rglob("*.xlsm"):
-        if classify_template(path) != k_class:
-            continue
-        if _range_matches(path, start, end):
-            exact.append(path)
-    exact = [p for p in exact if "~$" not in p.name]  # skip Excel lock files
-
+    paths = list(_template_candidates(templates_root))
+    exact = [
+        path for path in paths
+        if "~$" not in path.name
+        and classify_template(path) == k_class
+        and _range_matches(path, start, end)
+    ]
     if len(exact) == 1:
         _fingerprint_gate(exact[0], k_class, expected, station_count, lift_count)
         return exact[0]
@@ -531,10 +607,8 @@ def select_template(
         )
 
     same_class: list[Path] = []
-    for path in templates_root.rglob("*.xlsm"):
-        if "~$" in path.name:
-            continue
-        if classify_template(path) != k_class:
+    for path in paths:
+        if "~$" in path.name or classify_template(path) != k_class:
             continue
         try:
             _fingerprint_gate(path, k_class, expected, station_count, lift_count)

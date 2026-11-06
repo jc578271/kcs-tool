@@ -135,8 +135,14 @@ def workspace_for_run(run_dir: Path) -> Path:
     path = _absolute(run_dir)
     if not path.is_dir() or not (path / "run.json").is_file():
         raise WorkspaceError(f"no run.json in run directory: {path}")
-    owner = _run_owner(path, repository_root())
-    if _within(path.resolve(strict=True), repository_root().resolve(strict=True)):
+    repo = repository_root().resolve(strict=True)
+    owner = _run_owner(path, repo)
+    if _within(path, repo):
+        owner = _workspace_candidate(owner, Path.cwd(), repo)
+        run_root = owner / "runs"
+        _check_contained(owner, run_root)
+        _check_contained(run_root, path)
+    else:
         _check_contained(owner, path)
     return owner
 
@@ -205,6 +211,8 @@ def resolve_run(run, workspace=None, cwd: Path | None = None) -> Path:
     if not manifest.is_file():
         raise WorkspaceError(f"no run.json in run directory: {candidate}")
     owner = _run_owner(candidate, repo)
+    if _within(candidate, repo):
+        owner = _workspace_candidate(owner, invocation, repo)
     if selected is not None and owner != selected:
         raise WorkspaceError(f"run belongs to a different workspace: {candidate}")
     if candidate.parent.name.casefold() == "runs":
@@ -230,3 +238,29 @@ def validate_cham_day(root: Path, value) -> Path:
     for name in ("cham.csv", "cham-tong.csv", "cham-fallback.txt"):
         workspace_target(root, day / name)
     return day
+
+
+def run_target(run_dir, value) -> Path:
+    """Resolve a run-owned input/output path without leaving its run directory."""
+    return _check_contained(Path(run_dir), Path(value))
+
+
+def dossier_template_paths(run_dir, templates_root=None, template=None):
+    """Resolve dossier search/candidate paths within the run owner's workspace."""
+    run_dir = resolve_run(str(run_dir))
+    owner = workspace_for_run(run_dir)
+    search_root = (
+        workspace_directory(owner, templates_root) if templates_root is not None else owner
+    )
+    resolved_search = search_root.resolve(strict=True)
+    for name in ("runs", "out", "scratch", "logs", "screenshots"):
+        runtime = (owner / name).resolve(strict=False)
+        if _within(resolved_search, runtime):
+            raise WorkspaceError(f"runtime directory cannot be a template search root: {search_root}")
+    candidate = workspace_target(owner, template) if template is not None else None
+    if candidate is not None and (
+        not _within(candidate, search_root)
+        or not _within(candidate.resolve(strict=False), resolved_search)
+    ):
+        raise WorkspaceError(f"template is outside the selected template search root: {candidate}")
+    return search_root, candidate

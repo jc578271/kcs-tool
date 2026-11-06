@@ -182,12 +182,6 @@ def _load_json(path: Path) -> dict | None:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _repo_templates_root() -> Path | None:
-    """Default templates root = the repo templates/ directory, if present."""
-    root = Path(__file__).resolve().parents[2] / "templates"
-    return root if root.is_dir() else None
-
-
 def _default_profile() -> MappingProfile:
     """Tracer mapping profile (existing=HT, design=TK, closure=CLOSE)."""
     return MappingProfile(
@@ -732,18 +726,10 @@ def op_dossier_select(
         return _error_envelope(e)
     if not (start and end and k_class):
         return envelope("error", errors=["--start, --end and --k-class are required with --select"])
-    if templates_root is None:
-        # Same driver parity as CLI --select and op_dossier_fill: fall back to
-        # the repo templates/ root, error only when that is absent too.
-        templates_root = _repo_templates_root()
-        if templates_root is None:
-            return envelope(
-                "error",
-                errors=[
-                    "no templates root found; pass --templates <dir> (default repo templates/)"
-                ],
-            )
     try:
+        templates_root, template = workspace_paths.dossier_template_paths(
+            run_dir, templates_root=templates_root, template=template
+        )
         station_count, lift_count = _dossier_counts(run_dir, k_class, start, end)
         path = template_map.select_template(
             templates_root,
@@ -754,6 +740,8 @@ def op_dossier_select(
             station_count=station_count,
             lift_count=lift_count,
         )
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     except template_map.TemplateMapError as e:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError, KeyError) as e:
@@ -782,6 +770,9 @@ def op_dossier_fill(
             errors=["--range-id, --start, --end and --k-class are required with --fill"],
         )
     try:
+        templates_root, template = workspace_paths.dossier_template_paths(
+            run_dir, templates_root=templates_root, template=template
+        )
         path = fill_dossier(
             run_dir,
             range_id,
@@ -791,6 +782,8 @@ def op_dossier_fill(
             templates_root=templates_root,
             explicit=template,
         )
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     except (DossierError, template_map.TemplateMapError) as e:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError, KeyError) as e:
@@ -807,11 +800,23 @@ def op_dossier_manifest(run: str, template=None, staged=None) -> dict:
         return _error_envelope(e)
     if not template:
         return envelope("error", errors=["--template is required with --manifest"])
-    staged = Path(staged) if staged else _latest_staging(run_dir, ".xlsm")
+    try:
+        staged = (
+            workspace_paths.run_target(run_dir, staged)
+            if staged
+            else _latest_staging(run_dir, ".xlsm")
+        )
+        _search_root, template_path = workspace_paths.dossier_template_paths(
+            run_dir, template=template
+        )
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not staged:
         return envelope("error", errors=["no staged .xlsm; run kcs dossier --fill first"])
     try:
-        manifest = build_manifest(run_dir, staged, Path(template))
+        manifest = build_manifest(run_dir, staged, template_path)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     except (DossierError, template_map.TemplateMapError) as e:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError, KeyError) as e:
@@ -858,7 +863,14 @@ def op_dossier_pdf(run: str, range_id: str | None = None, staged=None) -> dict:
         return _error_envelope(e)
     if not range_id:
         return envelope("error", errors=["--range-id is required with --pdf"])
-    staged = Path(staged) if staged else _latest_staging(run_dir, ".xlsm")
+    try:
+        staged = (
+            workspace_paths.run_target(run_dir, staged)
+            if staged
+            else _latest_staging(run_dir, ".xlsm")
+        )
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not staged:
         return envelope("error", errors=["no staged .xlsm; run kcs dossier --fill first"])
     try:
@@ -896,8 +908,22 @@ def op_dossier_approve_pdf(
         )
     if (errs := _official_reviewer_error(reviewer)) is not None:
         return envelope("error", errors=errs)
-    staged = Path(staged) if staged else _latest_staging(run_dir, ".xlsm")
-    pdf = Path(pdf_path) if pdf_path else _latest_staging(run_dir, ".pdf")
+    try:
+        _search_root, template_path = workspace_paths.dossier_template_paths(
+            run_dir, template=template
+        )
+        staged = (
+            workspace_paths.run_target(run_dir, staged)
+            if staged
+            else _latest_staging(run_dir, ".xlsm")
+        )
+        pdf = (
+            workspace_paths.run_target(run_dir, pdf_path)
+            if pdf_path
+            else _latest_staging(run_dir, ".pdf")
+        )
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     if not staged or not pdf:
         return envelope("error", errors=["no staged .xlsm/.pdf; run kcs dossier --pdf first"])
     preview = _load_json(run_dir / "dossier" / "print_preview.json")
@@ -912,7 +938,7 @@ def op_dossier_approve_pdf(
             range_id,
             staged,
             pdf,
-            Path(template),
+            template_path,
             start,
             end,
             reviewer=reviewer,
@@ -3070,13 +3096,19 @@ def op_pipe_volume(run: str) -> dict:
     )
 
 
-def op_pipe_catalog(source, xlsx) -> dict:
-    """Title-sheet index of a circular-culvert PDF into a new .xlsx.
+def op_pipe_catalog(source, xlsx, root=None) -> dict:
+    """Write a title-sheet index inside the explicitly selected workspace.
 
-    Not a concrete quantity: diameter, chainage and barrel count only.
+    Relative sources and outputs are workspace-relative; output must be a new
+    contained .xlsx. The MCP adapter has no ambient workspace selection.
     """
     try:
-        data = pipe_scan.write_catalog(source, xlsx)
+        workspace = workspace_paths.resolve_workspace(root, cwd=Path.cwd())
+        source_path = workspace_paths.workspace_input(workspace, source)
+        output_path = workspace_paths.workspace_target(workspace, xlsx)
+        data = pipe_scan.write_catalog(source_path, output_path)
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
     except (PipeScanError, PdfImgError) as e:
         return _error_envelope(e)
     except (OSError, RuntimeError, ValueError, TypeError) as e:
@@ -3146,11 +3178,9 @@ def op_host_probe(run: str, probe, root=None) -> dict:
     an MCP host capability and a CLI driver has no host to probe — the op stays
     in the shared core for the MCP tool and RUN-02 parity."""
     try:
-        run_dir = resolve_run(run)
+        run_dir = resolve_run(run, workspace=root)
     except workspace_paths.WorkspaceError as e:
         return _error_envelope(e)
-    if root is not None and not run_dir.exists():
-        run_dir = Path(root) / run
     if not isinstance(probe, dict) or str(probe.get("elicitation") or "") not in (
         "accept",
         "decline",
@@ -4298,6 +4328,8 @@ def op_eval_gold_sheet(run: str, output: str | None = None) -> dict:
         status = verify_sources(run_dir)
         if status != "active":
             raise PdfImgError([f"run is {status}; refusing to touch run artifacts"])
+        if output is not None:
+            output = workspace_paths.run_target(run_dir, output)
         sheet = kcs_eval.write_gold_sheet(run_dir, output)
     except EvalError as e:
         return _error_envelope(e)

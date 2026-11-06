@@ -37,6 +37,7 @@ from kcs_core.golden_gate import GoldenGateError, assert_official_writable
 from kcs_core.profile import official_provenance, summary_hash, token_valid
 from kcs_core.run import verify_sources
 from kcs_core.station import Station, parse_station
+from kcs_core import workspace as workspace_paths
 
 THEO_HEADERS = ["STT", "Lý trình", "canonical_id", "area", "status", "warnings"]
 AEA_HEADERS = ["Từ", "Đến", "L", "A1", "A2", "V_core", "V_check", "delta"]
@@ -640,8 +641,9 @@ def fill_dossier(
     clone, writes cell_diff.json, and raises DossierError (D-05)."""
     run_dir = Path(run_dir)
     k_class = k_class.upper()
-    if templates_root is None:
-        templates_root = Path(__file__).resolve().parents[2] / "templates"
+    templates_root, explicit = workspace_paths.dossier_template_paths(
+        run_dir, templates_root=templates_root, template=explicit
+    )
 
     cell_map = template_map.load_cell_map(k_class)
     writes, derived_expected = mapped_projection(run_dir, k_class, start, end)
