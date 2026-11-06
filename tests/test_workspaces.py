@@ -975,3 +975,145 @@ def test_shared_guides_are_workspace_agnostic():
     assert "Excel COM" in combined
     assert "read-only" in combined
     assert "local history only for its matching job" in contents[repo / "README.md"]
+
+    import ast
+    import shlex
+
+    from kcs_cli.main import build_parser
+
+    parser = build_parser()
+    cli_examples = []
+    for block in re.findall(r"```(?:text|console|bash|sh)\n(.*?)\n```", combined, re.DOTALL):
+        for line in block.splitlines():
+            line = line.strip()
+            if not re.match(r"^(?:uv run\s+)?kcs\s", line):
+                continue
+            tokens = shlex.split(line)
+            if tokens[:2] == ["uv", "run"]:
+                tokens = tokens[2:]
+            assert tokens[0] == "kcs"
+            parser.parse_args(tokens[1:])
+            cli_examples.append(line)
+    assert cli_examples, "shared guides should contain parseable kcs CLI examples"
+
+    server_tree = ast.parse((repo / "src/kcs_mcp/server.py").read_text(encoding="utf-8"))
+    public_tools = {}
+    for node in server_tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if any(
+            isinstance(decorator, ast.Call)
+            and isinstance(decorator.func, ast.Attribute)
+            and isinstance(decorator.func.value, ast.Name)
+            and decorator.func.value.id == "mcp"
+            and decorator.func.attr == "tool"
+            for decorator in node.decorator_list
+        ):
+            positional = node.args.posonlyargs + node.args.args
+            positional_required = positional[: len(positional) - len(node.args.defaults)]
+            keyword_required = [
+                arg
+                for arg, default in zip(node.args.kwonlyargs, node.args.kw_defaults)
+                if default is None
+            ]
+            public_tools[node.name] = {
+                "parameters": {arg.arg for arg in positional + node.args.kwonlyargs},
+                "required": {arg.arg for arg in positional_required + keyword_required},
+            }
+
+    mcp_examples = re.findall(r"```mcp-example\n(.*?)\n```", combined, re.DOTALL)
+    mcp_calls = 0
+    for snippet in mcp_examples:
+        tree = ast.parse(snippet)
+        for statement in tree.body:
+            assert isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call)
+            call = statement.value
+            assert isinstance(call.func, ast.Name), "MCP examples use direct public tool calls"
+            tool = public_tools[call.func.id]
+            assert not call.args, f"use named arguments for {call.func.id}"
+            names = [keyword.arg for keyword in call.keywords]
+            assert all(name is not None for name in names), f"no **kwargs in {call.func.id} examples"
+            assert len(names) == len(set(names)), f"duplicate argument in {call.func.id} example"
+            assert set(names) <= tool["parameters"], f"unknown argument in {call.func.id} example"
+            assert tool["required"] <= set(names), f"missing required argument in {call.func.id} example"
+            mcp_calls += 1
+    assert mcp_calls, "shared guides should contain AST-checkable KCS MCP examples"
+
+    technical_requirements = {
+        "docs/cham-chuyen.md": (
+            "## Lỗi OCR/đối soát đã gặp và cách xác minh",
+            "00:20→10:20",
+            "COUNTIF(accepted_trips[plate]",
+            "MINIFS(accepted_trips[departure_time]",
+            "MAXIFS(...)",
+            "khoảng giữa chúng giao với break interval",
+        ),
+        "docs/cong-tron.md": (
+            "## Cấu tạo tham chiếu",
+            "## Công thức và bảng hệ số tham khảo có điều kiện",
+            "0,2086",
+            "1,3823",
+            "IF(L>=50,-n,0)",
+            "IF(N2>=20,-2,IF(N2>=8,-1,0))",
+            "0,180 m³/gối",
+            "31 dòng dữ liệu nhưng tiêu đề ghi 28",
+            "K2>=10",
+        ),
+        "docs/cong-hop-hcds.md": (
+            "## Cấu tạo và phạm vi vật liệu",
+            "B_out = n × b + 2 × t_w + (n − 1) × t_i",
+            "V_bottom = B_out × t_b × L",
+            "V_roof   = B_out × t_r × L",
+            "V_walls  = (2 × t_w + (n − 1) × t_i) × h × L",
+            "V = t × l × (h1 + h2) / 2",
+            "## Bê tông: cấu kiện và hai đợt đổ",
+            "Design_total = approved one-component design volume × confirmed component count",
+            "Haunch tam giác dạng lăng trụ vuông góc: V = n_haunch × (a × b / 2) × L",
+            "## Thép: số thanh, chiều dài và khối lượng",
+            "total_length_m = cut_length_mm × N × M / 1000",
+            "structure + segment + component/position + bar mark + drawing version/locator",
+            "36 | 7.99",
+            "## Mối nối: thân-thân và thân-cánh",
+            "q_total(m) = q_one_body(m) × N_body + q_one_wing(m) × N_wing",
+            "N_stock_6m = ROUNDUP(q_total_m / 6, 0)",
+            "body-wing dowels = n_h + 2n_v",
+            "13.216 m³",
+            "Khớp100%BVTC",
+            "cache `<v>` rỗng",
+            "FS gồm sân và cánh trái/phải",
+            "tax basis",
+            "## Lỗi hồ sơ thường gặp",
+            "bản con/copy",
+            "sheet ẩn hoặc thiếu nguồn",
+            "tự tham chiếu chính nó",
+            "Range lệch là maintenance risk",
+        ),
+        "docs/nen-duong.md": (
+            "## Công thức/điều kiện kỹ thuật và các lỗi nền đường đã gặp",
+            "V_i = (A_i + A_{i+1}) / 2 × Δs_i",
+            "A(s*) = A_i + (A_{i+1} − A_i) × (s* − s_i) / (s_{i+1} − s_i)",
+            "Remaining = Design_quantity − Σ(Approved_prior_quantity_for_same_scope)",
+            "per_side_area",
+            "30.087",
+            "438.18999999999994",
+            "hidden/excluded",
+        ),
+    }
+    for relative_path, required_text in technical_requirements.items():
+        text = contents[repo / relative_path]
+        for phrase in required_text:
+            assert phrase in text, f"technical reference missing from {relative_path}: {phrase}"
+
+    pipe_guide = contents[repo / "docs/cong-tron.md"]
+    ordered_branches = (
+        "| 1. Siêu cao |",
+        "| 2. Số cửa = 2 |",
+        "| 3. D = 2,0 m |",
+        "| 4. D = 1,5 m |",
+        "| 5. Đường gom, D = 1,25 m |",
+        "| 6. Đường gom, D = 1,0 m |",
+        "| 7. Đường gom còn lại |",
+        "| 8. Tuyến chính còn lại |",
+    )
+    branch_positions = [pipe_guide.index(branch) for branch in ordered_branches]
+    assert branch_positions == sorted(branch_positions), "pipe profile branch order must stay explicit"
