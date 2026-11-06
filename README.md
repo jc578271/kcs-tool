@@ -21,7 +21,7 @@ From repository root, put `--workspace` before the subcommand:
 
 ```powershell
 kcs --workspace "workspaces/<job>" start --source "input/source.csv"
-kcs --workspace "workspaces/<job>" ingest --run "<run-id>" --source "input/source.csv"
+kcs --workspace "workspaces/<job>" ingest --run "<run-id>" --source "input/source.csv" --station-col "station" --area "design=area"
 kcs --workspace "workspaces/<job>" check --run "<run-id>"
 ```
 

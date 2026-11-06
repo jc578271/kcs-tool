@@ -6,11 +6,11 @@ current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
-stopped_at: K98 repeated six-output log; installed code verified current, awaiting same-drawing explicit reload
-last_updated: "2026-10-31T12:14:07.751Z"
-last_activity: 2026-10-31
-last_activity_desc: "Quick 261031-oey: H566_dayk98 và H566_bienk98 tím ACI 6; H566_dongtk vàng ACI 2. PASS 13 focused tests, static 47 files, full checker và GUI routing offline. Giữ nguồn, hình học, GUIDE provenance/ownership và Undo; chưa deploy, commit hoặc native acceptance."
-state_head: e187317902c3c6c107d2ae7357e5b4a16b2193b0
+stopped_at: context exhaustion at 75% (2026-11-06)
+last_updated: "2026-11-06T09:35:39.910Z"
+last_activity: 2026-11-06
+last_activity_desc: "Quick 261106-eju: workspace-owned CLI/MCP, templates -> workspaces, legacy artifacts archived, shared docs/GEMINI generalized. 627 offline tests passed; 5163 original files preserved; no host acceptance. Graph process-index coverage warning retained."
+state_head: d6f95f52a26144f10942025211a8818da27a1657
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,8 +35,8 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-10-31 - Completed quick task 261031-oey: đáy K98 -> H566_dayk98, biên K98 -> H566_bienk98 (tím ACI 6); dóng TK -> H566_dongtk (vàng ACI 2).
-Last Activity Description: Offline PASS: 13 focused tests, static 47 files, full checker và GUI routing; git diff --check sạch. Giữ hình học, nguồn, GUIDE provenance/ownership, Undo và từ chối layer khóa/đóng băng. Xác nhận màu layer/entity độc lập màu hiện hành; xử lý tên layer không phân biệt hoa thường và từ chối khi không đọc lại được ColorMethod. Chưa deploy, commit hoặc native AutoCAD acceptance. Xem .planning/quick/261031-oey-set-k98-bottom-and-side-output-layers-to/261031-oey-SUMMARY.md.
+Last activity: 2026-11-06 - Completed quick task 261106-eju: dọn repo theo workspace, templates -> workspaces, gom runtime/lịch sử và tổng quát hóa docs/GEMINI.
+Last Activity Description: Offline PASS: 627 tests, 9 host/tessdata tests deselected, 12 warnings; 3 focused guide/fingerprint checks PASS. Bảo toàn 5163 file gốc (5819402255 bytes), 15 manifest và 8 screenshot; log cũ vào _legacy/logs. Giữ nguyên thay đổi OCR/GPU có sẵn; không chạy host/GUI, không push. Graph vẫn có cảnh báo process-index truncation, không coi là all-clear. Xem .planning/quick/261106-eju-reorganize-repository-into-workspaces-an/261106-eju-SUMMARY.md.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -605,6 +605,7 @@ None yet.
 | 123 | Đổi nhãn GUI AutoLISP từ bo lớp đắp thành bo k95; GUI offline PASS; chưa commit (hash chỉ là HEAD nền) | 2026-10-31 | c3e17fd | — |
 | 124 | Đổi nhãn nút cpdg thành bo cpdg; giữ nguyên lệnh; GUI offline PASS; chưa commit (hash chỉ là HEAD nền) | 2026-10-31 | c3e17fd | — |
 | 261031-oey | AutoLISP: H566_dayk98 và H566_bienk98 tím ACI 6; H566_dongtk vàng ACI 2; 13 tests + full offline PASS; chưa commit (hash chỉ là HEAD nền) | 2026-10-31 | e187317 | [261031-oey-set-k98-bottom-and-side-output-layers-to](./quick/261031-oey-set-k98-bottom-and-side-output-layers-to/) |
+| 261106-eju | Dọn repo theo workspace; chuyển templates và runtime về workspaces, tổng quát hóa docs/GEMINI; 627 offline tests PASS, 5163 file gốc bảo toàn | 2026-11-06 | d6f95f5 | [261106-eju-reorganize-repository-into-workspaces-an](./quick/261106-eju-reorganize-repository-into-workspaces-an/) |
 
 ## Deferred Items
 
@@ -619,6 +620,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-10-30T17:58:26.377Z
-Stopped at: context exhaustion at 75% (2026-10-31)
+Last session: 2026-11-06T09:35:39.194Z
+Stopped at: context exhaustion at 75% (2026-11-06)
 Resume file: None

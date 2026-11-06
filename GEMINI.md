@@ -21,7 +21,7 @@ From repository root, pass `--workspace` before the CLI subcommand:
 
 ```text
 kcs --workspace "workspaces/<job>" start --source "input/source.csv"
-kcs --workspace "workspaces/<job>" ingest --run "<run-id>" --source "input/source.csv"
+kcs --workspace "workspaces/<job>" ingest --run "<run-id>" --source "input/source.csv" --station-col "station" --area "design=area"
 ```
 
 From a nested directory inside a workspace, the CLI can infer its containing workspace. Repository root does not select the first/only workspace; file-producing calls there require an explicit workspace. Relative source/input paths are workspace-relative. Bare run IDs resolve only under that workspace's `runs/`; custom run outputs remain run-relative and contained.
