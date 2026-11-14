@@ -7,10 +7,10 @@ current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
 stopped_at: context exhaustion at 100% (2026-11-06)
-last_updated: "2026-11-06T12:30:57.574Z"
-last_activity: 2026-11-06
-last_activity_desc: "Quick 261106-eju: workspace-owned CLI/MCP, templates -> workspaces, legacy artifacts archived, shared docs/GEMINI generalized. 627 offline tests passed; 5163 original files preserved; no host acceptance. Graph process-index coverage warning retained."
-state_head: 2a428898450beb125d71b855dd95bc7fc2b75d1c
+last_updated: "2026-11-14T17:02:57.701Z"
+last_activity: 2026-11-15
+last_activity_desc: "Quick 261114-vyj: added advisory Gemini cloud-agent efficiency guidance in GEMINI.md; 1 focused offline documentation test passed. No live host benchmark, model/effort changes, or commits; workflow.use_worktrees=false."
+state_head: 0036a32e3bc757a4b83c15ffe81bdf09ad0c21ff
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,8 +35,8 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-11-06 - Completed quick task 261106-eju: dọn repo theo workspace, templates -> workspaces, gom runtime/lịch sử và tổng quát hóa docs/GEMINI.
-Last Activity Description: Offline PASS: 627 tests, 9 host/tessdata tests deselected, 12 warnings; 3 focused guide/fingerprint checks PASS. Bảo toàn 5163 file gốc (5819402255 bytes), 15 manifest và 8 screenshot; log cũ vào _legacy/logs. Giữ nguyên thay đổi OCR/GPU có sẵn; không chạy host/GUI, không push. Graph vẫn có cảnh báo process-index truncation, không coi là all-clear. Xem .planning/quick/261106-eju-reorganize-repository-into-workspaces-an/261106-eju-SUMMARY.md.
+Last activity: 2026-11-15 - Completed quick task 261114-vyj: thêm hướng dẫn giảm lặp cloud-agent Gemini trong GEMINI.md.
+Last Activity Description: Một mục advisory, giữ nguyên routing và safety; 1 focused offline documentation test PASS. Chưa benchmark Gemini/Antigravity, chưa đổi host/model/effort, chưa stage/commit/push. workflow.use_worktrees=false; giữ nguyên các bản ghi và thay đổi STATE có sẵn. Xem .planning/quick/261114-vyj-optimize-gemini-cloud-agent-latency-for-/261114-vyj-SUMMARY.md.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -606,6 +606,9 @@ None yet.
 | 124 | Đổi nhãn nút cpdg thành bo cpdg; giữ nguyên lệnh; GUI offline PASS; chưa commit (hash chỉ là HEAD nền) | 2026-10-31 | c3e17fd | — |
 | 261031-oey | AutoLISP: H566_dayk98 và H566_bienk98 tím ACI 6; H566_dongtk vàng ACI 2; 13 tests + full offline PASS; chưa commit (hash chỉ là HEAD nền) | 2026-10-31 | e187317 | [261031-oey-set-k98-bottom-and-side-output-layers-to](./quick/261031-oey-set-k98-bottom-and-side-output-layers-to/) |
 | 261106-eju | Dọn repo theo workspace; chuyển templates và runtime về workspaces, tổng quát hóa docs/GEMINI; 627 offline tests PASS, 5163 file gốc bảo toàn | 2026-11-06 | d6f95f5 | [261106-eju-reorganize-repository-into-workspaces-an](./quick/261106-eju-reorganize-repository-into-workspaces-an/) |
+| 127 | Keep input, scratch and outputs inside the current nested workspace | 2026-11-14 | 5d62683 | — |
+| 128 | Remove job-specific path examples from workspace rules | 2026-11-14 | 0036a32 | — |
+| 261114-vyj | Gemini cloud-agent efficiency guidance: narrow context, supported read batching, concise output, bounded corrections; 1 offline test PASS; no live benchmark or host settings changed; uncommitted (Commit column is base HEAD). | 2026-11-15 | 0036a32 | [261114-vyj-optimize-gemini-cloud-agent-latency-for-](./quick/261114-vyj-optimize-gemini-cloud-agent-latency-for-/) |
 
 ## Deferred Items
 

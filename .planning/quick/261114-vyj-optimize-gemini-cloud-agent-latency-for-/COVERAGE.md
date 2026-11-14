@@ -1,0 +1,1 @@
+No external API integration: This quick task only inserts advisory cloud-agent efficiency text into GEMINI.md. The detector matched an explicit prohibition of API integration; no client, service, package, or runtime interface is added or changed.

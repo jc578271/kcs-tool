@@ -23,6 +23,17 @@
 4. Use the verified KCS CLI/MCP sequence, preserving proposals separately from accepted decisions. Stop at every human checkpoint; a tool response, preview, token, or test is not evidence that a person approved the engineering result.
 5. Hand off the new output paths, source locators, checks performed, unresolved rows, and the next human decision. Do not claim AGY read/execution acceptance unless it was actually observed and recorded.
 
+## Cloud-agent efficiency (advisory)
+
+For personnel extraction and capability-dossier updates, use this advisory contract; it does not override routes, live tool schemas, acceptance checks, or approvals.
+
+- Confirm the active IDE/CLI host/version and model/effort. With user agreement, use only controls exposed by that host and appropriate to required accuracy. State unknowns; do not invent model IDs/flags or assume API parameters apply. This task changes no host settings.
+- Agree once on the goal, exact workspace, required personnel fields and source locators, output format/destination, content/layout/evidence acceptance, and missing-input or human-decision stops. Read required workspace instructions/inventory, relevant shared-guide sections, and approved evidence. Narrow follow-up reads to gaps or changes—never indiscriminately read all files or omit required evidence. Unverified personnel values remain unresolved proposals, not accepted facts.
+- Batch independent read-only operations only when the confirmed host and live tool schema support it. Keep dependent operations, Word/Excel/CAD writes, and approvals sequential. Reuse exposed tools and already-approved scripts only within scope; this grants no permission to generate a script or replace a missing tool.
+- Avoid repeated planning narration and full-output dumps. Retain a concise result with output paths, source references, checks, unresolved items, and the next human decision; never remove required audit evidence to save tokens.
+- Plan one document/layout pass, run unchanged acceptance checks, and correct failures. After two failed correction passes on the same output, stop and report failed checks and the decision needed. This is a stop condition, never permission to accept failure, skip approval, or evade Verification Required; it is not a total-turn cap.
+- For comparable, separately authorized before/after runs, record metadata only: confirmed host/model/effort or unknown, wall time, available model turns, tool calls/repeats, correction passes, approval waits, and final acceptance. Include no personnel content or tool payloads. Report model-only latency as unknown unless exposed; advisory text proves no speedup. Do not treat reported duration/turn/script estimates as measurements.
+
 ### When a needed MCP server or tool is missing
 
 Name the exact missing server/tool and the operation it blocks. Ask the user to inspect `/mcp` in the AGY CLI and its own MCP configuration, then restart/reload the CLI as appropriate. The AGY CLI configuration and Antigravity IDE MCP configuration are separate; do not assume a change to the IDE file applies to the CLI. Do not edit host configuration or silently substitute Python, Excel, or CAD scripts. Resume only after the expected server/tool is exposed and its current signature has been checked.
