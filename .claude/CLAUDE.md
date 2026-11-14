@@ -98,7 +98,7 @@ Before any AutoLISP change, including work through `/gsd-fast`, read and follow 
 
 ## Workspace locality
 
-The effective workspace is the current task's selected directory, including nested domain folders, not automatically the first level under `workspaces/`. Keep `input/`, `scratch/`, `out/` (or `output/`), `runs/`, `logs/`, and `screenshots/` inside that exact directory. For example, work in `workspaces/4. tra_linh/cong_tron/` uses `workspaces/4. tra_linh/cong_tron/scratch/`, never `workspaces/4. tra_linh/scratch/`. Pass the full selection to CLI `--workspace` or MCP `root`; never fall back to parent/sibling folders. If a tool cannot honor that selection, stop and report the limitation. Preserve existing sources read-only and in place; an input outside this scope requires an explicit scope decision or an approved copy.
+The effective workspace is the current task's selected directory, including nested domain folders, not automatically the first level under `workspaces/`. Keep `input/`, `scratch/`, `out/` (or `output/`), `runs/`, `logs/`, and `screenshots/` inside that exact directory. Pass the full selection to CLI `--workspace` or MCP `root`; never fall back to parent/sibling folders. If a tool cannot honor that selection, stop and report the limitation. Preserve existing sources read-only and in place; an input outside this scope requires an explicit scope decision or an approved copy.
 
 ## Antigravity / agy
 
