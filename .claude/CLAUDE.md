@@ -96,6 +96,10 @@ Do not make direct repo edits outside a GSD workflow unless the user explicitly 
 
 Before any AutoLISP change, including work through `/gsd-fast`, read and follow repo-root `docs/autolisp.md`. In particular, DAP's fixed peer-search bounds must include its actual mandatory Taluy/bottom sources, not just the ray pocket; never recursively enlarge those bounds through peers or print frames. This is a project-scoped requirement; it does not modify the globally installed GSD workflow.
 
+## Workspace locality
+
+The effective workspace is the current task's selected directory, including nested domain folders, not automatically the first level under `workspaces/`. Keep `input/`, `scratch/`, `out/` (or `output/`), `runs/`, `logs/`, and `screenshots/` inside that exact directory. For example, work in `workspaces/4. tra_linh/cong_tron/` uses `workspaces/4. tra_linh/cong_tron/scratch/`, never `workspaces/4. tra_linh/scratch/`. Pass the full selection to CLI `--workspace` or MCP `root`; never fall back to parent/sibling folders. If a tool cannot honor that selection, stop and report the limitation. Preserve existing sources read-only and in place; an input outside this scope requires an explicit scope decision or an approved copy.
+
 ## Antigravity / agy
 
 The Antigravity CLI agent loads repo-root `GEMINI.md` for routing. Keep the tool-routing table there; do not duplicate it in this file.

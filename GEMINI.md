@@ -29,6 +29,10 @@ Name the exact missing server/tool and the operation it blocks. Ask the user to 
 
 ## Workspace and run paths
 
+Select the current task directory as the effective workspace, including nested domain folders; it is not limited to the first directory below `workspaces/`. Keep `input/`, `scratch/`, `out/` (or `output/`), `runs/`, `logs/`, and `screenshots/` under that exact workspace, never its parent, a sibling, or the repository root. For example, when working in `workspaces/4. tra_linh/cong_tron/`, use `workspaces/4. tra_linh/cong_tron/scratch/`, not `workspaces/4. tra_linh/scratch/`; the same rule applies to inputs and outputs.
+
+Pass the full selected path through CLI `--workspace` or MCP `root`; do not truncate it to `workspaces/<job>`. If a tool cannot honor that selection, stop and report the limitation instead of broadening the workspace. Existing sources stay read-only and in place. If a required input is outside the selected workspace, stop for an explicit scope decision or an approved copy rather than silently falling back to a parent/sibling or moving the source.
+
 From the repository root, put `--workspace` before the CLI subcommand. Relative source paths in workspace-selecting commands are resolved under that workspace:
 
 ```text
