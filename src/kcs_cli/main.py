@@ -89,9 +89,13 @@ from kcs_core.ops import (
     op_pdf_select_primary,
     op_pdf_volume,
     op_pipe_catalog,
+    op_pipe_extract_pdf,
+    op_pipe_ordering,
     op_pipe_rows,
     op_pipe_scan,
     op_pipe_volume,
+    op_pipe_vision_prepare,
+    op_pipe_vision_draft,
     op_repair_accept,
     op_repair_propose,
     op_repair_reject,
@@ -522,8 +526,52 @@ def _cmd_culvert(args: argparse.Namespace) -> int:
 
 
 def _cmd_pipe(args: argparse.Namespace) -> int:
-    """kcs pipe: circular-culvert raster scan, human rows, confirmed volume,
-    and a title-sheet catalog (.xlsx). The catalog is not m3."""
+    """kcs pipe: source images, proposal DRAFT, or existing human-gated routes."""
+    if args.prepare_vision or args.vision_draft:
+        if args.run or args.workspace is None:
+            return render_envelope(envelope("error", errors=[
+                "vision operations require explicit --workspace and no --run"
+            ]))
+        if args.prepare_vision:
+            if not all((args.source, args.cache, args.packet, args.page)):
+                return render_envelope(envelope("error", errors=[
+                    "--prepare-vision requires --source, --cache, --packet and repeatable --page"
+                ]))
+            return render_envelope(op_pipe_vision_prepare(
+                args.source, args.cache, args.packet, args.page, root=args.workspace_root, dpi=args.dpi
+            ))
+        if not all((args.packet, args.proposals, args.xlsx, args.evidence)):
+            return render_envelope(envelope("error", errors=[
+                "--vision-draft requires --packet, --proposals JSON file, --xlsx and --evidence"
+            ]))
+        return render_envelope(op_pipe_vision_draft(
+            args.packet, args.proposals, args.xlsx, args.evidence, root=args.workspace_root
+        ))
+    if args.extract_pdf:
+        if args.run:
+            return render_envelope(envelope("error", errors=["--run is not allowed with --extract-pdf"]))
+        if args.workspace is None:
+            return render_envelope(envelope("error", errors=["--extract-pdf requires explicit --workspace"]))
+        if not all((args.source, args.xlsx, args.evidence, args.cache)):
+            return render_envelope(envelope("error", errors=["--extract-pdf requires --source PDF, --xlsx, --evidence and --cache"]))
+        return render_envelope(
+            op_pipe_extract_pdf(
+                args.source, args.xlsx, args.evidence, args.cache, root=args.workspace_root
+            )
+        )
+    if args.order_from_reference:
+        if args.run:
+            return render_envelope(envelope("error", errors=["--run is not allowed with --order-from-reference"]))
+        if args.workspace is None:
+            return render_envelope(envelope("error", errors=["--order-from-reference requires explicit --workspace"]))
+        if not args.reference or not args.source or not args.xlsx:
+            return render_envelope(envelope("error", errors=["--order-from-reference requires --reference, --source PDF and --xlsx output"]))
+        return render_envelope(
+            op_pipe_ordering(
+                args.reference, args.source, args.xlsx,
+                root=args.workspace_root, profile=args.profile,
+            )
+        )
     if args.catalog:
         if not args.source or not args.xlsx:
             return render_envelope(
@@ -1420,8 +1468,32 @@ def build_parser() -> argparse.ArgumentParser:
         help="read short CỐNG TRÒN title sheets and write a new .xlsx index; "
         "not concrete m3; do not page through the PDF in a scratch script",
     )
-    p_pipe.add_argument("--source", help="PDF path (--scan: a recorded source; --catalog: any PDF)")
-    p_pipe.add_argument("--xlsx", help="new .xlsx path for --catalog; must not sit beside the PDF")
+    pipe_action.add_argument(
+        "--order-from-reference", action="store_true",
+        help="import reference XLSX rows and write an unapproved DRAFT (not PDF extraction)",
+    )
+    pipe_action.add_argument(
+        "--extract-pdf", action="store_true",
+        help="disabled OCR-only takeoff; use --prepare-vision then --vision-draft",
+    )
+    pipe_action.add_argument(
+        "--prepare-vision", action="store_true",
+        help="prepare source PNGs from existing OCR locators; AGY reads the actual images",
+    )
+    pipe_action.add_argument(
+        "--vision-draft", action="store_true",
+        help="validate image-linked host proposals and publish an unapproved XLSX",
+    )
+    p_pipe.add_argument("--packet", help="new scratch/ packet directory for prepare; packet.json for draft")
+    p_pipe.add_argument("--proposals", help="workspace scratch/ JSON file matching packet proposal-schema.json")
+    p_pipe.add_argument("--page", type=int, action="append", help="one-based page; repeat for a source-image batch")
+    p_pipe.add_argument("--dpi", type=int, default=180, help="source image DPI, 72..300 (default 180)")
+    p_pipe.add_argument("--source", help="workspace-relative PDF source path")
+    p_pipe.add_argument("--xlsx", help="new .xlsx path under workspace out/")
+    p_pipe.add_argument("--evidence", help="new validation/proposal directory under workspace scratch/")
+    p_pipe.add_argument("--cache", help="exact existing scratch/ OCR cache namespace containing page-NNNN.json")
+    p_pipe.add_argument("--reference", help="reference .xlsx for --order-from-reference")
+    p_pipe.add_argument("--profile", help="explicit conditional profile ID for reference DRAFT")
     p_pipe.set_defaults(func=_cmd_pipe)
 
     p_pending = sub.add_parser(

@@ -84,6 +84,93 @@ async def test_workspace_lifecycle_cli_mcp(tmp_path, monkeypatch, capsys):
     assert (run_b / "tabular.json").is_file()
 
 
+@pytest.mark.anyio
+async def test_explicit_nested_workspace_lifecycle_cli_mcp(tmp_path, monkeypatch, capsys):
+    from mcp.shared.memory import create_connected_server_and_client_session
+    from kcs_mcp.server import mcp as kcs_server
+
+    repo = tmp_path / "checkout"
+    selected = repo / "workspaces" / "A" / "domain" / "subdomain"
+    selected.mkdir(parents=True)
+    source = selected / "source.csv"
+    source.write_bytes(b"station,area\nKm30+087,10\n")
+    source_hash = source.read_bytes()
+    monkeypatch.setattr(workspace_paths, "repository_root", lambda: repo)
+    monkeypatch.chdir(repo)
+
+    relative = "workspaces/A/domain/subdomain"
+    assert workspace_paths.resolve_workspace(relative, cwd=repo) == workspace_paths.resolve_workspace(
+        selected, cwd=repo
+    ) == selected.resolve()
+    assert main(["--workspace", relative, "start", "--source", "source.csv"]) == 0
+    cli_run = next((selected / "runs").iterdir())
+    assert workspace_paths.workspace_for_run(cli_run) == selected.resolve()
+    assert workspace_paths.resolve_run(cli_run.name, workspace=relative, cwd=repo) == cli_run.resolve()
+    from kcs_core.run import sha256_file
+    cli_manifest = json.loads((cli_run / "run.json").read_text(encoding="utf-8"))
+    assert cli_manifest["sources"][0]["path"] == str(source.resolve())
+    assert cli_manifest["sources"][0]["sha256"] == sha256_file(source)
+    sibling = selected.parent / "sibling"
+    sibling.mkdir()
+    for other_workspace in (selected.parent, sibling):
+        with pytest.raises(workspace_paths.WorkspaceError, match="different workspace"):
+            workspace_paths.resolve_run(str(cli_run), workspace=other_workspace, cwd=repo)
+    assert main([
+        "--workspace", str(selected), "check", "--run", cli_run.name
+    ]) == 0
+
+    cwd_before = Path.cwd()
+    async with create_connected_server_and_client_session(kcs_server) as session:
+        started = await session.call_tool(
+            "start", {"sources": ["source.csv"], "root": str(selected)}
+        )
+        env = json.loads(started.content[0].text)
+        assert env["status"] == "ok", env
+        mcp_run = Path(env["data"]["run"])
+        checked = await session.call_tool("check", {"run": str(mcp_run)})
+        assert json.loads(checked.content[0].text)["data"] == "active"
+        assert workspace_paths.workspace_for_run(mcp_run) == selected.resolve()
+
+    assert Path.cwd() == cwd_before
+    assert source.read_bytes() == source_hash
+    assert len(list((selected / "runs").iterdir())) == 2
+    assert not (repo / "workspaces" / "A" / "runs").exists()
+    assert not (repo / "workspaces" / "A" / "domain" / "runs").exists()
+    assert not (repo / "runs").exists()
+
+
+@pytest.mark.parametrize("linked_component", ["domain", "subdomain"])
+def test_explicit_nested_workspace_guards(tmp_path, monkeypatch, linked_component):
+    repo = tmp_path / "checkout"
+    selected = repo / "workspaces" / "A" / "domain" / "subdomain"
+    selected.mkdir(parents=True)
+    (repo / "workspaces" / "_legacy" / "archive").mkdir(parents=True)
+    (repo / "src" / "nested").mkdir(parents=True)
+    monkeypatch.setattr(workspace_paths, "repository_root", lambda: repo)
+
+    for invalid in (
+        repo,
+        repo / "workspaces",
+        repo / "workspaces" / "_legacy",
+        repo / "workspaces" / "_legacy" / "archive",
+        repo / "src",
+        repo / "src" / "nested",
+        repo / "workspaces" / "A" / "../../src",
+    ):
+        with pytest.raises(workspace_paths.WorkspaceError):
+            workspace_paths.resolve_workspace(invalid, cwd=repo)
+
+    linked_path = selected.parent if linked_component == "domain" else selected
+    original_reparse = workspace_paths._reparse
+    monkeypatch.setattr(
+        workspace_paths,
+        "_reparse",
+        lambda path: path == linked_path or original_reparse(path),
+    )
+    with pytest.raises(workspace_paths.WorkspaceError, match="link or junction"):
+        workspace_paths.resolve_workspace(selected, cwd=repo)
+
+
 def test_workspace_selection_and_containment(tmp_path, monkeypatch, capsys):
     repo = tmp_path / "checkout"
     a = repo / "workspaces" / "A"
@@ -127,8 +214,7 @@ def test_workspace_selection_and_containment(tmp_path, monkeypatch, capsys):
             workspace_paths.resolve_workspace(invalid, cwd=repo)
     with pytest.raises(workspace_paths.WorkspaceError, match="workspace"):
         workspace_paths.resolve_workspace(cwd=repo)
-    with pytest.raises(workspace_paths.WorkspaceError, match="directly under"):
-        workspace_paths.resolve_workspace(a / "source", cwd=repo)
+    assert workspace_paths.resolve_workspace(a / "source", cwd=repo) == (a / "source").resolve()
     with pytest.raises(workspace_paths.WorkspaceError, match="workspace"):
         workspace_paths.resolve_run("missing-run", cwd=repo)
 

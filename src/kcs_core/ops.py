@@ -3116,6 +3116,83 @@ def op_pipe_catalog(source, xlsx, root=None) -> dict:
     return envelope("ok", data=data, artifacts=[data["xlsx"]])
 
 
+def op_pipe_extract_pdf(source, xlsx, evidence, cache, root=None) -> dict:
+    """Refuse the superseded OCR-only engineering takeoff; preserve old inputs."""
+    return envelope("error", errors=[
+        "OCR-only engineering takeoff is disabled: use pipe --prepare-vision for source "
+        "images, let AGY read them with its configured cloud model, then pipe --vision-draft "
+        "to validate source-linked proposals. No output was written."
+    ])
+
+
+def op_pipe_vision_prepare(source, cache, packet, pages, root=None, dpi=180) -> dict:
+    """Prepare source images from cached OCR locators; no engineering inference."""
+    from kcs_core.pipe_vision import prepare_vision_packet
+
+    try:
+        data = prepare_vision_packet(
+            workspace=root, pdf=source, cache=cache, packet=packet, pages=pages, dpi=dpi
+        )
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=list(getattr(e, "errors", None) or [str(e)]))
+    return envelope(
+        "paused", data=data,
+        artifacts=[data["packet"], *[str(Path(data["workspace"]) / item["path"]) for item in data["images"]]],
+        checkpoints=["AGY must read the actual images; OCR is navigation only. No values or approvals inferred."],
+    )
+
+
+def op_pipe_vision_draft(packet, proposals, xlsx, evidence, root=None) -> dict:
+    """Validate host image proposals and export an unapproved ordinary XLSX."""
+    from kcs_core.pipe_vision import build_vision_draft
+
+    try:
+        data = build_vision_draft(
+            workspace=root, packet=packet, proposals=proposals, xlsx=xlsx, evidence=evidence
+        )
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=list(getattr(e, "errors", None) or [str(e)]))
+    return envelope(
+        "paused", data=data, artifacts=[data["xlsx"], data["validation"], data["proposal"]],
+        checkpoints=["Image observations remain unapproved; human source/scope/value checks are required."],
+    )
+
+
+def op_pipe_ordering(reference, source, xlsx, root=None, profile=None) -> dict:
+    """Import a reference workbook and emit an explicitly unapproved DRAFT."""
+    if root is None or not str(root).strip():
+        return envelope("error", errors=["an explicit workspace root is required"])
+    try:
+        workspace = workspace_paths.resolve_workspace(root, cwd=Path.cwd())
+        reference_path = workspace_paths.workspace_target(
+            workspace, workspace_paths.workspace_input(workspace, reference)
+        )
+        source_path = workspace_paths.workspace_target(
+            workspace, workspace_paths.workspace_input(workspace, source)
+        )
+        output_path = workspace_paths.workspace_target(workspace, xlsx)
+        relative_output = output_path.relative_to(workspace)
+        if not relative_output.parts or relative_output.parts[0].casefold() != "out":
+            raise workspace_paths.WorkspaceError("ordering draft output must be under the selected workspace out/")
+        if not reference_path.is_file() or not source_path.is_file():
+            raise workspace_paths.WorkspaceError("reference XLSX and source PDF must exist inside the selected workspace")
+        from kcs_core.pipe_ordering import build_ordering_draft
+
+        data = build_ordering_draft(
+            reference_path, source_path, output_path, profile=profile
+        )
+    except workspace_paths.WorkspaceError as e:
+        return _error_envelope(e)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        return envelope("error", errors=list(getattr(e, "errors", None) or [str(e)]))
+    return envelope(
+        "paused",
+        data=data,
+        artifacts=[str(output_path)],
+        checkpoints=["DRAFT quantities, source claims, profile applicability and engineering approval require human review"],
+    )
+
+
 def op_culvert_xlsx_read(run: str, source, sheet=None) -> dict:
     """Read one recorded culvert XLSX source as per-cell evidence (ING-08,
     D-08): dual-open with openpyxl distinguishes value/formula/cached, the

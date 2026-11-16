@@ -170,6 +170,13 @@ def _row_verdict(row) -> tuple[str | None, tuple | None]:
     return None, tuple(dims)
 
 
+def annulus_volume(inner: Decimal, thickness: Decimal, length: Decimal, count: Decimal) -> Decimal:
+    """Compute a source-evidenced hollow pipe volume using the established Decimal order."""
+    outer = inner + 2 * thickness
+    # Keep PIPE_PI * delta / 4 first: serialized trailing zeros are a regression contract.
+    return PIPE_PI * (outer * outer - inner * inner) / Decimal(4) * length * count
+
+
 def volume(run_dir: Path) -> dict:
     """One Decimal annulus per CONFIRMED row, summed into total_m3 (T-pipe-03).
 
@@ -194,11 +201,7 @@ def volume(run_dir: Path) -> dict:
             excluded.append({"row_id": row_id, "reason": reason})
             continue
         inner, thickness, length, count = dims
-        outer = inner + 2 * thickness
-        # PIPE_PI * (outer^2 - inner^2) / 4 * length * count, in that order so the
-        # serialized Decimal matches the pinned string form (a÷4-first ordering is
-        # numerically equal but prints trailing zeros).
-        row_volume = PIPE_PI * (outer * outer - inner * inner) / Decimal(4) * length * count
+        row_volume = annulus_volume(inner, thickness, length, count)
         included.append({"row_id": row_id, "volume_m3": str(row_volume)})
         total += row_volume
     payload = {

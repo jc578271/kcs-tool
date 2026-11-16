@@ -1316,6 +1316,40 @@ def pipe_volume(run: str) -> str:
 
 
 @mcp.tool()
+def pipe_vision_prepare(
+    source: str, cache: str, packet: str, pages: list[int], root: str, dpi: int = 180
+) -> str:
+    """Prepare a new source-image packet using an exact existing OCR cache namespace.
+
+    pages are one-based. Read returned PNGs using the host's native image tool,
+    not OCR engineering guesses. No model is called and nothing is approved.
+    """
+    return _dumps(ops.op_pipe_vision_prepare(source, cache, packet, pages, root=root, dpi=dpi))
+
+
+@mcp.tool()
+def pipe_vision_draft(
+    packet: str, proposals: dict, xlsx: str, evidence: str, root: str
+) -> str:
+    """Validate image-linked observations using the packet's proposal-schema.json.
+
+    Source/image hashes and citation bounds must match. Output is a new ordinary
+    XLSX DRAFT, never an engineering approval or an automatically computed total.
+    """
+    return _dumps(ops.op_pipe_vision_draft(packet, proposals, xlsx, evidence, root=root))
+
+
+@mcp.tool()
+def pipe_ordering(
+    reference: str, source: str, xlsx: str, root: str, profile: str | None = None
+) -> str:
+    """Create a reference-import DRAFT; page claims and quantities remain unapproved."""
+    return _dumps(
+        ops.op_pipe_ordering(reference, source, xlsx, root=root, profile=profile)
+    )
+
+
+@mcp.tool()
 def pipe_catalog(source: str, xlsx: str, root: str | None = None) -> str:
     """Write a new .xlsx title-sheet index within one selected workspace.
 

@@ -70,18 +70,25 @@ def workspace_target(root: Path, value) -> Path:
 def _workspace_candidate(path: Path, cwd: Path, repo: Path) -> Path:
     if _within(path, repo):
         rel = path.relative_to(repo)
-        if len(rel.parts) != 2 or rel.parts[0].casefold() != "workspaces":
-            raise WorkspaceError("select a job directory directly under workspaces/")
+        if len(rel.parts) < 2 or rel.parts[0].casefold() != "workspaces":
+            raise WorkspaceError("select a workspace directory under workspaces/<job>/")
         if rel.parts[1].casefold() == "_legacy":
             raise WorkspaceError("workspaces/_legacy is historical storage, not an active workspace")
-        path = repo / "workspaces" / rel.parts[1]
+        workspace_root = repo / "workspaces"
         if not path.is_dir():
             raise WorkspaceError(f"workspace does not exist: {path}")
-        if _reparse(path) or _reparse(path.parent):
-            raise WorkspaceError(f"workspace path contains a link or junction: {path}")
-        if not _within(path.resolve(strict=True), (repo / "workspaces").resolve(strict=True)):
+        current = workspace_root
+        for part in rel.parts[1:]:
+            current = current / part
+            if _reparse(current):
+                raise WorkspaceError(f"workspace path contains a link or junction: {current}")
+        if _reparse(workspace_root):
+            raise WorkspaceError(f"workspace path contains a link or junction: {workspace_root}")
+        resolved_root = workspace_root.resolve(strict=True)
+        resolved = path.resolve(strict=True)
+        if not _within(resolved, resolved_root):
             raise WorkspaceError(f"workspace escapes workspaces/: {path}")
-        return path.resolve(strict=True)
+        return resolved
     if not path.is_dir():
         raise WorkspaceError(f"workspace does not exist or is not a directory: {path}")
     if _reparse(path):
@@ -118,13 +125,15 @@ def _run_owner(run_dir: Path, repo: Path) -> Path:
     if _within(run_dir, repo):
         rel = run_dir.relative_to(repo)
         if (
-            len(rel.parts) != 4
+            len(rel.parts) < 4
             or rel.parts[0].casefold() != "workspaces"
             or rel.parts[1].casefold() == "_legacy"
-            or rel.parts[2].casefold() != "runs"
+            or rel.parts[-2].casefold() != "runs"
         ):
-            raise WorkspaceError(f"run must be inside workspaces/<job>/runs/: {run_dir}")
-        return repo / "workspaces" / rel.parts[1]
+            raise WorkspaceError(
+                f"run must be inside workspaces/<job>/<optional-domain>/runs/<run-id>/: {run_dir}"
+            )
+        return repo.joinpath(*rel.parts[:-2])
     if run_dir.parent.name.casefold() == "runs":
         return run_dir.parent.parent
     return run_dir.parent

@@ -6,11 +6,11 @@ current_phase: 13
 current_phase_name: Independent Acceptance and AGY E2E
 current_plan: Not started
 status: completed
-stopped_at: context exhaustion at 100% (2026-11-06)
-last_updated: "2026-11-14T17:02:57.701Z"
-last_activity: 2026-11-15
-last_activity_desc: "Quick 261114-vyj: added advisory Gemini cloud-agent efficiency guidance in GEMINI.md; 1 focused offline documentation test passed. No live host benchmark, model/effort changes, or commits; workflow.use_worktrees=false."
-state_head: 0036a32e3bc757a4b83c15ffe81bdf09ad0c21ff
+stopped_at: context exhaustion at 75% (2026-11-16)
+last_updated: "2026-11-16T05:36:18.136Z"
+last_activity: 2026-11-16
+last_activity_desc: "Quick 261116-gu0 CODE VERIFIED / LIVE BLOCKED: OCR source locators -> image packet -> AGY structured proposals -> KCS DRAFT. OCR-only public takeoff disabled. 679 offline tests pass; source/cache/index preserved. Real three-page packet prepared from 233 cached pages. AGY native image read DONE but 150s timeout returned no proposal. KCS MCP points to nonexistent old checkout; installed CLI/imports broken. No full-document takeoff accepted, host config changed, stage or commit."
+state_head: bf93d40d1c821a21551b2e062ff1aa4dc94adde5
 progress:
   total_phases: 6
   completed_phases: 6
@@ -35,8 +35,8 @@ Current Phase: 13
 Current Plan: Not started
 Total Plans in Phase: 16
 Status: All phases complete
-Last activity: 2026-11-15 - Completed quick task 261114-vyj: thêm hướng dẫn giảm lặp cloud-agent Gemini trong GEMINI.md.
-Last Activity Description: Một mục advisory, giữ nguyên routing và safety; 1 focused offline documentation test PASS. Chưa benchmark Gemini/Antigravity, chưa đổi host/model/effort, chưa stage/commit/push. workflow.use_worktrees=false; giữ nguyên các bản ghi và thay đổi STATE có sẵn. Xem .planning/quick/261114-vyj-optimize-gemini-cloud-agent-latency-for-/261114-vyj-SUMMARY.md.
+Last activity: 2026-11-16 - Quick 261116-gu0 CODE VERIFIED / LIVE BLOCKED: sửa luồng OCR định vị nguồn → ảnh nguồn → AGY cloud đọc ảnh → KCS kiểm chứng proposal và xuất DRAFT.
+Last Activity Description: Đã thêm pipe_vision core, CLI --prepare-vision/--vision-draft và MCP pipe_vision_prepare/pipe_vision_draft dùng cùng ops; tắt nhánh public --extract-pdf OCR-only, giữ parser/cache/bản cũ làm bằng chứng chưa chấp nhận. 73 focused tests và 679 offline tests PASS (9 deselected, 10 warning cũ); Ruff phần sửa PASS, E741 có sẵn trong tests/test_kcs_mcp.py không đổi. Đã dùng 233 cache nguồn đúng hash để tạo packet thật trang 11/13/43 tại workspaces/4. tra_linh/cong_tron/scratch/vision-261116-gu0/. Trace AGY conversation 5ba3a556-c55d-46db-a137-d56804b6de27 xác nhận native read_file p0011.png DONE, nhưng timeout 150s trước khi trả proposal: KHÔNG coi là bóc thành công/E2E. AGY CLI kcs MCP đang trỏ D:/cty566/kcs-tool không tồn tại; launcher kcs.exe lỗi trampoline, installed kcs_cli/kcs_mcp chưa import được. Không tự sửa host config hoặc thay bằng script. Cần phục hồi đúng entry point/MCP trên host, reload và xác minh live schema rồi mới tiếp tục các batch ảnh/proposal và đối soát phủ toàn hồ sơ. Chưa có workbook toàn bộ được chấp nhận hay approval kỹ thuật. Staged fingerprint 5255efd0c5d5c500c690a5751f0cc133b43ca8d4eeb26f9f089c4bbe5596ffee nguyên trạng; không stage/commit/push. Xem quick 261116-gu0 SUMMARY.
 
 Progress: [██████████] 100% (milestone v1.1)
 
@@ -609,6 +609,8 @@ None yet.
 | 127 | Keep input, scratch and outputs inside the current nested workspace | 2026-11-14 | 5d62683 | — |
 | 128 | Remove job-specific path examples from workspace rules | 2026-11-14 | 0036a32 | — |
 | 261114-vyj | Gemini cloud-agent efficiency guidance: narrow context, supported read batching, concise output, bounded corrections; 1 offline test PASS; no live benchmark or host settings changed; uncommitted (Commit column is base HEAD). | 2026-11-15 | 0036a32 | [261114-vyj-optimize-gemini-cloud-agent-latency-for-](./quick/261114-vyj-optimize-gemini-cloud-agent-latency-for-/) |
+| 261115-gik | Shared round-culvert reference-XLSX DRAFT via CLI/MCP; exact nested workspace; v2 accepted read-only with immutable sources; 645 offline tests PASS; no PDF extraction or engineering approval; uncommitted (Commit column is base HEAD). | 2026-11-15 | bf93d40 | [261115-gik-reusable-round-culvert-ordering-takeoff-](./quick/261115-gik-reusable-round-culvert-ordering-takeoff-/) |
+| 261115-mcb | Direct PDF local-OCR to audited DRAFT XLSX pilot; one culvert/pages 4-5 independently checked, pending dimensions and quantities; final 662 offline tests PASS, 9 deselected; sources immutable; uncommitted (Commit column is base HEAD). | 2026-11-15 | bf93d40 | [261115-mcb-extract-round-culvert-pdf-directly-to-au](./quick/261115-mcb-extract-round-culvert-pdf-directly-to-au/) |
 
 ## Deferred Items
 
@@ -623,6 +625,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-06T12:30:56.921Z
-Stopped at: context exhaustion at 100% (2026-11-06)
-Resume file: None
+Last session: 2026-11-16T05:36:17.258Z
+Stopped at: context exhaustion at 75% (2026-11-16)
+Resume file: .planning/quick/261116-gu0-fix-agy-cloud-vision-takeoff-ocr-source-/261116-gu0-SUMMARY.md
