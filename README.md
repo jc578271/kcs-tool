@@ -49,6 +49,10 @@ Use a fresh run for new calculations, keep original inputs read-only, and retain
 
 For KCS `.xlsm` dossiers, copy the template and use Excel COM for mapped writes, recalculation, and PDF export. `openpyxl` may inspect these workbooks but must not save them.
 
+## Setup with Antigravity (`agy`)
+
+For first-time setup on any machine after cloning this repository (`.venv` via `uv sync`, `kcs` + `autocad-mcp` / `excel-mcp` / `word-mcp` registration in AGY CLI/IDE, `/mcp` verification, and optional OCR tessdata), see [Cài đặt trên máy mới với AGY](docs/setup-agy.md).
+
 ## Tool routing
 
 [`GEMINI.md`](GEMINI.md) is the canonical Antigravity routing guide. It describes how to use the shared CLI/MCP core, workbook inspection, approved native CAD operations, and the domain guides. Do not nest MCP servers or introduce a second quantity implementation.

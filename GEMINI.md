@@ -6,6 +6,7 @@
 
 | Task | First choice and guide |
 |---|---|
+| Cài đặt / setup `kcs-tool` trên máy mới với AGY | Read [`docs/setup-agy.md`](docs/setup-agy.md) for `.venv` (`uv sync`), `kcs` + `autocad-mcp` / `excel-mcp` / `word-mcp` registration, `/mcp` check, and optional OCR tessdata. Do not edit host MCP config without user confirmation. |
 | KCS runs, quantities, approvals, audit, and K95/K98 dossier | Shared `kcs_core` through the installed `kcs` CLI or `kcs` MCP. Read [`docs/nen-duong.md`](docs/nen-duong.md) for earthwork. Do not create a second calculation path. |
 | Chấm chuyến tổng hợp: sổ Excel/CSV, dữ liệu ngày đã chốt, nhiều ngày/kỳ | Read [`docs/cham-chuyen.md`](docs/cham-chuyen.md). Reconcile source scope/granularity, vehicle/date keys and formulas; do not run OCR or count both details and their summaries. |
 | Chấm chuyến theo ngày từ ảnh TimeMark | Read [`docs/cham-chuyen-theo-ngay.md`](docs/cham-chuyen-theo-ngay.md); use the one `kcs cham` command for the selected day folder, reconcile proposals and hand off accepted trips to the aggregate guide. |
